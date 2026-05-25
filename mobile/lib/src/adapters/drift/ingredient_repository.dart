@@ -1,15 +1,13 @@
 import 'package:drift/drift.dart';
 
 import '../../database/app_database.dart' hide Ingredient;
-import '../../diet/repositories/ingredients.dart';
 import '../../models/food.dart';
 
-class DriftIngredientRepository implements IngredientRepository {
+class DriftIngredientRepository {
   DriftIngredientRepository(this._db);
 
   final AppDatabase _db;
 
-  @override
   Future<List<Ingredient>> getAll() async {
     final rows = await _db.getAllIngredients();
     return rows
@@ -27,7 +25,6 @@ class DriftIngredientRepository implements IngredientRepository {
         .toList();
   }
 
-  @override
   Future<void> insert(Ingredient ingredient) async {
     await _db.insertIngredient(
       IngredientsCompanion.insert(
@@ -41,7 +38,6 @@ class DriftIngredientRepository implements IngredientRepository {
     );
   }
 
-  @override
   Future<void> update(Ingredient ingredient) async {
     await _db.updateIngredient(
       IngredientsCompanion(
@@ -55,7 +51,6 @@ class DriftIngredientRepository implements IngredientRepository {
     );
   }
 
-  @override
   Future<void> delete(String id) async {
     await _db.deleteIngredient(id);
   }
