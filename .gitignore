@@ -1,0 +1,11 @@
+# Cargo workspace (server + desktop) builds here.
+/target
+result
+result-*
+
+.env
+.direnv
+
+# Personal Claude Code settings and agent worktrees.
+.claude/settings.local.json
+.claude/worktrees/

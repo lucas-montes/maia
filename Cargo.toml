@@ -1,0 +1,17 @@
+[workspace]
+# The root package used to be the workspace root; a virtual workspace needs
+# the resolver spelled out. "3" is what edition 2024 implied before.
+resolver = "3"
+members = ["server", "server/ai", "desktop/src-tauri"]
+
+[workspace.dependencies]
+serde = { version = "1.0.219", features = ["derive"] }
+serde_json = "1.0.140"
+clap = { version = "4.5.40", features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
+tracing-appender = "0.2"
+chrono = { version = "0.4", features = ["serde"] }
+tokio = { version = "1.46.1", features = ["macros", "rt", "net", "io-util", "rt-multi-thread", "fs", "signal", "process"] }
+
+ai = { path = "server/ai" }

@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Current sync screen</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#82D5C8}a:hover{color:#9EF2E4}
+</style>
+</helmet>
+<div style="width: 390px; height: 2000px; box-sizing: border-box; background: #101415; color: #DEE4E3; font-family: Roboto, system-ui, sans-serif; font-size: 14px; display: flex; flex-direction: column">
+  <header style="height: 64px; display: flex; align-items: center; gap: 8px; padding: 0 4px">
+    <button aria-label="Back" style="width: 48px; height: 48px; border: 0; background: none; color: #DEE4E3; display: flex; align-items: center; justify-content: center">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+    </button>
+    <h1 style="margin: 0; font-size: 22px; font-weight: 400">Sync &amp; Backup</h1>
+  </header>
+
+  <div style="padding: 16px; display: flex; flex-direction: column; gap: 16px">
+    <section style="background: #1D2324; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; align-items: center; gap: 8px">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#82D5C8" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>
+        <h2 style="margin: 0; font-size: 16px; font-weight: 500">Servers</h2>
+      </div>
+      <p style="margin: 0; font-size: 12px; color: #BEC9C7">Add multiple server URL + API key pairs. Select active to sync. Keep adb reverse + http://127.0.0.1:3030 for hotspot.</p>
+      <div style="display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid #3F4948">
+        <span style="width: 18px; height: 18px; border-radius: 50%; border: 2px solid #82D5C8; display: flex; align-items: center; justify-content: center"><span style="width: 9px; height: 9px; border-radius: 50%; background: #82D5C8"></span></span>
+        <div style="flex: 1"><div style="font-weight: 500">Home server</div><div style="font-size: 12px; color: #BEC9C7">http://192.168.1.20:3030</div></div>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#5F6B69" stroke-width="2" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+        <button style="height: 40px; border-radius: 20px; border: 0; background: #82D5C8; color: #003731; font: 500 14px Roboto, sans-serif">+ Add</button>
+        <button style="height: 40px; border-radius: 20px; border: 0; background: #82D5C8; color: #003731; font: 500 14px Roboto, sans-serif">Scan QR</button>
+      </div>
+      <button style="height: 40px; border-radius: 20px; border: 1px solid #899391; background: none; color: #82D5C8; font: 500 14px Roboto, sans-serif">Test /health</button>
+    </section>
+
+    <section style="background: #1D2324; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 6px">
+      <h2 style="margin: 0; font-size: 16px; font-weight: 500">Global pool</h2>
+      <p style="margin: 0 0 4px; font-size: 12px; color: #BEC9C7">Pull shared exercises, ingredients and currencies</p>
+      <sc-for list="{{global}}" as="g" hint-placeholder-count="2">
+        <div style="display: flex; align-items: center; min-height: 56px">
+          <div style="flex: 1"><div>{{g.name}}</div><div style="font-size: 12px; color: #BEC9C7">{{g.last}}</div></div>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#DEE4E3" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3M18 3v4h-4M6 21v-4h4"/></svg>
+        </div>
+      </sc-for>
+      <button style="height: 40px; border-radius: 20px; border: 1px solid #899391; background: none; color: #82D5C8; font: 500 14px Roboto, sans-serif">Select exercises…</button>
+      <button style="height: 40px; border-radius: 20px; border: 1px solid #899391; background: none; color: #82D5C8; font: 500 14px Roboto, sans-serif">Select ingredients…</button>
+    </section>
+
+    <section style="background: #1D2324; border-radius: 12px; padding: 16px; display: flex; flex-direction: column">
+      <h2 style="margin: 0; font-size: 16px; font-weight: 500">Personal pool</h2>
+      <p style="margin: 6px 0 4px; font-size: 12px; color: #BEC9C7">Push/pull your tasks, notes, goals, workouts, templates, meals, body, budget</p>
+      <sc-for list="{{personal}}" as="p" hint-placeholder-count="15">
+        <div style="display: flex; align-items: center; gap: 12px; min-height: 56px; border-bottom: 1px solid #3F4948">
+          <div style="flex: 1"><div>{{p.name}} · {{p.count}}</div><div style="font-size: 12px; color: #BEC9C7">Last sync: {{p.last}}</div></div>
+          <sc-if value="{{p.push}}" hint-placeholder-val="{{ true }}">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#DEE4E3" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19 10a4 4 0 0 1-1 8M12 12v8M9 15l3-3 3 3"/></svg>
+          </sc-if>
+          <sc-if value="{{p.pull}}" hint-placeholder-val="{{ true }}">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#DEE4E3" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19 10a4 4 0 0 1-1 8M12 12v8M9 17l3 3 3-3"/></svg>
+          </sc-if>
+        </div>
+      </sc-for>
+      <div style="display: flex; gap: 8px; margin-top: 16px">
+        <button style="height: 40px; padding: 0 20px; border-radius: 20px; border: 0; background: #82D5C8; color: #003731; font: 500 14px Roboto, sans-serif">Push all</button>
+        <button style="height: 40px; padding: 0 20px; border-radius: 20px; border: 1px solid #899391; background: none; color: #82D5C8; font: 500 14px Roboto, sans-serif">Pull all</button>
+      </div>
+    </section>
+
+    <section style="background: #1D2324; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 10px">
+      <h2 style="margin: 0; font-size: 16px; font-weight: 500">Local backup</h2>
+      <p style="margin: 0; font-size: 12px; color: #BEC9C7">Export to file or restore from file</p>
+      <div style="display: flex; flex-wrap: wrap; gap: 6px">
+        <sc-for list="{{groups}}" as="c" hint-placeholder-count="12">
+          <span style="height: 32px; padding: 0 12px; border-radius: 8px; background: #005048; color: #9EF2E4; font-size: 13px; display: flex; align-items: center">{{c}}</span>
+        </sc-for>
+      </div>
+      <div style="font-size: 11px; color: #BEC9C7">12 of 12 groups selected</div>
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+        <button style="height: 40px; border-radius: 20px; border: 0; background: #82D5C8; color: #003731; font: 500 14px Roboto, sans-serif">Export JSON (12)</button>
+        <button style="height: 40px; border-radius: 20px; border: 1px solid #899391; background: none; color: #82D5C8; font: 500 14px Roboto, sans-serif">Import JSON</button>
+      </div>
+      <div style="font-size: 12px; font-weight: 500; margin-top: 4px">Server copy</div>
+      <div style="font-size: 12px; color: #BEC9C7">Upload a compressed JSON backup, or restore the one stored on the computer</div>
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+        <button style="height: 40px; border-radius: 20px; border: 0; background: #82D5C8; color: #003731; font: 500 14px Roboto, sans-serif">Back up</button>
+        <button style="height: 40px; border-radius: 20px; border: 1px solid #899391; background: none; color: #82D5C8; font: 500 14px Roboto, sans-serif">Restore</button>
+      </div>
+    </section>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":2000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const both = { push: true, pull: true };
+    return {
+      global: [
+        { name: 'Ingredients', last: 'Last sync: 2 h ago' },
+        { name: 'Currencies', last: 'Last sync: today' }
+      ],
+      personal: [
+        { name: 'Tags', count: 12, last: '3 days ago', ...both },
+        { name: 'Exercises', count: 38, last: '3 days ago', ...both },
+        { name: 'Tasks', count: 54, last: 'yesterday', ...both },
+        { name: 'Notes', count: 21, last: 'yesterday', ...both },
+        { name: 'Goals', count: 4, last: '3 days ago', ...both },
+        { name: 'Workouts', count: 96, last: 'yesterday', ...both },
+        { name: 'Templates', count: 6, last: '3 days ago', ...both },
+        { name: 'Stores', count: 5, last: '1 week ago', ...both },
+        { name: 'Ingredients', count: 112, last: '1 week ago', ...both },
+        { name: 'Foods', count: 18, last: '1 week ago', ...both },
+        { name: 'Meals', count: 240, last: 'yesterday', ...both },
+        { name: 'Body', count: 30, last: '3 days ago', ...both },
+        { name: 'Budget', count: 3, last: 'yesterday', push: false, pull: true },
+        { name: 'Transactions', count: 410, last: 'yesterday', push: false, pull: true },
+        { name: 'Receipts', count: 9, last: '—', push: true, pull: false }
+      ],
+      groups: ['Tasks','Notes','Goals','Workouts','Meals','Body','Budget','Receipts','Tags','Exercises','Foods','Ingredients']
+    };
+  }
+}
+</script>
+</body>
+</html>

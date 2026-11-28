@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sync: three tabs</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#82D5C8}a:hover{color:#9EF2E4}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #101415; color: #DEE4E3; font-family: Roboto, system-ui, sans-serif; font-size: 14px; display: flex; flex-direction: column; overflow: hidden">
+  <header style="height: 64px; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 4px">
+    <button aria-label="Back" style="width: 48px; height: 48px; border: 0; background: none; color: #DEE4E3; display: flex; align-items: center; justify-content: center">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+    </button>
+    <h1 style="margin: 0; font-size: 22px; font-weight: 400; flex: 1">Sync</h1>
+    <button style="height: 36px; margin-right: 8px; padding: 0 12px; border-radius: 18px; border: 1px solid #3F4948; background: none; color: #DEE4E3; font: 13px Roboto, sans-serif; display: flex; align-items: center; gap: 6px">
+      <span style="width: 8px; height: 8px; border-radius: 50%; background: #82D5C8"></span>Home server
+    </button>
+  </header>
+
+  <nav aria-label="Sync sections" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-bottom: 1px solid #2B3233">
+    <sc-for list="{{tabs}}" as="t" hint-placeholder-count="3">
+      <button onClick="{{t.pick}}" style="height: 48px; border: 0; background: none; font: 500 14px Roboto, sans-serif; color: {{t.color}}; border-bottom: 3px solid {{t.line}}">{{t.label}}</button>
+    </sc-for>
+  </nav>
+
+  <div style="flex: 1; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 16px">
+    <sc-if value="{{showData}}" hint-placeholder-val="{{ true }}">
+      <div style="display: flex; flex-direction: column; gap: 16px">
+        <div style="display: flex; gap: 8px">
+          <button style="flex: 1; height: 48px; border-radius: 24px; border: 0; background: #82D5C8; color: #003731; font: 500 15px Roboto, sans-serif">Sync everything</button>
+          <button aria-label="Sync options" style="width: 48px; height: 48px; border-radius: 24px; border: 1px solid #3F4948; background: none; color: #DEE4E3; display: flex; align-items: center; justify-content: center">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>
+          </button>
+        </div>
+        <div style="font-size: 12px; color: #BEC9C7; margin-top: -8px">Last synced yesterday 21:40 · tap a row for push / pull of just that</div>
+        <sc-for list="{{groups}}" as="g" hint-placeholder-count="4">
+          <div style="display: flex; flex-direction: column; gap: 6px">
+            <h2 style="margin: 0 0 0 4px; font-size: 13px; font-weight: 500; color: #82D5C8">{{g.title}}</h2>
+            <div style="background: #1D2324; border-radius: 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr))">
+              <sc-for list="{{g.items}}" as="i" hint-placeholder-count="4">
+                <a href="#" style="display: flex; flex-direction: column; justify-content: center; min-height: 60px; padding: 0 14px; color: #DEE4E3; text-decoration: none; border-bottom: 1px solid #2B3233">
+                  <span>{{i.name}}</span>
+                  <span style="font-size: 12px; color: {{i.tone}}">{{i.state}}</span>
+                </a>
+              </sc-for>
+            </div>
+          </div>
+        </sc-for>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{showLibrary}}" hint-placeholder-val="{{ false }}">
+      <div style="display: flex; flex-direction: column; gap: 12px">
+        <p style="margin: 0; color: #BEC9C7">Shared catalogue on the server. Only what you pick is copied to this phone.</p>
+        <sc-for list="{{library}}" as="l" hint-placeholder-count="3">
+          <div style="background: #1D2324; border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 12px">
+            <div style="display: flex; align-items: baseline; gap: 8px">
+              <h2 style="margin: 0; font-size: 18px; font-weight: 500; flex: 1">{{l.name}}</h2>
+              <span style="font-size: 12px; color: #BEC9C7">{{l.sub}}</span>
+            </div>
+            <div style="display: flex; gap: 8px">
+              <button style="flex: 1; height: 40px; border-radius: 20px; border: 0; background: #82D5C8; color: #003731; font: 500 14px Roboto, sans-serif">{{l.primary}}</button>
+              <sc-if value="{{l.secondary}}" hint-placeholder-val="{{ true }}">
+                <button style="flex: 1; height: 40px; border-radius: 20px; border: 1px solid #899391; background: none; color: #82D5C8; font: 500 14px Roboto, sans-serif">{{l.secondary}}</button>
+              </sc-if>
+            </div>
+          </div>
+        </sc-for>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{showBackup}}" hint-placeholder-val="{{ false }}">
+      <div style="display: flex; flex-direction: column; gap: 12px">
+        <div style="background: #1D2324; border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 8px">
+          <h2 style="margin: 0; font-size: 18px; font-weight: 500">Copy on the computer</h2>
+          <p style="margin: 0; font-size: 13px; color: #BEC9C7">One compressed backup of everything, kept on the server. Last uploaded 3 days ago.</p>
+          <div style="display: flex; gap: 8px; margin-top: 4px">
+            <button style="flex: 1; height: 40px; border-radius: 20px; border: 0; background: #82D5C8; color: #003731; font: 500 14px Roboto, sans-serif">Back up now</button>
+            <button style="flex: 1; height: 40px; border-radius: 20px; border: 1px solid #899391; background: none; color: #82D5C8; font: 500 14px Roboto, sans-serif">Restore…</button>
+          </div>
+        </div>
+        <div style="background: #1D2324; border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 8px">
+          <h2 style="margin: 0; font-size: 18px; font-weight: 500">File on this phone</h2>
+          <p style="margin: 0; font-size: 13px; color: #BEC9C7">JSON you can share or keep. Choose which data inside.</p>
+          <div style="display: flex; gap: 8px; margin-top: 4px">
+            <button style="flex: 1; height: 40px; border-radius: 20px; border: 0; background: #82D5C8; color: #003731; font: 500 14px Roboto, sans-serif">Export…</button>
+            <button style="flex: 1; height: 40px; border-radius: 20px; border: 1px solid #899391; background: none; color: #82D5C8; font: 500 14px Roboto, sans-serif">Import…</button>
+          </div>
+        </div>
+      </div>
+    </sc-if>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { tab: 'data' };
+  }
+  renderVals() {
+    const tab = this.state.tab;
+    const defs = [['data', 'My data'], ['library', 'Library'], ['backup', 'Backup']];
+    const ok = '#BEC9C7', up = '#F6D27A', down = '#9ED8F0';
+    const s = (state, tone) => ({ state, tone });
+    return {
+      tabs: defs.map(([id, label]) => ({
+        label,
+        color: id === tab ? '#82D5C8' : '#BEC9C7',
+        line: id === tab ? '#82D5C8' : 'transparent',
+        pick: () => this.setState({ tab: id })
+      })),
+      showData: tab === 'data',
+      showLibrary: tab === 'library',
+      showBackup: tab === 'backup',
+      groups: [
+        { title: 'Training', items: [
+          { name: 'Workouts', ...s('↑ 2 to send', up) },
+          { name: 'Templates', ...s('Up to date', ok) },
+          { name: 'Body', ...s('Up to date', ok) },
+          { name: 'My exercises', ...s('Up to date', ok) }
+        ] },
+        { title: 'Food', items: [
+          { name: 'Meals', ...s('↑ 1 to send', up) },
+          { name: 'Foods', ...s('Up to date', ok) },
+          { name: 'Ingredients', ...s('Up to date', ok) },
+          { name: 'Stores', ...s('Up to date', ok) }
+        ] },
+        { title: 'Money', items: [
+          { name: 'Transactions', ...s('↓ 2 new', down) },
+          { name: 'Accounts', ...s('Up to date', ok) },
+          { name: 'Receipts', ...s('Send only', ok) },
+          { name: 'Currency rates', ...s('Auto', ok) }
+        ] },
+        { title: 'Planner', items: [
+          { name: 'Tasks', ...s('Up to date', ok) },
+          { name: 'Notes', ...s('↑ 1 to send', up) },
+          { name: 'Tags', ...s('Up to date', ok) },
+          { name: 'Goals', ...s('Up to date', ok) }
+        ] }
+      ],
+      library: [
+        { name: 'Exercises', sub: '38 on phone', primary: 'Browse & import', secondary: 'Remove unused' },
+        { name: 'Ingredients', sub: '112 on phone', primary: 'Browse & import', secondary: 'Update mine' },
+        { name: 'Currency rates', sub: 'updated today', primary: 'Refresh now', secondary: '' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

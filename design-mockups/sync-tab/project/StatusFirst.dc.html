@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sync: status first</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#82D5C8}a:hover{color:#9EF2E4}
+</style>
+</helmet>
+<div style="width: 390px; height: 1060px; box-sizing: border-box; background: #101415; color: #DEE4E3; font-family: Roboto, system-ui, sans-serif; font-size: 14px; display: flex; flex-direction: column">
+  <header style="height: 64px; display: flex; align-items: center; gap: 8px; padding: 0 4px">
+    <button aria-label="Back" style="width: 48px; height: 48px; border: 0; background: none; color: #DEE4E3; display: flex; align-items: center; justify-content: center">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+    </button>
+    <h1 style="margin: 0; font-size: 22px; font-weight: 400; flex: 1">Sync</h1>
+  </header>
+
+  <div style="padding: 8px 16px 24px; display: flex; flex-direction: column; gap: 24px">
+    <section style="background: #1D2324; border-radius: 20px; padding: 20px; display: flex; flex-direction: column; gap: 16px">
+      <div style="display: flex; align-items: center; gap: 8px">
+        <a href="ServerSheet.dc.html" style="flex: 1; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: 20px; background: #282F30; color: #DEE4E3; text-decoration: none; font-size: 13px">
+          <span style="width: 8px; height: 8px; border-radius: 50%; background: #82D5C8"></span>
+          <span style="flex: 1">Home server · connected</span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </a>
+        <a href="ServerSheet.dc.html" aria-label="Rescan server QR code" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid #3F4948; color: #82D5C8; display: flex; align-items: center; justify-content: center">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3M21 14v.01M14 21h3M21 18v3h-3"/></svg>
+        </a>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 4px">
+        <div style="font-size: 24px; font-weight: 500; line-height: 30px">4 changes to send</div>
+        <div style="color: #BEC9C7">Workouts, meals and a note changed on this phone. Server has 2 new transactions.</div>
+      </div>
+      <button style="height: 52px; border-radius: 26px; border: 0; background: #82D5C8; color: #003731; font: 500 16px Roboto, sans-serif; display: flex; align-items: center; justify-content: center; gap: 8px">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3M18 3v4h-4M6 21v-4h4"/></svg>
+        Sync now
+      </button>
+      <div style="font-size: 12px; color: #BEC9C7; text-align: center">Sends your changes, then fetches the server’s · last synced yesterday 21:40</div>
+    </section>
+
+    <section style="display: flex; flex-direction: column">
+      <h2 style="margin: 0 0 8px 4px; font-size: 14px; font-weight: 500; color: #82D5C8">Your data</h2>
+      <div style="background: #1D2324; border-radius: 16px; overflow: hidden">
+        <sc-for list="{{rows}}" as="r" hint-placeholder-count="8">
+          <a href="#" style="display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 0 16px; border-bottom: 1px solid #2B3233; color: #DEE4E3; text-decoration: none">
+            <span style="flex: 1">{{r.name}}</span>
+            <span style="font-size: 12px; color: #BEC9C7">{{r.count}}</span>
+            <span style="min-width: 92px; display: flex; justify-content: flex-end">
+              <sc-if value="{{r.ok}}" hint-placeholder-val="{{ true }}">
+                <span style="display: flex; align-items: center; gap: 4px; font-size: 12px; color: #BEC9C7">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#82D5C8" stroke-width="2.4" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>Up to date</span>
+              </sc-if>
+              <sc-if value="{{r.up}}" hint-placeholder-val="{{ false }}">
+                <span style="height: 24px; padding: 0 8px; border-radius: 12px; background: #4A3A10; color: #F6D27A; font-size: 12px; display: flex; align-items: center; gap: 4px">↑ {{r.up}} to send</span>
+              </sc-if>
+              <sc-if value="{{r.down}}" hint-placeholder-val="{{ false }}">
+                <span style="height: 24px; padding: 0 8px; border-radius: 12px; background: #0E3A4A; color: #9ED8F0; font-size: 12px; display: flex; align-items: center; gap: 4px">↓ {{r.down}} new</span>
+              </sc-if>
+            </span>
+          </a>
+        </sc-for>
+        <a href="#" style="display: flex; align-items: center; justify-content: center; height: 48px; color: #82D5C8; text-decoration: none; font-weight: 500">Show all 15</a>
+      </div>
+    </section>
+
+    <section style="display: flex; flex-direction: column">
+      <h2 style="margin: 0 0 4px 4px; font-size: 14px; font-weight: 500; color: #82D5C8">Library on the server</h2>
+      <p style="margin: 0 0 8px 4px; font-size: 12px; color: #BEC9C7">Nothing downloads on its own. Pick what you want on this phone.</p>
+      <div style="background: #1D2324; border-radius: 16px; overflow: hidden">
+        <sc-for list="{{library}}" as="l" hint-placeholder-count="3">
+          <a href="#" style="display: flex; align-items: center; gap: 14px; min-height: 60px; padding: 0 16px; border-bottom: 1px solid #2B3233; color: #DEE4E3; text-decoration: none">
+            <div style="flex: 1"><div>{{l.name}}</div><div style="font-size: 12px; color: #BEC9C7">{{l.sub}}</div></div>
+            <span style="color: #82D5C8; font-weight: 500">{{l.action}}</span>
+          </a>
+        </sc-for>
+      </div>
+    </section>
+
+    <a href="#" style="display: flex; align-items: center; gap: 14px; min-height: 60px; padding: 0 16px; background: #1D2324; border-radius: 16px; color: #DEE4E3; text-decoration: none">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#BEC9C7" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9M10 13h4"/></svg>
+      <div style="flex: 1"><div>Backups</div><div style="font-size: 12px; color: #BEC9C7">File export · server copy · restore</div></div>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#BEC9C7" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+    </a>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":1060}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      rows: [
+        { name: 'Workouts', count: 96, up: 2 },
+        { name: 'Meals', count: 240, up: 1 },
+        { name: 'Notes', count: 21, up: 1 },
+        { name: 'Transactions', count: 410, down: 2 },
+        { name: 'Tasks', count: 54, ok: true },
+        { name: 'Goals', count: 4, ok: true },
+        { name: 'Body', count: 30, ok: true },
+        { name: 'Templates', count: 6, ok: true }
+      ],
+      library: [
+        { name: 'Exercises', sub: '38 on this phone', action: 'Browse' },
+        { name: 'Ingredients', sub: '112 on this phone', action: 'Browse' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

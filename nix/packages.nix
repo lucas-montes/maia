@@ -14,10 +14,14 @@
   # The statement fixtures are the exception: the CSV parser tests parse them,
   # so they must survive this filter — and depending on them is exactly what a
   # parser test should do.
+  #
+  # The root is the monorepo's, which also holds the Flutter app: mobile/ is
+  # not part of the Cargo workspace, so it is cut out whole.
   src = lib.cleanSourceWith {
     src = ../.;
     filter = path: type:
-      lib.hasInfix "/fixtures/statements/" path || craneLib.filterCargoSources path type;
+      !(lib.hasPrefix (toString ../mobile) path)
+      && (lib.hasInfix "/fixtures/statements/" path || craneLib.filterCargoSources path type);
   };
 
   # utoipa-swagger-ui's build script fetches the Swagger UI bundle from GitHub
@@ -53,6 +57,10 @@
   commonArgs =
     {
       inherit src;
+      # The root Cargo.toml is a virtual workspace with no [package], so name
+      # and version come from the server crate (else crane names the
+      # derivation `cargo-package-0.0.1`).
+      inherit (craneLib.crateNameFromCargoToml {cargoToml = ../server/Cargo.toml;}) pname version;
       strictDeps = true;
 
       nativeBuildInputs = [
@@ -98,15 +106,15 @@
     # Only the manifests and sources vite actually reads: node_modules and the
     # dist that a previous dev build left behind must stay out of the store.
     src = lib.fileset.toSource {
-      root = ../maia-ui;
+      root = ../desktop;
       fileset = lib.fileset.unions [
-        ../maia-ui/package.json
-        ../maia-ui/pnpm-lock.yaml
-        ../maia-ui/pnpm-workspace.yaml
-        ../maia-ui/tsconfig.json
-        ../maia-ui/vite.config.ts
-        ../maia-ui/index.html
-        ../maia-ui/src
+        ../desktop/package.json
+        ../desktop/pnpm-lock.yaml
+        ../desktop/pnpm-workspace.yaml
+        ../desktop/tsconfig.json
+        ../desktop/vite.config.ts
+        ../desktop/index.html
+        ../desktop/src
       ];
     };
 
@@ -150,10 +158,10 @@
 
   tauri = crane-tauri.lib.buildTauriApp {inherit pkgs craneLib;} {
     pname = "maia-ui";
-    version = (readCargoToml ../maia-ui/src-tauri/Cargo.toml).package.version;
+    version = (readCargoToml ../desktop/src-tauri/Cargo.toml).package.version;
     # The Tauri app root (whatever directly contains src-tauri/).
-    src = ../maia-ui;
-    # Widened to the workspace root: src-tauri depends on ../.. (the maia
+    src = ../desktop;
+    # Widened to the workspace root: src-tauri depends on ../../server (the maia
     # package), so the fileset has to reach the sibling crates.
     cargoRoot = ../.;
     inherit frontend;
@@ -178,7 +186,7 @@
   # path on every rebuild.
   chrome-ext = pkgs.runCommand "maia-chrome-ext" {} ''
     mkdir -p $out
-    cp -r ${../chrome_ext}/. $out/
+    cp -r ${../server/chrome_ext}/. $out/
   '';
 
   passthru = {

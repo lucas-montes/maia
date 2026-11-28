@@ -15,6 +15,9 @@
     sce.url = "github:crocoder-dev/shared-context-engineering";
     crane.url = "github:ipetkov/crane";
     crane-tauri.url = "github:JPHutchins/crane-tauri";
+    # The Flutter app keeps its own flake (its own nixpkgs channel and Android
+    # SDK); only its dev shell is used here.
+    mobile.url = "path:./mobile";
   };
 
   outputs = {
@@ -25,6 +28,7 @@
     crane,
     crane-tauri,
     sce,
+    mobile,
     ...
   }:
     flake-utils.lib.eachDefaultSystem (
@@ -50,8 +54,33 @@
           sce = sce.packages.${system}.default;
         };
       in {
-        devShells = {
-          default = devShells.default;
+        devShells = let
+          mobileDev = mobile.devShells.${system}.default;
+          serverDev = devShells.default;
+        in {
+          mobile = mobileDev;
+          server = serverDev;
+          default = pkgs.mkShell {
+            name = "maia-combined";
+            inputsFrom = [mobileDev serverDev];
+            # `inputsFrom` merges buildInputs and runs the sub-shell hooks,
+            # but does not propagate custom env vars, so re-export the
+            # mobile Android/Flutter env explicitly (same store paths --
+            # no second SDK evaluation).
+            inherit
+              (mobileDev)
+              ANDROID_HOME
+              ANDROID_SDK_ROOT
+              ANDROID_NDK_HOME
+              ANDROID_NDK_ROOT
+              NDK_HOME
+              GRADLE_OPTS
+              JAVA_HOME
+              CHROME_EXECUTABLE
+              QT_QPA_PLATFORM
+              LD_LIBRARY_PATH
+              ;
+          };
         };
 
         packages = {

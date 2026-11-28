@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dashboard quick sync</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#82D5C8}a:hover{color:#9EF2E4}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #101415; color: #DEE4E3; font-family: Roboto, system-ui, sans-serif; font-size: 14px; display: flex; flex-direction: column">
+  <header style="height: 64px; display: flex; align-items: center; padding: 0 4px 0 16px">
+    <h1 style="margin: 0; font-size: 22px; font-weight: 400; flex: 1">Dashboard</h1>
+    <a href="StatusFirst.dc.html" aria-label="Sync, 4 changes waiting" style="position: relative; width: 48px; height: 48px; color: #DEE4E3; display: flex; align-items: center; justify-content: center">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3M18 3v4h-4M6 21v-4h4"/></svg>
+      <span style="position: absolute; top: 8px; right: 6px; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: #F6D27A; color: #2A2000; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center">4</span>
+    </a>
+  </header>
+
+  <div style="padding: 8px 16px; display: flex; flex-direction: column; gap: 12px">
+    <div style="font-size: 12px; color: #BEC9C7; margin-left: 4px">Changes waiting</div>
+    <section style="background: #1D2324; border-radius: 20px; padding: 14px 14px 14px 18px; display: flex; align-items: center; gap: 12px">
+      <a href="StatusFirst.dc.html" style="flex: 1; display: flex; flex-direction: column; gap: 2px; color: #DEE4E3; text-decoration: none">
+        <span style="font-weight: 500">4 changes to send</span>
+        <span style="font-size: 12px; color: #BEC9C7">2 new on server · synced yesterday 21:40</span>
+      </a>
+      <button style="height: 44px; padding: 0 18px; border-radius: 22px; border: 0; background: #82D5C8; color: #003731; font: 500 14px Roboto, sans-serif; display: flex; align-items: center; gap: 6px">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3M18 3v4h-4M6 21v-4h4"/></svg>
+        Sync
+      </button>
+    </section>
+
+    <div style="font-size: 12px; color: #BEC9C7; margin: 8px 0 0 4px">Up to date</div>
+    <section style="background: #1D2324; border-radius: 20px; padding: 14px 14px 14px 18px; display: flex; align-items: center; gap: 12px">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#82D5C8" stroke-width="2.4" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>
+      <a href="StatusFirst.dc.html" style="flex: 1; display: flex; flex-direction: column; gap: 2px; color: #DEE4E3; text-decoration: none">
+        <span style="font-weight: 500">All synced</span>
+        <span style="font-size: 12px; color: #BEC9C7">Home server · 2 min ago</span>
+      </a>
+      <button aria-label="Sync again" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid #3F4948; background: none; color: #DEE4E3; display: flex; align-items: center; justify-content: center">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3M18 3v4h-4M6 21v-4h4"/></svg>
+      </button>
+    </section>
+
+    <div style="font-size: 12px; color: #BEC9C7; margin: 8px 0 0 4px">Server unreachable</div>
+    <section style="background: #1D2324; border-radius: 20px; padding: 14px 14px 14px 18px; display: flex; align-items: center; gap: 12px">
+      <a href="ServerSheet.dc.html" style="flex: 1; display: flex; flex-direction: column; gap: 2px; color: #DEE4E3; text-decoration: none">
+        <span style="font-weight: 500; color: #FFB4AB">Can’t reach Home server</span>
+        <span style="font-size: 12px; color: #BEC9C7">4 changes kept on this phone</span>
+      </a>
+      <a href="ServerSheet.dc.html" style="height: 44px; padding: 0 16px; border-radius: 22px; border: 1px solid #899391; color: #82D5C8; text-decoration: none; font-weight: 500; display: flex; align-items: center; gap: 6px">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3M21 14v.01M14 21h3M21 18v3h-3"/></svg>
+        Rescan
+      </a>
+    </section>
+
+    <div style="margin-top: 16px; display: flex; flex-direction: column; gap: 12px">
+      <div style="height: 120px; border-radius: 20px; border: 1px dashed #3F4948; color: #899391; display: flex; align-items: center; justify-content: center; font-size: 13px">Existing dashboard cards</div>
+      <div style="height: 120px; border-radius: 20px; border: 1px dashed #3F4948; color: #899391; display: flex; align-items: center; justify-content: center; font-size: 13px">Existing dashboard cards</div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

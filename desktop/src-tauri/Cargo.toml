@@ -37,7 +37,7 @@ rusqlite = { version = "0.37.0", features = ["bundled"] }
 chrono = { version = "0.4", features = ["serde"] }
 base64 = "0.22"
 uuid = { version = "1.0", features = ["v4", "v7", "serde"] }
-maia = { path = "../.." }
+maia = { path = "../../server" }
 # Default features off: the sync server is reached over plain HTTP on loopback,
 # so pulling in a TLS stack would be dead weight in the binary. Multipart is on
 # for the receipt import, which POSTs image files to the OCR endpoint.

@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sync: send and get</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#82D5C8}a:hover{color:#9EF2E4}
+</style>
+</helmet>
+<div style="width: 390px; height: 1060px; box-sizing: border-box; background: #101415; color: #DEE4E3; font-family: Roboto, system-ui, sans-serif; font-size: 14px; display: flex; flex-direction: column">
+  <header style="height: 64px; display: flex; align-items: center; gap: 8px; padding: 0 4px">
+    <button aria-label="Back" style="width: 48px; height: 48px; border: 0; background: none; color: #DEE4E3; display: flex; align-items: center; justify-content: center">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+    </button>
+    <div style="flex: 1; display: flex; flex-direction: column">
+      <h1 style="margin: 0; font-size: 20px; font-weight: 400">Sync</h1>
+      <span style="font-size: 12px; color: #BEC9C7">Home server · connected</span>
+    </div>
+    <button aria-label="Server settings" style="width: 48px; height: 48px; border: 0; background: none; color: #DEE4E3; display: flex; align-items: center; justify-content: center">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>
+    </button>
+  </header>
+
+  <div style="padding: 8px 16px 24px; display: flex; flex-direction: column; gap: 16px">
+    <section style="background: #1D2324; border-radius: 20px; padding: 16px; display: flex; flex-direction: column; gap: 4px">
+      <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 6px">
+        <span style="width: 36px; height: 36px; border-radius: 18px; background: #4A3A10; color: #F6D27A; display: flex; align-items: center; justify-content: center">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+        </span>
+        <div style="flex: 1"><h2 style="margin: 0; font-size: 17px; font-weight: 500">Send to server</h2><div style="font-size: 12px; color: #BEC9C7">Changed on this phone since last sync</div></div>
+      </div>
+      <sc-for list="{{send}}" as="s" hint-placeholder-count="3">
+        <label style="display: flex; align-items: center; gap: 12px; min-height: 48px">
+          <input type="checkbox" checked style="width: 20px; height: 20px; accent-color: #82D5C8">
+          <span style="flex: 1">{{s.name}}</span>
+          <span style="font-size: 12px; color: #BEC9C7">{{s.what}}</span>
+        </label>
+      </sc-for>
+      <button style="margin-top: 8px; height: 48px; border-radius: 24px; border: 0; background: #82D5C8; color: #003731; font: 500 15px Roboto, sans-serif">Send 4 changes</button>
+    </section>
+
+    <section style="background: #1D2324; border-radius: 20px; padding: 16px; display: flex; flex-direction: column; gap: 4px">
+      <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 6px">
+        <span style="width: 36px; height: 36px; border-radius: 18px; background: #0E3A4A; color: #9ED8F0; display: flex; align-items: center; justify-content: center">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
+        </span>
+        <div style="flex: 1"><h2 style="margin: 0; font-size: 17px; font-weight: 500">Get from server</h2><div style="font-size: 12px; color: #BEC9C7">New on the server for your data</div></div>
+      </div>
+      <sc-for list="{{get}}" as="g" hint-placeholder-count="2">
+        <label style="display: flex; align-items: center; gap: 12px; min-height: 48px">
+          <input type="checkbox" checked style="width: 20px; height: 20px; accent-color: #82D5C8">
+          <span style="flex: 1">{{g.name}}</span>
+          <span style="font-size: 12px; color: #BEC9C7">{{g.what}}</span>
+        </label>
+      </sc-for>
+      <button style="margin-top: 8px; height: 48px; border-radius: 24px; border: 1px solid #899391; background: none; color: #82D5C8; font: 500 15px Roboto, sans-serif">Get 3 updates</button>
+      <div style="font-size: 12px; color: #BEC9C7; text-align: center; margin-top: 6px">Everything else is up to date · <a href="#">see all 15</a></div>
+    </section>
+
+    <section style="display: flex; flex-direction: column; gap: 8px">
+      <h2 style="margin: 0 0 0 4px; font-size: 14px; font-weight: 500; color: #82D5C8">Library</h2>
+      <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
+        <sc-for list="{{library}}" as="l" hint-placeholder-count="3">
+          <a href="#" style="background: #1D2324; border-radius: 16px; padding: 14px 12px; min-height: 96px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; color: #DEE4E3; text-decoration: none">
+            <span style="font-weight: 500">{{l.name}}</span>
+            <span style="font-size: 12px; color: #BEC9C7">{{l.sub}}</span>
+            <span style="font-size: 13px; color: #82D5C8; font-weight: 500">{{l.action}}</span>
+          </a>
+        </sc-for>
+      </div>
+    </section>
+
+    <section style="background: #1D2324; border-radius: 16px; display: flex; flex-direction: column">
+      <a href="#" style="display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 0 16px; border-bottom: 1px solid #2B3233; color: #DEE4E3; text-decoration: none">
+        <span style="flex: 1">Back up to computer</span><span style="font-size: 12px; color: #BEC9C7">3 days ago</span>
+      </a>
+      <a href="#" style="display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 0 16px; border-bottom: 1px solid #2B3233; color: #DEE4E3; text-decoration: none">
+        <span style="flex: 1">Export or import a file</span>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#BEC9C7" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+      </a>
+      <a href="#" style="display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 0 16px; color: #FFB4AB; text-decoration: none">
+        <span style="flex: 1">Restore from computer…</span>
+      </a>
+    </section>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":1060}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      send: [
+        { name: 'Workouts', what: '2 edited' },
+        { name: 'Meals', what: '1 new' },
+        { name: 'Notes', what: '1 deleted' }
+      ],
+      get: [
+        { name: 'Transactions', what: '2 new' },
+        { name: 'Tasks', what: '1 edited on computer' }
+      ],
+      library: [
+        { name: 'Exercises', sub: '38 here', action: 'Browse' },
+        { name: 'Ingredients', sub: '112 here', action: 'Browse' },
+        { name: 'Rates', sub: 'auto · today', action: 'Refresh' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>
