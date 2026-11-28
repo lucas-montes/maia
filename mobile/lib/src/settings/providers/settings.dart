@@ -1,0 +1,903 @@
+import 'dart:convert';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../models/activity_level.dart';
+import '../../models/body_weight_goal.dart';
+import '../../models/diet_phase.dart';
+import '../../models/gender.dart';
+import '../../models/units.dart';
+import 'sync_api_keys.dart';
+
+enum CascadeDeleteBehavior { ask, alwaysCascade, neverCascade }
+
+final class ServerProfile {
+  final String id;
+  final String url;
+  final String label;
+  const ServerProfile({
+    required this.id,
+    required this.url,
+    required this.label,
+  });
+  Map<String, dynamic> toJson() => {'id': id, 'url': url, 'label': label};
+  factory ServerProfile.fromJson(Map<String, dynamic> json) => ServerProfile(
+    id: json['id'] as String,
+    url: json['url'] as String,
+    label: json['label'] as String? ?? json['url'] as String,
+  );
+}
+
+final class SharedPreferencesHolder extends Notifier<SharedPreferences?> {
+  @override
+  SharedPreferences? build() => null;
+
+  void set(SharedPreferences? value) => state = value;
+}
+
+final sharedPreferencesHolderProvider =
+    NotifierProvider<SharedPreferencesHolder, SharedPreferences?>(
+      SharedPreferencesHolder.new,
+    );
+
+final sharedPreferencesProvider = Provider<SharedPreferences>((ref) {
+  final prefs = ref.watch(sharedPreferencesHolderProvider);
+  if (prefs == null) {
+    throw UnimplementedError('SharedPreferences not yet loaded');
+  }
+  return prefs;
+});
+
+final sharedPreferencesReadyProvider = FutureProvider<SharedPreferences>((
+  ref,
+) async {
+  final existing = ref.watch(sharedPreferencesHolderProvider);
+  if (existing != null) return existing;
+  final prefs = await SharedPreferences.getInstance();
+  ref.read(sharedPreferencesHolderProvider.notifier).set(prefs);
+  return prefs;
+});
+
+/// Seed values for [SettingsState.phaseConfigs].
+const Map<DietPhase, PhaseConfig> kDefaultPhaseConfigs = {
+  DietPhase.cutting: (
+    adjustment: kDefaultCuttingAdjustment,
+    proteinPerKg: kDefaultProteinPerKg,
+    fatPercent: kDefaultFatPercent,
+    fiberTarget: kDefaultFiberTarget,
+  ),
+  DietPhase.bulking: (
+    adjustment: kDefaultBulkingAdjustment,
+    proteinPerKg: kDefaultProteinPerKg,
+    fatPercent: kDefaultFatPercent,
+    fiberTarget: kDefaultFiberTarget,
+  ),
+  DietPhase.maintenance: (
+    adjustment: kDefaultMaintenanceAdjustment,
+    proteinPerKg: kDefaultProteinPerKg,
+    fatPercent: kDefaultFatPercent,
+    fiberTarget: kDefaultFiberTarget,
+  ),
+};
+
+final settingsProvider = NotifierProvider<SettingsNotifier, SettingsState>(
+  SettingsNotifier.new,
+);
+
+final class SettingsState {
+  final ThemeMode themeMode;
+  final Locale? locale; // null = follow the device locale
+  final int? age;
+  final BodyWeightGoal? bodyWeightGoal; // null = unset
+
+  // Calorie-profile inputs (schema-agnostic, prefs-backed).
+  final Gender? gender; // null = unset
+  final ActivityLevel? activityLevel; // null = unset (static mode)
+  final bool trackBodyFat; // true = enable Katch-McArdle when body fat set
+  final double? bodyFatPercent; // null = unset
+  final bool
+  plannerNotifications; // app-wide task reminders toggle (default on)
+  final bool restAlarmSound; // rest alarm plays a sound (default on)
+  final bool restAlarmVibration; // rest alarm vibrates (default on)
+  final String baseCurrency; // ISO-4217-ish code, default 'USD'
+
+  // Display units (storage stays metric).
+  final WeightUnit weightUnit; // default kg
+  final LengthUnit lengthUnit; // default cm
+
+  // What replay prefills the new occurrence's planned sets from:
+  // 'actuals' (previous completion's actuals, progressive overload) or
+  // 'planned' (the source's planned values).
+  final String replayPrefill; // default 'planned'
+
+  // Base URL of the user's sync server (exercises/ingredients/currencies).
+  // Empty until configured; the sync clients refuse to run without it.
+  final String
+  remoteSyncBaseUrl; // default '' (derived from active server if multi)
+  // API key sent as a Bearer token on every sync request.
+  final String remoteSyncApiKey; // default '' (derived)
+  final List<ServerProfile> servers;
+  final String? activeServerId;
+
+  // Configurable server endpoints (paths appended to [remoteSyncBaseUrl]).
+  // Defaults assume a conventional REST layout; override any that differ.
+  final String endpointExport; // default '/backup'
+  final String endpointImport; // default '/backup/latest'
+  final String endpointExercises; // default '/exercises'
+  final String endpointIngredients; // default '/ingredients'
+  final String endpointFoods; // default '/foods'
+  final String endpointCurrencies; // default '/fx-rates'
+  final String endpointWorkouts; // default '/workouts'
+  final String endpointTemplates; // default '/templates'
+  final String endpointNotes; // default '/notes'
+  final String endpointTasks; // default '/tasks'
+  final String endpointGoals; // default '/goals'
+  final String endpointMeals; // default '/meals'
+  final String endpointTransactions; // default '/transactions'
+  final String endpointBudgetAccounts; // default '/budget-accounts'
+  final String endpointReceiptPictures; // default '/receipt-pictures'
+  final String endpointBodyMetrics; // default '/body-metrics'
+  final String endpointTags; // default '/tags'
+
+  // How many days ahead recurring planner tasks are materialized
+  // (default 90).
+  final int plannerHorizonDays;
+  // Per-phase calorie and macro configuration. Three phases x four knobs.
+  //
+  // The adjustment is signed: negative for a deficit, positive for a surplus.
+  // Cutting and bulking are seeded at +/-500 and maintenance at 0, which
+  // reproduces the old goal-based adjustment exactly.
+  final Map<DietPhase, PhaseConfig> phaseConfigs;
+  // Prefill for new planned sets' rest field, in seconds; 0 = empty
+  // (current behavior, default).
+  final int defaultRestSeconds;
+  // Minutes before a task's start time at which the advance reminder fires
+  // (default 30).
+  final int reminderLeadMinutes;
+  // Time of day for untimed task reminders, as minutes after midnight
+  // (default 540 = 09:00).
+  final int untimedReminderMinutes;
+  // Sync HTTP request timeout in seconds (default 15).
+  final int apiTimeoutSeconds;
+  final CascadeDeleteBehavior cascadeDeleteBehavior;
+  final bool hasSeenWizard;
+
+  const SettingsState({
+    this.themeMode = ThemeMode.system,
+    this.locale,
+    this.age,
+    this.bodyWeightGoal,
+    this.gender,
+    this.activityLevel,
+    this.trackBodyFat = false,
+    this.bodyFatPercent,
+    this.plannerNotifications = true,
+    this.restAlarmSound = true,
+    this.restAlarmVibration = true,
+    this.baseCurrency = 'USD',
+    this.weightUnit = WeightUnit.kg,
+    this.lengthUnit = LengthUnit.cm,
+    this.replayPrefill = 'planned',
+    this.remoteSyncBaseUrl = '',
+    this.remoteSyncApiKey = '',
+    this.servers = const [],
+    this.activeServerId,
+    this.endpointExport = '/backup',
+    this.endpointImport = '/backup/latest',
+    this.endpointExercises = '/exercises',
+    this.endpointIngredients = '/ingredients',
+    this.endpointFoods = '/foods',
+    this.endpointCurrencies = '/fx-rates',
+    this.endpointWorkouts = '/workouts',
+    this.endpointTemplates = '/templates',
+    this.endpointNotes = '/notes',
+    this.endpointTasks = '/tasks',
+    this.endpointGoals = '/goals',
+    this.endpointMeals = '/meals',
+    this.endpointTransactions = '/transactions',
+    this.endpointBudgetAccounts = '/budget-accounts',
+    this.endpointReceiptPictures = '/receipt-pictures',
+    this.endpointBodyMetrics = '/body-metrics',
+    this.endpointTags = '/tags',
+    this.plannerHorizonDays = 90,
+    Map<DietPhase, PhaseConfig>? phaseConfigs,
+    this.defaultRestSeconds = 0,
+    this.reminderLeadMinutes = 30,
+    this.untimedReminderMinutes = 540,
+    this.apiTimeoutSeconds = 15,
+    this.cascadeDeleteBehavior = CascadeDeleteBehavior.ask,
+    this.hasSeenWizard = false,
+  }) : phaseConfigs = phaseConfigs ?? kDefaultPhaseConfigs;
+
+  /// The phase the user is currently in, derived from the body-weight goal.
+  DietPhase get activePhase => DietPhase.fromGoal(bodyWeightGoal);
+
+  /// The knobs that apply right now. Falls back to the maintenance seed if a
+  /// stored map is somehow missing a phase, rather than throwing deep in a
+  /// provider.
+  PhaseConfig get activePhaseConfig =>
+      phaseConfigs[activePhase] ?? kDefaultPhaseConfigs[activePhase]!;
+
+  ServerProfile? get activeServer {
+    if (servers.isEmpty) return null;
+    if (activeServerId == null) return servers.first;
+    return servers.firstWhere(
+      (s) => s.id == activeServerId,
+      orElse: () => servers.first,
+    );
+  }
+
+  SettingsState copyWith({
+    ThemeMode? themeMode,
+    Locale? locale,
+    bool clearLocale = false,
+    int? age,
+    bool clearAge = false,
+    BodyWeightGoal? bodyWeightGoal,
+    bool clearBodyWeightGoal = false,
+    Gender? gender,
+    bool clearGender = false,
+    ActivityLevel? activityLevel,
+    bool clearActivityLevel = false,
+    bool? trackBodyFat,
+    double? bodyFatPercent,
+    bool clearBodyFatPercent = false,
+    bool? plannerNotifications,
+    bool? restAlarmSound,
+    bool? restAlarmVibration,
+    String? baseCurrency,
+    WeightUnit? weightUnit,
+    LengthUnit? lengthUnit,
+    String? replayPrefill,
+    String? remoteSyncBaseUrl,
+    String? remoteSyncApiKey,
+    List<ServerProfile>? servers,
+    String? activeServerId,
+    bool clearActiveServerId = false,
+    String? endpointExport,
+    String? endpointImport,
+    String? endpointExercises,
+    String? endpointIngredients,
+    String? endpointFoods,
+    String? endpointCurrencies,
+    String? endpointWorkouts,
+    String? endpointTemplates,
+    String? endpointNotes,
+    String? endpointTasks,
+    String? endpointGoals,
+    String? endpointMeals,
+    String? endpointTransactions,
+    String? endpointBudgetAccounts,
+    String? endpointReceiptPictures,
+    String? endpointBodyMetrics,
+    String? endpointTags,
+    int? plannerHorizonDays,
+    Map<DietPhase, PhaseConfig>? phaseConfigs,
+    int? defaultRestSeconds,
+    int? reminderLeadMinutes,
+    int? untimedReminderMinutes,
+    int? apiTimeoutSeconds,
+    CascadeDeleteBehavior? cascadeDeleteBehavior,
+    bool? hasSeenWizard,
+  }) => SettingsState(
+    themeMode: themeMode ?? this.themeMode,
+    locale: clearLocale ? null : (locale ?? this.locale),
+    age: clearAge ? null : (age ?? this.age),
+    bodyWeightGoal: clearBodyWeightGoal
+        ? null
+        : (bodyWeightGoal ?? this.bodyWeightGoal),
+    gender: clearGender ? null : (gender ?? this.gender),
+    activityLevel: clearActivityLevel
+        ? null
+        : (activityLevel ?? this.activityLevel),
+    trackBodyFat: trackBodyFat ?? this.trackBodyFat,
+    bodyFatPercent: clearBodyFatPercent
+        ? null
+        : (bodyFatPercent ?? this.bodyFatPercent),
+    plannerNotifications: plannerNotifications ?? this.plannerNotifications,
+    restAlarmSound: restAlarmSound ?? this.restAlarmSound,
+    restAlarmVibration: restAlarmVibration ?? this.restAlarmVibration,
+    baseCurrency: baseCurrency ?? this.baseCurrency,
+    weightUnit: weightUnit ?? this.weightUnit,
+    lengthUnit: lengthUnit ?? this.lengthUnit,
+    replayPrefill: replayPrefill ?? this.replayPrefill,
+    remoteSyncBaseUrl: remoteSyncBaseUrl ?? this.remoteSyncBaseUrl,
+    remoteSyncApiKey: remoteSyncApiKey ?? this.remoteSyncApiKey,
+    servers: servers ?? this.servers,
+    activeServerId: clearActiveServerId
+        ? null
+        : (activeServerId ?? this.activeServerId),
+    endpointExport: endpointExport ?? this.endpointExport,
+    endpointImport: endpointImport ?? this.endpointImport,
+    endpointExercises: endpointExercises ?? this.endpointExercises,
+    endpointIngredients: endpointIngredients ?? this.endpointIngredients,
+    endpointFoods: endpointFoods ?? this.endpointFoods,
+    endpointCurrencies: endpointCurrencies ?? this.endpointCurrencies,
+    endpointWorkouts: endpointWorkouts ?? this.endpointWorkouts,
+    endpointTemplates: endpointTemplates ?? this.endpointTemplates,
+    endpointNotes: endpointNotes ?? this.endpointNotes,
+    endpointTasks: endpointTasks ?? this.endpointTasks,
+    endpointGoals: endpointGoals ?? this.endpointGoals,
+    endpointMeals: endpointMeals ?? this.endpointMeals,
+    endpointTransactions: endpointTransactions ?? this.endpointTransactions,
+    endpointBudgetAccounts:
+        endpointBudgetAccounts ?? this.endpointBudgetAccounts,
+    endpointReceiptPictures:
+        endpointReceiptPictures ?? this.endpointReceiptPictures,
+    endpointBodyMetrics: endpointBodyMetrics ?? this.endpointBodyMetrics,
+    endpointTags: endpointTags ?? this.endpointTags,
+    plannerHorizonDays: plannerHorizonDays ?? this.plannerHorizonDays,
+    phaseConfigs: phaseConfigs ?? this.phaseConfigs,
+    defaultRestSeconds: defaultRestSeconds ?? this.defaultRestSeconds,
+    reminderLeadMinutes: reminderLeadMinutes ?? this.reminderLeadMinutes,
+    untimedReminderMinutes:
+        untimedReminderMinutes ?? this.untimedReminderMinutes,
+    apiTimeoutSeconds: apiTimeoutSeconds ?? this.apiTimeoutSeconds,
+    cascadeDeleteBehavior: cascadeDeleteBehavior ?? this.cascadeDeleteBehavior,
+    hasSeenWizard: hasSeenWizard ?? this.hasSeenWizard,
+  );
+}
+
+final class SettingsNotifier extends Notifier<SettingsState> {
+  static const _themeModeKey = 'settings_theme_mode';
+  static const _localeKey = 'settings_locale';
+  static const _ageKey = 'settings_age';
+  static const _bodyWeightGoalKey = 'settings_body_weight_goal';
+  static const _genderKey = 'settings_gender';
+  static const _activityLevelKey = 'settings_activity_level';
+  static const _trackBodyFatKey = 'settings_track_body_fat';
+  static const _bodyFatPercentKey = 'settings_body_fat_percent';
+  static const _plannerNotificationsKey = 'settings_planner_notifications';
+  static const _restAlarmSoundKey = 'settings_rest_alarm_sound';
+  static const _restAlarmVibrationKey = 'settings_rest_alarm_vibration';
+  static const _baseCurrencyKey = 'settings_base_currency';
+  static const _weightUnitKey = 'settings_weight_unit';
+  static const _lengthUnitKey = 'settings_length_unit';
+  static const _replayPrefillKey = 'settings_replay_prefill';
+  static const _endpointExportKey = 'settings_endpoint_export';
+  static const _endpointImportKey = 'settings_endpoint_import';
+  static const _endpointExercisesKey = 'settings_endpoint_exercises';
+  static const _endpointIngredientsKey = 'settings_endpoint_ingredients';
+  static const _endpointCurrenciesKey = 'settings_endpoint_currencies';
+  static const _endpointWorkoutsKey = 'settings_endpoint_workouts';
+  static const _endpointTemplatesKey = 'settings_endpoint_templates';
+  static const _endpointNotesKey = 'settings_endpoint_notes';
+  static const _endpointTasksKey = 'settings_endpoint_tasks';
+  static const _endpointGoalsKey = 'settings_endpoint_goals';
+  static const _endpointMealsKey = 'settings_endpoint_meals';
+  static const _endpointTransactionsKey = 'settings_endpoint_transactions';
+  static const _endpointBudgetAccountsKey = 'settings_endpoint_budget_accounts';
+  static const _endpointReceiptPicturesKey =
+      'settings_endpoint_receipt_pictures';
+  static const _endpointBodyMetricsKey = 'settings_endpoint_body_metrics';
+  static const _endpointTagsKey = 'settings_endpoint_tags';
+  static const _plannerHorizonDaysKey = 'settings_planner_horizon_days';
+  // The pre-phase knob. Still read so an existing user's +/-500 magnitude
+  // seeds their cutting and bulking adjustments instead of snapping to a
+  // hardcoded value.
+  static const _legacyCalorieGoalAdjustmentKey =
+      'settings_calorie_goal_adjustment';
+
+  static String _phaseKey(DietPhase phase, String knob) =>
+      'settings_phase_${phase.name}_$knob';
+  static const _defaultRestSecondsKey = 'settings_default_rest_seconds';
+  static const _cascadeDeleteKey = 'settings_cascade_delete';
+  static const _hasSeenWizardKey = 'settings_has_seen_wizard';
+
+  /// Public so the reminder scheduler can read the lead time directly from
+  /// prefs (it receives SharedPreferences, not the settings notifier).
+  static const reminderLeadMinutesKey = 'settings_reminder_lead_minutes';
+
+  /// Public so the reminder scheduler can read the untimed default directly
+  /// from prefs. Minutes after midnight, default 540 (09:00).
+  static const untimedReminderMinutesKey = 'settings_untimed_reminder_minutes';
+  static const _apiTimeoutSecondsKey = 'settings_api_timeout_seconds';
+
+  @override
+  SettingsState build() {
+    final prefs = ref.watch(sharedPreferencesHolderProvider);
+    if (prefs == null) return const SettingsState();
+    final keys = ref.watch(syncApiKeysProvider);
+    final servers = _loadServers(prefs);
+    final active = _active(
+      servers,
+      prefs.getString(SyncKeyStore.activeServerIdPrefKey),
+    );
+    return SettingsState(
+      themeMode: _themeModeFromName(prefs.getString(_themeModeKey)),
+      locale: _localeFromCode(prefs.getString(_localeKey)),
+      age: prefs.getInt(_ageKey),
+      bodyWeightGoal: _bodyWeightGoalFromName(
+        prefs.getString(_bodyWeightGoalKey),
+      ),
+      gender: _genderFromName(prefs.getString(_genderKey)),
+      activityLevel: _activityLevelFromName(prefs.getString(_activityLevelKey)),
+      trackBodyFat: prefs.getBool(_trackBodyFatKey) ?? false,
+      bodyFatPercent: prefs.getDouble(_bodyFatPercentKey),
+      plannerNotifications: prefs.getBool(_plannerNotificationsKey) ?? true,
+      restAlarmSound: prefs.getBool(_restAlarmSoundKey) ?? true,
+      restAlarmVibration: prefs.getBool(_restAlarmVibrationKey) ?? true,
+      baseCurrency: prefs.getString(_baseCurrencyKey) ?? 'USD',
+      weightUnit: _weightUnitFromName(prefs.getString(_weightUnitKey)),
+      lengthUnit: _lengthUnitFromName(prefs.getString(_lengthUnitKey)),
+      // Default (and any unrecognized stored value) is 'planned': replays
+      // seed from the routine's planned sets unless the user explicitly
+      // opted into progressive-overload 'actuals'.
+      replayPrefill: prefs.getString(_replayPrefillKey) == 'actuals'
+          ? 'actuals'
+          : 'planned',
+      servers: servers,
+      activeServerId: active?.id,
+      remoteSyncBaseUrl: active?.url ?? '',
+      remoteSyncApiKey: keys[active?.id] ?? '',
+      endpointExport: prefs.getString(_endpointExportKey) ?? '/backup',
+      endpointImport: prefs.getString(_endpointImportKey) ?? '/backup/latest',
+      endpointExercises: prefs.getString(_endpointExercisesKey) ?? '/exercises',
+      endpointIngredients:
+          prefs.getString(_endpointIngredientsKey) ?? '/ingredients',
+      endpointCurrencies:
+          prefs.getString(_endpointCurrenciesKey) ?? '/fx-rates',
+      endpointWorkouts: prefs.getString(_endpointWorkoutsKey) ?? '/workouts',
+      endpointTemplates: prefs.getString(_endpointTemplatesKey) ?? '/templates',
+      endpointNotes: prefs.getString(_endpointNotesKey) ?? '/notes',
+      endpointTasks: prefs.getString(_endpointTasksKey) ?? '/tasks',
+      endpointGoals: prefs.getString(_endpointGoalsKey) ?? '/goals',
+      endpointMeals: prefs.getString(_endpointMealsKey) ?? '/meals',
+      endpointTransactions:
+          prefs.getString(_endpointTransactionsKey) ?? '/transactions',
+      endpointBudgetAccounts:
+          prefs.getString(_endpointBudgetAccountsKey) ?? '/budget-accounts',
+      endpointReceiptPictures:
+          prefs.getString(_endpointReceiptPicturesKey) ?? '/receipt-pictures',
+      endpointBodyMetrics:
+          prefs.getString(_endpointBodyMetricsKey) ?? '/body-metrics',
+      endpointTags: prefs.getString(_endpointTagsKey) ?? '/tags',
+      plannerHorizonDays: prefs.getInt(_plannerHorizonDaysKey) ?? 90,
+      phaseConfigs: _loadPhaseConfigs(prefs),
+      defaultRestSeconds: prefs.getInt(_defaultRestSecondsKey) ?? 0,
+      reminderLeadMinutes: prefs.getInt(reminderLeadMinutesKey) ?? 30,
+      untimedReminderMinutes: prefs.getInt(untimedReminderMinutesKey) ?? 540,
+      apiTimeoutSeconds: prefs.getInt(_apiTimeoutSecondsKey) ?? 15,
+      cascadeDeleteBehavior: _cascadeFromName(
+        prefs.getString(_cascadeDeleteKey),
+      ),
+      hasSeenWizard: prefs.getBool(_hasSeenWizardKey) ?? false,
+    );
+  }
+
+  static List<ServerProfile> _loadServers(SharedPreferences prefs) {
+    final raw = prefs.getString(SyncKeyStore.serversPrefKey);
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      return (jsonDecode(raw) as List)
+          .map((e) => ServerProfile.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static ServerProfile? _active(List<ServerProfile> servers, String? id) {
+    if (servers.isEmpty) return null;
+    return servers.firstWhere((s) => s.id == id, orElse: () => servers.first);
+  }
+
+  /// The saved key of server [id], or '' when it has none.
+  String apiKeyFor(String id) => ref.read(syncApiKeysProvider)[id] ?? '';
+
+  Future<void> _saveServers(List<ServerProfile> servers) => ref
+      .read(sharedPreferencesProvider)
+      .setString(
+        SyncKeyStore.serversPrefKey,
+        jsonEncode([for (final s in servers) s.toJson()]),
+      );
+
+  /// Saves a new server and makes it the active one. The key goes to secure
+  /// storage only. A URL already in the list is ignored.
+  Future<void> addServer(String url, String apiKey) async {
+    final normalized = url.trim().replaceAll(RegExp(r'/+$'), '');
+    final key = apiKey.trim();
+    if (normalized.isEmpty || key.isEmpty) return;
+    final prefs = ref.read(sharedPreferencesProvider);
+    final existing = _loadServers(prefs);
+    if (existing.any((s) => s.url == normalized)) return;
+    final host = Uri.tryParse(normalized)?.host ?? '';
+    final profile = ServerProfile(
+      id: const Uuid().v7(),
+      url: normalized,
+      label: host.isEmpty ? normalized : host,
+    );
+    final updated = [...existing, profile];
+    await SyncKeyStore.write(profile.id, key);
+    ref.read(syncApiKeysProvider.notifier).put(profile.id, key);
+    await _saveServers(updated);
+    await prefs.setString(SyncKeyStore.activeServerIdPrefKey, profile.id);
+    state = state.copyWith(
+      servers: updated,
+      activeServerId: profile.id,
+      remoteSyncBaseUrl: normalized,
+      remoteSyncApiKey: key,
+    );
+  }
+
+  /// Applies a rescanned server QR code. A URL already in the list becomes the
+  /// active server with the new key; otherwise the active server is repointed
+  /// at the new URL and key (same id, so it stays the same entry). With no
+  /// servers yet this is a plain [addServer].
+  Future<void> rescanServer(String url, String apiKey) async {
+    final normalized = url.trim().replaceAll(RegExp(r'/+$'), '');
+    final key = apiKey.trim();
+    if (normalized.isEmpty || key.isEmpty) return;
+    final prefs = ref.read(sharedPreferencesProvider);
+    final existing = _loadServers(prefs);
+    final match = existing.where((s) => s.url == normalized).firstOrNull;
+    final current = _active(
+      existing,
+      prefs.getString(SyncKeyStore.activeServerIdPrefKey),
+    );
+    if (match == null && current == null) {
+      await addServer(normalized, key);
+      return;
+    }
+    final ServerProfile target;
+    if (match != null) {
+      target = match;
+    } else {
+      // Keep a label the user typed; refresh one derived from the old URL.
+      final oldHost = Uri.tryParse(current!.url)?.host ?? '';
+      final autoLabel =
+          current.label == current.url || current.label == oldHost;
+      final newHost = Uri.tryParse(normalized)?.host ?? '';
+      target = ServerProfile(
+        id: current.id,
+        url: normalized,
+        label: autoLabel
+            ? (newHost.isEmpty ? normalized : newHost)
+            : current.label,
+      );
+    }
+    final updated = [for (final s in existing) s.id == target.id ? target : s];
+    await SyncKeyStore.write(target.id, key);
+    ref.read(syncApiKeysProvider.notifier).put(target.id, key);
+    await _saveServers(updated);
+    await prefs.setString(SyncKeyStore.activeServerIdPrefKey, target.id);
+    state = state.copyWith(
+      servers: updated,
+      activeServerId: target.id,
+      remoteSyncBaseUrl: normalized,
+      remoteSyncApiKey: key,
+    );
+  }
+
+  /// Removes server [id] and its key. The last server cannot be removed.
+  Future<void> deleteServer(String id) async {
+    final prefs = ref.read(sharedPreferencesProvider);
+    final existing = _loadServers(prefs);
+    if (existing.length <= 1) return;
+    final updated = existing.where((s) => s.id != id).toList();
+    await _saveServers(updated);
+    await SyncKeyStore.delete(id);
+    ref.read(syncApiKeysProvider.notifier).remove(id);
+    final active = _active(
+      updated,
+      prefs.getString(SyncKeyStore.activeServerIdPrefKey),
+    )!;
+    await prefs.setString(SyncKeyStore.activeServerIdPrefKey, active.id);
+    state = state.copyWith(
+      servers: updated,
+      activeServerId: active.id,
+      remoteSyncBaseUrl: active.url,
+      remoteSyncApiKey: apiKeyFor(active.id),
+    );
+  }
+
+  Future<void> setActiveServer(String id) async {
+    final prefs = ref.read(sharedPreferencesProvider);
+    final existing = _loadServers(prefs);
+    final active = existing.where((s) => s.id == id).firstOrNull;
+    if (active == null) return;
+    await prefs.setString(SyncKeyStore.activeServerIdPrefKey, id);
+    state = state.copyWith(
+      activeServerId: id,
+      remoteSyncBaseUrl: active.url,
+      remoteSyncApiKey: apiKeyFor(id),
+    );
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    await ref
+        .read(sharedPreferencesProvider)
+        .setString(_themeModeKey, mode.name);
+    state = state.copyWith(themeMode: mode);
+  }
+
+  Future<void> setLocale(Locale locale) async {
+    await ref
+        .read(sharedPreferencesProvider)
+        .setString(_localeKey, locale.languageCode);
+    state = state.copyWith(locale: locale);
+  }
+
+  Future<void> setLocaleToSystem() async {
+    await ref.read(sharedPreferencesProvider).remove(_localeKey);
+    state = state.copyWith(locale: null, clearLocale: true);
+  }
+
+  Future<void> setAge(int? age) async {
+    final prefs = ref.read(sharedPreferencesProvider);
+    if (age == null) {
+      await prefs.remove(_ageKey);
+    } else {
+      await prefs.setInt(_ageKey, age);
+    }
+    state = state.copyWith(age: age, clearAge: age == null);
+  }
+
+  Future<void> setBodyWeightGoal(BodyWeightGoal? goal) async {
+    final prefs = ref.read(sharedPreferencesProvider);
+    if (goal == null) {
+      await prefs.remove(_bodyWeightGoalKey);
+    } else {
+      await prefs.setString(_bodyWeightGoalKey, goal.name);
+    }
+    state = state.copyWith(
+      bodyWeightGoal: goal,
+      clearBodyWeightGoal: goal == null,
+    );
+  }
+
+  Future<void> setGender(Gender? gender) async {
+    final prefs = ref.read(sharedPreferencesProvider);
+    if (gender == null) {
+      await prefs.remove(_genderKey);
+    } else {
+      await prefs.setString(_genderKey, gender.name);
+    }
+    state = state.copyWith(gender: gender, clearGender: gender == null);
+  }
+
+  Future<void> setActivityLevel(ActivityLevel? level) async {
+    final prefs = ref.read(sharedPreferencesProvider);
+    if (level == null) {
+      await prefs.remove(_activityLevelKey);
+    } else {
+      await prefs.setString(_activityLevelKey, level.name);
+    }
+    state = state.copyWith(
+      activityLevel: level,
+      clearActivityLevel: level == null,
+    );
+  }
+
+  Future<void> setTrackBodyFat(bool enabled) async {
+    await ref
+        .read(sharedPreferencesProvider)
+        .setBool(_trackBodyFatKey, enabled);
+    state = state.copyWith(trackBodyFat: enabled);
+  }
+
+  Future<void> setBodyFatPercent(double? percent) async {
+    final prefs = ref.read(sharedPreferencesProvider);
+    if (percent == null) {
+      await prefs.remove(_bodyFatPercentKey);
+    } else {
+      await prefs.setDouble(_bodyFatPercentKey, percent);
+    }
+    state = state.copyWith(
+      bodyFatPercent: percent,
+      clearBodyFatPercent: percent == null,
+    );
+  }
+
+  Future<void> setPlannerNotifications(bool enabled) async {
+    await ref
+        .read(sharedPreferencesProvider)
+        .setBool(_plannerNotificationsKey, enabled);
+    state = state.copyWith(plannerNotifications: enabled);
+  }
+
+  Future<void> setRestAlarmSound(bool enabled) async {
+    await ref
+        .read(sharedPreferencesProvider)
+        .setBool(_restAlarmSoundKey, enabled);
+    state = state.copyWith(restAlarmSound: enabled);
+  }
+
+  Future<void> setRestAlarmVibration(bool enabled) async {
+    await ref
+        .read(sharedPreferencesProvider)
+        .setBool(_restAlarmVibrationKey, enabled);
+    state = state.copyWith(restAlarmVibration: enabled);
+  }
+
+  Future<void> setBaseCurrency(String code) async {
+    final normalized = code.trim().toUpperCase();
+    if (normalized.isEmpty) return;
+    await ref
+        .read(sharedPreferencesProvider)
+        .setString(_baseCurrencyKey, normalized);
+    state = state.copyWith(baseCurrency: normalized);
+  }
+
+  Future<void> setWeightUnit(WeightUnit unit) async {
+    await ref
+        .read(sharedPreferencesProvider)
+        .setString(_weightUnitKey, unit.name);
+    state = state.copyWith(weightUnit: unit);
+  }
+
+  Future<void> setLengthUnit(LengthUnit unit) async {
+    await ref
+        .read(sharedPreferencesProvider)
+        .setString(_lengthUnitKey, unit.name);
+    state = state.copyWith(lengthUnit: unit);
+  }
+
+  Future<void> setPlannerHorizonDays(int days) async {
+    final clamped = days < 1 ? 1 : days;
+    await ref
+        .read(sharedPreferencesProvider)
+        .setInt(_plannerHorizonDaysKey, clamped);
+    state = state.copyWith(plannerHorizonDays: clamped);
+  }
+
+  /// Selects the active phase. The body-weight goal is the stored selector, so
+  /// this also moves the weight-trend card's label.
+  Future<void> setActivePhase(DietPhase phase) async {
+    await ref
+        .read(sharedPreferencesProvider)
+        .setString(_bodyWeightGoalKey, phase.goal.name);
+    state = state.copyWith(bodyWeightGoal: phase.goal);
+  }
+
+  /// Writes one knob of one phase, leaving the other three and every other
+  /// phase untouched.
+  Future<void> setPhaseAdjustment(DietPhase phase, double kcal) async {
+    await _updatePhase(phase, (c) => c.copyWith(adjustment: kcal));
+  }
+
+  Future<void> setPhaseProteinPerKg(DietPhase phase, double perKg) async {
+    final clamped = perKg < 0 ? 0.0 : perKg;
+    await _updatePhase(phase, (c) => c.copyWith(proteinPerKg: clamped));
+  }
+
+  Future<void> setPhaseFatPercent(DietPhase phase, double percent) async {
+    // Capped at 100: above that, fat alone would exceed any sane target.
+    final clamped = percent.clamp(0.0, 100.0);
+    await _updatePhase(phase, (c) => c.copyWith(fatPercent: clamped));
+  }
+
+  Future<void> setPhaseFiberTarget(DietPhase phase, double grams) async {
+    final clamped = grams < 0 ? 0.0 : grams;
+    await _updatePhase(phase, (c) => c.copyWith(fiberTarget: clamped));
+  }
+
+  Future<void> _updatePhase(
+    DietPhase phase,
+    PhaseConfig Function(PhaseConfig) transform,
+  ) async {
+    final prefs = ref.read(sharedPreferencesProvider);
+    final updated = Map<DietPhase, PhaseConfig>.of(state.phaseConfigs);
+    final current = updated[phase] ?? kDefaultPhaseConfigs[phase]!;
+    final next = transform(current);
+    updated[phase] = next;
+
+    await prefs.setDouble(_phaseKey(phase, 'adjustment'), next.adjustment);
+    await prefs.setDouble(_phaseKey(phase, 'proteinPerKg'), next.proteinPerKg);
+    await prefs.setDouble(_phaseKey(phase, 'fatPercent'), next.fatPercent);
+    await prefs.setDouble(_phaseKey(phase, 'fiberTarget'), next.fiberTarget);
+
+    state = state.copyWith(phaseConfigs: updated);
+  }
+
+  /// Reads the twelve knobs, falling back per-value so a partially written map
+  /// still loads. Absent values take the seed for [phase], except the calorie
+  /// adjustment which inherits the legacy +/-500 magnitude.
+  Map<DietPhase, PhaseConfig> _loadPhaseConfigs(SharedPreferences prefs) {
+    final legacy = prefs.getDouble(_legacyCalorieGoalAdjustmentKey);
+    final configs = <DietPhase, PhaseConfig>{};
+    for (final phase in DietPhase.values) {
+      final seed = kDefaultPhaseConfigs[phase]!;
+      configs[phase] = (
+        adjustment:
+            prefs.getDouble(_phaseKey(phase, 'adjustment')) ??
+            (legacy != null && phase != DietPhase.maintenance
+                ? (phase == DietPhase.cutting ? -legacy : legacy)
+                : seed.adjustment),
+        proteinPerKg:
+            prefs.getDouble(_phaseKey(phase, 'proteinPerKg')) ??
+            seed.proteinPerKg,
+        fatPercent:
+            prefs.getDouble(_phaseKey(phase, 'fatPercent')) ?? seed.fatPercent,
+        fiberTarget:
+            prefs.getDouble(_phaseKey(phase, 'fiberTarget')) ??
+            seed.fiberTarget,
+      );
+    }
+    return configs;
+  }
+
+  Future<void> setDefaultRestSeconds(int seconds) async {
+    final clamped = seconds < 0 ? 0 : seconds;
+    await ref
+        .read(sharedPreferencesProvider)
+        .setInt(_defaultRestSecondsKey, clamped);
+    state = state.copyWith(defaultRestSeconds: clamped);
+  }
+
+  Future<void> setReminderLeadMinutes(int minutes) async {
+    final clamped = minutes < 0 ? 0 : minutes;
+    await ref
+        .read(sharedPreferencesProvider)
+        .setInt(reminderLeadMinutesKey, clamped);
+    state = state.copyWith(reminderLeadMinutes: clamped);
+  }
+
+  Future<void> setUntimedReminderMinutes(int minutes) async {
+    final clamped = minutes < 0 ? 0 : (minutes > 1439 ? 1439 : minutes);
+    await ref
+        .read(sharedPreferencesProvider)
+        .setInt(untimedReminderMinutesKey, clamped);
+    state = state.copyWith(untimedReminderMinutes: clamped);
+  }
+
+  Future<void> setCascadeDeleteBehavior(CascadeDeleteBehavior value) async {
+    await ref
+        .read(sharedPreferencesProvider)
+        .setString(_cascadeDeleteKey, value.name);
+    state = state.copyWith(cascadeDeleteBehavior: value);
+  }
+
+  Future<void> setHasSeenWizard(bool value) async {
+    await ref.read(sharedPreferencesProvider).setBool(_hasSeenWizardKey, value);
+    state = state.copyWith(hasSeenWizard: value);
+  }
+
+  WeightUnit _weightUnitFromName(String? name) =>
+      name == 'lb' ? WeightUnit.lb : WeightUnit.kg;
+
+  LengthUnit _lengthUnitFromName(String? name) =>
+      name == 'inch' ? LengthUnit.inch : LengthUnit.cm;
+
+  ThemeMode _themeModeFromName(String? name) => ThemeMode.values.firstWhere(
+    (mode) => mode.name == name,
+    orElse: () => ThemeMode.system,
+  );
+
+  Locale? _localeFromCode(String? code) => switch (code) {
+    'en' => const Locale('en'),
+    'fr' => const Locale('fr'),
+    'es' => const Locale('es'),
+    _ => null,
+  };
+
+  BodyWeightGoal? _bodyWeightGoalFromName(String? name) {
+    for (final goal in BodyWeightGoal.values) {
+      if (goal.name == name) return goal;
+    }
+    return null;
+  }
+
+  Gender? _genderFromName(String? name) {
+    for (final gender in Gender.values) {
+      if (gender.name == name) return gender;
+    }
+    return null;
+  }
+
+  ActivityLevel? _activityLevelFromName(String? name) {
+    for (final level in ActivityLevel.values) {
+      if (level.name == name) return level;
+    }
+    return null;
+  }
+
+  CascadeDeleteBehavior _cascadeFromName(String? name) =>
+      CascadeDeleteBehavior.values.firstWhere(
+        (v) => v.name == name,
+        orElse: () => CascadeDeleteBehavior.ask,
+      );
+}

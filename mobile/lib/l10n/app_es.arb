@@ -1,0 +1,2219 @@
+{
+  "@@locale": "es",
+  "@@last_modified": "2026-07-02",
+  "appTitle": "FitFat",
+  "tabDashboard": "Panel",
+  "tabExercise": "Ejercicio",
+  "tabDiet": "Dieta",
+  "tabSettings": "Ajustes",
+  "tabPlan": "Plan",
+  "tabNotes": "Notas",
+  "dashboardAppBar": "Panel",
+  "dashboardTodayCalories": "Calorías de hoy",
+  "dashboardLatestWorkout": "Último entrenamiento",
+  "dashboardNoWorkouts": "Aún no hay entrenamientos completados.",
+  "dashboardWelcomeTitle": "Bienvenido a FitFat",
+  "dashboardWelcomeBody": "Empieza añadiendo un ingrediente, una comida o un entrenamiento.",
+  "dashboardWelcomeActionIngredients": "Añadir un ingrediente",
+  "dashboardWelcomeActionMeals": "Registrar una comida",
+  "dashboardWelcomeActionWorkouts": "Añadir un entrenamiento",
+  "dashboardDurationMin": "Duración: {minutes} min",
+  "dashboardCaloriesValue": "{calories} kcal",
+  "dashboardError": "Error: {message}",
+  "@dashboardError": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "dashboardGreetingMorning": "Buenos días",
+  "dashboardGreetingAfternoon": "Buenas tardes",
+  "dashboardGreetingEvening": "Buenas noches",
+  "dashboardMacroCalories": "Calorías",
+  "dashboardMacroFiber": "Fibra",
+  "dashboardMacroProtein": "Proteínas",
+  "dashboardMacroCarbs": "Carbohidratos",
+  "dashboardMacroFat": "Grasas",
+  "dashboardContinueWorkout": "Continuar entrenamiento",
+  "dashboardOpenWorkout": "Abrir entrenamiento",
+  "dashboardCalorieTarget": "Objetivo calórico diario",
+  "dashboardConsumedOfTarget": "{consumed} / {target} kcal",
+  "@dashboardConsumedOfTarget": {
+    "placeholders": {
+      "consumed": {
+        "type": "String"
+      },
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "dashboardMacroProgress": "{consumed} / {target} g",
+  "@dashboardMacroProgress": {
+    "placeholders": {
+      "consumed": {
+        "type": "String"
+      },
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "dashboardWeightTrend": "Evolución del peso",
+  "dashboardWeeklyWorkout": "Entrenamiento semanal",
+  "dashboardVolume": "Volumen",
+  "dashboardDaysTrained": "Días",
+  "dashboardDaysTrainedValue": "{count}/7",
+  "@dashboardDaysTrainedValue": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "dashboardHoursTrained": "Tiempo",
+  "dashboardHoursTrainedHours": "{hours} h",
+  "dashboardHoursTrainedMinutes": "{minutes} min",
+  "@dashboardHoursTrainedMinutes": {
+    "placeholders": {
+      "minutes": { "type": "String" }
+    }
+  },
+  "dashboardHoursTrainedHoursMinutes": "{hours} h {minutes} m",
+  "dashboardGoalsTitle": "Objetivos",
+  "dashboardGoalsEmpty": "No hay objetivos activos",
+  "dashboardGoalsCta": "Objetivos",
+  "dashboardAddTitle": "Añadir",
+  "dietAddMeal": "Comida",
+  "dietAddRecipe": "Receta",
+  "dietAddIngredient": "Ingrediente",
+  "@dashboardVolumeKg": {
+    "placeholders": {
+      "volume": {
+        "type": "String"
+      }
+    }
+  },
+  "dashboardMinutes": "Minutos",
+  "dashboardUpcomingTasks": "Tareas próximas",
+  "dashboardNoUpcomingTasks": "No hay tareas con hora próximas.",
+  "dashboardSeeAllTasks": "Ver las {count} tareas",
+  "@dashboardSeeAllTasks": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "exerciseListAppBar": "Ejercicios",
+  "exerciseListManageBtn": "Gestionar ejercicios",
+  "exerciseListSearchHint": "Buscar ejercicios",
+  "exerciseFilterType": "Tipo",
+  "exerciseFilterBodyPart": "Parte del cuerpo",
+  "exerciseFilterEquipment": "Equipamiento",
+  "exerciseFilterMuscle": "Músculo",
+  "exerciseFilterResults": "{count} ejercicios",
+  "@exerciseFilterResults": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "exerciseFilterClear": "Borrar",
+  "exerciseFilterApply": "Aplicar",
+  "exerciseFilterNoResults": "Ningún ejercicio coincide",
+  "exerciseFilterSearchOptions": "Buscar opciones",
+  "exerciseDetailTabHistory": "Historial",
+  "exerciseDetailTabDetails": "Detalles",
+  "emptyExercisesTitle": "Aún no hay ejercicios",
+  "emptyExercisesBody": "Crea ejercicios para planificar tus entrenamientos.",
+  "emptyExercisesCta": "Añadir ejercicio",
+  "activeWorkoutAddExercise": "Añadir ejercicio",
+  "activeWorkoutAddExerciseTooltip": "Buscar y añadir ejercicios a este entrenamiento",
+  "activeWorkoutPlannedSetsTitle": "Series planificadas para {exercise}",
+  "@activeWorkoutPlannedSetsTitle": {
+    "placeholders": {
+      "exercise": {
+        "type": "String"
+      }
+    }
+  },
+  "activeWorkoutPlannedRepsLabel": "Repeticiones",
+  "activeWorkoutPlannedWeightLabel": "Peso",
+  "activeWorkoutReorderSets": "Reordenar series",
+  "activeWorkoutEditPlannedTitle": "Editar serie planificada",
+  "commonRemove": "Quitar",
+  "activeWorkoutPrevExercise": "Ejercicio anterior",
+  "activeWorkoutNextExercise": "Ejercicio siguiente",
+  "activeWorkoutInThisWorkout": "En este entrenamiento",
+  "activeWorkoutAllExercises": "Todos los ejercicios",
+  "activeWorkoutSearchPrompt": "Escribe para buscar ejercicios",
+  "activeWorkoutExerciseNotes": "Notas",
+  "activeWorkoutExerciseInfo": "Info del ejercicio",
+  "activeWorkoutExerciseNotesDialogTitle": "Notas sobre el ejercicio",
+  "activeWorkoutExerciseNotesHint": "Anota qué repetir o cambiar la próxima vez (series, peso, dificultad)…",
+  "exerciseUsedTitle": "Ejercicio en uso",
+  "exerciseUsedBody": "Utilizado en {count} entrenamiento. Elimina primero el entrenamiento para quitar este ejercicio.",
+  "exerciseUsedBody_plural": "Utilizado en {count} entrenamientos. Elimina primero los entrenamientos para quitar este ejercicio.",
+  "@exerciseUsedBody": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "exerciseDetailAppBar": "Ejercicio",
+  "exerciseDetailNotFound": "Ejercicio no encontrado.",
+  "exerciseDetailType": "Tipo",
+  "exerciseDetailBodyPart": "Parte del cuerpo",
+  "exerciseDetailEquipment": "Equipamiento",
+  "exerciseDetailPrimaryMuscle": "Músculos principales",
+  "exerciseDetailSecondaryMuscle": "Músculos secundarios",
+  "exerciseDetailInstructions": "Instrucciones",
+  "exerciseDetailTips": "Consejos",
+  "exerciseDetailFaqs": "Preguntas frecuentes",
+  "exerciseDetailKeywords": "Palabras clave",
+  "exerciseDetailHistory": "Historial",
+  "exerciseDetailHistoryEmpty": "Sin historial. Añade este ejercicio a un entrenamiento para ver tus estadísticas.",
+  "exerciseDetailBestWeight": "Peso máximo",
+  "exerciseDetailBestVolume": "Mejor volumen",
+  "exerciseDetailBestDuration": "Duración máxima",
+  "exerciseDetailTotalWorkouts": "Entrenamientos",
+  "exerciseDetailTotalSets": "Series",
+  "exerciseDetailVolumeOverTime": "Volumen a lo largo del tiempo",
+  "exerciseDetailDurationOverTime": "Duración a lo largo del tiempo",
+  "exerciseDetailPlannedVsActual": "Planificado vs real",
+  "exerciseDetailVolumeAdherence": "Adherencia al volumen",
+  "exerciseDetailSetsCompleted": "Series completadas",
+  "exerciseDetailAdherenceValue": "{percent}%",
+  "@exerciseDetailAdherenceValue": {
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "exerciseDetailSetNumber": "Serie {number}",
+  "@exerciseDetailSetNumber": {
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "exerciseDetailSetCompleted": "Completada",
+  "exerciseDetailSetNotCompleted": "No completada",
+  "exerciseDetailSetEmpty": "—",
+  "exerciseDetailRepsDelta": "{delta} rep.",
+  "@exerciseDetailRepsDelta": {
+    "placeholders": {
+      "delta": {
+        "type": "String"
+      }
+    }
+  },
+  "exerciseDetailWeightDelta": "{delta} {unit}",
+  "@exerciseDetailWeightDelta": {
+    "placeholders": {
+      "delta": {
+        "type": "String"
+      }
+    }
+  },
+  "exerciseDetailSetRest": "descanso {rest}",
+  "@exerciseDetailSetRest": {
+    "placeholders": {
+      "rest": {
+        "type": "String"
+      }
+    }
+  },
+  "exerciseDetailSetRestTook": "(tomó {rest})",
+  "@exerciseDetailSetRestTook": {
+    "placeholders": {
+      "rest": {
+        "type": "String"
+      }
+    }
+  },
+  "exerciseDetailTrendSame": "igual que el entrenamiento anterior",
+  "exerciseDetailTrendDelta": "{delta} {unit} vs el entrenamiento anterior",
+  "@exerciseDetailTrendDelta": {
+    "placeholders": {
+      "delta": {
+        "type": "String"
+      },
+      "unit": {
+        "type": "String"
+      }
+    }
+  },
+  "exerciseDetailPrBadge": "Récord",
+  "exerciseDetailSetHeader": "Serie",
+  "exerciseDetailSetHeaderPlanned": "Planificado",
+  "exerciseDetailSetHeaderActual": "Real",
+  "exerciseDetailSetHeaderDelta": "Δ",
+  "exerciseDetailSetHeaderRest": "Descanso",
+  "exerciseDetailWeightTrend": "Peso máximo con el tiempo",
+  "exerciseDetailRepsTrend": "Repeticiones con el tiempo",
+  "exerciseFormNewTitle": "Nuevo ejercicio",
+  "exerciseFormEditTitle": "Editar ejercicio",
+  "exerciseFormNameLabel": "Nombre del ejercicio",
+  "exerciseFormNameHint": "Ej.: Press de banca",
+  "exerciseFormNameRequired": "El nombre es obligatorio",
+  "exerciseFormTypeLabel": "Tipo",
+  "exerciseFormMetLabel": "Gasto energético (MET, opcional)",
+  "exerciseFormMetHelper": "Se usa para estimar las calorías. Caminar es unos 3,5; correr, unos 8. Elige un valor predefinido o déjalo vacío.",
+  "exerciseFormMetInvalid": "Introduce un número del 1 al 25",
+  "metPresetSkating": "Patinar",
+  "metPresetCycling": "Ciclismo",
+  "metPresetSwimming": "Natación",
+  "metPresetHiking": "Senderismo",
+  "metPresetFootball": "Fútbol",
+  "exerciseFormSave": "Guardar",
+  "exerciseFormSaving": "Guardando…",
+  "workoutListAppBar": "Entrenamientos",
+  "templatesTitle": "Plantillas",
+  "templatesEmptyTitle": "Aún no hay plantillas",
+  "templatesEmptyBody": "Crea una rutina reutilizable o guarda un entrenamiento pasado como plantilla.",
+  "templatesNew": "Nueva plantilla",
+  "templatesEdit": "Editar plantilla",
+  "templatesStartToday": "Empezar hoy",
+  "templatesExercisesCount": "{count, plural, =0{Sin ejercicios} =1{1 ejercicio} other{{count} ejercicios}}",
+  "templatesScheduleOff": "Sin programar",
+  "templatesScheduleDaily": "Todos los días",
+  "templatesScheduleWeekly": "Semanal: {days}",
+  "templatesScheduleInterval": "Cada {days} días",
+  "templatesDeleteConfirmTitle": "¿Eliminar plantilla?",
+  "templatesDeleteConfirmBody": "Se eliminará el esquema. Las sesiones ya iniciadas se conservan.",
+  "templatesAddSet": "Añadir serie",
+  "workoutListManageBtn": "Gestionar ejercicios",
+  "emptyWorkoutsTitle": "Aún no hay entrenamientos",
+  "emptyWorkoutsBody": "Planifica tu primer entrenamiento y empieza a entrenar.",
+  "emptyWorkoutsCta": "Añadir entrenamiento",
+  "workoutDeleted": "Entrenamiento «{name}» eliminado",
+  "@workoutDeleted": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "workoutFormTitle": "Nuevo entrenamiento",
+  "workoutFormEditTitle": "Editar entrenamiento",
+  "workoutFormNameLabel": "Nombre del entrenamiento",
+  "workoutFormNameHint": "Ej.: Entreno matutino",
+  "workoutFormNameRequired": "El nombre es obligatorio",
+  "workoutFormDate": "Fecha",
+  "workoutFormAddPlannerTask": "Añadir al planificador",
+  "workoutFormAddPlannerTaskSubtitle": "Crea una tarea \"hacer este entrenamiento\" en el planificador para esta fecha.",
+  "workoutFormExercises": "Ejercicios",
+  "workoutFormAddExercise": "Añadir ejercicio",
+  "workoutFormRemoveSet": "Eliminar serie",
+  "workoutFormReorderExercises": "Reordenar ejercicios",
+  "workoutFormNoExercises": "No hay ejercicios disponibles. Añada algunos primero.",
+  "workoutFormSave": "Guardar",
+  "workoutFormSaving": "Guardando…",
+  "workoutFormAddSet": "Añadir serie",
+  "workoutFormRepsLabel": "Repeticiones",
+  "workoutFormWeightLabel": "kg",
+  "workoutFormDurationLabel": "min",
+  "workoutFormDistanceLabel": "Distancia (m)",
+  "workoutFormSelectExercise": "Seleccione al menos un ejercicio",
+  "workoutFormSearchHint": "Buscar ejercicios",
+  "workoutFormRestLabel": "Descanso (min)",
+  "workoutFormSetDoneAt": "Hecha a las",
+  "workoutFormSetDoneAtTooltip": "Cuándo terminó esta serie: el descanso se mide desde aquí",
+  "workoutFormSetTimeEmpty": "Hora de la serie",
+  "workoutFormSetIncomplete": "Completa los valores de cada serie añadida o elimínala",
+  "cardioAddDistance": "Añadir distancia",
+  "workoutFormRemoveExercise": "Quitar ejercicio",
+  "workoutFormCreateExercise": "Crear ejercicio «{query}»",
+  "workoutDetailAppBar": "Entrenamiento",
+  "workoutDetailNotFound": "Entrenamiento no encontrado",
+  "workoutDetailBtnStart": "Iniciar",
+  "workoutDetailBtnComplete": "Completar",
+  "workoutDetailStartedAt": "Inicio: {time}",
+  "workoutDetailExercises": "Ejercicios",
+  "emptyWorkoutDetailTitle": "Este entrenamiento no tiene ejercicios",
+  "emptyWorkoutDetailBody": "Añade ejercicios al crear un entrenamiento.",
+  "workoutDetailSetHeaderActual": "Real",
+  "workoutDetailSetChipRest": "{planned} · {rest}",
+  "@workoutDetailSetChipRest": {
+    "placeholders": {
+      "planned": {
+        "type": "String"
+      },
+      "rest": {
+        "type": "String"
+      }
+    }
+  },
+  "workoutDetailSetActualsTitle": "Serie {number} — Real",
+  "workoutDetailActualRepsLabel": "Repeticiones reales",
+  "workoutDetailActualWeightLabel": "Peso real (kg)",
+  "workoutDetailActualWeightLabelUnit": "Peso real ({unit})",
+  "workoutDetailActualDurationLabel": "Duración (min)",
+  "workoutDetailActualDistanceLabel": "Distancia (m)",
+  "workoutDetailSetCount": "{count} serie",
+  "workoutDetailSetCount_plural": "{count} series",
+  "ingredientListAppBar": "Ingredientes",
+  "emptyIngredientsTitle": "Aún no hay ingredientes",
+  "emptyIngredientsBody": "Añade tu primer ingrediente para empezar a crear comidas.",
+  "emptyIngredientsCta": "Añadir ingrediente",
+  "ingredientArchived": "Ingrediente «{name}» archivado",
+  "ingredientFormNewTitle": "Nuevo ingrediente",
+  "ingredientFormEditTitle": "Editar ingrediente",
+  "ingredientFormNameLabel": "Nombre",
+  "ingredientFormNameHint": "Ej.: Pechuga de pollo",
+  "ingredientFormNameRequired": "El nombre es obligatorio",
+  "ingredientFormCaloriesLabel": "Calorías (por 100 g)",
+  "ingredientFormCaloriesSuffix": "kcal",
+  "ingredientFormProteinLabel": "Proteínas (por 100 g)",
+  "ingredientFormProteinSuffix": "g",
+  "ingredientFormCarbsLabel": "Carbohidratos (por 100 g)",
+  "ingredientFormCarbsSuffix": "g",
+  "ingredientFormFatLabel": "Grasas (por 100 g)",
+  "ingredientFormFatSuffix": "g",
+  "ingredientFormSodiumLabel": "Sodio (por 100 g)",
+  "ingredientFormSodiumSuffix": "g",
+  "ingredientFormFiberLabel": "Fibra (por 100 g)",
+  "ingredientFormFiberSuffix": "g",
+  "ingredientFormSugarLabel": "Azúcar (por 100 g)",
+  "ingredientFormSugarSuffix": "g",
+  "ingredientFormFieldRequired": "{label} es obligatorio",
+  "ingredientFormFieldPositive": "{label} debe ser positivo",
+  "ingredientFormFieldNonNegative": "{label} no puede ser negativo",
+  "mealListUnnamedMeal": "Comida · {date} {time}",
+  "foodPickerTitle": "Añadir alimentos",
+  "foodPickerSearchHint": "Buscar recetas e ingredientes",
+  "foodPickerSectionRecipes": "Recetas",
+  "foodPickerSectionIngredients": "Ingredientes sueltos",
+  "foodPickerEmpty": "Nada coincide con su búsqueda.",
+  "foodPickerNoFoods": "Aún no hay alimentos. Añada un ingrediente para empezar: cada ingrediente se puede registrar por separado.",
+  "foodPickerNeedsAmount": "{name} necesita una cantidad antes de guardar",
+  "foodPickerCaloriesCooked": "{portion} kcal para esta porción · {per100g}/100g cocinados",
+  "mealListTotals": "{amount} g  ·  P {protein}  ·  C {carbs}  ·  F {fat}  ·  Fibra {fiber}",
+  "foodPickerDone": "Listo",
+  "mealFormSelectedSummary": "{count, plural, =0{Sin alimentos seleccionados} =1{1 alimento seleccionado} other{{count} alimentos seleccionados}} · {calories} kcal",
+  "mealFormChooseFoods": "Elegir alimentos",
+  "ingredientDetailOwnFoodTitle": "Registrable por separado",
+  "ingredientDetailOwnFoodBody": "Este ingrediente tiene un alimento propio, así que puede registrarlo directamente sin crear una receta. Su nutrición son los valores por 100g de arriba.",
+  "mealListAppBar": "Comidas",
+  "mealListManageBtn": "Gestionar ingredientes",
+  "emptyMealsTitle": "Aún no hay comidas",
+  "emptyMealsBody": "Registra tu primera comida para controlar calorías y macronutrientes.",
+  "emptyMealsCta": "Registrar una comida",
+  "mealFormDeleteTitle": "¿Eliminar esta comida?",
+  "mealFormDeleteBody": "Se quitará de tu registro y de tus totales diarios.",
+  "mealDeleted": "Comida «{name}» eliminada",
+  "@mealDeleted": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "mealListFoodCount": "{count, plural, =0{sin alimentos} =1{1 alimento} other{{count} alimentos}}",
+  "mealListCaloriesValue": "{calories} kcal",
+  "mealListMacroFormat": "{grams}g  ·  {calories} kcal  ·  P {protein}g  ·  C {carbs}g  ·  G {fat}g",
+  "mealFormNewTitle": "Nueva comida",
+  "mealFormEditTitle": "Editar comida",
+  "mealFormNameLabel": "Nombre de la comida",
+  "mealFormNameHint": "Opcional",
+  "mealFormNameOptionalHint": "Déjelo vacío y se etiquetará por su fecha",
+  "mealFormNameRequired": "El nombre es obligatorio",
+  "mealFormDateTime": "Fecha y hora",
+  "mealFormIngredients": "Ingredientes",
+  "mealFormNoIngredients": "No hay ingredientes disponibles. Añada algunos primero.",
+  "mealFormAddIngredient": "Añada al menos un ingrediente con gramos",
+  "foodListAppBar": "Recetas",
+  "foodListPartCount": "{count, plural, =1{1 ingrediente} other{{count} ingredientes}}",
+  "foodListUnresolved": "Faltan ingredientes: no se puede calcular la nutrición",
+  "foodListCookedWeight": "Peso cocinado {grams} g",
+  "foodListCreatedOn": "Creada el {date}",
+  "foodArchived": "{name} archivada",
+  "emptyFoodsTitle": "Aún no hay recetas",
+  "emptyFoodsBody": "Combine dos o más ingredientes en un alimento que pueda registrar de una vez. La nutrición se calcula a partir de los ingredientes que añada.",
+  "emptyFoodsCta": "Crear una receta",
+  "foodFormNewTitle": "Nueva receta",
+  "foodFormEditTitle": "Editar receta",
+  "foodFormNameLabel": "Nombre",
+  "foodFormNameHint": "p. ej. Granola",
+  "foodFormNameRequired": "El nombre es obligatorio",
+  "foodFormComposition": "Ingredientes",
+  "foodFormCompositionHint": "Las cantidades indican cuánto de cada ingrediente se incluye. Su suma es el peso del lote en crudo.",
+  "foodFormSearchPrompt": "Busque un ingrediente para añadirlo.",
+  "foodFormNoMatches": "Ningún ingrediente coincide con la búsqueda.",
+  "foodFormCookedWeightLabel": "Peso final tras cocinar",
+  "foodFormCookedWeightHint": "Peso en crudo {raw} g. Cocinar cambia el peso, no las calorías: la nutrición por 100 g se calcula con este peso.",
+  "foodFormCookedWeightRequired": "Introduzca el peso final (mayor que cero).",
+  "foodFormCookedYield": "{percent}% del peso en crudo",
+  "foodFormAddPart": "Añadir un ingrediente",
+  "foodFormNoMoreParts": "No hay más ingredientes que añadir.",
+  "foodFormRemovePart": "Quitar ingrediente",
+  "foodFormAmountLabel": "Cantidad",
+  "foodFormAmountPositive": "Las cantidades deben ser mayores que cero.",
+  "foodFormNeedsParts": "Añada al menos un ingrediente",
+  "foodFormPreview": "Nutrición por 100g",
+  "foodFormPreviewCooked": "Nutrición por 100 g cocinados",
+  "foodFormPreviewEmpty": "Añada un ingrediente para ver la nutrición.",
+  "foodFormPer100g": "Calculado a partir de las cantidades anteriores.",
+  "foodFormRawToCooked": "En crudo {raw} g → cocinado {cooked} g",
+  "foodFormBatchCalories": "{calories} kcal en todo el lote",
+  "foodFormBatchTotal": "El lote pesa {total}",
+  "foodFormSave": "Guardar receta",
+  "foodFormDuplicate": "Nueva tanda a partir de esta receta",
+  "foodFormSaving": "Guardando…",
+  "mealFormFoods": "Alimentos",
+  "mealFormNoFoods": "Aún no hay alimentos. Añada ingredientes primero: cada uno se convierte en un alimento que puede registrar por separado.",
+  "mealFormAddFood": "Añada al menos un alimento con gramos",
+  "mealFormFoodUnresolved": "Uno de los alimentos seleccionados tiene ingredientes que faltan, así que no se puede calcular su nutrición. Sincronice o añada esos ingredientes primero.",
+  "mealFormFoodCalories": "{portion} kcal por esta porción · {per100g}/100g",
+  "mealFormTotals": "Total de la comida",
+  "mealItemEditorAmountLabel": "Cantidad",
+  "mealFormGramsLabel": "g",
+  "mealFormSave": "Guardar",
+  "mealFormSaving": "Guardando…",
+  "plannerAppBar": "Plan diario",
+  "plannerToday": "Hoy",
+  "plannerPreviousDay": "Día anterior",
+  "plannerNextDay": "Día siguiente",
+  "plannerAnytime": "En cualquier momento",
+  "plannerTimelineScheduled": "Programado",
+  "emptyPlannerTitle": "No hay tareas para este día",
+  "emptyPlannerBody": "Añade una tarea para planificar tu rutina.",
+  "emptyPlannerCta": "Añadir tarea",
+  "plannerTaskLabel": "Tarea",
+  "plannerTaskHint": "Ej.: Correr por la mañana",
+  "plannerTaskRequired": "El título es obligatorio",
+  "plannerTagsLabel": "Etiquetas",
+  "plannerTagsHint": "Añade una etiqueta y pulsa + (p. ej. Trabajo, Recado)",
+  "plannerTagsAdd": "Añadir etiqueta",
+  "plannerNotesLabel": "Notas",
+  "plannerWorkoutLabel": "Entrenamiento (opcional)",
+  "plannerWorkoutHint": "Vincular un entrenamiento",
+  "plannerWorkoutNone": "Ningún entrenamiento",
+  "plannerLinkedWorkout": "Abrir entrenamiento vinculado",
+  "plannerDueDateNone": "Sin fecha límite",
+  "plannerDueDateClear": "Borrar fecha límite",
+  "plannerDueTimeNone": "Sin hora",
+  "plannerDueTimeClear": "Borrar hora",
+  "plannerStartTimeLabel": "Hora de inicio",
+  "plannerEndTimeLabel": "Hora de fin",
+  "plannerStartTimeNone": "Sin hora de inicio",
+  "plannerEndTimeNone": "Sin hora de fin",
+  "plannerStartTimeClear": "Borrar hora de inicio",
+  "plannerEndTimeClear": "Borrar hora de fin",
+  "plannerRepeatInvalid": "Revisa la configuración de repetición",
+  "plannerAddTask": "Nueva tarea",
+  "plannerEditTask": "Editar tarea",
+  "plannerEditScopeTitle": "Alcance de edición",
+  "plannerDeleteScopeTitle": "Alcance de eliminación",
+  "plannerScopeBody": "Esta tarea se repite. ¿Cómo desea proceder?",
+  "plannerScopeThis": "Solo esta",
+  "plannerScopeFollowing": "Esta y todas las siguientes",
+  "plannerDeleted": "Tarea «{title}» eliminada",
+  "@plannerDeleted": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "plannerCancelled": "Tarea «{title}» cancelada",
+  "@plannerCancelled": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "plannerCopyPrevious": "Copiar desde ayer",
+  "goalLinkTask": "Vincular tarea",
+  "goalUnlinkTask": "Desvincular tarea",
+  "goalSearchTasksHint": "Buscar tareas…",
+  "linkGoal": "Vincular meta",
+  "unlinkGoal": "Desvincular meta",
+  "linkNote": "Vincular nota",
+  "unlinkNote": "Desvincular nota",
+  "plannerMoreActions": "Más acciones",
+  "plannerTaskCancelled": "Cancelada",
+  "plannerActionMarkDone": "Marcar hecha",
+  "plannerActionCancelTask": "Marcar cancelada",
+  "plannerActionReopen": "Reabrir",
+  "plannerCarryOverLabel": "Arrastrar si no se completa",
+  "plannerCarryOverHelp": "Si el día termina y esta tarea no está hecha, pasa a hoy. Desactívalo para marcarla como cancelada.",
+  "plannerTaskDetailAppBar": "Detalles de la tarea",
+  "plannerDetailUpdatedAt": "Creada el {date}",
+  "@plannerDetailUpdatedAt": {
+    "description": "plannerDetailUpdatedAt",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "plannerDetailDueDate": "Vence el {date}",
+  "@plannerDetailDueDate": {
+    "description": "plannerDetailDueDate",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "plannerDetailTimeRange": "{start} – {end}",
+  "@plannerDetailTimeRange": {
+    "description": "plannerDetailTimeRange",
+    "placeholders": {
+      "start": {
+        "type": "String"
+      },
+      "end": {
+        "type": "String"
+      }
+    }
+  },
+  "plannerDetailNotes": "Notas",
+  "plannerDetailTags": "Etiquetas",
+  "plannerDetailRepeats": "Repetición",
+  "plannerDetailLinkedWorkout": "Entrenamiento vinculado",
+  "plannerDetailEdit": "Editar tarea",
+  "plannerDetailDelete": "Eliminar tarea",
+  "plannerDetailDeleteTitle": "¿Eliminar tarea?",
+  "plannerDetailDeleteBody": "Esto elimina la tarea \"{title}\".",
+  "@plannerDetailDeleteBody": {
+    "description": "plannerDetailDeleteBody",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "plannerRepeatSummaryDaily": "Todos los días",
+  "plannerRepeatSummaryWeekly": "Cada semana los {days}",
+  "@plannerRepeatSummaryWeekly": {
+    "description": "plannerRepeatSummaryWeekly",
+    "placeholders": {
+      "days": {
+        "type": "String"
+      }
+    }
+  },
+  "plannerRepeatSummaryInterval": "Cada {count} días",
+  "@plannerRepeatSummaryInterval": {
+    "description": "plannerRepeatSummaryInterval",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "plannerRepeatSummaryMonthly": "Mensual el día {day}",
+  "@plannerRepeatSummaryMonthly": {
+    "description": "plannerRepeatSummaryMonthly",
+    "placeholders": {
+      "day": {
+        "type": "int"
+      }
+    }
+  },
+  "plannerRepeatSummaryEndsDate": " · hasta el {date}",
+  "@plannerRepeatSummaryEndsDate": {
+    "description": "plannerRepeatSummaryEndsDate",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "plannerRepeatSummaryEndsCount": " · {count} apariciones",
+  "@plannerRepeatSummaryEndsCount": {
+    "description": "plannerRepeatSummaryEndsCount",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "plannerCopyConfirmTitle": "¿Copiar tareas pendientes?",
+  "plannerCopyConfirmBody": "{count} tarea pendiente de ayer se copiará hoy.",
+  "plannerCopyConfirmBody_plural": "{count} tareas pendientes de ayer se copiarán hoy.",
+  "@plannerCopyConfirmBody": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "plannerRepeatLabel": "Repetir",
+  "plannerRepeatNone": "No se repite",
+  "plannerRepeatDaily": "Diariamente",
+  "plannerRepeatWeekly": "Semanalmente",
+  "plannerRepeatInterval": "Cada N días",
+  "plannerRepeatMonthly": "Mensualmente",
+  "plannerRepeatWeekdays": "Repetir el",
+  "plannerRepeatEvery": "Cada",
+  "plannerRepeatDays": "días",
+  "plannerRepeatMonthDay": "Día del mes",
+  "plannerRepeatEnds": "Termina",
+  "plannerRepeatEndsNever": "Nunca",
+  "plannerRepeatEndsOnDate": "En la fecha",
+  "plannerRepeatEndsAfter": "Después de",
+  "plannerRepeatOccurrences": "veces",
+  "notesAppBar": "Notas",
+  "notesEmptyTitle": "Aún no hay notas",
+  "notesEmptyBody": "Anota cualquier cosa que tengas en mente — rutinas, recetas, aprendizajes de un entrenamiento. Las notas son privadas de este dispositivo.",
+  "notesFab": "Nueva nota",
+  "notesEditorNewTitle": "Nueva nota",
+  "notesEditorEditTitle": "Editar nota",
+  "notesTitleLabel": "Título",
+  "notesBodyLabel": "Nota",
+  "notesBodyPreviewTooltip": "Vista previa",
+  "notesBodyEditTooltip": "Editar",
+  "notesToolbarBold": "Negrita",
+  "notesToolbarItalic": "Cursiva",
+  "notesToolbarHeading": "Encabezado",
+  "notesToolbarList": "Lista",
+  "notesTitleRequired": "El título es obligatorio",
+  "notesSave": "Guardar",
+  "notesEditing": "Guardando…",
+  "notesDelete": "Eliminar nota",
+  "notesDeleteConfirmTitle": "¿Eliminar nota?",
+  "notesDeleteConfirmBody": "«{title}» se eliminará permanentemente. Esta acción no se puede deshacer.",
+  "notesVoiceRecord": "Añadir nota de voz",
+  "notesVoiceRecording": "Grabando {elapsed}",
+  "@notesVoiceRecording": {
+    "placeholders": {
+      "elapsed": {
+        "type": "String"
+      }
+    }
+  },
+  "notesVoiceStopPlayback": "Detener reproducción",
+  "notesVoicePlay": "Reproducir",
+  "notesVoiceRemove": "Eliminar nota de voz",
+  "notesVoicePermissionDenied": "Se necesita permiso de micrófono para grabar notas de voz.",
+  "notesVoiceNone": "Aún no hay notas de voz",
+  "notesVoiceClipLabel": "Clip {index}",
+  "@notesVoiceClipLabel": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "notesVoiceCount": "{count} nota de voz",
+  "notesVoiceCount_plural": "{count} notas de voz",
+  "@notesVoiceCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsAppBar": "Ajustes",
+  "settingsProfile": "Perfil",
+  "settingsAgeLabel": "Edad (años)",
+  "settingsAgeInvalid": "Introduce una edad entre 0 y 120",
+  "settingsAppearance": "Apariencia",
+  "settingsThemeSystem": "Sistema",
+  "settingsThemeLight": "Claro",
+  "settingsThemeDark": "Oscuro",
+  "settingsDarkPalette": "Paleta oscura",
+  "settingsLightPalette": "Paleta clara",
+  "settingsPaletteDefault": "Predeterminada",
+  "settingsLanguage": "Idioma",
+  "settingsLangEn": "English",
+  "settingsLangFr": "Francés",
+  "settingsLangEs": "Español",
+  "settingsLangSystem": "Sistema",
+  "settingsProfileSubtitle": "Edad, sexo, actividad y objetivos",
+  "settingsNotificationsSubtitle": "Recordatorios de tareas y alarma de descanso",
+  "settingsAppearanceLanguage": "Apariencia e idioma",
+  "settingsAppearanceLanguageSubtitle": "Tema e idioma de la aplicación",
+  "settingsBodyWeightGoal": "Objetivo de peso",
+  "settingsGoalLose": "Perder peso",
+  "settingsGoalMaintain": "Mantener peso",
+  "settingsGoalGain": "Subir de peso",
+  "settingsGender": "Género",
+  "settingsGenderMale": "Hombre",
+  "settingsGenderFemale": "Mujer",
+  "settingsActivityLevel": "Nivel de actividad",
+  "settingsActivitySedentary": "Sedentario",
+  "settingsActivityLight": "Ligero",
+  "settingsActivityModerate": "Moderado",
+  "settingsActivityActive": "Activo",
+  "settingsActivityVeryActive": "Muy activo",
+  "settingsTrackBodyFat": "Registrar grasa corporal",
+  "settingsBodyFatLabel": "Grasa corporal (%)",
+  "settingsBodyFatInvalid": "Introduce un porcentaje de grasa corporal entre 0 y 70",
+  "settingsNotifications": "Notificaciones",
+  "settingsPlannerNotifications": "Recordatorios de tareas",
+  "settingsPlannerNotificationsSubtitle": "Notificarme las tareas del plan con hora prevista.",
+  "settingsRestAlarmSound": "Sonido de la alarma de descanso",
+  "settingsRestAlarmVibration": "Vibración de la alarma de descanso",
+  "settingsData": "Datos",
+  "settingsResetData": "Restablecer todos los datos",
+  "settingsAdvanced": "Avanzado",
+  "settingsAdvancedSubtitle": "Horizonte del plan, ajuste de calorías, temporizadores",
+  "settingsPlannerHorizonLabel": "Antelación del plan (días)",
+  "settingsPhasesLabel": "Fase",
+  "settingsPhasesHelp": "Tus objetivos de calorías y macronutrientes siguen la fase que elijas. Cada fase guarda su propia configuración.",
+  "settingsPhaseProteinLabel": "Proteína (g por kg de peso)",
+  "settingsPhaseProteinHelp": "El peso corporal por este número da tu objetivo diario de proteína.",
+  "settingsPhaseFatLabel": "Grasa (% de calorías)",
+  "settingsPhaseFatHelp": "Parte de tu objetivo calórico dedicada a grasa. Los carbohidratos reciben lo que quede.",
+  "settingsPhaseFiberLabel": "Fibra (g)",
+  "settingsPhaseFiberHelp": "Objetivo diario de fibra para esta fase.",
+  "settingsSetActiveGoal": "Establecer como objetivo activo",
+  "settingsActiveGoalLabel": "Objetivo activo",
+  "settingsMacrosExceedWarning": "Proteína y grasa usan más calorías que tu objetivo, así que los carbohidratos son 0.",
+  "settingsBmrLabel": "TMB",
+  "settingsTdeeLabel": "TDEE",
+  "settingsEstimatedSuffix": "estimado",
+  "settingsCalorieAdjustmentLabel": "Ajuste del objetivo calórico (kcal)",
+  "settingsDefaultRestLabel": "Descanso por defecto entre series (min)",
+  "settingsReminderLeadLabel": "Antelación del recordatorio previo (min)",
+  "settingsUntimedReminderLabel": "Valor por defecto sin hora (min)",
+  "settingsApiTimeoutLabel": "Tiempo de espera de sincronización (s)",
+  "settingsPlannerHorizonHelp": "Cuántos días por adelantado se crean las tareas recurrentes en el plan.",
+  "settingsCalorieAdjustmentHelp": "Kcal que se suman al objetivo diario de esta fase. Negativo crea un déficit, positivo un excedente.",
+  "settingsDefaultRestHelp": "Rellena el campo de descanso al añadir una serie nueva. Déjalo vacío para no usar ninguno.",
+  "settingsReminderLeadHelp": "Minutos antes de la hora de inicio de una tarea en que salta la notificación previa.",
+  "settingsUntimedReminderHelp": "Hora de los recordatorios de tareas sin hora, en minutos tras la medianoche (540 = 09:00).",
+  "settingsApiTimeoutHelp": "Cuánto esperan las peticiones de sincronización al servidor antes de rendirse.",
+  "settingsValueInvalid": "Introduce un número válido no negativo.",
+  "settingsResetDataSubtitle": "Borra todos los entrenamientos, comidas, mediciones, tareas del plan y notas, y restablece los ajustes por defecto.",
+  "settingsResetDataConfirmTitle": "¿Restablecer todos los datos?",
+  "settingsResetDataConfirmBody": "Esto elimina permanentemente todos tus datos y restablece tus ajustes. No se puede deshacer.",
+  "settingsResetDataConfirmAction": "Eliminar todo",
+  "taskReminderDueSoon": "Vence en 30 minutos",
+  "taskReminderDueNow": "Vence ahora",
+  "statusCompleted": "Completado",
+  "statusActive": "Activo",
+  "statusPending": "Pendiente",
+  "exerciseTypeWeightlifting": "Musculación",
+  "exerciseTypeCardio": "Cardio",
+  "commonCancel": "Cancelar",
+  "commonAlsoDeleted": "También se elimina",
+  "commonDeleteTitle": "¿Eliminar {item}?",
+  "commonDeleted": "{item} eliminado",
+  "commonContinue": "Continuar",
+  "commonSave": "Guardar",
+  "commonEdit": "Editar",
+  "commonUndo": "Deshacer",
+  "commonOk": "Aceptar",
+  "commonSaving": "Guardando…",
+  "commonSearch": "Buscar",
+  "errorWithMessage": "Error: {message}",
+  "errorLoadingResource": "Error al cargar {resource}: {message}",
+  "macroGrams": "{value}g",
+  "macroKcal": "{value} kcal",
+  "ingredientMacroRow": "{grams}g  ·  {calories} kcal  ·  P {protein}g  ·  C {carbs}g  ·  G {fat}g",
+  "ingredientNutrientSodium": "Na {value}g",
+  "ingredientNutrientFiber": "Fibra {value}g",
+  "ingredientNutrientSugar": "Azúcar {value}g",
+  "ingredientFormBrandLabel": "Marca",
+  "ingredientFormBarcodeLabel": "Código de barras",
+  "ingredientFormScanTile": "Escanear código de barras",
+  "ingredientFormScanning": "Escaneando…",
+  "ingredientFormPicturesSection": "Fotos",
+  "ingredientFormAddPicture": "Añadir foto",
+  "ingredientDetailPricesTitle": "Precios",
+  "ingredientDetailNoPrices": "Aún no hay precios registrados.",
+  "ingredientDetailCostPerKg": "{value} /kg",
+  "@ingredientDetailCostPerKg": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "ingredientPriceAdd": "Añadir precio",
+  "ingredientPriceEdit": "Editar precio",
+  "ingredientPriceStoreLabel": "Tienda",
+  "ingredientPriceAmountLabel": "Precio",
+  "ingredientPriceGramsLabel": "Tamaño del paquete",
+  "ingredientPriceSourceUrlLabel": "URL de origen (opcional)",
+  "ingredientPriceHistoryTitle": "Historial de precios",
+  "ingredientDetailManageStores": "Gestionar tiendas",
+  "storeManagerTitle": "Tiendas",
+  "storeManagerEmpty": "Aún no hay tiendas. Añade una para registrar precios.",
+  "storeManagerAddTile": "Añadir tienda",
+  "storeNameLabel": "Nombre de la tienda",
+  "storeNameRequired": "El nombre es obligatorio",
+  "settingsFxAutoRefresh": "Actualización automática de tasas",
+  "settingsFxAutoRefreshSubtitle": "Obtiene las tasas de cambio en segundo plano",
+  "settingsFxRefreshInterval": "Intervalo de actualización",
+  "settingsSyncServer": "Servidor de sincronización",
+  "settingsSyncServerHint": "Apunta esto a tu servidor de sincronización para obtener ejercicios, ingredientes y divisas. Déjalo vacío para desactivar la sincronización.",
+  "syncExercisesTooltip": "Sincronizar ejercicios",
+  "syncIngredientsTooltip": "Sincronizar ingredientes",
+  "syncPushIngredientTooltip": "Publicar en el catálogo compartido",
+  "syncServerNotConfigured": "La URL del servidor de sincronización no está configurada",
+  "syncAll": "Sincronizar todo",
+  "syncSelect": "Seleccionar…",
+  "selectServerExercises": "Seleccionar ejercicios del servidor",
+  "exerciseImportFromServer": "Importar del servidor…",
+  "exerciseRemoveFromPhone": "Quitar del teléfono…",
+  "exerciseRemoveTitle": "Quitar del teléfono",
+  "exerciseRemoveNothing": "Nada que quitar: todos los ejercicios se usan en un entrenamiento o plantilla.",
+  "exerciseRemoveUnused": "Quitar ejercicios sin usar",
+  "exerciseRemoveUnusedConfirm": "¿Quitar {count} ejercicios que no has usado en ningún entrenamiento ni plantilla? Siguen en el servidor y puedes volver a importarlos.",
+  "exerciseUsedInTemplate": "Se usa en una plantilla de entrenamiento. Quítalo primero de la plantilla.",
+  "exerciseRemovedCount": "Quitados del teléfono: {count}. Siguen en el servidor.",
+  "selectServerIngredients": "Seleccionar ingredientes del servidor",
+  "syncNothingNew": "Nada nuevo en el servidor — todo ya está importado",
+  "ingredientListSearchHint": "Buscar ingredientes",
+  "refreshList": "Actualizar la lista",
+  "syncServerUnreachable": "Servidor inalcanzable — comprueba la URL/clave o aumenta el tiempo de espera en Ajustes",
+  "pushAllDataTooltip": "Sube todos los datos locales al servidor (unidireccional)",
+  "exportServerTooltip": "Sube una copia de seguridad completa de tus datos locales al servidor",
+  "importServerTooltip": "Reemplaza tus datos locales con la copia del servidor",
+  "importFailed": "Error al importar",
+  "exportFailed": "Error al exportar",
+  "settingsPlanner": "Planificador",
+  "settingsPlannerSubtitle": "Entrenamientos, tareas y metas",
+  "settingsNutrition": "Nutrición",
+  "settingsNutritionSubtitle": "Unidades y objetivos calóricos",
+  "settingsBudgetCurrencySubtitle": "Divisa base y tipos de cambio",
+  "settingsUnits": "Unidades",
+  "settingsWeightUnitLabel": "Peso",
+  "settingsLengthUnitLabel": "Altura",
+  "settingsExportDb": "Exportar copia de seguridad",
+  "settingsExportDbSubtitle": "Comparte una copia de seguridad JSON comprimida de todos tus datos",
+  "settingsReplayPrefillLabel": "Al repetir una sesión, precargar las series desde",
+  "settingsReplayPrefillActuals": "Los valores reales anteriores",
+  "settingsReplayPrefillPlanned": "Los valores planificados",
+  "workoutSummaryDoAgain": "Repetir",
+  "workoutActionReplay": "Repetir sesión",
+  "workoutActionDuplicate": "Duplicar",
+  "workoutDetailPlannedSetReps": "{reps} × {weight} {unit}",
+  "workoutDetailPlannedSetDuration": "{minutes} min",
+  "workoutDetailPlannedSetEmpty": "—",
+  "workoutDetailPlannedSetRest": "{planned} · descanso {rest}",
+  "workoutDetailActualSetReps": "{reps} × {weight} {unit}",
+  "workoutDetailActualSetWeight": "{weight} {unit}",
+  "workoutDetailActualSetDuration": "{reps} min",
+  "workoutDetailActualSetDistance": "{distance} m",
+  "workoutDetailActualSetTime": "{value} · {time}",
+  "workoutDetailActualSetEmpty": "—",
+  "bodyMetricsTitle": "Medidas corporales",
+  "bodyMetricsAddWeight": "Añadir peso",
+  "bodyMetricsAddHeight": "Añadir altura",
+  "bodyMetricsWeightLabel": "Peso (kg)",
+  "bodyMetricsHeightLabel": "Altura (cm)",
+  "bodyMetricsDialogWeightTitle": "Nueva entrada de peso",
+  "bodyMetricsDialogHeightTitle": "Nueva entrada de altura",
+  "bodyMetricsValueRequired": "Introduce un valor",
+  "bodyMetricsValuePositive": "El valor debe ser mayor que 0",
+  "bodyMetricsEmptyWeight": "Aún no hay entradas de peso.",
+  "bodyMetricsEmptyHeight": "Aún no hay entradas de altura.",
+  "bodyMetricsLatestWeight": "Último: {value} {unit}",
+  "@bodyMetricsLatestWeight": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "bodyMetricsLatestHeight": "Última: {value} {unit}",
+  "@bodyMetricsLatestHeight": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "bodyMetricsValueKg": "{value} {unit}",
+  "@bodyMetricsValueKg": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "bodyMetricsValueCm": "{value} cm",
+  "@bodyMetricsValueCm": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "bodyMetricsGoal": "Objetivo: {goal}",
+  "@bodyMetricsGoal": {
+    "placeholders": {
+      "goal": {
+        "type": "String"
+      }
+    }
+  },
+  "restTimerTitle": "Temporizador de descanso",
+  "restTimerCancel": "Cancelar descanso",
+  "restTimerMinutes": "{minutes} min",
+  "@restTimerMinutes": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "activeWorkoutElapsedLabel": "Transcurrido",
+  "activeWorkoutRestLabel": "Descanso",
+  "activeWorkoutResume": "Reanudar",
+  "restAlarmTitle": "El descanso ha terminado",
+  "restAlarmBody": "Tu descanso planificado ha terminado.",
+  "restAlarmBodyWithDuration": "Tu descanso planificado de {duration} ha terminado.",
+  "@restAlarmBodyWithDuration": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "workoutSummaryAppBar": "Resumen",
+  "workoutSummaryEdit": "Editar entrenamiento",
+  "workoutSummarySetLabel": "Serie {number}",
+  "workoutSummarySetRest": "descanso {rest}",
+  "workoutSummaryDone": "Hecho",
+  "workoutSummaryDurationLabel": "Duración",
+  "workoutSummaryEnergyLabel": "Energía estimada",
+  "workoutSummaryEnergyValue": "~{kcal} kcal",
+  "workoutSummaryEnergyNotCounted": "No contabilizado: {names}",
+  "workoutSummaryAvgRest": "Descanso medio",
+  "workoutSummaryVolume": "Volumen",
+  "workoutSummaryMaxWeight": "Peso máximo",
+  "workoutSummaryTotalReps": "Repeticiones",
+  "workoutSummaryTotalDuration": "Duración total",
+  "workoutSummaryTotalDistance": "Distancia total",
+  "workoutSummaryValueKg": "{value} {unit}",
+  "@workoutSummaryValueKg": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "workoutSummaryDistanceValue": "{distance} m",
+  "@workoutSummaryDistanceValue": {
+    "placeholders": {
+      "distance": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsRateRow": "{base} → {target}: {rate}",
+  "@settingsRateRow": {
+    "description": "settingsRateRow",
+    "placeholders": {
+      "target": {
+        "type": "String"
+      },
+      "rate": {
+        "type": "num"
+      },
+      "base": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsRateInverse": "1 {base} = {rate} {code}",
+  "@settingsRateInverse": {
+    "description": "settingsRateInverse",
+    "placeholders": {
+      "base": {
+        "type": "String"
+      },
+      "rate": {
+        "type": "String"
+      },
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsRateUpdated": "Actualizado el {date}",
+  "@settingsRateUpdated": {
+    "description": "settingsRateUpdated",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "transactionRateUsed": "convertido a {rate} {base} por {code}",
+  "@transactionRateUsed": {
+    "description": "transactionRateUsed",
+    "placeholders": {
+      "rate": {
+        "type": "String"
+      },
+      "base": {
+        "type": "String"
+      },
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "accountDeleteBlockedBody": "Esta cuenta es usada por {count} transacción(es) y no puede eliminarse.",
+  "@accountDeleteBlockedBody": {
+    "description": "accountDeleteBlockedBody",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "accountDeleteBlockedTitle": "Cuenta en uso",
+  "@accountDeleteBlockedTitle": {
+    "description": "accountDeleteBlockedTitle"
+  },
+  "accountDeleteConfirmBody": "Eliminar la cuenta '{name}' también eliminará sus transacciones y recibos.",
+  "@accountDeleteConfirmBody": {
+    "description": "accountDeleteConfirmBody",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "accountDeleteConfirmTitle": "¿Eliminar la cuenta?",
+  "@accountDeleteConfirmTitle": {
+    "description": "accountDeleteConfirmTitle"
+  },
+  "accountFormEditTitle": "Editar cuenta",
+  "@accountFormEditTitle": {
+    "description": "accountFormEditTitle"
+  },
+  "accountFormNameLabel": "Nombre",
+  "@accountFormNameLabel": {
+    "description": "accountFormNameLabel"
+  },
+  "accountFormNameRequired": "Escribe un nombre",
+  "@accountFormNameRequired": {
+    "description": "accountFormNameRequired"
+  },
+  "accountFormNewTitle": "Nueva cuenta",
+  "@accountFormNewTitle": {
+    "description": "accountFormNewTitle"
+  },
+  "accountFormOpeningHelper": "Importe ya presente en esta cuenta cuando empezaste a registrarla. Deja 0 si no estás seguro.",
+  "@accountFormOpeningHelper": {
+    "description": "accountFormOpeningHelper"
+  },
+  "accountFormIntro": "Registra una cartera, una cuenta bancaria o una tarjeta.",
+  "@accountFormIntro": {
+    "description": "accountFormIntro"
+  },
+  "accountFormNoteLabel": "Account Form Note Label",
+  "@accountFormNoteLabel": {
+    "description": "accountFormNoteLabel"
+  },
+  "accountFormOpeningLabel": "Saldo inicial",
+  "@accountFormOpeningLabel": {
+    "description": "accountFormOpeningLabel"
+  },
+  "accountFormTypeLabel": "Tipo",
+  "@accountFormTypeLabel": {
+    "description": "accountFormTypeLabel"
+  },
+  "accountOpeningLabel": "Saldo inicial: {value}",
+  "@accountOpeningLabel": {
+    "description": "accountOpeningLabel",
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "accountReceipts": "Recibos",
+  "@accountReceipts": {
+    "description": "accountReceipts"
+  },
+  "accountTransactions": "Transacciones",
+  "@accountTransactions": {
+    "description": "accountTransactions"
+  },
+  "accountTypeBank": "Cuenta bancaria",
+  "@accountTypeBank": {
+    "description": "accountTypeBank"
+  },
+  "accountTypeCash": "Efectivo",
+  "@accountTypeCash": {
+    "description": "accountTypeCash"
+  },
+  "accountTypeCredit": "Tarjeta de crédito",
+  "@accountTypeCredit": {
+    "description": "accountTypeCredit"
+  },
+  "accountTypeInvestment": "Inversión",
+  "@accountTypeInvestment": {
+    "description": "accountTypeInvestment"
+  },
+  "accountTypeOther": "Otro",
+  "@accountTypeOther": {
+    "description": "accountTypeOther"
+  },
+  "accountTypeSavings": "Ahorros",
+  "@accountTypeSavings": {
+    "description": "accountTypeSavings"
+  },
+  "accountTypeSecurities": "Valores",
+  "@accountTypeSecurities": {
+    "description": "accountTypeSecurities"
+  },
+  "budgetAccounts": "Cuentas",
+  "@budgetAccounts": {
+    "description": "budgetAccounts"
+  },
+  "budgetAdd": "Budget Add",
+  "@budgetAdd": {
+    "description": "budgetAdd"
+  },
+  "budgetEmptyBody": "Budget Empty Body",
+  "@budgetEmptyBody": {
+    "description": "budgetEmptyBody"
+  },
+  "budgetEmptyTitle": "Budget Empty Title",
+  "@budgetEmptyTitle": {
+    "description": "budgetEmptyTitle"
+  },
+  "budgetFabAccount": "Budget Fab Account",
+  "@budgetFabAccount": {
+    "description": "budgetFabAccount"
+  },
+  "budgetFabExpense": "Budget Fab Expense",
+  "@budgetFabExpense": {
+    "description": "budgetFabExpense"
+  },
+  "budgetFabIncome": "Budget Fab Income",
+  "@budgetFabIncome": {
+    "description": "budgetFabIncome"
+  },
+  "budgetFabTransfer": "Budget Fab Transfer",
+  "@budgetFabTransfer": {
+    "description": "budgetFabTransfer"
+  },
+  "budgetMonthExpense": "Gastos del mes",
+  "@budgetMonthExpense": {
+    "description": "budgetMonthExpense"
+  },
+  "budgetMonthIncome": "Ingresos del mes",
+  "@budgetMonthIncome": {
+    "description": "budgetMonthIncome"
+  },
+  "budgetNoReceipts": "Aún no hay recibos",
+  "@budgetNoReceipts": {
+    "description": "budgetNoReceipts"
+  },
+  "budgetNoTransactions": "Aún no hay transacciones",
+  "@budgetNoTransactions": {
+    "description": "budgetNoTransactions"
+  },
+  "budgetPendingReceipts": "{count} recibo(s) pendiente(s)",
+  "@budgetPendingReceipts": {
+    "description": "budgetPendingReceipts",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "budgetRecentTransactions": "Transacciones recientes",
+  "@budgetRecentTransactions": {
+    "description": "budgetRecentTransactions"
+  },
+  "budgetThisMonth": "Budget This Month",
+  "@budgetThisMonth": {
+    "description": "budgetThisMonth"
+  },
+  "budgetViewAll": "Ver todo",
+  "@budgetViewAll": {
+    "description": "budgetViewAll"
+  },
+  "commonDelete": "Eliminar",
+  "@commonDelete": {
+    "description": "commonDelete"
+  },
+  "receiptAppBar": "Recibo",
+  "@receiptAppBar": {
+    "description": "receiptAppBar"
+  },
+  "receiptCreateDraft": "Crear borrador",
+  "@receiptCreateDraft": {
+    "description": "receiptCreateDraft"
+  },
+  "receiptDeleteConfirmBody": "¿Eliminar este recibo?",
+  "@receiptDeleteConfirmBody": {
+    "description": "receiptDeleteConfirmBody"
+  },
+  "receiptDeleteConfirmTitle": "¿Eliminar el recibo?",
+  "@receiptDeleteConfirmTitle": {
+    "description": "receiptDeleteConfirmTitle"
+  },
+  "receiptEmptyBody": "Aún no hay recibos. Toma una foto de un recibo para empezar a registrar.",
+  "@receiptEmptyBody": {
+    "description": "receiptEmptyBody"
+  },
+  "receiptListAppBar": "Recibos",
+  "@receiptListAppBar": {
+    "description": "receiptListAppBar"
+  },
+  "receiptNotFound": "Recibo no encontrado",
+  "@receiptNotFound": {
+    "description": "receiptNotFound"
+  },
+  "receiptNotParsed": "Aún sin analizar",
+  "@receiptNotParsed": {
+    "description": "receiptNotParsed"
+  },
+  "receiptParsed": "Analizado",
+  "@receiptParsed": {
+    "description": "receiptParsed"
+  },
+  "receiptParsing": "Analizando el recibo\u2026",
+  "@receiptParsing": {
+    "description": "Shown while the server-side OCR job is running on a receipt"
+  },
+  "receiptParsedData": "Datos analizados",
+  "@receiptParsedData": {
+    "description": "receiptParsedData"
+  },
+  "receiptPickGallery": "Desde la galería",
+  "@receiptPickGallery": {
+    "description": "receiptPickGallery"
+  },
+  "receiptReviewDraft": "Revisar borrador",
+  "@receiptReviewDraft": {
+    "description": "receiptReviewDraft"
+  },
+  "receiptStatusLabel": "{status}",
+  "@receiptStatusLabel": {
+    "description": "receiptStatusLabel",
+    "placeholders": {
+      "status": {
+        "type": "String"
+      }
+    }
+  },
+  "receiptStatusShort": "{status}",
+  "@receiptStatusShort": {
+    "description": "receiptStatusShort",
+    "placeholders": {
+      "status": {
+        "type": "String"
+      }
+    }
+  },
+  "receiptTakePhoto": "Tomar foto",
+  "@receiptTakePhoto": {
+    "description": "receiptTakePhoto"
+  },
+  "receiptUpload": "Subir",
+  "@receiptUpload": {
+    "description": "receiptUpload"
+  },
+  "settingsCurrencyBudget": "Moneda del presupuesto",
+  "@settingsCurrencyBudget": {
+    "description": "settingsCurrencyBudget"
+  },
+  "settingsFxRates": "Tasas de cambio",
+  "@settingsFxRates": {
+    "description": "settingsFxRates"
+  },
+  "settingsFxRatesEmpty": "No hay tasas de cambio configuradas",
+  "@settingsFxRatesEmpty": {
+    "description": "settingsFxRatesEmpty"
+  },
+  "settingsFxRefresh": "Actualizar tasas",
+  "@settingsFxRefresh": {
+    "description": "settingsFxRefresh"
+  },
+  "transactionAmountInvalid": "Escribe un importe válido",
+  "@transactionAmountInvalid": {
+    "description": "transactionAmountInvalid"
+  },
+  "transactionCategoryLabel": "Categoría",
+  "@transactionCategoryLabel": {
+    "description": "transactionCategoryLabel"
+  },
+  "transactionConvertedLabel": "≈ {amount} en moneda base",
+  "@transactionConvertedLabel": {
+    "description": "transactionConvertedLabel",
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "transactionDraft": "Borrador",
+  "@transactionDraft": {
+    "description": "transactionDraft"
+  },
+  "transactionDraftHint": "Borrador de un recibo escaneado: revisa los datos antes de guardar",
+  "@transactionDraftHint": {
+    "description": "transactionDraftHint"
+  },
+  "transactionHasReceipt": "Recibo adjunto",
+  "@transactionHasReceipt": {
+    "description": "transactionHasReceipt"
+  },
+  "transactionListAppBar": "Transacciones",
+  "@transactionListAppBar": {
+    "description": "transactionListAppBar"
+  },
+  "transactionTypeExpense": "Gasto",
+  "@transactionTypeExpense": {
+    "description": "transactionTypeExpense"
+  },
+  "transactionTypeIncome": "Ingreso",
+  "@transactionTypeIncome": {
+    "description": "transactionTypeIncome"
+  },
+  "transactionTypeTransfer": "Transferencia",
+  "@transactionTypeTransfer": {
+    "description": "transactionTypeTransfer"
+  },
+  "budgetAppBar": "Presupuesto",
+  "@budgetAppBar": {
+    "description": "budgetAppBar"
+  },
+  "budgetSubtitle": "Cuentas, transacciones y recibos",
+  "@budgetSubtitle": {
+    "description": "budgetSubtitle"
+  },
+  "budgetTotalBalance": "Saldo total",
+  "@budgetTotalBalance": {
+    "description": "budgetTotalBalance"
+  },
+  "budgetNetWorth": "Patrimonio neto",
+  "@budgetNetWorth": {
+    "description": "budgetNetWorth"
+  },
+  "budgetIncomeLabel": "Ingresos",
+  "@budgetIncomeLabel": {
+    "description": "budgetIncomeLabel"
+  },
+  "budgetExpenseLabel": "Gastos",
+  "@budgetExpenseLabel": {
+    "description": "budgetExpenseLabel"
+  },
+  "budgetEmptyAccounts": "Aún no hay cuentas. Vienen del servidor: descarga Budget en Sync.",
+  "@budgetEmptyAccounts": {
+    "description": "budgetEmptyAccounts"
+  },
+  "budgetAddAccount": "Agregar cuenta",
+  "@budgetAddAccount": {
+    "description": "budgetAddAccount"
+  },
+  "budgetAddTransaction": "Agregar transacción",
+  "@budgetAddTransaction": {
+    "description": "budgetAddTransaction"
+  },
+  "accountFormTitleNew": "Nueva cuenta",
+  "@accountFormTitleNew": {
+    "description": "accountFormTitleNew"
+  },
+  "accountFormTitleEdit": "Editar cuenta",
+  "@accountFormTitleEdit": {
+    "description": "accountFormTitleEdit"
+  },
+  "accountNameLabel": "Nombre",
+  "@accountNameLabel": {
+    "description": "accountNameLabel"
+  },
+  "accountTypeLabel": "Tipo",
+  "@accountTypeLabel": {
+    "description": "accountTypeLabel"
+  },
+  "accountCurrencyLabel": "Moneda",
+  "@accountCurrencyLabel": {
+    "description": "accountCurrencyLabel"
+  },
+  "accountInitialBalanceLabel": "Saldo inicial",
+  "@accountInitialBalanceLabel": {
+    "description": "accountInitialBalanceLabel"
+  },
+  "accountSave": "Guardar",
+  "@accountSave": {
+    "description": "accountSave"
+  },
+  "accountDetailTitle": "Cuenta",
+  "@accountDetailTitle": {
+    "description": "accountDetailTitle"
+  },
+  "accountDelete": "Eliminar cuenta",
+  "@accountDelete": {
+    "description": "accountDelete"
+  },
+  "accountTransactionsTitle": "Transacciones",
+  "@accountTransactionsTitle": {
+    "description": "accountTransactionsTitle"
+  },
+  "accountBalanceLabel": "Saldo",
+  "@accountBalanceLabel": {
+    "description": "accountBalanceLabel"
+  },
+  "accountEdit": "Editar",
+  "@accountEdit": {
+    "description": "accountEdit"
+  },
+  "transactionFormNewExpenseTitle": "Nuevo gasto",
+  "@transactionFormNewExpenseTitle": {
+    "description": "transactionFormNewExpenseTitle"
+  },
+  "transactionFormNewIncomeTitle": "Nuevo ingreso",
+  "@transactionFormNewIncomeTitle": {
+    "description": "transactionFormNewIncomeTitle"
+  },
+  "transactionFormTransferTitle": "Transferencia",
+  "@transactionFormTransferTitle": {
+    "description": "transactionFormTransferTitle"
+  },
+  "transactionFormEditTitle": "Editar transacción",
+  "@transactionFormEditTitle": {
+    "description": "transactionFormEditTitle"
+  },
+  "transactionTypeLabel": "Tipo",
+  "@transactionTypeLabel": {
+    "description": "transactionTypeLabel"
+  },
+  "transactionAmountLabel": "Monto",
+  "@transactionAmountLabel": {
+    "description": "transactionAmountLabel"
+  },
+  "transactionCurrencyLabel": "Moneda",
+  "@transactionCurrencyLabel": {
+    "description": "transactionCurrencyLabel"
+  },
+  "transactionDateLabel": "Fecha",
+  "@transactionDateLabel": {
+    "description": "transactionDateLabel"
+  },
+  "transactionNoteLabel": "Nota",
+  "@transactionNoteLabel": {
+    "description": "transactionNoteLabel"
+  },
+  "transactionAccountLabel": "Cuenta",
+  "@transactionAccountLabel": {
+    "description": "transactionAccountLabel"
+  },
+  "transactionToAccountLabel": "A la cuenta",
+  "@transactionToAccountLabel": {
+    "description": "transactionToAccountLabel"
+  },
+  "transactionReceiptLabel": "Recibo",
+  "@transactionReceiptLabel": {
+    "description": "transactionReceiptLabel"
+  },
+  "transactionSave": "Guardar",
+  "@transactionSave": {
+    "description": "transactionSave"
+  },
+  "transactionDelete": "Eliminar",
+  "@transactionDelete": {
+    "description": "transactionDelete"
+  },
+  "transactionDraftBadge": "Borrador",
+  "@transactionDraftBadge": {
+    "description": "transactionDraftBadge"
+  },
+  "transactionConfirmDraft": "Confirmar",
+  "@transactionConfirmDraft": {
+    "description": "transactionConfirmDraft"
+  },
+  "transactionTransferSameAccount": "La transferencia requiere dos cuentas distintas.",
+  "@transactionTransferSameAccount": {
+    "description": "transactionTransferSameAccount"
+  },
+  "transactionAccountRequired": "Se requiere una cuenta.",
+  "@transactionAccountRequired": {
+    "description": "transactionAccountRequired"
+  },
+  "transactionTransferAccountsRequired": "Ambas cuentas son requeridas para una transferencia.",
+  "@transactionTransferAccountsRequired": {
+    "description": "transactionTransferAccountsRequired"
+  },
+  "transactionAmountPositive": "El monto debe ser mayor que cero.",
+  "@transactionAmountPositive": {
+    "description": "transactionAmountPositive"
+  },
+  "receiptListTitle": "Recibos",
+  "@receiptListTitle": {
+    "description": "receiptListTitle"
+  },
+  "receiptCapture": "Capturar recibo",
+  "@receiptCapture": {
+    "description": "receiptCapture"
+  },
+  "receiptCaptureStandalone": "Recibo independiente",
+  "@receiptCaptureStandalone": {
+    "description": "receiptCaptureStandalone"
+  },
+  "receiptUploadError": "Error al enviar el recibo",
+  "@receiptUploadError": {
+    "description": "receiptUploadError"
+  },
+  "receiptViewTitle": "Recibo",
+  "@receiptViewTitle": {
+    "description": "receiptViewTitle"
+  },
+  "receiptStatusLocal": "Local",
+  "@receiptStatusLocal": {
+    "description": "receiptStatusLocal"
+  },
+  "receiptStatusUploading": "Enviando",
+  "@receiptStatusUploading": {
+    "description": "receiptStatusUploading"
+  },
+  "receiptStatusUploaded": "Enviado",
+  "@receiptStatusUploaded": {
+    "description": "receiptStatusUploaded"
+  },
+  "receiptStatusError": "Error",
+  "@receiptStatusError": {
+    "description": "receiptStatusError"
+  },
+  "receiptAttach": "Adjuntar a la transacción",
+  "@receiptAttach": {
+    "description": "receiptAttach"
+  },
+  "receiptChooseSource": "Elegir origen",
+  "@receiptChooseSource": {
+    "description": "receiptChooseSource"
+  },
+  "receiptFromCamera": "Cámara",
+  "@receiptFromCamera": {
+    "description": "receiptFromCamera"
+  },
+  "receiptFromGallery": "Galería",
+  "@receiptFromGallery": {
+    "description": "receiptFromGallery"
+  },
+  "commonRetry": "Reintentar",
+  "@commonRetry": {
+    "description": "commonRetry"
+  },
+  "settingsBaseCurrency": "Moneda base",
+  "@settingsBaseCurrency": {
+    "description": "settingsBaseCurrency"
+  },
+  "settingsCategoryFx": "Tipos de cambio",
+  "@settingsCategoryFx": {
+    "description": "settingsCategoryFx"
+  },
+  "settingsRefreshRates": "Actualizar tasas",
+  "@settingsRefreshRates": {
+    "description": "settingsRefreshRates"
+  },
+  "settingsEditRate": "Editar tasa",
+  "@settingsEditRate": {
+    "description": "settingsEditRate"
+  },
+  "settingsRateBase": "Por 1 {base}",
+  "@settingsRateBase": {
+    "description": "settingsRateBase"
+  },
+  "settingsRateInvalid": "Ingrese una tasa positiva.",
+  "@settingsRateInvalid": {
+    "description": "settingsRateInvalid"
+  },
+  "tabBudget": "Presupuesto",
+  "@tabBudget": {
+    "description": "tabBudget"
+  },
+  "plannerViewDay": "Vista de día",
+  "plannerViewWeek": "Vista semanal",
+  "plannerViewMonth": "Vista mensual",
+  "plannerGoToday": "Ir a hoy",
+  "plannerViewGoals": "Vista de metas",
+  "plannerModeTimeline": "Cronología",
+  "plannerModeInitiatives": "Iniciativas",
+  "prioritiesTitle": "Tags",
+  "prioritiesManage": "Gestionar tags",
+  "prioritiesAdd": "Añadir tag",
+  "prioritiesRename": "Renombrar tag",
+  "prioritiesNameLabel": "Nombre",
+  "prioritiesNameRequired": "Introduce un nombre",
+  "prioritiesAlreadyExists": "Ya existe un tag con este nombre.",
+  "prioritiesColor": "Color",
+  "prioritiesDeleteConfirmTitle": "¿Eliminar tag?",
+  "prioritiesDeleteConfirmBody": "«{name}» se quitará de {count, plural, =0{ningún elemento} other{{count} elementos}}.",
+  "prioritiesEmpty": "Aún no hay tags. Crea uno para organizar tus metas, tareas y notas.",
+  "prioritiesUsageCount": "{count, plural, =0{sin uso} =1{1 elemento} other{{count} elementos}}",
+  "tagsFilterAll": "Todos",
+  "initiativesEmptyAllTitle": "Aún no hay metas",
+  "initiativesEmptyAll": "Crea una meta a lograr.",
+  "initiativesEmptyFilterTitle": "No hay iniciativas que coincidan",
+  "initiativesEmptyFilter": "Ninguna meta lleva los tags seleccionados.",
+  "goalsNew": "Nueva meta",
+  "goalsEdit": "Editar meta",
+  "goalsMissing": "Meta no encontrada.",
+  "goalsFormTitleLabel": "Meta",
+  "goalsFormTitleHint": "p. ej. Correr una carrera de 10k",
+  "goalsFormTitleRequired": "Introduce una meta",
+  "goalsFormDescriptionLabel": "Descripción",
+  "goalsFormStartLabel": "Fecha de inicio",
+  "goalsFormEndLabel": "Fecha objetivo (opcional)",
+  "goalsNoEndDate": "Sin fecha límite",
+  "goalsFormStatusLabel": "Estado",
+  "goalsStatusPlanned": "Planificada",
+  "goalsStatusActive": "Activa",
+  "goalsStatusDone": "Completada",
+  "goalsStatusAborted": "Abandonada",
+  "goalsTargetTypeLabel": "Objetivo",
+  "goalsTargetTypeNone": "Ninguno",
+  "goalsTargetTypeNumeric": "Numérico",
+  "goalsTargetTypeBoolean": "Logro",
+  "goalsTargetValueLabel": "Valor objetivo",
+  "goalsTargetValueInvalid": "Introduce un número",
+  "goalsUnitLabel": "Unidad",
+  "goalsBaselineLabel": "Valor inicial",
+  "goalsReminderLabel": "Recordatorio diario de la meta",
+  "goalsReminderSubtitle": "Una notificación mantiene esta meta presente.",
+  "goalsReminderTimeLabel": "Hora del recordatorio",
+  "goalsRelatedTasks": "Tareas relacionadas",
+  "goalsNoLinkedTasks": "Aún no hay tareas relacionadas.",
+  "goalsDeleteConfirmTitle": "¿Eliminar meta?",
+  "goalsDeleteConfirmBody": "La meta y su registro de progreso se eliminarán permanentemente.",
+  "goalsMarkActive": "Activar",
+  "goalsMarkDone": "Marcar completada",
+  "goalsAbort": "Abandonar",
+  "goalsReopen": "Reabrir",
+  "goalsProgressSection": "Progreso",
+  "goalsRecordProgress": "Registrar progreso",
+  "goalsCurrentValueLabel": "Actual",
+  "goalsTargetLabel": "Objetivo",
+  "goalsAchievedQuestion": "¿Logrado? (1 = sí)",
+  "goalsAchieved": "Lograda",
+  "goalsNotAchieved": "Todavía no",
+  "goalsProgressNoteHint": "Nota (opcional)",
+  "goalsProgressDateLabel": "Registrado el",
+  "goalsLogTitle": "Registro",
+  "goalsNoProgressYet": "Nada registrado todavía.",
+  "goalsEmptyAllTitle": "Aún no hay metas",
+  "goalsEmptyAll": "Define un resultado a largo plazo y vincúlalo a tus prioridades.",
+  "goalsEmptyFilterTitle": "No hay metas aquí",
+  "goalsEmptyFilter": "Ninguna meta lleva las prioridades seleccionadas.",
+  "cascadeDeleteBody": "This will be permanently deleted.",
+  "cascadeDeleteBodyWithTasks": "Also delete {count} linked task(s)? You can keep them or delete them together.",
+  "@cascadeDeleteBodyWithTasks": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "cascadeDeleteOnly": "Delete only",
+  "cascadeDeleteWithTasks": "Delete with tasks",
+  "settingsCascadeDeleteLabel": "Delete behavior",
+  "settingsCascadeDeleteHelp": "Al eliminar una meta, elige si también se eliminan sus tareas vinculadas.",
+  "settingsCascadeAsk": "Ask each time",
+  "settingsCascadeAlways": "Always delete tasks",
+  "settingsCascadeNever": "Never delete tasks",
+  "templatesDuplicate": "Duplicate",
+  "cascadeDeleteTitleWithTasks": "Delete linked tasks?",
+  "cascadeDeleteKeepTasks": "Keep tasks",
+  "goalDeleted": "Goal \"{name}\" deleted",
+  "@goalDeleted": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "dashboardCalorieTargetEmptyTitle": "Complete your profile",
+  "dashboardCalorieTargetEmptyBody": "Add your age, gender, weight and height to see your daily calorie target.",
+  "dashboardMacroEmptyTitle": "Complete your profile",
+  "dashboardMacroEmptyBody": "Add your profile details to see macro targets.",
+  "dashboardMacroEmptyCta": "Complete profile",
+  "dashboardWeeklyEmptyTitle": "No workouts yet",
+  "dashboardWeeklyEmptyBody": "Log your first workout or sync from server.",
+  "dashboardWeeklyEmptyCtaCreate": "Add workout",
+  "dashboardWeeklyEmptyCtaSync": "Sync exercises",
+  "dashboardUpcomingEmptyCta": "Add task",
+  "dashboardLatestEmptyCta": "Add workout",
+  "receiptsNonePending": "Nada pendiente de enviar",
+  "@receiptsNonePending": {
+    "description": "receiptsNonePending"
+  },
+  "receiptListSentNote": "Los recibos enviados se eliminan del teléfono y viven en el servidor.",
+  "@receiptListSentNote": {
+    "description": "receiptListSentNote"
+  },
+  "receiptSendAll": "Enviar todo",
+  "@receiptSendAll": {
+    "description": "receiptSendAll"
+  },
+  "receiptSendSelected": "Enviar seleccionados",
+  "@receiptSendSelected": {
+    "description": "receiptSendSelected"
+  },
+  "receiptSelectedCount": "{count} seleccionado(s)",
+  "@receiptSelectedCount": {
+    "description": "receiptSelectedCount",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "receiptSendingProgress": "Enviando {done} de {total}",
+  "@receiptSendingProgress": {
+    "description": "receiptSendingProgress",
+    "placeholders": {
+      "done": { "type": "int" },
+      "total": { "type": "int" }
+    }
+  },
+  "receiptSentCount": "{count} enviado(s)",
+  "@receiptSentCount": {
+    "description": "receiptSentCount",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "receiptFailedCount": "{count} fallido(s)",
+  "@receiptFailedCount": {
+    "description": "receiptFailedCount",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "receiptNoPictureCount": "{count} sin imagen",
+  "@receiptNoPictureCount": {
+    "description": "receiptNoPictureCount",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "receiptSaveFailedCount": "{count} no se pudo añadir",
+  "@receiptSaveFailedCount": {
+    "description": "receiptSaveFailedCount",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "receiptsNoServer": "No hay servidor de sincronización configurado: los recibos se quedan en este teléfono.",
+  "@receiptsNoServer": {
+    "description": "receiptsNoServer"
+  },
+  "receiptOpenSync": "Abrir ajustes de sincronización",
+  "@receiptOpenSync": {
+    "description": "receiptOpenSync"
+  },
+  "receiptStatusParsing": "Leyendo…",
+  "@receiptStatusParsing": {
+    "description": "receiptStatusParsing"
+  },
+  "syncHubTitle": "Sincronización y copia de seguridad",
+  "syncGlobalPool": "Fondo global",
+  "syncGlobalPoolHint": "Descargar ejercicios, ingredientes y divisas compartidos",
+  "syncPersonalPool": "Fondo personal",
+  "syncPersonalPoolHint": "Enviar/descargar tus tareas, notas, objetivos, entrenamientos, plantillas, comidas, cuerpo, presupuesto",
+  "syncLocalBackup": "Copia local",
+  "syncLocalBackupHint": "Exportar a un archivo o restaurar desde un archivo",
+  "syncErrorUnreachable": "No se puede contactar con el servidor en {url}. Comprueba que el servidor de sincronización está en marcha en el ordenador y que el teléfono está en la misma red Wi-Fi (o configurado con adb reverse). Usa «Probar /health» arriba para reintentar.",
+  "syncErrorServerTooOld": "Este servidor es una versión antigua que aún no puede recibir estos datos. Actualiza el servidor de sincronización en el ordenador y vuelve a enviar.",
+  "syncErrorUnknownOperation": "El servidor no reconoce esta operación de sincronización; puede que su versión sea demasiado antigua. Actualiza el servidor en el ordenador y vuelve a intentarlo.",
+  "syncErrorKeyRejected": "El servidor rechazó la clave API. Revisa la clave de este servidor (elimínalo y vuelve a añadirlo o a escanear el código QR).",
+  "syncErrorTooLarge": "Estos datos son demasiado grandes para que el servidor los acepte de una vez. Envía menos categorías a la vez (desmarca algunas casillas arriba).",
+  "syncErrorServerInternal": "El servidor tuvo un problema interno al recibir estos datos. Su actividad reciente quedó registrada en el ordenador; revisa la consola del servidor.",
+  "syncConnected": "✓ Conectado ({url})",
+  "syncConnectionFailed": "Error de conexión: {reason}",
+  "syncAddServer": "Añadir servidor",
+  "syncServerUrl": "URL del servidor",
+  "syncApiKey": "Clave API",
+  "commonAdd": "Añadir",
+  "syncInvalidUrl": "URL no válida",
+  "syncApiKeyRequired": "Se requiere la clave API",
+  "syncServerExists": "El servidor ya existe",
+  "syncServers": "Servidores",
+  "syncServersHint": "Añade varios pares de URL + clave API. Selecciona el activo para sincronizar. Mantén adb reverse + http://127.0.0.1:3030 para el punto de acceso.",
+  "syncNoServers": "Aún no hay servidores; añade uno con Escanear QR o Añadir",
+  "syncRemoveServerTitle": "¿Eliminar el servidor?",
+  "syncRemoveServerBody": "¿Eliminar {label}?",
+  "syncScanQr": "Escanear QR",
+  "syncNoActiveServer": "No hay servidor activo",
+  "syncTestHealth": "Probar /health",
+  "syncNever": "nunca",
+  "syncMinutesAgo": "hace {n} min",
+  "syncHoursAgo": "hace {n} h",
+  "syncDaysAgo": "hace {n} d",
+  "syncLastSync": "Última sincronización: {when}",
+  "commonLoading": "Cargando…",
+  "syncSelectExercises": "Elegir ejercicios…",
+  "syncSelectIngredients": "Elegir ingredientes…",
+  "syncNoExercisesOnServer": "No hay ejercicios en el servidor",
+  "syncNoIngredientsOnServer": "No hay ingredientes en el servidor",
+  "syncSelectServerExercises": "Elegir ejercicios del servidor",
+  "syncSearchServerExercises": "Buscar ejercicios del servidor",
+  "syncSelectServerIngredients": "Elegir ingredientes del servidor",
+  "syncSearchServerIngredients": "Buscar ingredientes del servidor",
+  "syncRefreshList": "Actualizar la lista",
+  "syncCouldNotPush": "No se pudo enviar {entity}: {reason}",
+  "syncCouldNotPull": "No se pudo descargar {entity}: {reason}",
+  "syncUnknownError": "error desconocido",
+  "syncPulledWithErrors": "Descargado con errores: {entities}",
+  "syncRelatedExercises": "Ejercicios (relacionados)",
+  "syncPushEntity": "Enviar {entity}",
+  "syncPullEntity": "Descargar {entity}",
+  "syncExerciseUpdates": "Actualizar los ejercicios de este teléfono",
+  "syncPushAll": "Enviar todo",
+  "syncPullAll": "Descargar todo",
+  "syncEntityTags": "Etiquetas",
+  "syncEntityExercises": "Ejercicios",
+  "syncEntityTasks": "Tareas",
+  "syncEntityNotes": "Notas",
+  "syncEntityGoals": "Objetivos",
+  "syncEntityWorkouts": "Entrenamientos",
+  "syncEntityTemplates": "Plantillas",
+  "syncEntityStores": "Tiendas",
+  "syncEntityIngredients": "Ingredientes",
+  "syncEntityFoods": "Alimentos",
+  "syncEntityMeals": "Comidas",
+  "syncEntityBody": "Cuerpo",
+  "syncEntityBudget": "Presupuesto",
+  "syncEntityTransactions": "Transacciones",
+  "syncEntityReceipts": "Recibos",
+  "syncBackupFormatHint": "JSON → .json.gz (comprimido, filtrado por la selección)",
+  "syncBackupGroupsSelected": "{selected}/{total} grupos: se aplica a Exportar e Importar",
+  "syncExport": "Exportar",
+  "syncImport": "Importar",
+  "syncSelectOneGroup": "Selecciona al menos un grupo",
+  "syncExportJson": "Exportar JSON ({count})",
+  "syncImportJson": "Importar JSON",
+  "syncServerCopy": "Copia en el servidor",
+  "syncServerCopyHint": "Subir una copia JSON comprimida o restaurar la guardada en el ordenador",
+  "syncBackUpToServer": "Copiar al servidor",
+  "syncRestoreFromServer": "Restaurar desde el servidor",
+  "syncReplaceLocalTitle": "¿Reemplazar los datos locales?",
+  "syncReplaceFromServerBody": "La importación borrará las filas existentes de cada grupo respaldado y restaurará la copia guardada en el servidor.",
+  "syncReplaceFromFileBody": "La importación borrará las filas existentes de estos grupos y restaurará la copia: {groups}.",
+  "syncEntityCurrencies": "Divisas",
+  "syncNotConfiguredOpenHub": "Servidor de sincronización no configurado: abre Sincronización y copia de seguridad para definir la URL",
+  "syncTimeoutWithSeconds": "Servidor inaccesible: revisa la URL/clave o aumenta el tiempo de espera en Ajustes → Avanzado ({seconds} s)",
+  "commonOpen": "Abrir",
+  "syncNow": "Sincronizar ahora",
+  "syncNowHint": "Envía tus cambios y luego trae los del servidor",
+  "syncStep": "Sincronizando {entity}…",
+  "syncYourData": "Tus datos",
+  "syncShowAll": "Ver los {count}",
+  "syncShowLess": "Ver menos",
+  "syncLibraryTitle": "Biblioteca del servidor",
+  "syncLibraryHint": "Nada se descarga solo. Elige lo que quieras en este teléfono.",
+  "syncOnPhoneCount": "{count} en este teléfono",
+  "syncBrowse": "Explorar",
+  "syncBackups": "Copias de seguridad",
+  "syncBackupsSubtitle": "Exportar archivo · copia en el servidor · restaurar",
+  "syncServerSheetTitle": "Servidor",
+  "syncStatusConnected": "{server} · conectado",
+  "syncStatusOffline": "{server} · no disponible",
+  "syncStatusChecking": "{server} · comprobando…",
+  "syncNoServerYet": "Aún no hay servidor",
+  "syncRescanQr": "Volver a escanear el QR",
+  "syncRescanQrHint": "Úsalo si cambió la dirección o la clave del ordenador. Sustituye la URL y la clave de este servidor.",
+  "syncRescanQrTooltip": "Volver a escanear el QR del servidor",
+  "syncTestConnection": "Probar conexión",
+  "syncAddServerByHand": "Añadir un servidor a mano",
+  "syncServerUpdated": "Servidor actualizado",
+  "syncSendToServer": "Enviar al servidor",
+  "syncGetFromServer": "Traer del servidor",
+  "syncRescan": "Escanear",
+  "syncCantReach": "No se puede conectar con {server}",
+  "syncCantReachHint": "Tus datos siguen en este teléfono. Vuelve a escanear si cambió la dirección del ordenador.",
+  "syncBackup": "Copia de seguridad",
+  "commonError": "Error",
+  "dashboardStableTrend": "Tendencia estable",
+  "dashboardTrendingDown": "→ tendencia a la baja",
+  "dashboardTrendingUp": "→ tendencia al alza",
+  "dashboardDelta7d": "{delta} (7 d)",
+  "dashboardDelta30d": "{delta} (30 d)",
+  "dashboardToday": "Hoy",
+  "budgetRecent": "Recientes",
+  "settingsSync": "Sincronización",
+  "settingsSyncSubtitle": "Servidores y copias: abrir Sincronización y copia de seguridad",
+  "selectSheetTitle": "Seleccionar",
+  "selectSheetCount": "{count} elementos",
+  "selectSheetSelectAll": "Seleccionar todo",
+  "selectSheetSyncSelected": "Sincronizar selección ({count})",
+  "wizardSkip": "Omitir",
+  "wizardDone": "Listo",
+  "ingredientOffApply": "Aplicar al formulario",
+  "ingredientOffImport": "Guardar en el servidor y aplicar",
+  "ingredientOffShare": "Compartir el enlace de OpenFoodFacts",
+  "workoutStartedNoNotification": "Entrenamiento iniciado, pero no se pudo mostrar la notificación. Permite las notificaciones y pon la batería en Sin restricciones.",
+  "syncQrInvalid": "QR no válido: se esperaba {payload}",
+  "syncQrHint": "Apunta la cámara a un QR con {payload}",
+  "dashboardNutrition": "Nutrición",
+  "dashboardTasks": "Tareas",
+  "dashboardTraining": "Entrenamiento",
+  "dashboardWeight": "Peso",
+  "dashboardMoney": "Dinero",
+  "dashboardKcalLeft": "quedan {count}",
+  "dashboardKcalOver": "{count} de más",
+  "dashboardNoMealsToday": "Aún no has registrado nada hoy.",
+  "dashboardLogMeal": "Registrar comida",
+  "dashboardTasksDone": "{done} de {total} hechas",
+  "dashboardTasksMore": "+{count} más",
+  "dashboardNoTasksToday": "Nada planeado para hoy.",
+  "dashboardThisWeek": "Esta semana",
+  "dashboardStartedAt": "Empezado a las {time}",
+  "dashboardContinue": "Continuar",
+  "dashboardGoalsActive": "{count} activos",
+  "dashboardGoalsEmptyHint": "Aún no hay objetivos. Sigue un levantamiento, un ahorro o una distancia.",
+  "dashboardSetGoal": "Crear objetivo",
+  "dashboardNoAccounts": "Aún no hay cuentas. Llegan del servidor al sincronizar.",
+  "dashboardSpent": "gastado",
+  "dashboardIncome": "Ingresos {amount}",
+  "syncSending": "Enviando {entity}…",
+  "syncFetching": "Recibiendo {entity}…",
+  "syncOpen": "Abrir sincronización",
+  "settingsDashboard": "Panel",
+  "settingsDashboardSubtitle": "Tarjetas y su orden",
+  "settingsDashboardHint": "Arrastra para reordenar. Las tarjetas desactivadas se ocultan.",
+  "settingsResetOrder": "Restablecer",
+  "settingsSearch": "Buscar ajustes",
+  "settingsNoResults": "Ningún ajuste coincide con «{query}»",
+  "settingsMore": "Más",
+  "settingsPalettes": "Paletas",
+  "settingsGeneral": "General",
+  "trainingTitle": "Entrenamiento",
+  "trainingRecent": "Recientes",
+  "trainingAll": "Todo",
+  "trainingStart": "Empezar",
+  "trainingStartAgain": "Repetir",
+  "trainingNew": "Nuevo",
+  "trainingNewWorkout": "Nuevo entrenamiento",
+  "trainingNoWorkouts": "Tus entrenamientos aparecerán aquí al terminar uno. Empieza con +.",
+  "trainingNoTemplates": "Guarda cualquier entrenamiento como plantilla desde su menú ⋮.",
+  "trainingLastDone": "último {day} · ×{count}",
+  "trainingLast": "último {day}",
+  "trainingNeverDone": "aún sin hacer",
+  "trainingTemplateSize": "{exercises} ej · {sets} series",
+  "trainingRunningFor": "{minutes} min hasta ahora",
+  "trainingWorkouts": "Entrenamientos",
+  "trainingSearchWorkouts": "Buscar entrenamientos",
+  "trainingAllTime": "Todo",
+  "trainingRange": "Rango",
+  "trainingLastDays": "Últimos {count} días",
+  "trainingLastMonths": "Últimos {count} meses",
+  "trainingThisYear": "Este año",
+  "trainingPickDates": "Elegir fechas",
+  "trainingNoMatchTitle": "No hay entrenamientos",
+  "trainingNoMatchBody": "Prueba otro mes o rango.",
+  "trainingCascadeExercises": "Ejercicios",
+  "trainingCascadeSets": "Series planificadas",
+  "trainingSearchTemplates": "Buscar plantillas",
+  "workoutDetailPrLine": "{count} récord · {detail}",
+  "workoutDetailVsLast": "{change} vs la última vez",
+  "workoutDetailTime": "Tiempo",
+  "workoutDetailSets": "Series",
+  "workoutDetailAvgRest": "Descanso medio",
+  "workoutDetailBurned": "Quemadas",
+  "workoutDetailSaveTemplate": "Guardar como plantilla",
+  "workoutDetailOther": "Otros",
+  "workoutDetailDelete": "Eliminar entrenamiento",
+  "workoutDetailDeleteConsequence": "También elimina {count} series registradas",
+  "workoutDetailFromTemplate": "De la plantilla {name}",
+  "workoutDetailSetsDone": "{count} series",
+  "workoutDetailAvgRestShort": "descanso medio {rest}",
+  "workoutDetailNotDone": "No hecha",
+  "trainingCascadeSetsDone": "Series registradas",
+  "exerciseFilterShow": "{count, plural, =1{Ver 1 ejercicio} other{Ver {count} ejercicios}}",
+  "exerciseDetailChartWeight": "Peso",
+  "exerciseDetailChartReps": "Reps",
+  "exerciseDetailChartVolume": "Volumen",
+  "exerciseDetailChartDuration": "Duración",
+  "exerciseDetailSessions": "Sesiones",
+  "exerciseDetailBest": "Mejor",
+  "exerciseDetailLast": "Última",
+  "exerciseDetailSessionCount": "Sesiones",
+  "exerciseDetailSince": "desde {date}",
+  "exerciseDetailMuscles": "Músculos",
+  "exerciseDetailDelete": "Eliminar ejercicio",
+  "macroProtein": "Proteína",
+  "macroCarbs": "Carbohidratos",
+  "macroFat": "Grasa",
+  "macroFiber": "Fibra",
+  "macroSodium": "Sodio",
+  "macroSugar": "Azúcar",
+  "foodHistoryFoods": "{count, plural, =1{1 alimento} other{{count} alimentos}}",
+  "foodHistoryEditMeal": "Editar comida",
+  "foodHistoryLogAgain": "Registrar de nuevo ahora",
+  "foodHistoryLoggedAgain": "Registrada de nuevo · {kcal} kcal",
+  "foodHistorySearch": "Buscar alimentos",
+  "foodHistoryNoMatchTitle": "No hay comidas",
+  "foodHistoryNoMatchBody": "Prueba otro mes, rango o búsqueda.",
+  "mealEditBarcodeUnknown": "Ningún ingrediente tiene el código {code}",
+  "mealEditItemName": "Comida",
+  "mealEditDelete": "Eliminar comida",
+  "mealEditDay": "día {eaten} kcal",
+  "mealEditDayOf": "día {eaten} / {target}",
+  "mealEditSearch": "Añadir alimento",
+  "mealEditScan": "Escanear código",
+  "mealEditNoMatch": "Ningún alimento coincide",
+  "mealEditRecent": "Recientes",
+  "mealEditRecipe": "Receta",
+  "mealEditLast": "último {grams} g",
+  "mealEditPer100": "{kcal} kcal/100 g",
+  "recipeSearch": "Buscar recetas",
+  "recipeSortNewest": "Recientes",
+  "recipeSortName": "Nombre",
+  "recipeSortKcal": "kcal",
+  "recipeCooked": "{grams} g cocinado",
+  "recipeEaten": "{grams} g comidos",
+  "recipeLeft": "quedan {grams} g",
+  "recipeNoneEaten": "{grams} g · nada comido aún",
+  "recipeAllEaten": "Todo comido",
+  "recipeFinished": "Terminada",
+  "recipeMarkFinished": "Marcar como terminada",
+  "recipeMarkUnfinished": "No terminada",
+  "recipeMarkedFinished": "\"{name}\" marcada como terminada",
+  "@recipeMarkedFinished": {"placeholders":{"name":{"type":"String"}}},
+  "recipeMarkedUnfinished": "\"{name}\" ya no está terminada",
+  "@recipeMarkedUnfinished": {"placeholders":{"name":{"type":"String"}}},
+  "recipeFilterActive": "Activas",
+  "recipeFilterAll": "Todas",
+  "recipeEdit": "Editar receta",
+  "recipeMissingIngredient": "Ingrediente que falta",
+  "recipeColIngredient": "Ingrediente",
+  "recipeTypeIngredient": "Escribe un ingrediente…",
+  "recipeRaw": "Crudo",
+  "recipePer100": "/100 g",
+  "recipeYield": "rendimiento {percent}%",
+  "recipeDelete": "Eliminar receta",
+  "recipeDeleteConsequence": "Las comidas ya registradas la conservan",
+  "recipeCookedWeight": "Peso cocinado",
+  "ingredientSearchCount": "Buscar {count} ingredientes",
+  "ingredientTabNutrition": "Nutrición",
+  "ingredientPer100": "por 100 g",
+  "ingredientCalories": "Calorías",
+  "ingredientOfWhichSugar": "de los cuales azúcar",
+  "ingredientDelete": "Eliminar ingrediente",
+  "ingredientDeleteConsequence": "Las recetas y comidas pasadas lo conservan",
+  "moneyTransferTo": "Transferencia a {account}",
+  "moneyTransferFrom": "Transferencia de {account}",
+  "moneyOriginalAt": "{amount} a 1 {currency} = {rate} {base}",
+  "moneyFieldAccounts": "Cuentas",
+  "moneyFieldAccount": "Cuenta",
+  "moneyFieldCategory": "Categoría",
+  "moneyFieldDate": "Fecha",
+  "moneyFieldNote": "Nota",
+  "moneyOpenStatement": "Abrir {account}",
+  "moneyThisMonth": "{amount} este mes",
+  "moneyGroupEveryday": "Día a día",
+  "moneyGroupSavings": "Ahorro e inversión",
+  "moneyGroupOther": "Otras",
+  "moneyRecent": "Recientes",
+  "moneySearch": "Buscar notas y categorías",
+  "moneyNoMatchTitle": "No hay movimientos",
+  "moneyNoMatchBody": "Prueba otros filtros.",
+  "moneyKindIn": "Ingresos",
+  "moneyKindOut": "Gastos",
+  "moneyKindTransfers": "Transferencias",
+  "moneyFilters": "Filtros",
+  "moneyFiltersCount": "Filtros · {count}",
+  "moneyClearFilters": "Borrar",
+  "moneyWhen": "Cuándo",
+  "moneyType": "Tipo",
+  "moneyShowCount": "{count, plural, =0{Ningún movimiento} =1{Mostrar 1 movimiento} other{Mostrar {count} movimientos}}",
+  "moneyIn": "Entra {amount}",
+  "moneyOut": "Sale {amount}",
+  "plannerViewsTooltip": "Día, semana o mes",
+  "plannerTabTasks": "Tareas",
+  "plannerTabGoals": "Objetivos",
+  "plannerDoneOf": "{done} de {total} hechas",
+  "quickAddEndTime": "Hora de fin (opcional)",
+  "quickAddRepeatNone": "No se repite",
+  "quickAddRepeatDaily": "Cada día",
+  "quickAddRepeatWeekly": "Cada semana",
+  "quickAddRepeatMonthly": "Cada mes",
+  "quickAddRepeat": "Repetir",
+  "quickAddNoGoal": "Sin objetivo",
+  "quickAddGoal": "Objetivo",
+  "quickAddTime": "Hora",
+  "quickAddHint": "Nueva tarea",
+  "quickAddAnother": "{count, plural, =1{Añadida · siguiente tarea} other{{count} añadidas · siguiente tarea}}",
+  "quickAddMore": "Más opciones",
+  "quickAddAdd": "Añadir",
+  "goalSourceManual": "Manual",
+  "goalLast": "último {when}",
+  "goalUpdated": "actualizado {when}",
+  "goalToday": "hoy",
+  "goalYesterday": "ayer",
+  "goalSourceExerciseBest": "Auto · mejor serie de {exercise}",
+  "goalSourceExerciseDistance": "Auto · {exercise} más largo",
+  "goalSourceWorkouts": "Auto · entrenamientos hechos",
+  "goalSourceBodyWeight": "Auto · peso corporal",
+  "goalSourceAccount": "Auto · saldo de {account}",
+  "goalSourceProtein": "Auto · proteína, media de 7 días",
+  "goalSourceTasks": "Auto · tareas vinculadas hechas",
+  "goalBy": "para {date}",
+  "goalTasksDone": "{done} de {total} tareas hechas",
+  "goalNext": "siguiente: {task}",
+  "goalOf": "de {target}",
+  "goalRecord": "Anotar",
+  "goalTabTasks": "Tareas · {count}",
+  "goalTrackTitle": "Medir el progreso con",
+  "goalTrackLabel": "Medir progreso",
+  "goalTrackManualHint": "Anotas cada valor tú",
+  "goalTrackPickExercise": "¿Qué ejercicio?",
+  "goalTrackExerciseBest": "Mejor serie",
+  "goalTrackExerciseBestHint": "El mayor peso levantado en un ejercicio",
+  "goalTrackExerciseDistance": "Mayor distancia",
+  "goalTrackExerciseDistanceHint": "La carrera, salida o nado más largo",
+  "goalTrackWorkouts": "Entrenamientos hechos",
+  "goalTrackWorkoutsHint": "Entrenamientos terminados desde el inicio",
+  "goalTrackBodyWeight": "Peso corporal",
+  "goalTrackBodyWeightHint": "Tu último pesaje",
+  "goalTrackAccount": "Saldo de una cuenta",
+  "goalTrackAccountHint": "El saldo de una de tus cuentas",
+  "goalTrackProtein": "Proteína",
+  "goalTrackProteinHint": "Proteína diaria media en 7 días",
+  "goalTrackTasks": "Tareas vinculadas",
+  "goalTrackTasksHint": "Cuántas tareas vinculadas están hechas",
+  "goalReminderReplyBody": "¿Cuánto llevas? Responde con el nuevo valor.",
+  "goalReminderReplyAction": "Anotar",
+  "goalReminderReplyHint": "Nuevo valor",
+  "dashboardKcalLeftShort": "kcal restantes",
+  "dashboardKcalOverShort": "kcal de más",
+  "dashboardPlannedOn": "Planificado · {date}",
+  "dashboardNowUntil": "Ahora · hasta las {time}",
+  "dashboardNextAt": "Siguiente · {time}",
+  "dashboardNextUp": "Siguiente",
+  "dashboardAllDoneToday": "Todo hecho por hoy",
+  "dashboardGoalBehind": "Por detrás del ritmo: faltan {amount} por semana",
+  "dashboardGoalOnPace": "Al ritmo previsto",
+  "dashboardGoalBy": "para {date}",
+  "dashboardOfIncome": "de {amount} ingresados",
+  "dashboardAmountLeft": "quedan {amount}",
+  "dashboardAmountOver": "{amount} de más",
+  "dashboardDaysLeftInMonth": "{count, plural, =1{queda 1 día} other{quedan {count} días}}",
+  "settingsPaletteCustom": "Personalizada",
+  "settingsPaletteEditCustom": "Editar paleta personalizada",
+  "customPaletteTitleDark": "Paleta oscura personalizada",
+  "customPaletteTitleLight": "Paleta clara personalizada",
+  "customPaletteHint": "Colores base16. Cada uno indica qué colorea; escribe un valor hexadecimal para cambiarlo.",
+  "customPaletteInUse": "En uso",
+  "customPaletteUse": "Usar esta paleta",
+  "customPalettePaste": "Pegar colores base16",
+  "customPaletteReset": "Restablecer valores",
+  "customPalettePasted": "{count, plural, =1{1 color pegado} other{{count} colores pegados}}",
+  "customPalettePasteNone": "No hay colores base16 en el portapapeles",
+  "paletteRoleBackground": "fondo",
+  "paletteRoleCards": "tarjetas",
+  "paletteRoleChips": "chips y barras",
+  "paletteRoleSheets": "hojas y menús",
+  "paletteRoleText": "texto",
+  "paletteRoleSecondaryText": "texto secundario",
+  "paletteRoleLines": "líneas",
+  "paletteRoleAccent": "acento",
+  "paletteRoleTextOnColor": "texto sobre botones de color",
+  "paletteRoleSuccess": "éxito",
+  "paletteRoleWarning": "aviso",
+  "paletteRoleDanger": "peligro",
+  "paletteRoleUnused": "Aún sin uso"
+}

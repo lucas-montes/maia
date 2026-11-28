@@ -1,0 +1,11 @@
+arb-dir: lib/l10n
+template-arb-file: app_en.arb
+output-localization-file: app_localizations.dart
+output-class: AppLocalizations
+preferred-supported-locales:
+  - en
+  - fr
+  - es
+# gen-l10n (Flutter 3.50) still emits the deprecated flutter_localizations
+# Global*Localizations delegates; silence that until the generator catches up.
+header: "// ignore_for_file: deprecated_member_use"
