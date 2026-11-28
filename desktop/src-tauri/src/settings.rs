@@ -32,11 +32,11 @@ impl SettingsResult {
 }
 
 fn deployment() -> Result<Object, String> {
-    maia::Config::read_deployment(None).map_err(|e| e.to_string())
+    maia_read::Config::read_deployment(None).map_err(|e| e.to_string())
 }
 
 fn overlay_path(deployment: &Object) -> PathBuf {
-    maia::config::overlay_path_from(deployment)
+    maia_read::config::overlay_path_from(deployment)
 }
 
 fn text(value: Option<&Value>) -> Option<String> {
@@ -66,7 +66,7 @@ fn read_json_object(path: &Path) -> Result<Object, String> {
 /// The running configuration, in the vocabulary of the module's options, so
 /// the screen can name the option that sets each value.
 fn effective(deployment: &Object) -> Value {
-    let cfg = maia::Config::from_values(deployment.clone(), Object::new());
+    let cfg = maia_read::Config::from_values(deployment.clone(), Object::new());
     let statements_root = cfg
         .statements_dump_dir()
         .parent()
@@ -233,7 +233,7 @@ pub fn save_secrets(patch: SecretsPatch) -> SettingsResult {
         Err(e) => return SettingsResult::err(e),
     };
     let path = overlay_path(&deployment);
-    if let Err(e) = maia::config::update_overlay(&path, |root| apply_secrets(root, &patch)) {
+    if let Err(e) = maia_read::config::update_overlay(&path, |root| apply_secrets(root, &patch)) {
         return SettingsResult::err(format!("writing {}: {e}", path.display()));
     }
     let overlay = read_json_object(&path).unwrap_or_default();
@@ -260,7 +260,7 @@ pub struct ModelProbe {
 /// it took or why it failed.
 #[tauri::command]
 pub async fn test_model(probe: ModelProbe) -> SettingsResult {
-    let Some(provider) = maia::ai::Provider::parse(&probe.provider) else {
+    let Some(provider) = ai::Provider::parse(&probe.provider) else {
         return SettingsResult::err(format!("unknown provider {}", probe.provider));
     };
     let stored = deployment()
@@ -272,7 +272,7 @@ pub async fn test_model(probe: ModelProbe) -> SettingsResult {
         .filter(|k| !k.trim().is_empty())
         .or(stored)
         .unwrap_or_default();
-    let model = maia::ai::Model::from_spec(&maia::ai::ModelSpec {
+    let model = ai::Model::from_spec(&ai::ModelSpec {
         id: probe.id,
         provider,
         base_url: probe.base_url.filter(|u| !u.trim().is_empty()),

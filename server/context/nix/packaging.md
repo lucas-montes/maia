@@ -1,46 +1,52 @@
 # Nix Packaging
 
-How the server workspace, the Rust dependency caching, the pnpm frontend, the Tauri desktop app, and the flake outputs are built. Code of truth: `nix/packages.nix`, `flake.nix`, `nix/module.nix`.
+How the workspace, the Rust dependency caching, the pnpm frontend, the Tauri desktop app, and the flake outputs are built. Code of truth: `nix/packages.nix`, `flake.nix`, `nix/module.nix` (all at the monorepo root).
 
 ## Package graph
 
 ```
-workspace src (craneLib.cleanCargoSource ../.)
+workspace src (root, mobile/ cut out; filterCargoSources + statement fixtures)
         |
-        +--> maia-deps        buildDepsOnly  (shared cargoArtifacts cache)
+        +--> maia-deps        buildDepsOnly, scoped -p maia (server deps only)
         |      |
-        +<----+   (inheritCargoArtifactsHook + rsync --chmod=u+w)
+        +<----+
         |
-        +--> sync-server      buildPackage -p sync-server, reuses cargoArtifacts
+        +--> maia             buildPackage -p maia, reuses maia-deps, runs the server tests
         |
         +--> frontend         pnpm (pnpm_11) + vite, fetchPnpmDeps v4 offline deps
         |      |
         |<-----+   (tauri.conf build.frontendDist points at this drv)
         |
-        +--> tauri (maia-ui)  crane-tauri buildTauriApp (own deps build + app build)
-        |      (src = ../maia-ui, cargoRoot = ../. workspace root)
+        +--> tauri (maia-ui)  crane-tauri buildTauriApp: its own maia-ui-deps + app build
+        |      (src = ../desktop, cargoRoot = ../. workspace root, --manifest-path desktop/src-tauri)
         +--> maia-desktop     tauri.wrappedApp (wrapGAppsHook3 runtime glue)
 ```
 
+The server and the desktop are built separately, each with its own dependency cache. They share no
+compiled artifacts (cargo resolves different features for each, so a shared cache would save little).
+`maia-ui` depends on `maia-read` and `ai`, not on `maia`, so a server-only change does not rebuild the
+desktop; a `maia-read` change rebuilds both.
+
 ## Flake outputs (`flake.nix`)
 
-- `packages.<system>.sync-server` — the HTTP API; what the NixOS service runs.
+- `packages.<system>.maia` — the HTTP API; what the NixOS service runs.
 - `packages.<system>.frontend` — static vite build; exported because `tauri.conf.build.frontendDist` consumes it.
 - `packages.<system>.maia-desktop` — wrapped desktop app; what `services.maia.desktop.enable` installs.
-- `apps.<system>.sync-server` / `ui` / `default`.
+- `packages.<system>.chrome-ext` — a plain copy of `server/chrome_ext/`.
+- `apps.<system>.maia` / `ui` / `default`.
 - `nixosModules.default` — imports with `self` threaded in; referencing `self.packages` directly from the module would be circular, which is why the flake passes the packages through.
-- `checks.evalModule` evals `nix/module.nix` so `nix flake check` catches option drift cheaply.
 
 ## Layout of `nix/packages.nix`
 
-- Single `craneLib.cleanCargoSource ../.` for the whole workspace: `sync-server` depends on `maia-ui`'s `src-tauri` crate (`../../sync-server` path dep), so deps and app member builds must share one fileset and one `Cargo.lock` (workspace root; `src-tauri/` has none).
-- `cargoArtifacts = craneLib.buildDepsOnly commonArgs`: one fingerprint-stable target tree for the deps. `sync-server` reuses it via `buildPackage // { inherit cargoArtifacts; }`, `crane-tauri` builds its own two (the inherit hook copies the tree with `rsync --chmod=u+w`).
+- One source for the workspace: `lib.cleanSourceWith` over the repo root, `mobile/` cut out, `craneLib.filterCargoSources` plus `/fixtures/statements/` (the CSV parser tests read them). One `Cargo.lock` at the root.
+- **Every server cargo call is scoped to `-p maia`** (`commonArgs.cargoExtraArgs = "--locked -p maia"`), the deps build included. Unscoped, `buildDepsOnly` runs `cargo check --workspace`, which compiles the Tauri crate's GTK/WebKit/dbus `-sys` crates — and the server build has none of their system libraries, so it fails with `failed to run custom build command for libdbus-sys`. That is how `nix build .#maia` broke after the monorepo merge put the desktop crate in the workspace (fixed 2026-11-28).
+- `cargoArtifacts = craneLib.buildDepsOnly commonArgs`: one fingerprint-stable target tree for the server deps; `maia` reuses it via `buildPackage // { inherit cargoArtifacts; }`. `crane-tauri` builds its own (`maia-ui-deps`) with the Tauri system libraries.
 - Frontend: `lib.fileset` whitelist (package.json, pnpm-lock.yaml, pnpm-workspace.yaml, tsconfig, vite config, index.html, `src/`), `pnpmDeps = pkgs.fetchPnpmDeps { fetcherVersion = 4; pnpm_11; }`,
 and `pnpm build` in `buildPhase`; the install phase copies `dist/.` to the output root (asset root == drv root, no `dist/` nesting). Touching the lockfile requires updating
 
 `frontend.passthru.pnpmDepsHash` (`nix eval .#frontend.passthru.pnpmDepsHash`, `nix hash prepend sri`).
 
-- `tauri = crane-tauri.lib.buildTauriApp { src = ../maia-ui; cargoRoot = ../.; inherit frontend; }`: the crane-tauri layer rewrites `frontendDist` to the built frontend drv and tunes the linux bundle; `maia-desktop = tauri.wrappedApp` adds `wrapGAppHook3` so GSettings/GIO/pixbuf/GStreamer resources resolve from the Nix closure.
+- `tauri = crane-tauri.lib.buildTauriApp { src = ../desktop; cargoRoot = ../.; inherit frontend; }`: the crane-tauri layer rewrites `frontendDist` to the built frontend drv and tunes the linux bundle; `maia-desktop = tauri.wrappedApp` adds `wrapGAppHook3` so GSettings/GIO/pixbuf/GStreamer resources resolve from the Nix closure.
 
 ## Vendoring utoipa-swagger-ui's download
 
@@ -56,7 +62,8 @@ and `pnpm build` in `buildPhase`; the install phase copies `dist/.` to the outpu
 
 ## Related
 
-- `context/plans/maia-desktop-split.md` — why the desktop app is a client of sync-server rather than embedding it (the architectural decision this packaging serves).
-- `context/plans/maia-headless-server.md` — the sync-server packaging/service side: `/etc/maia/config.json`, user ownership, shared DB — the pieces `nix/module.nix` leans on.
+- `context/plans/maia-desktop-split.md` — why the desktop app is a client of the server rather than embedding it (the architectural decision this packaging serves).
+- `context/plans/maia-read-crate.md` — the crate split this graph reflects: `maia` writes, `maia-read` is shared, `maia-ui` reads.
+- `context/plans/maia-headless-server.md` — the server packaging/service side: `/etc/maia/config.json`, user ownership, shared DB — the pieces `nix/module.nix` leans on.
 
 External references worth keeping: `crane` docs (https://github.com/ipetkov/crane) for `buildDepsOnly`/`buildPackage` semantics and `cargoArtifacts` reuse; nixpkgs `fetchPnpmDeps` for `fetcherVersion 4`.

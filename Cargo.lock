@@ -2467,6 +2467,7 @@ dependencies = [
  "encoding_rs",
  "hex",
  "inotify",
+ "maia-read",
  "r2d2",
  "r2d2_sqlite",
  "reqwest 0.12.22",
@@ -2485,12 +2486,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "maia-read"
+version = "0.1.0"
+dependencies = [
+ "ai",
+ "anyhow",
+ "chrono",
+ "maia",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "maia-ui"
 version = "0.1.0"
 dependencies = [
+ "ai",
  "base64 0.22.1",
  "chrono",
  "maia",
+ "maia-read",
  "reqwest 0.12.22",
  "rusqlite",
  "serde",

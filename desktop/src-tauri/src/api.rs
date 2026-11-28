@@ -139,7 +139,7 @@ async fn send<R: DeserializeOwned>(
 ) -> Result<R, ApiError> {
     let base = server_base();
     let url = format!("{base}{path}");
-    let api_key = maia::Config::shared(None)
+    let api_key = maia_read::Config::shared(None)
         .map(|c| c.api_key.clone())
         .unwrap_or_default();
 
@@ -179,7 +179,7 @@ pub async fn post_multipart<R: DeserializeOwned>(
 ) -> Result<R, ApiError> {
     let base = server_base();
     let url = format!("{base}{path}");
-    let api_key = maia::Config::shared(None)
+    let api_key = maia_read::Config::shared(None)
         .map(|c| c.api_key.clone())
         .unwrap_or_default();
 
@@ -232,9 +232,9 @@ async fn decode_response<R: DeserializeOwned>(
 /// somewhere to connect to -- so the host is replaced here rather than at each
 /// call site.
 fn server_base() -> String {
-    let port = maia::Config::shared(None)
+    let port = maia_read::Config::shared(None)
         .map(|c| c.port())
-        .unwrap_or(maia::config::DEFAULT_PORT);
+        .unwrap_or(maia_read::config::DEFAULT_PORT);
     format!("http://127.0.0.1:{port}")
 }
 

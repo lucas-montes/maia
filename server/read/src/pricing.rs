@@ -418,7 +418,7 @@ pub fn food_spend_rollup(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db;
+    use maia::db;
     use chrono::Datelike;
 
     fn seed_ingredient(conn: &Connection, id: &str, cal: f64, protein: f64) {

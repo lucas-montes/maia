@@ -154,67 +154,7 @@ impl StatementLineDraft {
     }
 }
 
-/// Which way a trade went.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TradeSide {
-    Buy,
-    Sell,
-}
-
-impl TradeSide {
-    /// The side a broker's action names (`Bought`, `Market sell`, `BUY`,
-    /// `Reinvest`...), or `None` when it names neither.
-    pub fn from_action(action: &str) -> Option<Self> {
-        let lower = action.to_lowercase();
-        if lower.contains("sell") || lower.contains("sold") {
-            Some(Self::Sell)
-        } else if ["buy", "bought", "reinvest"]
-            .iter()
-            .any(|needle| lower.contains(needle))
-        {
-            Some(Self::Buy)
-        } else {
-            None
-        }
-    }
-
-    /// The sign a cash amount has for this side: a buy spends, a sale receives.
-    pub fn cash_sign(self) -> f64 {
-        match self {
-            Self::Buy => -1.0,
-            Self::Sell => 1.0,
-        }
-    }
-}
-
-/// The structured part of a trade line, kept so the trade can be booked and
-/// the positions derived without re-reading the provider's raw row. The store
-/// writes it into the line's `metadata_json` under `"trade"`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct TradeDetails {
-    pub side: TradeSide,
-    pub symbol: String,
-    /// Always positive: the side says which way the shares went.
-    pub quantity: Option<f64>,
-    pub price: Option<f64>,
-}
-
-impl TradeDetails {
-    /// The cash a trade moved, signed by its side: the broker's figure when it
-    /// gives one, otherwise quantity × price, otherwise zero. The broker's own
-    /// sign is not trusted -- exports disagree on it -- the side is.
-    pub fn cash_amount(&self, reported: Option<f64>) -> f64 {
-        let magnitude = match reported {
-            Some(value) if value != 0.0 => value.abs(),
-            _ => match (self.quantity, self.price) {
-                (Some(quantity), Some(price)) => (quantity * price).abs(),
-                _ => 0.0,
-            },
-        };
-        self.side.cash_sign() * magnitude
-    }
-}
+pub use maia_read::trades::{TradeDetails, TradeSide};
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

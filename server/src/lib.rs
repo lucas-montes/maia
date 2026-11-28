@@ -1,5 +1,5 @@
 pub mod auth;
-pub mod config;
+pub use maia_read::config;
 /// Re-exported so the desktop app builds models with the same crate version.
 pub use ai;
 pub mod db;
@@ -14,7 +14,7 @@ pub mod notes_mirror;
 pub mod notifier;
 pub mod openapi;
 pub mod openfoodfacts;
-pub mod pricing;
+pub use maia_read::pricing;
 pub mod receipt_links;
 pub mod receipt_ocr;
 pub mod seed;

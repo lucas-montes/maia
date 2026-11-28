@@ -2,7 +2,7 @@
 # The root package used to be the workspace root; a virtual workspace needs
 # the resolver spelled out. "3" is what edition 2024 implied before.
 resolver = "3"
-members = ["server", "server/ai", "desktop/src-tauri"]
+members = ["server", "server/ai", "server/read", "desktop/src-tauri"]
 
 [workspace.dependencies]
 serde = { version = "1.0.219", features = ["derive"] }
@@ -15,3 +15,4 @@ chrono = { version = "0.4", features = ["serde"] }
 tokio = { version = "1.46.1", features = ["macros", "rt", "net", "io-util", "rt-multi-thread", "fs", "signal", "process"] }
 
 ai = { path = "server/ai" }
+maia-read = { path = "server/read" }

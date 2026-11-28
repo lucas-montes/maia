@@ -19,7 +19,7 @@ verified only by inspection or is a live-deploy step.
 ## Domain Context Files
 | File | Purpose |
 |---|---|
-| `nix/packaging.md` | How the `server` flake packages (`sync-server`, `frontend`, `maia-desktop`) are built: crane deps caching, pnpm frontend, crane-tauri app, utoipa-swagger-ui download vendoring, build-environment gotchas |
+| `nix/packaging.md` | How the flake packages (`maia`, `frontend`, `maia-desktop`) are built: per-package scoping (`-p maia`), crane deps caching, pnpm frontend, crane-tauri app, utoipa-swagger-ui download vendoring, build-environment gotchas |
 | `ui-rebuild/shell-and-screens.md` | **Superseded.** Describes the pre-rewrite monolith UI; keep only for the settings-editor and file-backed-notes sections until they are rewritten |
 | `statements/account-tree.md` | The account tree: roots (institution, kind, source) and leaves, the `cash`/`savings`/`securities` vocabulary, how an import finds or makes a root, setting an identity without breaking the tree, the desktop's view of it, and where the code lives |
 | `statements/entry-lifecycle.md` | Statement entry status model: which statuses are user decisions and which are derived, what a live statement is and what it claims, the staging/re-read branches, retrying a failed entry, the review's empty state, what a parser records, where a file sits (`staged`/`parsed`/`discarded`), and the known gaps |
@@ -35,7 +35,7 @@ The FitFat offline-first sync contract lives in the sibling repo, not here:
 ### In progress
 | Plan | Status | Description |
 |---|---|---|
-| `component-architecture-split` | not started | Make the desktop and the Chrome extension clients of the server instead of direct database readers, and extract `maia-ui/` and `chrome_ext/` into their own repos. The desktop Tauri crate still depends on the `maia` crate and still reads SQLite itself |
+| — | | Nothing in progress |
 
 ### Not started
 | Plan | Description |
@@ -50,6 +50,7 @@ The FitFat offline-first sync contract lives in the sibling repo, not here:
 | Plan | Description |
 |---|---|
 | `maia-headless-server` | The headless `maia` binary (`serve`/`migrate`/`status`) + `PRAGMA user_version` migrations with snapshots + env config + the NixOS service `services.maia` |
+| `maia-read-crate` | Three crates: `maia` (the only writer), `maia-read` (`server/read/`: config and every database read, shared), `maia-ui` (desktop, reads through `maia-read`, writes over HTTP, no longer depends on `maia`); the server's Nix build scoped to `-p maia` |
 | `maia-desktop-split` | The desktop app stops hosting the server and becomes a client of it; config moves from `MAIA_*` env vars to a Nix-generated `/etc/maia/config.json` plus a per-user overlay; `maia-desktop` packaged and installed by `services.maia.desktop.enable` |
 | `fitfat-sync-server` | The standalone sync-server crate (Axum+rusqlite) + the full FitFat OpenAPI + the Tauri 0.0.0.0:3030 deterministic LAN embedding |
 | `fitfat-lan-ip` | The QR shows the real LAN address, not `0.0.0.0` or `127.0.0.1`; local fetches still use loopback |
@@ -92,11 +93,13 @@ them. The intent is recorded here so it is not lost.
 | `personal-meetings` | Superseded by `meeting-recording`, which covers the same ground against the current architecture (server-side capture, transcription, a desktop screen) |
 | `calendar-google` | Built entirely on the `maia calendar` CLI over the socket daemon, which no longer exists. Calendar sync is now specced as `outlook-calendar-sync` (Microsoft Entra OAuth over HTTP); Google Calendar as a second provider would need a fresh plan |
 | `todo-txt-import` | Built on the daemon watch loop and the `completed_at` completion signal. Neither exists: the server now watches directories through the notes-mirror and statement watchers, and tasks use `done` / `task_status`. A todo.txt importer would need re-specing against those |
+| `component-architecture-split` | Dropped 2026-11-28. Its phase 1 (desktop reads over HTTP) was replaced by `maia-read-crate`: the reads are shared as a crate and the desktop keeps a read-only connection. Its phase 2 (separate repos for the desktop and the extension) contradicts the monorepo, which is one repo by choice since 2026-11-28 |
 | `kb-search` | Proposed FTS5, vector embeddings and a knowledge graph over CLI commands and tables that were never built. Replaced by `knowledge-base-similarity-search`, which takes the same goal with a hand-rolled implementation |
 
 ## Decisions
 | Decision | Date | Summary |
 |---|---|---|
+| The server is the only writer; reads are a shared crate | 2026-11-28 | `maia-read` holds config and every database read; the desktop opens `maia.db` read-only (`SQLITE_OPEN_READ_ONLY` + `query_only`) and writes through the server's HTTP API. New desktop reads go in `maia-read` |
 | The phone only reads finance | 2026-11-14 | The phone pulls accounts and transactions and never pushes either. Receipts go the other way: the phone only sends them, makes no draft from one, and drops its copy once the server has parsed it |
 | A trade books its cash leg | 2026-11-12 | A trade is a movement, not income or expense: one transfer between the broker's cash and securities leaves plus a server-only `trades` row. Positions, average cost and realised gain are derived from that |
 

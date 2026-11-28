@@ -1,0 +1,20 @@
+[package]
+name = "maia-read"
+version = "0.1.0"
+edition = "2024"
+description = "What the server and the desktop share: configuration, and every read of the database."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+ai.workspace = true
+tracing.workspace = true
+anyhow = "1.0"
+rusqlite = { version = "0.37.0", features = ["bundled"] }
+
+[dev-dependencies]
+# Only for the schema: the migrations are the server's, and the tests here read
+# the database the server would have made.
+maia = { path = ".." }
+uuid = { version = "1.0", features = ["v4"] }

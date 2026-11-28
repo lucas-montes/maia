@@ -5,7 +5,8 @@ A personal productivity suite with AI-powered features for managing todos, notes
 
 ## Architecture
 - **Sync Server** (the root `maia` crate): Standalone Axum + rusqlite (bundled) + tokio HTTP server implementing the FitFat offline-first sync API. Deterministic `0.0.0.0:3030` LAN port, Bearer `Authorization` auth, `server_time` epoch ms, `since` cursors, `deleted[]` tombstones, WAL+FK, UUID v7 TEXT PK. Has its own binary (`serve`/`migrate`/`status`) and runs as the `maia` NixOS service. It is a separate process from the desktop app, which is a client of it. Configuration comes from a JSON file, never the environment. Schema is versioned by `PRAGMA user_version` (currently v18). See `context/plans/fitfat-sync-server.md` and `context/plans/maia-headless-server.md`.
-- **Tauri Desktop** (`maia-ui/src-tauri`): Desktop shell with SQLite via rusqlite (single `maia.db`, `sync_server::db::migrate` only, no legacy `INTEGER AUTOINCREMENT` tables), UUID v7 (`Uuid::now_v7()`). A client of the sync server, not a host for it: it no longer spawns one, and reads the same config and database. Packaged as `maia-desktop` and installed by `services.maia.desktop.enable`.
+- **Shared reads** (`maia-read`, `server/read/`): `config.rs` and every read of `maia.db`, used by both the server and the desktop. Nothing in it writes; the server is SQLite's one writer and owns the migrations. See `context/plans/maia-read-crate.md`.
+- **Tauri Desktop** (`maia-ui`, `desktop/src-tauri`): Desktop shell that opens `maia.db` with `maia_read::open_read_only` (`SQLITE_OPEN_READ_ONLY` + `PRAGMA query_only`) and reads through `maia-read`; every write goes through the server's HTTP API. It does not depend on the `maia` crate (only as a dev-dependency, for the schema in tests). A client of the sync server, not a host for it: it no longer spawns one, and reads the same config and database. Packaged as `maia-desktop` and installed by `services.maia.desktop.enable`.
 - **File watchers**: inotify watchers that run inside the service — the notes markdown mirror (`src/notes_mirror/`) and the statement intake (`src/statements/watch.rs`), which owns the `staged`/`parsed`/`discarded` lifecycle.
 - **Background notifier**: a 60-second tick that fires `notify-send` once per task whose due instant newly passed (`src/notifier.rs`).
 - **FX puller**: a 6-hour tick that backfills ECB daily rates from Frankfurter into `fx_rates` (`src/fx.rs`). The server is the only writer of rates; clients only pull them.
@@ -14,7 +15,8 @@ A personal productivity suite with AI-powered features for managing todos, notes
 - **Open Food Facts**: server-side ingredient lookup by barcode (`src/openfoodfacts.rs`)
 
 ## Key Constraints
-- Workspace: Rust edition 2024; members are `ai` and `maia-ui/src-tauri`
+- Workspace (root `Cargo.toml`): Rust edition 2024; members are `server` (`maia`), `server/ai`, `server/read` (`maia-read`) and `desktop/src-tauri` (`maia-ui`)
+- One writer: only the `maia` crate writes the database. A new desktop read goes in `maia-read`; a new write is a server endpoint
 - Database: SQLite via rusqlite
 - Storage: Local-first (files + SQLite), remote storage planned
 
@@ -47,3 +49,4 @@ A personal productivity suite with AI-powered features for managing todos, notes
   - `apiKey`, `modelApiKey`, `modelName` and `sourceDir` are removed options.
   - **Models:** the `ai` crate gained an OpenAI-compatible backend and `ModelChain`. Three tasks each have a fallback list. Migration v18 records `receipts.parsed_model` and `receipt_effects.model`, and Firstrade PDFs record `extractedBy`. The receipt page and the statement review show them.
   - `PUT /statement-feeds/settings` is removed.
+- **One writer, shared reads** (2026-11-28, `maia-read-crate` plan): the workspace is three crates besides `ai`. `maia` is the server and the database's only writer; `maia-read` (`server/read/`) holds `config.rs`, `pricing`, the read half of `trades`, `SourceId`, and every query the desktop used to run itself (notes, receipts, tasks, workouts, nutrition, finance, Insights); `maia-ui` reads through it on a read-only connection and writes over HTTP, and no longer compiles the server. Failing queries return errors instead of panicking. The same day, the server's Nix build was fixed by scoping it to `-p maia` (its deps build had pulled in the Tauri crate's GTK/dbus `-sys` crates and failed). 361 server, 55 `maia-read`, 16 `maia-ui` tests.
