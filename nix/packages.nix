@@ -62,6 +62,10 @@
       # derivation `cargo-package-0.0.1`).
       inherit (craneLib.crateNameFromCargoToml {cargoToml = ../server/Cargo.toml;}) pname version;
       strictDeps = true;
+      # The workspace also holds the Tauri crate, whose GTK/WebKit/dbus -sys
+      # deps need system libraries this build doesn't provide. Scoping every
+      # cargo call (the deps build included) to the server keeps them out.
+      cargoExtraArgs = "--locked -p maia";
 
       nativeBuildInputs = [
         pkgs.pkg-config
@@ -89,7 +93,6 @@
     commonArgs
     // {
       inherit cargoArtifacts;
-      cargoExtraArgs = "-p maia";
     }
   );
 
