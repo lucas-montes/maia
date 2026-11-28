@@ -40,7 +40,7 @@ final class DashboardSettingsScreen extends ConsumerWidget {
     final notifier = ref.read(dashboardLayoutProvider.notifier);
 
     final body = ListView(
-      padding: const EdgeInsets.all(FitFatTokens.spaceL),
+      padding: const EdgeInsets.all(MaiaTokens.spaceL),
       children: [
         Text(
           l10n.settingsDashboardHint,
@@ -48,7 +48,7 @@ final class DashboardSettingsScreen extends ConsumerWidget {
             color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
-        const SizedBox(height: FitFatTokens.spaceM),
+        const SizedBox(height: MaiaTokens.spaceM),
         Card(
           margin: EdgeInsets.zero,
           child: ReorderableListView(
@@ -71,7 +71,7 @@ final class DashboardSettingsScreen extends ConsumerWidget {
                           value: !layout.hidden.contains(card),
                           onChanged: (v) => notifier.setVisible(card, v),
                         ),
-                        const SizedBox(width: FitFatTokens.spaceS),
+                        const SizedBox(width: MaiaTokens.spaceS),
                         Icon(
                           Icons.drag_handle,
                           color: theme.colorScheme.onSurfaceVariant,
@@ -83,7 +83,7 @@ final class DashboardSettingsScreen extends ConsumerWidget {
             ],
           ),
         ),
-        const SizedBox(height: FitFatTokens.spaceM),
+        const SizedBox(height: MaiaTokens.spaceM),
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton(

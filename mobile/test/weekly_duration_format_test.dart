@@ -1,5 +1,5 @@
-import 'package:fitfat/l10n/app_localizations.dart';
-import 'package:fitfat/src/dashboard/screens/dashboard.dart';
+import 'package:maia/l10n/app_localizations.dart';
+import 'package:maia/src/dashboard/screens/dashboard.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 

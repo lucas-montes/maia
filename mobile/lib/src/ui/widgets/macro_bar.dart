@@ -78,7 +78,7 @@ final class MacroColors {
   factory MacroColors.of(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final status = theme.extension<FitFatColors>();
+    final status = theme.extension<MaiaColors>();
     final base = [
       scheme.primary,
       _carbs,
@@ -134,7 +134,7 @@ class MacroBar extends StatelessWidget {
           minWidth: small ? 20 : 24,
         );
         return ClipRRect(
-          borderRadius: BorderRadius.circular(FitFatTokens.radiusS / 1.6),
+          borderRadius: BorderRadius.circular(MaiaTokens.radiusS / 1.6),
           child: SizedBox(
             height: height,
             child: Row(

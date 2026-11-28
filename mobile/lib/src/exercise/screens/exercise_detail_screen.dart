@@ -208,10 +208,10 @@ final class _Header extends StatelessWidget {
             physics: const NeverScrollableScrollPhysics(),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(
-                FitFatTokens.spaceL,
-                FitFatTokens.spaceM,
-                FitFatTokens.spaceL,
-                FitFatTokens.spaceS,
+                MaiaTokens.spaceL,
+                MaiaTokens.spaceM,
+                MaiaTokens.spaceL,
+                MaiaTokens.spaceS,
               ),
               child: Text(
                 exercise.name,
@@ -250,7 +250,7 @@ final class _HistoryTab extends StatelessWidget {
 
     if (history.isEmpty) {
       return Padding(
-        padding: const EdgeInsets.all(FitFatTokens.spaceXl),
+        padding: const EdgeInsets.all(MaiaTokens.spaceXl),
         child: Center(
           child: Text(
             l10n.exerciseDetailHistoryEmpty,
@@ -263,7 +263,7 @@ final class _HistoryTab extends StatelessWidget {
       );
     }
     return ListView(
-      padding: const EdgeInsets.only(bottom: FitFatTokens.spaceXxl),
+      padding: const EdgeInsets.only(bottom: MaiaTokens.spaceXxl),
       children: [
         _StatTiles(history: history, metrics: metrics, unit: unit),
         if (metrics.chartSpots.length >= 2)
@@ -286,12 +286,12 @@ final class _HistoryTab extends StatelessWidget {
                   ],
           ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: FitFatTokens.spaceL),
+          padding: const EdgeInsets.symmetric(horizontal: MaiaTokens.spaceL),
           child: SectionHeader(
             l10n.exerciseDetailSessions,
             padding: const EdgeInsets.only(
-              top: FitFatTokens.spaceL,
-              bottom: FitFatTokens.spaceXs,
+              top: MaiaTokens.spaceL,
+              bottom: MaiaTokens.spaceXs,
             ),
           ),
         ),
@@ -354,13 +354,13 @@ final class _DetailsTab extends StatelessWidget {
       ...splitTags(exercise.secondaryMuscle),
     ];
     return ListView(
-      padding: const EdgeInsets.only(bottom: FitFatTokens.spaceXxl),
+      padding: const EdgeInsets.only(bottom: MaiaTokens.spaceXxl),
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(
-            FitFatTokens.spaceL,
-            FitFatTokens.spaceS,
-            FitFatTokens.spaceL,
+            MaiaTokens.spaceL,
+            MaiaTokens.spaceS,
+            MaiaTokens.spaceL,
             0,
           ),
           child: SettingsGroup(
@@ -411,9 +411,9 @@ final class _DetailsTab extends StatelessWidget {
           _FaqSection(title: l10n.exerciseDetailFaqs, text: exercise.faqs!),
         Padding(
           padding: const EdgeInsets.fromLTRB(
-            FitFatTokens.spaceL,
-            FitFatTokens.spaceXl,
-            FitFatTokens.spaceL,
+            MaiaTokens.spaceL,
+            MaiaTokens.spaceXl,
+            MaiaTokens.spaceL,
             0,
           ),
           child: _DeleteExerciseRow(exercise: exercise),
@@ -537,7 +537,7 @@ final class _MediaHeaderState extends State<_MediaHeader> {
     if (child == null) return const SizedBox.shrink();
     return ClipRRect(
       borderRadius: const BorderRadius.vertical(
-        bottom: Radius.circular(FitFatTokens.radiusL),
+        bottom: Radius.circular(MaiaTokens.radiusL),
       ),
       child: child,
     );
@@ -653,9 +653,9 @@ final class _InstructionSection extends StatelessWidget {
     final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(
-        FitFatTokens.spaceL,
-        FitFatTokens.spaceL,
-        FitFatTokens.spaceL,
+        MaiaTokens.spaceL,
+        MaiaTokens.spaceL,
+        MaiaTokens.spaceL,
         0,
       ),
       child: Column(
@@ -667,17 +667,17 @@ final class _InstructionSection extends StatelessWidget {
               fontWeight: FontWeight.bold,
             ),
           ),
-          const SizedBox(height: FitFatTokens.spaceS),
+          const SizedBox(height: MaiaTokens.spaceS),
           for (var i = 0; i < items.length; i++)
             Padding(
-              padding: const EdgeInsets.only(bottom: FitFatTokens.spaceS),
+              padding: const EdgeInsets.only(bottom: MaiaTokens.spaceS),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (numbered)
                     Padding(
                       padding: const EdgeInsets.only(
-                        right: FitFatTokens.spaceS,
+                        right: MaiaTokens.spaceS,
                         top: 2,
                       ),
                       child: Text(
@@ -691,7 +691,7 @@ final class _InstructionSection extends StatelessWidget {
                   else
                     const Padding(
                       padding: EdgeInsets.only(
-                        right: FitFatTokens.spaceS,
+                        right: MaiaTokens.spaceS,
                         top: 2,
                       ),
                       child: Text('•'),
@@ -725,9 +725,9 @@ final class _FaqSection extends StatelessWidget {
     final faqs = _parseFaqs(text);
     return Padding(
       padding: const EdgeInsets.fromLTRB(
-        FitFatTokens.spaceL,
-        FitFatTokens.spaceL,
-        FitFatTokens.spaceL,
+        MaiaTokens.spaceL,
+        MaiaTokens.spaceL,
+        MaiaTokens.spaceL,
         0,
       ),
       child: Column(
@@ -739,7 +739,7 @@ final class _FaqSection extends StatelessWidget {
               fontWeight: FontWeight.bold,
             ),
           ),
-          const SizedBox(height: FitFatTokens.spaceS),
+          const SizedBox(height: MaiaTokens.spaceS),
           if (faqs.isEmpty)
             _RichText(
               text: text,
@@ -756,14 +756,14 @@ final class _FaqSection extends StatelessWidget {
                   color: theme.colorScheme.onSurface,
                 ),
               ),
-              const SizedBox(height: FitFatTokens.spaceXs),
+              const SizedBox(height: MaiaTokens.spaceXs),
               _RichText(
                 text: faq.$2,
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: theme.colorScheme.onSurface,
                 ),
               ),
-              const SizedBox(height: FitFatTokens.spaceM),
+              const SizedBox(height: MaiaTokens.spaceM),
             ],
         ],
       ),
@@ -923,13 +923,13 @@ final class _HistoryChart extends StatelessWidget {
 
     return Card(
       margin: const EdgeInsets.fromLTRB(
-        FitFatTokens.spaceL,
-        FitFatTokens.spaceM,
-        FitFatTokens.spaceL,
+        MaiaTokens.spaceL,
+        MaiaTokens.spaceM,
+        MaiaTokens.spaceL,
         0,
       ),
       child: Padding(
-        padding: const EdgeInsets.all(FitFatTokens.spaceL),
+        padding: const EdgeInsets.all(MaiaTokens.spaceL),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -939,7 +939,7 @@ final class _HistoryChart extends StatelessWidget {
                 fontWeight: FontWeight.w600,
               ),
             ),
-            const SizedBox(height: FitFatTokens.spaceM),
+            const SizedBox(height: MaiaTokens.spaceM),
             SizedBox(
               height: 200,
               child: LineChart(
@@ -1128,16 +1128,16 @@ final class _WorkoutHistoryCardState extends State<_WorkoutHistoryCard> {
 
     return Card(
       margin: const EdgeInsets.fromLTRB(
-        FitFatTokens.spaceL,
-        FitFatTokens.spaceM,
-        FitFatTokens.spaceL,
+        MaiaTokens.spaceL,
+        MaiaTokens.spaceM,
+        MaiaTokens.spaceL,
         0,
       ),
       child: InkWell(
         onTap: () => setState(() => _expanded = !_expanded),
         borderRadius: BorderRadius.circular(12),
         child: Padding(
-          padding: const EdgeInsets.all(FitFatTokens.spaceL),
+          padding: const EdgeInsets.all(MaiaTokens.spaceL),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1168,7 +1168,7 @@ final class _WorkoutHistoryCardState extends State<_WorkoutHistoryCard> {
                   ),
                 ],
               ),
-              const SizedBox(height: FitFatTokens.spaceS),
+              const SizedBox(height: MaiaTokens.spaceS),
               _TrendHeader(
                 volume: volume,
                 previousVolume: widget.previousVolume,
@@ -1176,7 +1176,7 @@ final class _WorkoutHistoryCardState extends State<_WorkoutHistoryCard> {
                 usesWeight: widget.usesWeight,
                 unit: widget.unit,
               ),
-              const SizedBox(height: FitFatTokens.spaceM),
+              const SizedBox(height: MaiaTokens.spaceM),
               Row(
                 children: [
                   _SummaryCell(
@@ -1218,14 +1218,14 @@ final class _WorkoutHistoryCardState extends State<_WorkoutHistoryCard> {
               // Expanded-only detail: adherence bars + the full per-set grid.
               if (_expanded) ...[
                 if (adherence != null) ...[
-                  const SizedBox(height: FitFatTokens.spaceM),
+                  const SizedBox(height: MaiaTokens.spaceM),
                   Text(
                     l10n.exerciseDetailPlannedVsActual,
                     style: theme.textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
                   ),
-                  const SizedBox(height: FitFatTokens.spaceS),
+                  const SizedBox(height: MaiaTokens.spaceS),
                   _ProgressBar(
                     label: l10n.exerciseDetailVolumeAdherence,
                     value: adherence,
@@ -1234,7 +1234,7 @@ final class _WorkoutHistoryCardState extends State<_WorkoutHistoryCard> {
                   ),
                   if (setsCompletedPct != null)
                     Padding(
-                      padding: const EdgeInsets.only(top: FitFatTokens.spaceS),
+                      padding: const EdgeInsets.only(top: MaiaTokens.spaceS),
                       child: _ProgressBar(
                         label: l10n.exerciseDetailSetsCompleted,
                         value: setsCompletedPct.toDouble(),
@@ -1243,9 +1243,9 @@ final class _WorkoutHistoryCardState extends State<_WorkoutHistoryCard> {
                       ),
                     ),
                 ],
-                const SizedBox(height: FitFatTokens.spaceM),
+                const SizedBox(height: MaiaTokens.spaceM),
                 _SetGridHeader(l10n: l10n),
-                const SizedBox(height: FitFatTokens.spaceXs),
+                const SizedBox(height: MaiaTokens.spaceXs),
                 for (final set in sets)
                   _SetRow(
                     set: set,
@@ -1283,7 +1283,7 @@ final class _TrendHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final statusColors = theme.extension<FitFatColors>()!;
+    final statusColors = theme.extension<MaiaColors>()!;
     final prev = previousVolume;
     final unitLabel = usesWeight ? weightUnitLabel(unit) : 'min';
 
@@ -1315,7 +1315,7 @@ final class _TrendHeader extends StatelessWidget {
     return Row(
       children: [
         Icon(icon, size: 18, color: color),
-        const SizedBox(width: FitFatTokens.spaceS),
+        const SizedBox(width: MaiaTokens.spaceS),
         Expanded(
           child: Text(
             label,
@@ -1328,12 +1328,12 @@ final class _TrendHeader extends StatelessWidget {
         if (isPr)
           Container(
             padding: const EdgeInsets.symmetric(
-              horizontal: FitFatTokens.spaceS,
+              horizontal: MaiaTokens.spaceS,
               vertical: 2,
             ),
             decoration: BoxDecoration(
               color: theme.colorScheme.primaryContainer,
-              borderRadius: BorderRadius.circular(FitFatTokens.radiusFull),
+              borderRadius: BorderRadius.circular(MaiaTokens.radiusFull),
             ),
             child: Text(
               l10n.exerciseDetailPrBadge,
@@ -1461,7 +1461,7 @@ final class _ProgressBar extends StatelessWidget {
         SizedBox(
           width: 120,
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(FitFatTokens.radiusFull),
+            borderRadius: BorderRadius.circular(MaiaTokens.radiusFull),
             child: LinearProgressIndicator(
               value: (value / 100).clamp(0.0, 1.0),
               minHeight: 6,
@@ -1470,7 +1470,7 @@ final class _ProgressBar extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(width: FitFatTokens.spaceS),
+        const SizedBox(width: MaiaTokens.spaceS),
         Text(
           l10n.exerciseDetailAdherenceValue(value.toStringAsFixed(0)),
           style: theme.textTheme.bodySmall?.copyWith(
@@ -1524,7 +1524,7 @@ final class _SetRow extends StatelessWidget {
     final restString = _restString();
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: FitFatTokens.spaceXs),
+      padding: const EdgeInsets.symmetric(vertical: MaiaTokens.spaceXs),
       child: Row(
         children: [
           SizedBox(
@@ -1573,7 +1573,7 @@ final class _SetRow extends StatelessWidget {
   /// mixed results and neutral for no change / unknown.
   (String, Color) _delta(BuildContext context) {
     final theme = Theme.of(context);
-    final statusColors = theme.extension<FitFatColors>()!;
+    final statusColors = theme.extension<MaiaColors>()!;
 
     final parts = <String>[];
     var positive = false;
@@ -1681,7 +1681,7 @@ final class _StatTiles extends StatelessWidget {
       child: Card(
         margin: EdgeInsets.zero,
         child: Padding(
-          padding: const EdgeInsets.all(FitFatTokens.spaceM),
+          padding: const EdgeInsets.all(MaiaTokens.spaceM),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             spacing: 2,
@@ -1712,13 +1712,13 @@ final class _StatTiles extends StatelessWidget {
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(
-        FitFatTokens.spaceL,
-        FitFatTokens.spaceM,
-        FitFatTokens.spaceL,
+        MaiaTokens.spaceL,
+        MaiaTokens.spaceM,
+        MaiaTokens.spaceL,
         0,
       ),
       child: Row(
-        spacing: FitFatTokens.spaceS,
+        spacing: MaiaTokens.spaceS,
         children: [
           tile(
             l10n.exerciseDetailBest,
@@ -1766,9 +1766,9 @@ final class _TrendSwitcherState extends State<_TrendSwitcher> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(
-            FitFatTokens.spaceL,
-            FitFatTokens.spaceL,
-            FitFatTokens.spaceL,
+            MaiaTokens.spaceL,
+            MaiaTokens.spaceL,
+            MaiaTokens.spaceL,
             0,
           ),
           child: SegmentedButton<int>(

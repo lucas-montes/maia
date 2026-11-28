@@ -131,7 +131,7 @@ final class _OnboardingWizardScreenState
               ),
             ),
             Padding(
-              padding: const EdgeInsets.all(FitFatTokens.spaceL),
+              padding: const EdgeInsets.all(MaiaTokens.spaceL),
               child: SizedBox(
                 width: double.infinity,
                 child: FilledButton(
@@ -150,16 +150,16 @@ final class _OnboardingWizardScreenState
 
   Widget _buildProfileStep(AppLocalizations l10n, ThemeData theme) {
     return ListView(
-      padding: const EdgeInsets.all(FitFatTokens.spaceL),
+      padding: const EdgeInsets.all(MaiaTokens.spaceL),
       children: [
         Text(l10n.settingsProfile, style: theme.textTheme.headlineSmall),
-        const SizedBox(height: FitFatTokens.spaceL),
+        const SizedBox(height: MaiaTokens.spaceL),
         TextFormField(
           controller: _ageCtrl,
           keyboardType: TextInputType.number,
           decoration: InputDecoration(labelText: l10n.settingsAgeLabel),
         ),
-        const SizedBox(height: FitFatTokens.spaceL),
+        const SizedBox(height: MaiaTokens.spaceL),
         Text(l10n.settingsGender, style: theme.textTheme.titleSmall),
         const SizedBox(height: 8),
         SegmentedButton<Gender>(
@@ -178,7 +178,7 @@ final class _OnboardingWizardScreenState
           onSelectionChanged: (s) => setState(() => _gender = s.first),
           emptySelectionAllowed: true,
         ),
-        const SizedBox(height: FitFatTokens.spaceL),
+        const SizedBox(height: MaiaTokens.spaceL),
         Text(l10n.settingsBodyWeightGoal, style: theme.textTheme.titleSmall),
         const SizedBox(height: 8),
         SegmentedButton<BodyWeightGoal>(
@@ -207,10 +207,10 @@ final class _OnboardingWizardScreenState
 
   Widget _buildBodyStep(AppLocalizations l10n, ThemeData theme) {
     return ListView(
-      padding: const EdgeInsets.all(FitFatTokens.spaceL),
+      padding: const EdgeInsets.all(MaiaTokens.spaceL),
       children: [
         Text(l10n.bodyMetricsTitle, style: theme.textTheme.headlineSmall),
-        const SizedBox(height: FitFatTokens.spaceL),
+        const SizedBox(height: MaiaTokens.spaceL),
         TextFormField(
           controller: _weightCtrl,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -219,7 +219,7 @@ final class _OnboardingWizardScreenState
             suffixText: 'kg',
           ),
         ),
-        const SizedBox(height: FitFatTokens.spaceL),
+        const SizedBox(height: MaiaTokens.spaceL),
         TextFormField(
           controller: _heightCtrl,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -228,7 +228,7 @@ final class _OnboardingWizardScreenState
             suffixText: 'cm',
           ),
         ),
-        const SizedBox(height: FitFatTokens.spaceL),
+        const SizedBox(height: MaiaTokens.spaceL),
         Text(l10n.settingsActivityLevel, style: theme.textTheme.titleSmall),
         const SizedBox(height: 8),
         SegmentedButton<ActivityLevel>(
@@ -265,10 +265,10 @@ final class _OnboardingWizardScreenState
 
   Widget _buildUnitsStep(AppLocalizations l10n, ThemeData theme) {
     return ListView(
-      padding: const EdgeInsets.all(FitFatTokens.spaceL),
+      padding: const EdgeInsets.all(MaiaTokens.spaceL),
       children: [
         Text(l10n.settingsUnits, style: theme.textTheme.headlineSmall),
-        const SizedBox(height: FitFatTokens.spaceL),
+        const SizedBox(height: MaiaTokens.spaceL),
         Text(l10n.settingsWeightUnitLabel, style: theme.textTheme.titleSmall),
         const SizedBox(height: 8),
         SegmentedButton<WeightUnit>(
@@ -280,7 +280,7 @@ final class _OnboardingWizardScreenState
           selected: {_weightUnit},
           onSelectionChanged: (s) => setState(() => _weightUnit = s.first),
         ),
-        const SizedBox(height: FitFatTokens.spaceL),
+        const SizedBox(height: MaiaTokens.spaceL),
         Text(l10n.settingsLengthUnitLabel, style: theme.textTheme.titleSmall),
         const SizedBox(height: 8),
         SegmentedButton<LengthUnit>(
@@ -292,7 +292,7 @@ final class _OnboardingWizardScreenState
           selected: {_lengthUnit},
           onSelectionChanged: (s) => setState(() => _lengthUnit = s.first),
         ),
-        const SizedBox(height: FitFatTokens.spaceL),
+        const SizedBox(height: MaiaTokens.spaceL),
         TextFormField(
           initialValue: _currency,
           decoration: InputDecoration(labelText: l10n.settingsBaseCurrency),
@@ -304,10 +304,10 @@ final class _OnboardingWizardScreenState
 
   Widget _buildPlannerStep(AppLocalizations l10n, ThemeData theme) {
     return ListView(
-      padding: const EdgeInsets.all(FitFatTokens.spaceL),
+      padding: const EdgeInsets.all(MaiaTokens.spaceL),
       children: [
         Text(l10n.settingsPlanner, style: theme.textTheme.headlineSmall),
-        const SizedBox(height: FitFatTokens.spaceL),
+        const SizedBox(height: MaiaTokens.spaceL),
         TextFormField(
           controller: _horizonCtrl,
           keyboardType: TextInputType.number,
@@ -316,7 +316,7 @@ final class _OnboardingWizardScreenState
             helperText: l10n.settingsPlannerHorizonHelp,
           ),
         ),
-        const SizedBox(height: FitFatTokens.spaceL),
+        const SizedBox(height: MaiaTokens.spaceL),
         Text(l10n.settingsData, style: theme.textTheme.titleSmall),
         const SizedBox(height: 8),
         Text(l10n.settingsPlannerHorizonHelp, style: theme.textTheme.bodySmall),

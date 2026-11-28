@@ -1,7 +1,7 @@
-import 'package:fitfat/l10n/app_localizations.dart';
-import 'package:fitfat/src/exercise/widgets/set_actuals_dialog.dart';
-import 'package:fitfat/src/models/exercise_set.dart';
-import 'package:fitfat/src/models/units.dart';
+import 'package:maia/l10n/app_localizations.dart';
+import 'package:maia/src/exercise/widgets/set_actuals_dialog.dart';
+import 'package:maia/src/models/exercise_set.dart';
+import 'package:maia/src/models/units.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 

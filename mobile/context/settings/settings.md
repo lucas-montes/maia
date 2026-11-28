@@ -7,7 +7,7 @@ App-level settings (theme mode, language, profile age, body-weight goal) persist
 - `SettingsState` + `SettingsNotifier` (`lib/src/settings/providers/settings.dart`)
 - `SettingsScreen` (`lib/src/settings/screens/settings_screen.dart`) — rendered by `SettingsTab` (`lib/src/app/tabs/settings_tab.dart`)
 - Settings l10n strings in en/fr/es ARB files (`settings*` keys)
-- `FitFatApp` (`lib/src/app/app.dart`) is a `ConsumerWidget` watching `settingsProvider` and wires `MaterialApp.router`: `theme`, `darkTheme`, `themeMode`, `locale`
+- `MaiaApp` (`lib/src/app/app.dart`) is a `ConsumerWidget` watching `settingsProvider` and wires `MaterialApp.router`: `theme`, `darkTheme`, `themeMode`, `locale`
 
 ## Providers
 
@@ -75,7 +75,7 @@ Storage stays metric (kg/cm); conversion happens at render time only:
 
 ## Wiring
 
-- `main.dart`: `WidgetsFlutterBinding.ensureInitialized()` → `SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge)` (Android edge-to-edge, T10) → `await SharedPreferences.getInstance()` → `runApp(ProviderScope(overrides: [sharedPreferencesProvider.overrideWithValue(prefs), taskReminderSchedulerProvider.overrideWithValue(taskScheduler)], child: FitFatApp()))`.
-- `FitFatApp` (`lib/src/app/app.dart`): `ConsumerWidget` watching `settingsProvider`; passes `theme: FitFatTheme.light`, `darkTheme: FitFatTheme.dark`, `themeMode: settings.themeMode`, `locale: settings.locale` to `MaterialApp.router`, with a `builder` that mounts `_BackgroundStartup` (post-first-frame startup: parallelized foreground-service + notification init, lazy timezone init when planner reminders are on, task-reminder reschedule; catalog import and FX auto-refresh were removed 2026-08-24). Supported locales are en/fr/es.
+- `main.dart`: `WidgetsFlutterBinding.ensureInitialized()` → `SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge)` (Android edge-to-edge, T10) → `await SharedPreferences.getInstance()` → `runApp(ProviderScope(overrides: [sharedPreferencesProvider.overrideWithValue(prefs), taskReminderSchedulerProvider.overrideWithValue(taskScheduler)], child: MaiaApp()))`.
+- `MaiaApp` (`lib/src/app/app.dart`): `ConsumerWidget` watching `settingsProvider`; passes `theme: MaiaTheme.light`, `darkTheme: MaiaTheme.dark`, `themeMode: settings.themeMode`, `locale: settings.locale` to `MaterialApp.router`, with a `builder` that mounts `_BackgroundStartup` (post-first-frame startup: parallelized foreground-service + notification init, lazy timezone init when planner reminders are on, task-reminder reschedule; catalog import and FX auto-refresh were removed 2026-08-24). Supported locales are en/fr/es.
 
 See also: [overview.md](../overview.md), [architecture.md](../architecture.md), [context-map.md](../context-map.md)

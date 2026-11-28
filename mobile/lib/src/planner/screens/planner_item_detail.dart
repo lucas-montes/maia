@@ -313,7 +313,7 @@ final class _PlannerItemDetailScreenState
       body: item == null
           ? const Center(child: CircularProgressIndicator())
           : ListView(
-              padding: const EdgeInsets.all(FitFatTokens.spaceL),
+              padding: const EdgeInsets.all(MaiaTokens.spaceL),
               children: [
                 Row(
                   children: [
@@ -340,7 +340,7 @@ final class _PlannerItemDetailScreenState
                   ],
                 ),
                 if (item.isCancelled) ...[
-                  const SizedBox(height: FitFatTokens.spaceS),
+                  const SizedBox(height: MaiaTokens.spaceS),
                   Align(
                     alignment: Alignment.centerLeft,
                     child: Container(
@@ -362,7 +362,7 @@ final class _PlannerItemDetailScreenState
                     ),
                   ),
                 ],
-                const SizedBox(height: FitFatTokens.spaceM),
+                const SizedBox(height: MaiaTokens.spaceM),
                 _MetaLine(
                   icon: Icons.event_outlined,
                   text: item.dueDate != null
@@ -414,7 +414,7 @@ final class _PlannerItemDetailScreenState
                 ),
                 if (item.notes != null && item.notes!.isNotEmpty)
                   Padding(
-                    padding: const EdgeInsets.only(bottom: FitFatTokens.spaceS),
+                    padding: const EdgeInsets.only(bottom: MaiaTokens.spaceS),
                     child: Text(item.notes!, style: theme.textTheme.bodyLarge),
                   ),
                 if (item.workoutId != null) ...[
@@ -433,7 +433,7 @@ final class _PlannerItemDetailScreenState
                     hasContent: true,
                   ),
                   Padding(
-                    padding: const EdgeInsets.only(bottom: FitFatTokens.spaceS),
+                    padding: const EdgeInsets.only(bottom: MaiaTokens.spaceS),
                     child: Wrap(
                       spacing: 6,
                       runSpacing: 6,
@@ -449,7 +449,7 @@ final class _PlannerItemDetailScreenState
                     DateFormats.formatDate(context, item.createdAt),
                   ),
                 ),
-                const SizedBox(height: FitFatTokens.spaceL),
+                const SizedBox(height: MaiaTokens.spaceL),
                 // Lifecycle actions, then the always-available edit/delete.
                 Row(
                   children: [
@@ -473,7 +473,7 @@ final class _PlannerItemDetailScreenState
                         ),
                       ),
                     if (!item.isCancelled) ...[
-                      const SizedBox(width: FitFatTokens.spaceM),
+                      const SizedBox(width: MaiaTokens.spaceM),
                       Expanded(
                         child: OutlinedButton(
                           onPressed: () => _toggleCancelled(item),
@@ -483,7 +483,7 @@ final class _PlannerItemDetailScreenState
                     ],
                   ],
                 ),
-                const SizedBox(height: FitFatTokens.spaceM),
+                const SizedBox(height: MaiaTokens.spaceM),
                 Row(
                   children: [
                     Expanded(
@@ -492,7 +492,7 @@ final class _PlannerItemDetailScreenState
                         child: Text(l10n.plannerDetailEdit),
                       ),
                     ),
-                    const SizedBox(width: FitFatTokens.spaceM),
+                    const SizedBox(width: MaiaTokens.spaceM),
                     Expanded(
                       child: OutlinedButton(
                         onPressed: () => _delete(item),

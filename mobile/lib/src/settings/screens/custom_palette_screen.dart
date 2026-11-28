@@ -65,10 +65,10 @@ final class CustomPaletteScreen extends ConsumerWidget {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(FitFatTokens.spaceL),
+        padding: const EdgeInsets.all(MaiaTokens.spaceL),
         children: [
           Row(
-            spacing: FitFatTokens.spaceL,
+            spacing: MaiaTokens.spaceL,
             children: [
               SizedBox(
                 width: 150,
@@ -83,7 +83,7 @@ final class CustomPaletteScreen extends ConsumerWidget {
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: FitFatTokens.spaceS,
+                  spacing: MaiaTokens.spaceS,
                   children: [
                     Text(
                       l10n.customPaletteHint,
@@ -115,7 +115,7 @@ final class CustomPaletteScreen extends ConsumerWidget {
               ),
             ],
           ),
-          const SizedBox(height: FitFatTokens.spaceL),
+          const SizedBox(height: MaiaTokens.spaceL),
           Card(
             margin: EdgeInsets.zero,
             child: Column(
@@ -206,18 +206,18 @@ final class _SlotRowState extends State<_SlotRow> {
     final valid = colorFromHex(_controller.text) != null;
     return Padding(
       padding: const EdgeInsets.symmetric(
-        horizontal: FitFatTokens.spaceM,
-        vertical: FitFatTokens.spaceS,
+        horizontal: MaiaTokens.spaceM,
+        vertical: MaiaTokens.spaceS,
       ),
       child: Row(
-        spacing: FitFatTokens.spaceM,
+        spacing: MaiaTokens.spaceM,
         children: [
           Container(
             width: 36,
             height: 36,
             decoration: BoxDecoration(
               color: widget.color,
-              borderRadius: BorderRadius.circular(FitFatTokens.radiusS),
+              borderRadius: BorderRadius.circular(MaiaTokens.radiusS),
               border: Border.all(color: theme.colorScheme.outlineVariant),
             ),
           ),

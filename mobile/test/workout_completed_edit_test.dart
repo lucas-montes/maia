@@ -1,7 +1,7 @@
 import 'package:drift/native.dart';
-import 'package:fitfat/src/database/app_database.dart' as db;
-import 'package:fitfat/src/exercise/repositories/workout_repository.dart';
-import 'package:fitfat/src/models/exercise_set.dart';
+import 'package:maia/src/database/app_database.dart' as db;
+import 'package:maia/src/exercise/repositories/workout_repository.dart';
+import 'package:maia/src/models/exercise_set.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Completed sessions are editable, but only their **actuals** may change.

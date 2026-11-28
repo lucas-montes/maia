@@ -173,7 +173,7 @@ final class _WorkoutSummaryContent extends ConsumerWidget {
     final w = detail.workout;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final colors = theme.extension<FitFatColors>()!;
+    final colors = theme.extension<MaiaColors>()!;
     final muted = scheme.onSurfaceVariant;
     final unit = ref.watch(settingsProvider).weightUnit;
     final energy = estimateWorkoutEnergy(
@@ -316,24 +316,24 @@ final class _WorkoutSummaryContent extends ConsumerWidget {
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(
-            maxWidth: FitFatTokens.kContentMaxWidth,
+            maxWidth: MaiaTokens.kContentMaxWidth,
           ),
           child: ListView(
             padding: const EdgeInsets.fromLTRB(
-              FitFatTokens.spaceL,
-              FitFatTokens.spaceS,
-              FitFatTokens.spaceL,
-              FitFatTokens.spaceXxl,
+              MaiaTokens.spaceL,
+              MaiaTokens.spaceS,
+              MaiaTokens.spaceL,
+              MaiaTokens.spaceXxl,
             ),
             children: [
               // Summary of the whole workout.
               Card(
                 margin: EdgeInsets.zero,
                 child: Padding(
-                  padding: const EdgeInsets.all(FitFatTokens.spaceL),
+                  padding: const EdgeInsets.all(MaiaTokens.spaceL),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
-                    spacing: FitFatTokens.spaceM,
+                    spacing: MaiaTokens.spaceM,
                     children: [
                       Row(
                         children: [
@@ -357,7 +357,7 @@ final class _WorkoutSummaryContent extends ConsumerWidget {
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.baseline,
                         textBaseline: TextBaseline.alphabetic,
-                        spacing: FitFatTokens.spaceS,
+                        spacing: MaiaTokens.spaceS,
                         children: [
                           Text(
                             volume > 0
@@ -427,7 +427,7 @@ final class _WorkoutSummaryContent extends ConsumerWidget {
                       if (prLine != null) ...[
                         const Divider(height: 1),
                         Row(
-                          spacing: FitFatTokens.spaceS,
+                          spacing: MaiaTokens.spaceS,
                           children: [
                             Icon(
                               Icons.emoji_events_outlined,
@@ -447,7 +447,7 @@ final class _WorkoutSummaryContent extends ConsumerWidget {
                   ),
                 ),
               ),
-              const SizedBox(height: FitFatTokens.spaceM),
+              const SizedBox(height: MaiaTokens.spaceM),
               if (detail.exercises.isEmpty)
                 EmptyState(
                   icon: Icons.fitness_center,
@@ -457,7 +457,7 @@ final class _WorkoutSummaryContent extends ConsumerWidget {
               else
                 for (var i = 0; i < detail.exercises.length; i++)
                   Padding(
-                    padding: const EdgeInsets.only(bottom: FitFatTokens.spaceM),
+                    padding: const EdgeInsets.only(bottom: MaiaTokens.spaceM),
                     child: _ExerciseCard(
                       block: detail.exercises[i],
                       metrics: metrics[i],
@@ -465,7 +465,7 @@ final class _WorkoutSummaryContent extends ConsumerWidget {
                       l10n: l10n,
                     ),
                   ),
-              const SizedBox(height: FitFatTokens.spaceM),
+              const SizedBox(height: MaiaTokens.spaceM),
               DangerRow(
                 action: FormDeleteAction(
                   label: l10n.workoutDetailDelete,
@@ -477,7 +477,7 @@ final class _WorkoutSummaryContent extends ConsumerWidget {
               ),
               if (template != null)
                 Padding(
-                  padding: const EdgeInsets.only(top: FitFatTokens.spaceM),
+                  padding: const EdgeInsets.only(top: MaiaTokens.spaceM),
                   child: Text(
                     l10n.workoutDetailFromTemplate(template.template.name),
                     textAlign: TextAlign.center,
@@ -504,7 +504,7 @@ final class _VolumeSplit extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final colors = theme.extension<FitFatColors>()!;
+    final colors = theme.extension<MaiaColors>()!;
     final sorted = [...parts.where((p) => p.$2 > 0)]
       ..sort((a, b) => b.$2.compareTo(a.$2));
     final total = sorted.fold(0.0, (a, p) => a + p.$2);
@@ -523,10 +523,10 @@ final class _VolumeSplit extends StatelessWidget {
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: FitFatTokens.spaceS,
+      spacing: MaiaTokens.spaceS,
       children: [
         ClipRRect(
-          borderRadius: BorderRadius.circular(FitFatTokens.radiusFull),
+          borderRadius: BorderRadius.circular(MaiaTokens.radiusFull),
           child: SizedBox(
             height: 8,
             child: Row(
@@ -542,7 +542,7 @@ final class _VolumeSplit extends StatelessWidget {
           ),
         ),
         Wrap(
-          spacing: FitFatTokens.spaceM,
+          spacing: MaiaTokens.spaceM,
           runSpacing: 2,
           children: [
             for (final (name, v, c) in segments)
@@ -624,13 +624,13 @@ final class _ExerciseCard extends ConsumerWidget {
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
-        padding: const EdgeInsets.all(FitFatTokens.spaceL),
+        padding: const EdgeInsets.all(MaiaTokens.spaceL),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: FitFatTokens.spaceS,
+          spacing: MaiaTokens.spaceS,
           children: [
             Row(
-              spacing: FitFatTokens.spaceM,
+              spacing: MaiaTokens.spaceM,
               children: [
                 TrainingIcon(cardio: isCardio),
                 Expanded(
@@ -727,7 +727,7 @@ final class _SetBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final colors = theme.extension<FitFatColors>()!;
+    final colors = theme.extension<MaiaColors>()!;
     final unit = ref.watch(settingsProvider).weightUnit;
     final done = set.isCompleted;
 
@@ -771,15 +771,15 @@ final class _SetBar extends ConsumerWidget {
 
     return InkWell(
       onTap: () => _edit(context, ref),
-      borderRadius: BorderRadius.circular(FitFatTokens.radiusS),
+      borderRadius: BorderRadius.circular(MaiaTokens.radiusS),
       child: Row(
-        spacing: FitFatTokens.spaceS,
+        spacing: MaiaTokens.spaceS,
         children: [
           Expanded(
             child: SizedBox(
               height: 28,
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(FitFatTokens.radiusS),
+                borderRadius: BorderRadius.circular(MaiaTokens.radiusS),
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
@@ -791,7 +791,7 @@ final class _SetBar extends ConsumerWidget {
                     ),
                     Padding(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: FitFatTokens.spaceS,
+                        horizontal: MaiaTokens.spaceS,
                       ),
                       child: Row(
                         children: [

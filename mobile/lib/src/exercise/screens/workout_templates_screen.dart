@@ -128,13 +128,13 @@ final class _WorkoutTemplatesScreenState
           : Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(
-                  maxWidth: FitFatTokens.kContentMaxWidth,
+                  maxWidth: MaiaTokens.kContentMaxWidth,
                 ),
                 child: ListView.separated(
-                  padding: const EdgeInsets.all(FitFatTokens.spaceL),
+                  padding: const EdgeInsets.all(MaiaTokens.spaceL),
                   itemCount: cards.length,
                   separatorBuilder: (_, _) =>
-                      const SizedBox(height: FitFatTokens.spaceM),
+                      const SizedBox(height: MaiaTokens.spaceM),
                   itemBuilder: (_, i) => _TemplateCardView(
                     card: cards[i],
                     isNew: cards[i].isNew(now),
@@ -196,10 +196,10 @@ final class _TemplateCardView extends ConsumerWidget {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(
-                FitFatTokens.spaceL,
-                FitFatTokens.spaceM,
-                FitFatTokens.spaceL,
-                FitFatTokens.spaceL,
+                MaiaTokens.spaceL,
+                MaiaTokens.spaceM,
+                MaiaTokens.spaceL,
+                MaiaTokens.spaceL,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -208,7 +208,7 @@ final class _TemplateCardView extends ConsumerWidget {
                     // Keeps the title clear of the corner menu.
                     padding: const EdgeInsets.only(right: 32),
                     child: Row(
-                      spacing: FitFatTokens.spaceS,
+                      spacing: MaiaTokens.spaceS,
                       children: [
                         Flexible(
                           child: Text(
@@ -236,9 +236,9 @@ final class _TemplateCardView extends ConsumerWidget {
                     ].join(' · '),
                     style: theme.textTheme.bodySmall?.copyWith(color: muted),
                   ),
-                  const SizedBox(height: FitFatTokens.spaceS),
+                  const SizedBox(height: MaiaTokens.spaceS),
                   Padding(
-                    padding: const EdgeInsets.only(right: FitFatTokens.spaceM),
+                    padding: const EdgeInsets.only(right: MaiaTokens.spaceM),
                     child: Column(
                       spacing: 2,
                       children: [
@@ -267,7 +267,7 @@ final class _TemplateCardView extends ConsumerWidget {
                       ],
                     ),
                   ),
-                  const SizedBox(height: FitFatTokens.spaceM),
+                  const SizedBox(height: MaiaTokens.spaceM),
                   FilledButton.icon(
                     onPressed: onStart,
                     icon: const Icon(Icons.play_arrow, size: 18),

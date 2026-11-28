@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.example.fitfat"
+    namespace = "com.example.maia"
     // 37, not flutter.compileSdkVersion (36): flutter_local_notifications 23
     // and permission_handler 13 compile against API 37.
     compileSdk = 37

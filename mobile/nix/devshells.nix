@@ -7,7 +7,7 @@
 let
 
   default = pkgs.mkShell {
-    name = "fitfat-dev";
+    name = "maia-mobile-dev";
 
     # Android tooling expects these to be set in the environment.
     ANDROID_HOME = android.androidHome;

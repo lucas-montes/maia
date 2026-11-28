@@ -373,14 +373,14 @@ final class _GoalDetailViewState extends ConsumerState<_GoalDetailView> {
                       : '${l10n.goalsCurrentValueLabel} (${widget.goal.unit})',
                 ),
               ),
-              const SizedBox(height: FitFatTokens.spaceS),
+              const SizedBox(height: MaiaTokens.spaceS),
               TextField(
                 controller: noteCtrl,
                 decoration: InputDecoration(
                   labelText: l10n.goalsProgressNoteHint,
                 ),
               ),
-              const SizedBox(height: FitFatTokens.spaceS),
+              const SizedBox(height: MaiaTokens.spaceS),
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text(
@@ -469,10 +469,10 @@ final class _GoalDetailViewState extends ConsumerState<_GoalDetailView> {
     final header = Card(
       margin: EdgeInsets.zero,
       child: Padding(
-        padding: const EdgeInsets.all(FitFatTokens.spaceL),
+        padding: const EdgeInsets.all(MaiaTokens.spaceL),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: FitFatTokens.spaceS,
+          spacing: MaiaTokens.spaceS,
           children: [
             if (hasTarget)
               Row(
@@ -537,7 +537,7 @@ final class _GoalDetailViewState extends ConsumerState<_GoalDetailView> {
                 children: [for (final tag in goal.tags!) TagChip(name: tag)],
               ),
             Wrap(
-              spacing: FitFatTokens.spaceS,
+              spacing: MaiaTokens.spaceS,
               children: [
                 if (goal.status == GoalStatus.planned)
                   TextButton.icon(
@@ -577,7 +577,7 @@ final class _GoalDetailViewState extends ConsumerState<_GoalDetailView> {
     final progressList = points.isEmpty
         ? [
             Padding(
-              padding: const EdgeInsets.all(FitFatTokens.spaceL),
+              padding: const EdgeInsets.all(MaiaTokens.spaceL),
               child: Text(l10n.goalsNoProgressYet, style: muted),
             ),
           ]
@@ -590,8 +590,8 @@ final class _GoalDetailViewState extends ConsumerState<_GoalDetailView> {
                     if (i > 0)
                       Divider(
                         height: 1,
-                        indent: FitFatTokens.spaceL,
-                        endIndent: FitFatTokens.spaceL,
+                        indent: MaiaTokens.spaceL,
+                        endIndent: MaiaTokens.spaceL,
                         color: scheme.outlineVariant,
                       ),
                     () {
@@ -639,7 +639,7 @@ final class _GoalDetailViewState extends ConsumerState<_GoalDetailView> {
                                 style: theme.textTheme.bodySmall?.copyWith(
                                   color: delta > 0
                                       ? (theme
-                                                .extension<FitFatColors>()
+                                                .extension<MaiaColors>()
                                                 ?.success ??
                                             scheme.primary)
                                       : scheme.onSurfaceVariant,
@@ -680,10 +680,10 @@ final class _GoalDetailViewState extends ConsumerState<_GoalDetailView> {
         headerSliverBuilder: (_, _) => [
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(
-              FitFatTokens.spaceL,
-              FitFatTokens.spaceXs,
-              FitFatTokens.spaceL,
-              FitFatTokens.spaceS,
+              MaiaTokens.spaceL,
+              MaiaTokens.spaceXs,
+              MaiaTokens.spaceL,
+              MaiaTokens.spaceS,
             ),
             sliver: SliverToBoxAdapter(child: header),
           ),
@@ -699,11 +699,11 @@ final class _GoalDetailViewState extends ConsumerState<_GoalDetailView> {
         body: TabBarView(
           children: [
             ListView(
-              padding: const EdgeInsets.all(FitFatTokens.spaceL),
+              padding: const EdgeInsets.all(MaiaTokens.spaceL),
               children: progressList,
             ),
             ListView(
-              padding: const EdgeInsets.all(FitFatTokens.spaceL),
+              padding: const EdgeInsets.all(MaiaTokens.spaceL),
               children: [
                 _GoalRelatedTasks(goalId: goal.id, onChanged: _refresh),
               ],
@@ -733,10 +733,10 @@ final class _GoalRelatedTasks extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(l10n.goalsRelatedTasks, style: theme.textTheme.titleMedium),
-        const SizedBox(height: FitFatTokens.spaceS),
+        const SizedBox(height: MaiaTokens.spaceS),
         Wrap(
-          spacing: FitFatTokens.spaceS,
-          runSpacing: FitFatTokens.spaceS,
+          spacing: MaiaTokens.spaceS,
+          runSpacing: MaiaTokens.spaceS,
           children: [
             ActionChip(
               avatar: const Icon(Icons.link, size: 18),
@@ -750,10 +750,10 @@ final class _GoalRelatedTasks extends ConsumerWidget {
             ),
           ],
         ),
-        const SizedBox(height: FitFatTokens.spaceS),
+        const SizedBox(height: MaiaTokens.spaceS),
         tasksAsync.when(
           loading: () => const Padding(
-            padding: EdgeInsets.symmetric(vertical: FitFatTokens.spaceL),
+            padding: EdgeInsets.symmetric(vertical: MaiaTokens.spaceL),
             child: Center(child: CircularProgressIndicator()),
           ),
           error: (e, _) => Text('$e'),
@@ -988,7 +988,7 @@ final class _GoalChart extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final success =
-        Theme.of(context).extension<FitFatColors>()?.success ?? scheme.primary;
+        Theme.of(context).extension<MaiaColors>()?.success ?? scheme.primary;
     final first = points.first.day;
     final spots = [
       for (final p in points)

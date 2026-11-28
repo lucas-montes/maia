@@ -186,7 +186,7 @@ final class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         group: l10n.settingsAppearance,
         text: '${l10n.settingsAppearance} theme dark light',
         row: Padding(
-          padding: const EdgeInsets.all(FitFatTokens.spaceM),
+          padding: const EdgeInsets.all(MaiaTokens.spaceM),
           child: SizedBox(
             width: double.infinity,
             child: seg(
@@ -339,10 +339,10 @@ final class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(
-        FitFatTokens.spaceL,
-        FitFatTokens.spaceS,
-        FitFatTokens.spaceL,
-        FitFatTokens.spaceXxl,
+        MaiaTokens.spaceL,
+        MaiaTokens.spaceS,
+        MaiaTokens.spaceL,
+        MaiaTokens.spaceXxl,
       ),
       children: [
         TextField(
@@ -353,10 +353,10 @@ final class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           onChanged: (v) => setState(() => _query = v.trim()),
         ),
-        const SizedBox(height: FitFatTokens.spaceM),
+        const SizedBox(height: MaiaTokens.spaceM),
         if (shown.isEmpty)
           Padding(
-            padding: const EdgeInsets.all(FitFatTokens.spaceXl),
+            padding: const EdgeInsets.all(MaiaTokens.spaceXl),
             child: Text(
               l10n.settingsNoResults(_query),
               textAlign: TextAlign.center,
@@ -379,7 +379,7 @@ final class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final isWide =
-        MediaQuery.of(context).size.width >= FitFatTokens.kRailBreakpoint;
+        MediaQuery.of(context).size.width >= MaiaTokens.kRailBreakpoint;
     final back = IconButton(
       icon: const Icon(Icons.arrow_back),
       tooltip: MaterialLocalizations.of(context).backButtonTooltip,
@@ -395,7 +395,7 @@ final class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           body: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(
-                maxWidth: FitFatTokens.kContentMaxWidth,
+                maxWidth: MaiaTokens.kContentMaxWidth,
               ),
               child: _hubList(l10n, embed: false),
             ),
@@ -563,7 +563,7 @@ final class _ProfileSettingsScreenState
     final notifier = ref.read(settingsProvider.notifier);
 
     final body = ListView(
-      padding: const EdgeInsets.all(FitFatTokens.spaceL),
+      padding: const EdgeInsets.all(MaiaTokens.spaceL),
       children: [
         SettingsSection(
           title: l10n.settingsProfile,
@@ -689,7 +689,7 @@ final class _AppearanceLanguageScreenState
     // Theme mode and language are changed inline on the hub; this page is
     // the palette picker.
     final body = ListView(
-      padding: const EdgeInsets.all(FitFatTokens.spaceL),
+      padding: const EdgeInsets.all(MaiaTokens.spaceL),
       children: [
         SettingsSection(
           title: l10n.settingsPalettes,
@@ -843,7 +843,7 @@ final class _PlannerScreenState extends ConsumerState<_PlannerScreen> {
     final l10n = AppLocalizations.of(context)!;
     final notifier = ref.read(settingsProvider.notifier);
     final body = ListView(
-      padding: const EdgeInsets.all(FitFatTokens.spaceL),
+      padding: const EdgeInsets.all(MaiaTokens.spaceL),
       children: [
         SettingsSection(
           title: l10n.settingsPlanner,
@@ -894,7 +894,7 @@ final class _PlannerScreenState extends ConsumerState<_PlannerScreen> {
             ),
           ],
         ),
-        const SizedBox(height: FitFatTokens.spaceL),
+        const SizedBox(height: MaiaTokens.spaceL),
         SettingsSection(
           title: l10n.settingsCascadeDeleteLabel,
           children: [
@@ -980,10 +980,10 @@ final class _NutritionScreenState extends ConsumerState<_NutritionScreen> {
     final settings = ref.watch(settingsProvider);
     final notifier = ref.read(settingsProvider.notifier);
     final body = ListView(
-      padding: const EdgeInsets.all(FitFatTokens.spaceL),
+      padding: const EdgeInsets.all(MaiaTokens.spaceL),
       children: [
         const _BmrTdeeLine(),
-        const SizedBox(height: FitFatTokens.spaceL),
+        const SizedBox(height: MaiaTokens.spaceL),
         SettingsSection(
           title: l10n.settingsPhasesLabel,
           subtitle: l10n.settingsPhasesHelp,
@@ -1021,7 +1021,7 @@ final class _NutritionScreenState extends ConsumerState<_NutritionScreen> {
                 ),
               ),
               if (phase != DietPhase.values.last)
-                const SizedBox(height: FitFatTokens.spaceS),
+                const SizedBox(height: MaiaTokens.spaceS),
             ],
           ],
         ),
@@ -1114,7 +1114,7 @@ final class _PhaseCard extends StatelessWidget {
                     size: 20,
                     color: active ? scheme.primary : scheme.onSurfaceVariant,
                   ),
-                  const SizedBox(width: FitFatTokens.spaceS),
+                  const SizedBox(width: MaiaTokens.spaceS),
                   Expanded(
                     child: Text(
                       label,
@@ -1131,7 +1131,7 @@ final class _PhaseCard extends StatelessWidget {
                 ],
               ),
               if (expanded) ...[
-                const SizedBox(height: FitFatTokens.spaceM),
+                const SizedBox(height: MaiaTokens.spaceM),
                 child,
               ],
             ],
@@ -1231,7 +1231,7 @@ final class _PhaseKnobs extends StatelessWidget {
           ),
         ),
         _MacroWarning(phase: phase),
-        const SizedBox(height: FitFatTokens.spaceS),
+        const SizedBox(height: MaiaTokens.spaceS),
         if (isActive)
           Row(
             children: [
@@ -1240,7 +1240,7 @@ final class _PhaseKnobs extends StatelessWidget {
                 size: 18,
                 color: Theme.of(context).colorScheme.primary,
               ),
-              const SizedBox(width: FitFatTokens.spaceS),
+              const SizedBox(width: MaiaTokens.spaceS),
               Text(
                 AppLocalizations.of(context)!.settingsActiveGoalLabel,
                 style: Theme.of(context).textTheme.labelLarge?.copyWith(
@@ -1330,7 +1330,7 @@ final class _BudgetCurrencyScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
     final body = ListView(
-      padding: const EdgeInsets.all(FitFatTokens.spaceL),
+      padding: const EdgeInsets.all(MaiaTokens.spaceL),
       children: [
         SettingsSection(
           title: l10n.settingsCurrencyBudget,
@@ -1421,7 +1421,7 @@ final class _DataScreenState extends ConsumerState<_DataScreen> {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final body = ListView(
-      padding: const EdgeInsets.all(FitFatTokens.spaceL),
+      padding: const EdgeInsets.all(MaiaTokens.spaceL),
       children: [
         SettingsSection(
           title: l10n.settingsData,

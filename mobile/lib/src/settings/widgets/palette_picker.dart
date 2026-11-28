@@ -32,7 +32,7 @@ class _PalettePickerState extends ConsumerState<PalettePicker> {
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: FitFatTokens.spaceM,
+      spacing: MaiaTokens.spaceM,
       children: [
         SegmentedButton<Brightness>(
           showSelectedIcon: false,
@@ -53,8 +53,8 @@ class _PalettePickerState extends ConsumerState<PalettePicker> {
           crossAxisCount: 2,
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: FitFatTokens.spaceM,
-          crossAxisSpacing: FitFatTokens.spaceM,
+          mainAxisSpacing: MaiaTokens.spaceM,
+          crossAxisSpacing: MaiaTokens.spaceM,
           childAspectRatio: 1.35,
           children: [
             for (final p in palettes)
@@ -130,18 +130,18 @@ class PaletteTile extends StatelessWidget {
       label: name ?? p.name,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(FitFatTokens.radiusM),
+        borderRadius: BorderRadius.circular(MaiaTokens.radiusM),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: FitFatTokens.spaceXs,
+          spacing: MaiaTokens.spaceXs,
           children: [
             Expanded(
               child: AnimatedContainer(
-                duration: FitFatTokens.motionFast,
-                padding: const EdgeInsets.all(FitFatTokens.spaceS),
+                duration: MaiaTokens.motionFast,
+                padding: const EdgeInsets.all(MaiaTokens.spaceS),
                 decoration: BoxDecoration(
                   color: p.bg,
-                  borderRadius: BorderRadius.circular(FitFatTokens.radiusM),
+                  borderRadius: BorderRadius.circular(MaiaTokens.radiusM),
                   border: Border.all(
                     color: selected ? theme.colorScheme.primary : p.line,
                     width: selected ? 2.5 : 1,

@@ -197,10 +197,10 @@ final class _ServerSheetState extends ConsumerState<_ServerSheet> {
     return SafeArea(
       child: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(
-          FitFatTokens.spaceL,
+          MaiaTokens.spaceL,
           0,
-          FitFatTokens.spaceL,
-          FitFatTokens.spaceL + MediaQuery.viewInsetsOf(context).bottom,
+          MaiaTokens.spaceL,
+          MaiaTokens.spaceL + MediaQuery.viewInsetsOf(context).bottom,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -237,7 +237,7 @@ final class _ServerSheetState extends ConsumerState<_ServerSheet> {
                 ),
               ],
             ),
-            const SizedBox(height: FitFatTokens.spaceL),
+            const SizedBox(height: MaiaTokens.spaceL),
             FilledButton.icon(
               style: FilledButton.styleFrom(minimumSize: const Size(0, 52)),
               onPressed: _rescan,
@@ -245,7 +245,7 @@ final class _ServerSheetState extends ConsumerState<_ServerSheet> {
               label: Text(active == null ? l10n.syncScanQr : l10n.syncRescanQr),
             ),
             if (active != null) ...[
-              const SizedBox(height: FitFatTokens.spaceS),
+              const SizedBox(height: MaiaTokens.spaceS),
               Text(
                 l10n.syncRescanQrHint,
                 textAlign: TextAlign.center,
@@ -253,7 +253,7 @@ final class _ServerSheetState extends ConsumerState<_ServerSheet> {
                   color: scheme.onSurfaceVariant,
                 ),
               ),
-              const SizedBox(height: FitFatTokens.spaceM),
+              const SizedBox(height: MaiaTokens.spaceM),
               OutlinedButton.icon(
                 onPressed: _testing ? null : _test,
                 icon: _testing
@@ -266,7 +266,7 @@ final class _ServerSheetState extends ConsumerState<_ServerSheet> {
                 label: Text(l10n.syncTestConnection),
               ),
             ],
-            const SizedBox(height: FitFatTokens.spaceL),
+            const SizedBox(height: MaiaTokens.spaceL),
             if (servers.isNotEmpty)
               Text(
                 l10n.syncServers,

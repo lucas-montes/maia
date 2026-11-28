@@ -972,6 +972,8 @@ final class AppDatabase extends _$AppDatabase {
 LazyDatabase _openConnection() {
   return LazyDatabase(() async {
     final dbFolder = await getApplicationDocumentsDirectory();
+    // The app's old name. Kept on purpose: renaming the file would strand every
+    // existing install's data (see data_reset.dart, which lists the same name).
     final file = File(p.join(dbFolder.path, 'fitfat.sqlite'));
     return NativeDatabase.createInBackground(file);
   });

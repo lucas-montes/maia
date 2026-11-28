@@ -1,6 +1,6 @@
-import 'package:fitfat/src/diet/services/bmr_equation.dart';
-import 'package:fitfat/src/models/bmr_formula.dart';
-import 'package:fitfat/src/models/gender.dart';
+import 'package:maia/src/diet/services/bmr_equation.dart';
+import 'package:maia/src/models/bmr_formula.dart';
+import 'package:maia/src/models/gender.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

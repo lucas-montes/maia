@@ -43,10 +43,10 @@ final class TrainingScreen extends ConsumerWidget {
     Widget rowHeader(String label, VoidCallback onAll) => SectionHeader(
       label,
       padding: const EdgeInsets.fromLTRB(
-        FitFatTokens.spaceXs,
-        FitFatTokens.spaceL,
+        MaiaTokens.spaceXs,
+        MaiaTokens.spaceL,
         0,
-        FitFatTokens.spaceXs,
+        MaiaTokens.spaceXs,
       ),
       trailingWidget: TextButton(
         onPressed: onAll,
@@ -61,13 +61,13 @@ final class TrainingScreen extends ConsumerWidget {
         scrollDirection: Axis.horizontal,
         clipBehavior: Clip.none,
         itemCount: cards.length,
-        separatorBuilder: (_, _) => const SizedBox(width: FitFatTokens.spaceS),
+        separatorBuilder: (_, _) => const SizedBox(width: MaiaTokens.spaceS),
         itemBuilder: (_, i) => cards[i],
       ),
     );
 
     Widget hint(String text) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: FitFatTokens.spaceS),
+      padding: const EdgeInsets.symmetric(vertical: MaiaTokens.spaceS),
       child: Text(
         text,
         style: theme.textTheme.bodyMedium?.copyWith(
@@ -100,9 +100,9 @@ final class TrainingScreen extends ConsumerWidget {
           ),
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(
-              FitFatTokens.spaceL,
+              MaiaTokens.spaceL,
               0,
-              FitFatTokens.spaceL,
+              MaiaTokens.spaceL,
               96,
             ),
             sliver: SliverList.list(
@@ -203,19 +203,19 @@ final class _ActiveStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final warning = theme.extension<FitFatColors>()!.warning;
+    final warning = theme.extension<MaiaColors>()!.warning;
     return Card(
-      margin: const EdgeInsets.only(top: FitFatTokens.spaceXs),
+      margin: const EdgeInsets.only(top: MaiaTokens.spaceXs),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(FitFatTokens.radiusM),
+        borderRadius: BorderRadius.circular(MaiaTokens.radiusM),
         side: BorderSide(color: warning.withValues(alpha: 0.6), width: 1.5),
       ),
       child: InkWell(
         onTap: () => context.go('/active-workout'),
         child: Padding(
-          padding: const EdgeInsets.all(FitFatTokens.spaceM),
+          padding: const EdgeInsets.all(MaiaTokens.spaceM),
           child: Row(
-            spacing: FitFatTokens.spaceM,
+            spacing: MaiaTokens.spaceM,
             children: [
               Icon(Icons.timer_outlined, color: warning),
               Expanded(
@@ -223,7 +223,7 @@ final class _ActiveStrip extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
-                      spacing: FitFatTokens.spaceS,
+                      spacing: MaiaTokens.spaceS,
                       children: [
                         Flexible(
                           child: Text(

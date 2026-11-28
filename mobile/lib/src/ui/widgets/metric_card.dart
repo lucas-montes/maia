@@ -39,7 +39,7 @@ final class MetricCard extends StatelessWidget {
     return Card(
       child: Padding(
         padding: EdgeInsets.all(
-          compact ? FitFatTokens.spaceS : FitFatTokens.spaceL,
+          compact ? MaiaTokens.spaceS : MaiaTokens.spaceL,
         ),
         child: Column(
           // Compact tiles centre their contents: three of them in a row read as
@@ -51,7 +51,7 @@ final class MetricCard extends StatelessWidget {
           children: [
             if (icon != null) ...[
               Icon(icon, size: compact ? 14 : 20, color: scheme.primary),
-              const SizedBox(height: FitFatTokens.spaceXs),
+              const SizedBox(height: MaiaTokens.spaceXs),
             ],
             Text(
               title,
@@ -66,12 +66,12 @@ final class MetricCard extends StatelessWidget {
                           : theme.textTheme.labelMedium)
                       ?.copyWith(color: scheme.onSurfaceVariant),
             ),
-            const SizedBox(height: FitFatTokens.spaceXs),
+            const SizedBox(height: MaiaTokens.spaceXs),
             Row(
               children: [
                 Expanded(
                   child: AnimatedSwitcher(
-                    duration: FitFatTokens.motionNormal,
+                    duration: MaiaTokens.motionNormal,
                     child: compact
                         // A third-width tile cannot hold a headline figure:
                         // "999.9 kg" at titleLarge overflows. ScaleDown keeps
@@ -101,7 +101,7 @@ final class MetricCard extends StatelessWidget {
               ],
             ),
             if (subtitle != null) ...[
-              const SizedBox(height: FitFatTokens.spaceXs),
+              const SizedBox(height: MaiaTokens.spaceXs),
               Text(
                 subtitle!,
                 style: theme.textTheme.bodySmall?.copyWith(
@@ -110,7 +110,7 @@ final class MetricCard extends StatelessWidget {
               ),
             ],
             if (child != null) ...[
-              const SizedBox(height: FitFatTokens.spaceM),
+              const SizedBox(height: MaiaTokens.spaceM),
               child!,
             ],
           ],

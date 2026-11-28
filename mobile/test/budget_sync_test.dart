@@ -4,13 +4,13 @@ import 'dart:io';
 // would shadow the matcher of the same name.
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
-import 'package:fitfat/src/budget/models/receipt.dart';
-import 'package:fitfat/src/budget/providers/receipts.dart';
-import 'package:fitfat/src/budget/providers/services.dart';
-import 'package:fitfat/src/budget/services/budget_sync.dart';
-import 'package:fitfat/src/budget/services/remote_receipt_ocr.dart';
-import 'package:fitfat/src/database/app_database.dart' as db;
-import 'package:fitfat/src/database/database_provider.dart';
+import 'package:maia/src/budget/models/receipt.dart';
+import 'package:maia/src/budget/providers/receipts.dart';
+import 'package:maia/src/budget/providers/services.dart';
+import 'package:maia/src/budget/services/budget_sync.dart';
+import 'package:maia/src/budget/services/remote_receipt_ocr.dart';
+import 'package:maia/src/database/app_database.dart' as db;
+import 'package:maia/src/database/database_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 

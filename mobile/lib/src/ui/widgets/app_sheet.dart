@@ -79,14 +79,14 @@ class _AppSheetBodyState extends State<_AppSheetBody> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(
-            FitFatTokens.spaceL,
+            MaiaTokens.spaceL,
             0,
-            FitFatTokens.spaceL,
-            FitFatTokens.spaceS,
+            MaiaTokens.spaceL,
+            MaiaTokens.spaceS,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: FitFatTokens.spaceS,
+            spacing: MaiaTokens.spaceS,
             children: [
               if (widget.title != null)
                 Text(widget.title!, style: theme.textTheme.titleMedium),

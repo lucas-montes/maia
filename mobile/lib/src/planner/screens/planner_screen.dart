@@ -1000,8 +1000,8 @@ final class _DayTimelinePageState extends ConsumerState<_DayTimelinePage> {
             if (i > 0 && rows[i] is! _NowLine && rows[i - 1] is! _NowLine)
               Divider(
                 height: 1,
-                indent: FitFatTokens.spaceL,
-                endIndent: FitFatTokens.spaceL,
+                indent: MaiaTokens.spaceL,
+                endIndent: MaiaTokens.spaceL,
                 color: scheme.outlineVariant,
               ),
             rows[i],
@@ -1075,9 +1075,9 @@ final class _DayTimelinePageState extends ConsumerState<_DayTimelinePage> {
               : ListView(
                   controller: _scrollController,
                   padding: const EdgeInsets.fromLTRB(
-                    FitFatTokens.spaceL,
-                    FitFatTokens.spaceXs,
-                    FitFatTokens.spaceL,
+                    MaiaTokens.spaceL,
+                    MaiaTokens.spaceXs,
+                    MaiaTokens.spaceL,
                     96,
                   ),
                   children: [
@@ -1113,7 +1113,7 @@ final class _NowLine extends StatelessWidget {
     final color = Theme.of(context).colorScheme.error;
     final now = TimeOfDay.now();
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: FitFatTokens.spaceL),
+      padding: const EdgeInsets.symmetric(horizontal: MaiaTokens.spaceL),
       child: Row(
         spacing: 6,
         children: [
@@ -1759,10 +1759,10 @@ final class _TaskRow extends StatelessWidget {
           opacity: faded ? 0.55 : 1,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(
-              FitFatTokens.spaceL,
-              FitFatTokens.spaceXs,
-              FitFatTokens.spaceS,
-              FitFatTokens.spaceXs,
+              MaiaTokens.spaceL,
+              MaiaTokens.spaceXs,
+              MaiaTokens.spaceS,
+              MaiaTokens.spaceXs,
             ),
             child: Row(
               children: [

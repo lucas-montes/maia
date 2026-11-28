@@ -52,7 +52,7 @@ class GoalProgressBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final success = theme.extension<FitFatColors>()?.success ?? scheme.primary;
+    final success = theme.extension<MaiaColors>()?.success ?? scheme.primary;
     final done = goal.status == GoalStatus.done;
     final p = done ? 1.0 : (status.progress ?? 0);
     final fill = Color.lerp(
@@ -257,15 +257,15 @@ Future<void> showRecordValueSheet(
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setSheet) => Padding(
         padding: EdgeInsets.fromLTRB(
-          FitFatTokens.spaceL,
+          MaiaTokens.spaceL,
           0,
-          FitFatTokens.spaceL,
-          FitFatTokens.spaceL + MediaQuery.viewInsetsOf(ctx).bottom,
+          MaiaTokens.spaceL,
+          MaiaTokens.spaceL + MediaQuery.viewInsetsOf(ctx).bottom,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: FitFatTokens.spaceM,
+          spacing: MaiaTokens.spaceM,
           children: [
             Text(g.title, style: Theme.of(ctx).textTheme.titleMedium),
             TextField(

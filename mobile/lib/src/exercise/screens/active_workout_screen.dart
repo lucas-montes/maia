@@ -201,7 +201,7 @@ final class _ActiveWorkoutContentState extends State<_ActiveWorkoutContent> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final statusColors = theme.extension<FitFatColors>()!;
+    final statusColors = theme.extension<MaiaColors>()!;
     final l10n = _l10n;
     final workout = _workout;
     final detail = _detail;
@@ -390,7 +390,7 @@ final class _ActiveWorkoutContentState extends State<_ActiveWorkoutContent> {
                 )
               : null,
         ),
-        const SizedBox(width: FitFatTokens.spaceL),
+        const SizedBox(width: MaiaTokens.spaceL),
         IconButton(
           tooltip: l10n.activeWorkoutNextExercise,
           icon: const Icon(Icons.keyboard_arrow_right),
@@ -655,7 +655,7 @@ final class _RestLineState extends ConsumerState<_RestLine> {
     if (!rest.isResting) return const SizedBox.shrink();
 
     final theme = Theme.of(context);
-    final statusColors = theme.extension<FitFatColors>()!;
+    final statusColors = theme.extension<MaiaColors>()!;
     final now = DateTime.now();
     final overdue = rest.isOverdue(now);
     final exerciseName = widget.exerciseName;
@@ -668,12 +668,12 @@ final class _RestLineState extends ConsumerState<_RestLine> {
           color: overdue
               ? statusColors.warning.withValues(alpha: 0.14)
               : theme.colorScheme.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(FitFatTokens.radiusM),
+          borderRadius: BorderRadius.circular(MaiaTokens.radiusM),
         ),
         child: Row(
           children: [
             Icon(Icons.timer_outlined, size: 16, color: statusColors.warning),
-            const SizedBox(width: FitFatTokens.spaceS),
+            const SizedBox(width: MaiaTokens.spaceS),
             Expanded(
               child: Text(
                 exerciseName == null
@@ -862,9 +862,7 @@ final class _ExercisePageState extends ConsumerState<_ExercisePage> {
                     if (note != null && note.trim().isNotEmpty) ...[
                       const SizedBox(height: 4),
                       InkWell(
-                        borderRadius: BorderRadius.circular(
-                          FitFatTokens.radiusM,
-                        ),
+                        borderRadius: BorderRadius.circular(MaiaTokens.radiusM),
                         onTap: () => _editNote(context, ref),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(vertical: 2),
@@ -1117,7 +1115,7 @@ final class _SetRow extends StatelessWidget {
 
     return InkWell(
       onTap: isEditable ? () => _editActuals(context) : null,
-      borderRadius: BorderRadius.circular(FitFatTokens.radiusM),
+      borderRadius: BorderRadius.circular(MaiaTokens.radiusM),
       child: Ink(
         // Subtle tint by completion status; pending rows stay un-tinted.
         color: status == _SetProgress.pending
@@ -2312,9 +2310,9 @@ final class _SectionHeader extends StatelessWidget {
 enum _SetProgress { pending, partial, done, failed }
 
 /// Colors/icon per [SetProgress.status]. Neutral for pending; success/warning/
-/// error otherwise (uses `FitFatColors` + `colorScheme.error`).
+/// error otherwise (uses `MaiaColors` + `colorScheme.error`).
 (IconData, Color) _statusVisuals(ThemeData theme, _SetProgress status) {
-  final statusColors = theme.extension<FitFatColors>()!;
+  final statusColors = theme.extension<MaiaColors>()!;
   return switch (status) {
     _SetProgress.pending => (
       Icons.radio_button_unchecked,
@@ -2374,7 +2372,7 @@ final class _SetsProgressBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final statusColors = theme.extension<FitFatColors>()!;
+    final statusColors = theme.extension<MaiaColors>()!;
     final ratio = total == 0 ? 0.0 : completed / total;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
@@ -2382,7 +2380,7 @@ final class _SetsProgressBar extends StatelessWidget {
         children: [
           Expanded(
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(FitFatTokens.radiusFull),
+              borderRadius: BorderRadius.circular(MaiaTokens.radiusFull),
               child: LinearProgressIndicator(
                 value: ratio,
                 minHeight: 6,
@@ -2679,7 +2677,7 @@ final class _CardFactChip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(FitFatTokens.radiusFull),
+        borderRadius: BorderRadius.circular(MaiaTokens.radiusFull),
       ),
       child: Text(label, style: theme.textTheme.labelSmall),
     );
@@ -2769,7 +2767,7 @@ final class _CompactMediaState extends State<_CompactMedia> {
     if (child == null) return const SizedBox.shrink();
     return ClipRRect(
       borderRadius: const BorderRadius.vertical(
-        top: Radius.circular(FitFatTokens.radiusL),
+        top: Radius.circular(MaiaTokens.radiusL),
       ),
       child: child,
     );

@@ -94,7 +94,7 @@ class MoneyRow extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final success = theme.extension<FitFatColors>()?.success ?? scheme.primary;
+    final success = theme.extension<MaiaColors>()?.success ?? scheme.primary;
     final t = entry.txn;
     final sub = [
       if (showAccount) accounts[entry.accountId]?.name,
@@ -106,11 +106,11 @@ class MoneyRow extends StatelessWidget {
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(
-          horizontal: FitFatTokens.spaceL,
-          vertical: FitFatTokens.spaceS,
+          horizontal: MaiaTokens.spaceL,
+          vertical: MaiaTokens.spaceS,
         ),
         child: Row(
-          spacing: FitFatTokens.spaceS + 2,
+          spacing: MaiaTokens.spaceS + 2,
           children: [
             Container(
               width: 8,
@@ -200,7 +200,7 @@ class MoneyDayCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final success = theme.extension<FitFatColors>()?.success ?? scheme.primary;
+    final success = theme.extension<MaiaColors>()?.success ?? scheme.primary;
     final locale = Localizations.localeOf(context).toLanguageTag();
     return Card(
       margin: EdgeInsets.zero,
@@ -211,8 +211,8 @@ class MoneyDayCard extends StatelessWidget {
           Container(
             color: scheme.surfaceContainerHighest,
             padding: const EdgeInsets.symmetric(
-              horizontal: FitFatTokens.spaceL,
-              vertical: FitFatTokens.spaceS + 2,
+              horizontal: MaiaTokens.spaceL,
+              vertical: MaiaTokens.spaceS + 2,
             ),
             child: Row(
               children: [
@@ -236,8 +236,8 @@ class MoneyDayCard extends StatelessWidget {
             if (i > 0)
               Divider(
                 height: 1,
-                indent: FitFatTokens.spaceL,
-                endIndent: FitFatTokens.spaceL,
+                indent: MaiaTokens.spaceL,
+                endIndent: MaiaTokens.spaceL,
                 color: scheme.outlineVariant,
               ),
             children[i],
@@ -260,7 +260,7 @@ Future<void> showTransactionSheet(
   final t = entry.txn;
   final account = accounts[entry.accountId];
   final success =
-      Theme.of(context).extension<FitFatColors>()?.success ??
+      Theme.of(context).extension<MaiaColors>()?.success ??
       Theme.of(context).colorScheme.primary;
   return showModalBottomSheet<void>(
     context: context,
@@ -269,7 +269,7 @@ Future<void> showTransactionSheet(
       final theme = Theme.of(ctx);
       final scheme = theme.colorScheme;
       Widget field(String label, String value) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: FitFatTokens.spaceS),
+        padding: const EdgeInsets.symmetric(vertical: MaiaTokens.spaceS),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -289,10 +289,10 @@ Future<void> showTransactionSheet(
       return SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(
-            FitFatTokens.spaceXl,
+            MaiaTokens.spaceXl,
             0,
-            FitFatTokens.spaceXl,
-            FitFatTokens.spaceL,
+            MaiaTokens.spaceXl,
+            MaiaTokens.spaceL,
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -302,7 +302,7 @@ Future<void> showTransactionSheet(
                 entryTitle(l10n, entry, accounts),
                 style: theme.textTheme.titleMedium,
               ),
-              const SizedBox(height: FitFatTokens.spaceXs),
+              const SizedBox(height: MaiaTokens.spaceXs),
               Text(
                 formatMoneyIn(ctx, entry.signedBase, baseCode, signed: true),
                 style: theme.textTheme.headlineMedium?.copyWith(
@@ -323,13 +323,13 @@ Future<void> showTransactionSheet(
                     color: scheme.onSurfaceVariant,
                   ),
                 ),
-              const SizedBox(height: FitFatTokens.spaceM),
+              const SizedBox(height: MaiaTokens.spaceM),
               Card(
                 margin: EdgeInsets.zero,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: FitFatTokens.spaceM,
-                    vertical: FitFatTokens.spaceXs,
+                    horizontal: MaiaTokens.spaceM,
+                    vertical: MaiaTokens.spaceXs,
                   ),
                   child: Column(
                     children: [
@@ -353,7 +353,7 @@ Future<void> showTransactionSheet(
                 ),
               ),
               if (offerStatement && account != null) ...[
-                const SizedBox(height: FitFatTokens.spaceM),
+                const SizedBox(height: MaiaTokens.spaceM),
                 FilledButton.tonalIcon(
                   icon: Icon(accountTypeIcon(account.type)),
                   label: Text(l10n.moneyOpenStatement(account.name)),

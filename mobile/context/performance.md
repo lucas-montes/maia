@@ -1,4 +1,4 @@
-# FitFat — Performance Notes
+# Maia — Performance Notes
 
 Concrete optimizations shipped so far; each entry names the mechanism so future
 changes don't regress them silently.

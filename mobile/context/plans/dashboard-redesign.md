@@ -48,7 +48,7 @@ Redesign the Dashboard (`lib/src/dashboard/screens/dashboard.dart`) from a stati
 
 - **In scope:** `lib/src/dashboard/**`, `lib/src/diet/providers/calories.dart`, `lib/src/body/providers/body_metrics.dart`, `lib/src/goals/**` (read-only), `lib/src/budget/providers/budget_overview.dart` (read-only), `lib/l10n/*.arb`, `context/dashboard/**`, `context/overview.md`
 - **Out of scope:** New database tables/migrations, changes to planner/experiment/budget write paths, sync, notifications, custom dashboard personalization/drag-reorder (future), AI insights
-- **Constraints:** Must keep `dashboardRefreshProvider` invalidation pattern; must not introduce per-item `workoutDetailProvider` loops (use bulk queries); must respect `FitFatTokens`/`FitFatColors`/`DateFormats`; must keep `StatefulShellRoute` dashboard branch
+- **Constraints:** Must keep `dashboardRefreshProvider` invalidation pattern; must not introduce per-item `workoutDetailProvider` loops (use bulk queries); must respect `MaiaTokens`/`MaiaColors`/`DateFormats`; must keep `StatefulShellRoute` dashboard branch
 - **Non-goal:** Fully customizable widget picker or user-reorderable dashboard — fixed layout for this iteration
 
 ## Assumptions

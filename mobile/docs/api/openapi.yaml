@@ -1,9 +1,9 @@
 openapi: 3.0.3
 info:
-  title: FitFat Sync API
+  title: Maia Sync API
   version: 1.0.0
   description: >-
-    Intended client-server contract for FitFat's sync/backup features.
+    Intended client-server contract for Maia's sync/backup features.
 
     The server implementation does not live in this repository; this document
     describes the contract the Flutter client expects so a backend can be built

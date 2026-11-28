@@ -97,18 +97,18 @@ final class DashboardScreen extends ConsumerWidget {
             child: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(
-                  maxWidth: FitFatTokens.kContentMaxWidth,
+                  maxWidth: MaiaTokens.kContentMaxWidth,
                 ),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(
-                    FitFatTokens.spaceL,
-                    FitFatTokens.spaceXs,
-                    FitFatTokens.spaceL,
-                    FitFatTokens.spaceXxl,
+                    MaiaTokens.spaceL,
+                    MaiaTokens.spaceXs,
+                    MaiaTokens.spaceL,
+                    MaiaTokens.spaceXxl,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
-                    spacing: FitFatTokens.spaceM,
+                    spacing: MaiaTokens.spaceM,
                     children: [
                       for (final card in cards)
                         switch (card) {
@@ -163,13 +163,13 @@ final class _DashCard extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(
             14,
-            FitFatTokens.spaceM,
-            FitFatTokens.spaceM,
+            MaiaTokens.spaceM,
+            MaiaTokens.spaceM,
             14,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: FitFatTokens.spaceM,
+            spacing: MaiaTokens.spaceM,
             children: [
               Row(
                 spacing: 10,
@@ -219,7 +219,7 @@ final class _IconBox extends StatelessWidget {
       height: 30,
       decoration: BoxDecoration(
         color: c.withValues(alpha: 0.18),
-        borderRadius: BorderRadius.circular(FitFatTokens.radiusS),
+        borderRadius: BorderRadius.circular(MaiaTokens.radiusS),
       ),
       child: Icon(icon, size: 18, color: c),
     );
@@ -245,7 +245,7 @@ final class _EmptyStart extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Row(
-      spacing: FitFatTokens.spaceM,
+      spacing: MaiaTokens.spaceM,
       children: [
         Expanded(
           child: Text(
@@ -277,7 +277,7 @@ final class _Bar extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return ClipRRect(
-      borderRadius: BorderRadius.circular(FitFatTokens.radiusFull),
+      borderRadius: BorderRadius.circular(MaiaTokens.radiusFull),
       child: LinearProgressIndicator(
         value: value.clamp(0.0, 1.0),
         minHeight: height,
@@ -349,7 +349,7 @@ final class _NutritionCard extends ConsumerWidget {
       onTap: () => context.go('/diet'),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: FitFatTokens.spaceM,
+        spacing: MaiaTokens.spaceM,
         children: [
           Row(
             spacing: 14,
@@ -375,7 +375,7 @@ final class _NutritionCard extends ConsumerWidget {
           ),
           if (meta != null)
             Container(
-              padding: const EdgeInsets.only(top: FitFatTokens.spaceS),
+              padding: const EdgeInsets.only(top: MaiaTokens.spaceS),
               decoration: BoxDecoration(
                 border: Border(
                   top: BorderSide(color: theme.colorScheme.outlineVariant),
@@ -644,7 +644,7 @@ final class _TasksCard extends ConsumerWidget {
             )
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: FitFatTokens.spaceS,
+              spacing: MaiaTokens.spaceS,
               children: [
                 _Segments(done: done, total: tasks.length),
                 if (next == null)
@@ -738,7 +738,7 @@ final class _NowStrip extends ConsumerWidget {
     final scheme = theme.colorScheme;
     return Material(
       color: Color.lerp(scheme.surface, scheme.primary, 0.13),
-      borderRadius: BorderRadius.circular(FitFatTokens.radiusS),
+      borderRadius: BorderRadius.circular(MaiaTokens.radiusS),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => _push(context, PlannerItemDetailScreen(itemId: task.id)),
@@ -794,12 +794,12 @@ final class _TaskLine extends StatelessWidget {
     final muted = theme.colorScheme.onSurfaceVariant;
     final start = task.startTimeMinutes;
     return InkWell(
-      borderRadius: BorderRadius.circular(FitFatTokens.radiusS),
+      borderRadius: BorderRadius.circular(MaiaTokens.radiusS),
       onTap: () => _push(context, PlannerItemDetailScreen(itemId: task.id)),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 5),
         child: Row(
-          spacing: FitFatTokens.spaceS,
+          spacing: MaiaTokens.spaceS,
           children: [
             SizedBox(
               width: 56,
@@ -883,7 +883,7 @@ final class _TrainingCard extends ConsumerWidget {
       onTap: () => context.go('/exercise'),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: FitFatTokens.spaceM,
+        spacing: MaiaTokens.spaceM,
         children: [
           if (workout != null) _WorkoutRow(workout: workout),
           Row(
@@ -960,7 +960,7 @@ final class _WorkoutRow extends ConsumerWidget {
     final planned = workout.isPending;
     final date = DateFormats.formatDate(context, workout.date);
     return InkWell(
-      borderRadius: BorderRadius.circular(FitFatTokens.radiusS),
+      borderRadius: BorderRadius.circular(MaiaTokens.radiusS),
       onTap: planned
           ? null
           : () => context.go('/workout-summary/${workout.id}'),
@@ -1139,7 +1139,7 @@ final class _WeightSummary extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
-    final colors = theme.extension<FitFatColors>()!;
+    final colors = theme.extension<MaiaColors>()!;
     final muted = theme.colorScheme.onSurfaceVariant;
     final points = _points;
     final now = DateTime.now();
@@ -1171,10 +1171,10 @@ final class _WeightSummary extends StatelessWidget {
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: FitFatTokens.spaceS,
+      spacing: MaiaTokens.spaceS,
       children: [
         Row(
-          spacing: FitFatTokens.spaceM,
+          spacing: MaiaTokens.spaceM,
           children: [
             Expanded(
               child: Column(
@@ -1214,7 +1214,7 @@ final class _WeightSummary extends StatelessWidget {
                       decoration: BoxDecoration(
                         color: pillColor.withValues(alpha: 0.15),
                         borderRadius: BorderRadius.circular(
-                          FitFatTokens.radiusFull,
+                          MaiaTokens.radiusFull,
                         ),
                       ),
                       child: Text(
@@ -1454,7 +1454,7 @@ final class _GoalsCard extends ConsumerWidget {
             )
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: FitFatTokens.spaceS,
+              spacing: MaiaTokens.spaceS,
               children: [
                 _FeaturedGoal(goal: featured, status: statuses[featured.id]),
                 for (final g in others.take(_maxRows))
@@ -1483,7 +1483,7 @@ final class _FeaturedGoal extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final colors = theme.extension<FitFatColors>()!;
+    final colors = theme.extension<MaiaColors>()!;
     final s = status;
     final end = goal.endDate;
     final gap = goalPaceGap(goal, s?.progress, DateTime.now());
@@ -1525,7 +1525,7 @@ final class _FeaturedGoal extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(FitFatTokens.radiusS),
+        borderRadius: BorderRadius.circular(MaiaTokens.radiusS),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1534,7 +1534,7 @@ final class _FeaturedGoal extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
-            spacing: FitFatTokens.spaceS,
+            spacing: MaiaTokens.spaceS,
             children: [
               Expanded(
                 child: Text(
@@ -1578,7 +1578,7 @@ final class _GoalLine extends StatelessWidget {
     final s = status;
     final p = s?.progress;
     return Row(
-      spacing: FitFatTokens.spaceS,
+      spacing: MaiaTokens.spaceS,
       children: [
         Expanded(
           child: Text(
@@ -1667,12 +1667,12 @@ final class _MoneyCard extends ConsumerWidget {
       onTap: () => context.go('/budget'),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: FitFatTokens.spaceS,
+        spacing: MaiaTokens.spaceS,
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
-            spacing: FitFatTokens.spaceXs,
+            spacing: MaiaTokens.spaceXs,
             children: [
               Text(
                 formatMoneyIn(context, spent, currency),
@@ -1740,7 +1740,7 @@ final class _MoneyCard extends ConsumerWidget {
               ],
             ),
           Container(
-            padding: const EdgeInsets.only(top: FitFatTokens.spaceS),
+            padding: const EdgeInsets.only(top: MaiaTokens.spaceS),
             decoration: BoxDecoration(
               border: Border(top: BorderSide(color: scheme.outlineVariant)),
             ),
@@ -1896,7 +1896,7 @@ final class _WelcomeHub extends ConsumerWidget {
     final scheme = theme.colorScheme;
     return Column(
       children: [
-        const SizedBox(height: FitFatTokens.spaceXl),
+        const SizedBox(height: MaiaTokens.spaceXl),
         Container(
           width: 72,
           height: 72,
@@ -1910,13 +1910,13 @@ final class _WelcomeHub extends ConsumerWidget {
             color: scheme.onPrimaryContainer,
           ),
         ),
-        const SizedBox(height: FitFatTokens.spaceL),
+        const SizedBox(height: MaiaTokens.spaceL),
         Text(
           l10n.dashboardWelcomeTitle,
           textAlign: TextAlign.center,
           style: theme.textTheme.titleLarge,
         ),
-        const SizedBox(height: FitFatTokens.spaceS),
+        const SizedBox(height: MaiaTokens.spaceS),
         Text(
           l10n.dashboardWelcomeBody,
           textAlign: TextAlign.center,
@@ -1924,7 +1924,7 @@ final class _WelcomeHub extends ConsumerWidget {
             color: scheme.onSurfaceVariant,
           ),
         ),
-        const SizedBox(height: FitFatTokens.spaceXl),
+        const SizedBox(height: MaiaTokens.spaceXl),
         Card(
           child: Column(
             children: [

@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Locale-aware date and time formatting for FitFat.
+/// Locale-aware date and time formatting for Maia.
 ///
 /// Every helper builds on [MaterialLocalizations] (the app registers
 /// `GlobalMaterialLocalizations.delegate`, see `lib/src/app/app.dart`), so

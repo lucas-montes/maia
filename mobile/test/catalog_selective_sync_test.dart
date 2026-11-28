@@ -1,12 +1,12 @@
 import 'dart:typed_data';
 
 import 'package:drift/native.dart';
-import 'package:fitfat/src/database/app_database.dart';
-import 'package:fitfat/src/diet/repositories/ingredient_repository.dart';
-import 'package:fitfat/src/exercise/repositories/exercise_repository.dart';
-import 'package:fitfat/src/network/api_client.dart';
-import 'package:fitfat/src/sync/catalog_sync_client.dart';
-import 'package:fitfat/src/sync/repositories/catalog_repository.dart';
+import 'package:maia/src/database/app_database.dart';
+import 'package:maia/src/diet/repositories/ingredient_repository.dart';
+import 'package:maia/src/exercise/repositories/exercise_repository.dart';
+import 'package:maia/src/network/api_client.dart';
+import 'package:maia/src/sync/catalog_sync_client.dart';
+import 'package:maia/src/sync/repositories/catalog_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

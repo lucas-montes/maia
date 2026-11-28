@@ -1,4 +1,4 @@
-# FitFat — Database Schema
+# Maia — Database Schema
 
 37 tables defined in `lib/src/database/tables.dart`. Drift generates row classes, companions, and table info classes using default singularization (no `@DataClass` annotations).
 

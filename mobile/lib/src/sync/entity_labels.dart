@@ -37,6 +37,7 @@ String syncEntityLabel(AppLocalizations l10n, String entity) =>
       'Budget' => l10n.syncEntityBudget,
       'Transactions' => l10n.syncEntityTransactions,
       'Receipts' => l10n.syncEntityReceipts,
+      'Settings' => l10n.syncEntitySettings,
       kRelatedExercisesEntity => l10n.syncRelatedExercises,
       _ => entity,
     };

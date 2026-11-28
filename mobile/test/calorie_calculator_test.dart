@@ -1,13 +1,13 @@
-import 'package:fitfat/src/diet/services/activity_factor_source.dart';
-import 'package:fitfat/src/diet/services/bmr_equation.dart';
-import 'package:fitfat/src/diet/services/calorie_calculator.dart';
-import 'package:fitfat/src/diet/services/calorie_inputs.dart';
-import 'package:fitfat/src/models/activity_level.dart';
-import 'package:fitfat/src/models/bmr_formula.dart';
-import 'package:fitfat/src/models/body_weight_goal.dart';
-import 'package:fitfat/src/models/diet_phase.dart';
-import 'package:fitfat/src/models/gender.dart';
-import 'package:fitfat/src/settings/providers/settings.dart';
+import 'package:maia/src/diet/services/activity_factor_source.dart';
+import 'package:maia/src/diet/services/bmr_equation.dart';
+import 'package:maia/src/diet/services/calorie_calculator.dart';
+import 'package:maia/src/diet/services/calorie_inputs.dart';
+import 'package:maia/src/models/activity_level.dart';
+import 'package:maia/src/models/bmr_formula.dart';
+import 'package:maia/src/models/body_weight_goal.dart';
+import 'package:maia/src/models/diet_phase.dart';
+import 'package:maia/src/models/gender.dart';
+import 'package:maia/src/settings/providers/settings.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// The wiring the app ships with: Mifflin-St Jeor and the average PAL multiplier.

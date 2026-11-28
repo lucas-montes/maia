@@ -1,5 +1,5 @@
-import 'package:fitfat/src/ui/tokens.dart';
-import 'package:fitfat/src/ui/widgets/metric_card.dart';
+import 'package:maia/src/ui/tokens.dart';
+import 'package:maia/src/ui/widgets/metric_card.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -194,7 +194,7 @@ void main() {
   });
 
   test('compact padding is tighter than the default', () {
-    expect(FitFatTokens.spaceS, lessThan(FitFatTokens.spaceM));
-    expect(FitFatTokens.spaceM, lessThan(FitFatTokens.spaceL));
+    expect(MaiaTokens.spaceS, lessThan(MaiaTokens.spaceM));
+    expect(MaiaTokens.spaceM, lessThan(MaiaTokens.spaceL));
   });
 }

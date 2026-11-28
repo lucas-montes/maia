@@ -217,15 +217,15 @@ class _QuickAddBodyState extends State<_QuickAddBody> {
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(
-          FitFatTokens.spaceL,
+          MaiaTokens.spaceL,
           0,
-          FitFatTokens.spaceL,
-          FitFatTokens.spaceL,
+          MaiaTokens.spaceL,
+          MaiaTokens.spaceL,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: FitFatTokens.spaceM,
+          spacing: MaiaTokens.spaceM,
           children: [
             TextField(
               key: const ValueKey('quickAddTitle'),
@@ -242,8 +242,8 @@ class _QuickAddBodyState extends State<_QuickAddBody> {
               onChanged: (_) => setState(() {}),
             ),
             Wrap(
-              spacing: FitFatTokens.spaceS,
-              runSpacing: FitFatTokens.spaceXs,
+              spacing: MaiaTokens.spaceS,
+              runSpacing: MaiaTokens.spaceXs,
               children: [
                 ActionChip(
                   avatar: const Icon(Icons.event_outlined, size: 16),
@@ -278,7 +278,7 @@ class _QuickAddBodyState extends State<_QuickAddBody> {
               ],
             ),
             Row(
-              spacing: FitFatTokens.spaceS,
+              spacing: MaiaTokens.spaceS,
               children: [
                 Expanded(
                   child: TextButton(

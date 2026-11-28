@@ -118,29 +118,29 @@ class _TopBannerWidgetState extends State<_TopBannerWidget>
   @override
   Widget build(BuildContext context) {
     return Positioned(
-      top: FitFatTokens.spaceL,
+      top: MaiaTokens.spaceL,
       left: 0,
       right: 0,
       child: SafeArea(
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(
-              maxWidth: FitFatTokens.kContentMaxWidth,
+              maxWidth: MaiaTokens.kContentMaxWidth,
             ),
             child: Padding(
               padding: const EdgeInsets.symmetric(
-                horizontal: FitFatTokens.spaceL,
+                horizontal: MaiaTokens.spaceL,
               ),
               child: SlideTransition(
                 position: _offset,
                 child: Material(
                   color: widget.scheme.inverseSurface,
-                  borderRadius: BorderRadius.circular(FitFatTokens.radiusM),
+                  borderRadius: BorderRadius.circular(MaiaTokens.radiusM),
                   elevation: 6,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: FitFatTokens.spaceL,
-                      vertical: FitFatTokens.spaceM,
+                      horizontal: MaiaTokens.spaceL,
+                      vertical: MaiaTokens.spaceM,
                     ),
                     child: Row(
                       children: [

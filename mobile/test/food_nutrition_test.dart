@@ -1,4 +1,4 @@
-import 'package:fitfat/src/diet/services/food_nutrition.dart';
+import 'package:maia/src/diet/services/food_nutrition.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Builds a component with sensible defaults so each test only states what it

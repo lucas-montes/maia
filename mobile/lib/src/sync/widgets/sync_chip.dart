@@ -56,13 +56,13 @@ class SyncChip extends ConsumerWidget {
       button: true,
       label: l10n.syncHubTitle,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: FitFatTokens.spaceXs),
+        padding: const EdgeInsets.symmetric(horizontal: MaiaTokens.spaceXs),
         child: ActionChip(
           avatar: icon,
           label: label == null ? const SizedBox.shrink() : Text(label),
           labelPadding: label == null
               ? EdgeInsets.zero
-              : const EdgeInsets.only(right: FitFatTokens.spaceXs),
+              : const EdgeInsets.only(right: MaiaTokens.spaceXs),
           side: BorderSide(
             color: color?.withValues(alpha: 0.5) ?? scheme.outlineVariant,
           ),
@@ -91,15 +91,15 @@ class _SyncSheet extends ConsumerWidget {
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(
-          FitFatTokens.spaceL,
+          MaiaTokens.spaceL,
           0,
-          FitFatTokens.spaceL,
-          FitFatTokens.spaceL,
+          MaiaTokens.spaceL,
+          MaiaTokens.spaceL,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: FitFatTokens.spaceM,
+          spacing: MaiaTokens.spaceM,
           children: [
             const SyncStatusPanel(),
             TextButton(
@@ -158,12 +158,12 @@ class SyncStatusPanel extends ConsumerWidget {
         : offline
         ? scheme.error
         : reachable == true || run.phase == SyncRunPhase.ok
-        ? theme.extension<FitFatColors>()!.success
+        ? theme.extension<MaiaColors>()!.success
         : scheme.outline;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: FitFatTokens.spaceM,
+      spacing: MaiaTokens.spaceM,
       children: [
         Card(
           margin: EdgeInsets.zero,
@@ -175,13 +175,13 @@ class SyncStatusPanel extends ConsumerWidget {
             },
             child: Padding(
               padding: const EdgeInsets.fromLTRB(
-                FitFatTokens.spaceM,
-                FitFatTokens.spaceM,
-                FitFatTokens.spaceXs,
-                FitFatTokens.spaceM,
+                MaiaTokens.spaceM,
+                MaiaTokens.spaceM,
+                MaiaTokens.spaceXs,
+                MaiaTokens.spaceM,
               ),
               child: Row(
-                spacing: FitFatTokens.spaceM,
+                spacing: MaiaTokens.spaceM,
                 children: [
                   Container(
                     width: 10,
@@ -241,25 +241,25 @@ class SyncStatusPanel extends ConsumerWidget {
             style: theme.textTheme.bodyMedium,
           ),
           ClipRRect(
-            borderRadius: BorderRadius.circular(FitFatTokens.radiusFull),
+            borderRadius: BorderRadius.circular(MaiaTokens.radiusFull),
             child: LinearProgressIndicator(value: run.progress, minHeight: 6),
           ),
         ] else if (run.phase == SyncRunPhase.failed && run.error != null)
           Container(
-            padding: const EdgeInsets.all(FitFatTokens.spaceM),
+            padding: const EdgeInsets.all(MaiaTokens.spaceM),
             decoration: BoxDecoration(
               color: scheme.errorContainer,
-              borderRadius: BorderRadius.circular(FitFatTokens.radiusM),
+              borderRadius: BorderRadius.circular(MaiaTokens.radiusM),
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: FitFatTokens.spaceS,
+              spacing: MaiaTokens.spaceS,
               children: [
                 Icon(Icons.error_outline, color: scheme.error, size: 20),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: FitFatTokens.spaceXs,
+                    spacing: MaiaTokens.spaceXs,
                     children: [
                       Text(run.error!, style: theme.textTheme.bodyMedium),
                       if (run.unreachable)
@@ -271,7 +271,7 @@ class SyncStatusPanel extends ConsumerWidget {
             ),
           ),
         Row(
-          spacing: FitFatTokens.spaceS,
+          spacing: MaiaTokens.spaceS,
           children: [
             Expanded(
               child: FilledButton.icon(

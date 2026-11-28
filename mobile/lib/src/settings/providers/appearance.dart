@@ -24,8 +24,8 @@ final class AppearanceState {
   final List<Color> customDark;
   final List<Color> customLight;
 
-  ThemeData get darkTheme => FitFatTheme.fromPalette(dark);
-  ThemeData get lightTheme => FitFatTheme.fromPalette(light);
+  ThemeData get darkTheme => MaiaTheme.fromPalette(dark);
+  ThemeData get lightTheme => MaiaTheme.fromPalette(light);
 
   ThemePalette forBrightness(Brightness b) =>
       b == Brightness.dark ? dark : light;

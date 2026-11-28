@@ -1,5 +1,5 @@
-import 'package:fitfat/src/models/task.dart';
-import 'package:fitfat/src/notifications/task_reminders.dart';
+import 'package:maia/src/models/task.dart';
+import 'package:maia/src/notifications/task_reminders.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';

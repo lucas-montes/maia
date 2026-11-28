@@ -1,4 +1,4 @@
-import 'package:fitfat/src/budget/models/receipt.dart';
+import 'package:maia/src/budget/models/receipt.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

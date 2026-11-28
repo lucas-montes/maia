@@ -1,6 +1,6 @@
-/// Central design tokens for FitFat: spacing, radii, motion, and layout
+/// Central design tokens for Maia: spacing, radii, motion, and layout
 /// constants shared by the theme and widgets in `lib/src/ui/`.
-abstract final class FitFatTokens {
+abstract final class MaiaTokens {
   /// 4dp base spacing unit.
   static const double spaceXs = 4;
 

@@ -5,11 +5,11 @@ import 'palettes.dart';
 /// Success and warning status colors, exposed as a `ThemeExtension`.
 ///
 /// The app theme builds this from the active [ThemePalette]
-/// ([FitFatColors.fromPalette]); danger lives in `ColorScheme.error`. The
+/// ([MaiaColors.fromPalette]); danger lives in `ColorScheme.error`. The
 /// [light]/[dark] constants are the legacy teal values, kept for tests.
 @immutable
-final class FitFatColors extends ThemeExtension<FitFatColors> {
-  const FitFatColors({
+final class MaiaColors extends ThemeExtension<MaiaColors> {
+  const MaiaColors({
     required this.success,
     required this.onSuccess,
     required this.warning,
@@ -18,7 +18,7 @@ final class FitFatColors extends ThemeExtension<FitFatColors> {
 
   /// Light-brightness palette (dark greens/ambers that hold ≥ 4.5:1 on light
   /// surfaces).
-  static const FitFatColors light = FitFatColors(
+  static const MaiaColors light = MaiaColors(
     success: Color(0xFF2E7D32),
     onSuccess: Color(0xFFFFFFFF),
     warning: Color(0xFF8A4F00),
@@ -27,7 +27,7 @@ final class FitFatColors extends ThemeExtension<FitFatColors> {
 
   /// Dark-brightness palette (light greens/ambers that hold ≥ 4.5:1 on the
   /// teal-tinted dark surfaces).
-  static const FitFatColors dark = FitFatColors(
+  static const MaiaColors dark = MaiaColors(
     success: Color(0xFF81C784),
     onSuccess: Color(0xFF10341B),
     warning: Color(0xFFFFB74D),
@@ -37,9 +37,9 @@ final class FitFatColors extends ThemeExtension<FitFatColors> {
   /// Status colors taken from the active [ThemePalette]. Dark palettes use
   /// bright status colors, so their on-colors are the canvas; light palettes
   /// use deep status colors with white on top.
-  factory FitFatColors.fromPalette(ThemePalette p) {
+  factory MaiaColors.fromPalette(ThemePalette p) {
     final on = p.brightness == Brightness.dark ? p.bg : const Color(0xFFFFFFFF);
-    return FitFatColors(
+    return MaiaColors(
       success: p.success,
       onSuccess: on,
       warning: p.warning,
@@ -60,13 +60,13 @@ final class FitFatColors extends ThemeExtension<FitFatColors> {
   final Color onWarning;
 
   @override
-  FitFatColors copyWith({
+  MaiaColors copyWith({
     Color? success,
     Color? onSuccess,
     Color? warning,
     Color? onWarning,
   }) {
-    return FitFatColors(
+    return MaiaColors(
       success: success ?? this.success,
       onSuccess: onSuccess ?? this.onSuccess,
       warning: warning ?? this.warning,
@@ -75,9 +75,9 @@ final class FitFatColors extends ThemeExtension<FitFatColors> {
   }
 
   @override
-  FitFatColors lerp(FitFatColors? other, double t) {
+  MaiaColors lerp(MaiaColors? other, double t) {
     if (other == null) return this;
-    return FitFatColors(
+    return MaiaColors(
       success: Color.lerp(success, other.success, t)!,
       onSuccess: Color.lerp(onSuccess, other.onSuccess, t)!,
       warning: Color.lerp(warning, other.warning, t)!,

@@ -2,15 +2,15 @@ import 'dart:typed_data';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
-import 'package:fitfat/src/models/food.dart';
-import 'package:fitfat/src/database/app_database.dart' as db;
+import 'package:maia/src/models/food.dart';
+import 'package:maia/src/database/app_database.dart' as db;
 
-import 'package:fitfat/src/diet/repositories/food_repository.dart';
-import 'package:fitfat/src/diet/repositories/ingredient_repository.dart';
-import 'package:fitfat/src/network/api_client.dart';
-import 'package:fitfat/src/sync/food_sync_client.dart';
-import 'package:fitfat/src/sync/sync_models.dart';
-import 'package:fitfat/src/sync/sync_state_store.dart';
+import 'package:maia/src/diet/repositories/food_repository.dart';
+import 'package:maia/src/diet/repositories/ingredient_repository.dart';
+import 'package:maia/src/network/api_client.dart';
+import 'package:maia/src/sync/food_sync_client.dart';
+import 'package:maia/src/sync/sync_models.dart';
+import 'package:maia/src/sync/sync_state_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Fake server responses keyed by request path, plus the captured POST bodies.

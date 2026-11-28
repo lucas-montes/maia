@@ -1,7 +1,7 @@
 import 'package:drift/native.dart';
-import 'package:fitfat/src/database/app_database.dart';
-import 'package:fitfat/src/exercise/repositories/exercise_repository.dart';
-import 'package:fitfat/src/sync/exercise_sync_client.dart';
+import 'package:maia/src/database/app_database.dart';
+import 'package:maia/src/exercise/repositories/exercise_repository.dart';
+import 'package:maia/src/sync/exercise_sync_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// The server rates each catalogue exercise with a MET (energy cost). The

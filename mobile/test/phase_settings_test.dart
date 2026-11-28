@@ -1,6 +1,6 @@
-import 'package:fitfat/src/models/body_weight_goal.dart';
-import 'package:fitfat/src/models/diet_phase.dart';
-import 'package:fitfat/src/settings/providers/settings.dart';
+import 'package:maia/src/models/body_weight_goal.dart';
+import 'package:maia/src/models/diet_phase.dart';
+import 'package:maia/src/settings/providers/settings.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';

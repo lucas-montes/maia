@@ -137,8 +137,8 @@ final class _SyncHubScreenState extends ConsumerState<SyncHubScreen> {
   }
 
   void _refreshCounts() => setState(() {
-        _counts = _loadCounts();
-      });
+    _counts = _loadCounts();
+  });
 
   /// Pushes or pulls one entity from its row sheet.
   Future<void> _runOne(String entity, {required bool push}) async {
@@ -365,7 +365,7 @@ final class _SyncHubScreenState extends ConsumerState<SyncHubScreen> {
     final state = PrefsSyncStateStore(prefs);
     Widget sectionTitle(String text) => SectionHeader(
       text,
-      padding: const EdgeInsets.fromLTRB(4, 0, 4, FitFatTokens.spaceS),
+      padding: const EdgeInsets.fromLTRB(4, 0, 4, MaiaTokens.spaceS),
     );
 
     ref.listen(syncRunProvider, (prev, next) {
@@ -387,7 +387,7 @@ final class _SyncHubScreenState extends ConsumerState<SyncHubScreen> {
         ),
       ),
       body: ListView(
-        padding: const EdgeInsets.all(FitFatTokens.spaceL),
+        padding: const EdgeInsets.all(MaiaTokens.spaceL),
         children: [
           SyncStatusPanel(
             reachable: _reachable,
@@ -396,7 +396,7 @@ final class _SyncHubScreenState extends ConsumerState<SyncHubScreen> {
               if (mounted) _checkServer();
             },
           ),
-          const SizedBox(height: FitFatTokens.spaceS),
+          const SizedBox(height: MaiaTokens.spaceS),
           Text(
             l10n.syncNowHint,
             textAlign: TextAlign.center,
@@ -404,7 +404,7 @@ final class _SyncHubScreenState extends ConsumerState<SyncHubScreen> {
               color: scheme.onSurfaceVariant,
             ),
           ),
-          const SizedBox(height: FitFatTokens.spaceXl),
+          const SizedBox(height: MaiaTokens.spaceXl),
           sectionTitle(l10n.syncYourData),
           FutureBuilder<Map<String, int>>(
             future: _counts,
@@ -417,7 +417,7 @@ final class _SyncHubScreenState extends ConsumerState<SyncHubScreen> {
                     for (final (name, icon) in rows) ...[
                       ListTile(
                         contentPadding: const EdgeInsets.only(
-                          left: FitFatTokens.spaceL,
+                          left: MaiaTokens.spaceL,
                           right: 4,
                         ),
                         leading: Icon(icon, size: 20, color: scheme.primary),
@@ -504,13 +504,10 @@ final class _SyncHubScreenState extends ConsumerState<SyncHubScreen> {
               );
             },
           ),
-          const SizedBox(height: FitFatTokens.spaceXl),
+          const SizedBox(height: MaiaTokens.spaceXl),
           sectionTitle(l10n.syncLibraryTitle),
           Padding(
-            padding: const EdgeInsets.only(
-              left: 4,
-              bottom: FitFatTokens.spaceS,
-            ),
+            padding: const EdgeInsets.only(left: 4, bottom: MaiaTokens.spaceS),
             child: Text(
               l10n.syncLibraryHint,
               style: theme.textTheme.bodySmall?.copyWith(
@@ -559,7 +556,7 @@ final class _SyncHubScreenState extends ConsumerState<SyncHubScreen> {
               );
             },
           ),
-          const SizedBox(height: FitFatTokens.spaceXl),
+          const SizedBox(height: MaiaTokens.spaceXl),
           Card(
             clipBehavior: Clip.antiAlias,
             child: ListTile(
@@ -626,11 +623,11 @@ final class SyncBackupScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: Text(l10n.syncBackups)),
       body: ListView(
-        padding: const EdgeInsets.all(FitFatTokens.spaceL),
+        padding: const EdgeInsets.all(MaiaTokens.spaceL),
         children: const [
           Card(
             child: Padding(
-              padding: EdgeInsets.all(FitFatTokens.spaceL),
+              padding: EdgeInsets.all(MaiaTokens.spaceL),
               child: _LocalBackupSection(),
             ),
           ),
@@ -697,9 +694,9 @@ final class _LocalBackupSectionState
             color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
-        const SizedBox(height: FitFatTokens.spaceM),
+        const SizedBox(height: MaiaTokens.spaceM),
         Wrap(
-          spacing: FitFatTokens.spaceS,
+          spacing: MaiaTokens.spaceS,
           children: [
             for (final e in backupEntityGroups)
               FilterChip(
@@ -725,7 +722,7 @@ final class _LocalBackupSectionState
             color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
-        const SizedBox(height: FitFatTokens.spaceM),
+        const SizedBox(height: MaiaTokens.spaceM),
         Row(
           children: [
             Expanded(
@@ -772,7 +769,7 @@ final class _LocalBackupSectionState
                 ],
               ),
             ),
-            const SizedBox(width: FitFatTokens.spaceM),
+            const SizedBox(width: MaiaTokens.spaceM),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -812,7 +809,7 @@ final class _LocalBackupSectionState
             ),
           ],
         ),
-        const SizedBox(height: FitFatTokens.spaceM),
+        const SizedBox(height: MaiaTokens.spaceM),
         Text(l10n.syncServerCopy, style: theme.textTheme.labelMedium),
         const SizedBox(height: 4),
         Text(
@@ -821,7 +818,7 @@ final class _LocalBackupSectionState
             color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
-        const SizedBox(height: FitFatTokens.spaceS),
+        const SizedBox(height: MaiaTokens.spaceS),
         Row(
           children: [
             Expanded(
@@ -839,7 +836,7 @@ final class _LocalBackupSectionState
                 label: Text(l10n.syncBackUpToServer),
               ),
             ),
-            const SizedBox(width: FitFatTokens.spaceM),
+            const SizedBox(width: MaiaTokens.spaceM),
             Expanded(
               child: OutlinedButton.icon(
                 onPressed: _busyServerRestore

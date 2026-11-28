@@ -1,5 +1,5 @@
-import 'package:fitfat/src/models/task.dart';
-import 'package:fitfat/src/notifications/task_reminders.dart';
+import 'package:maia/src/models/task.dart';
+import 'package:maia/src/notifications/task_reminders.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 // T01 repro: carryover staleness + reminder miss (no fix, audit only).

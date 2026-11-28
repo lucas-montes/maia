@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../ui/tokens.dart';
 import '../../ui/widgets/section_header.dart';
 
-/// Centers and caps [child] to [FitFatTokens.kContentMaxWidth] so settings
+/// Centers and caps [child] to [MaiaTokens.kContentMaxWidth] so settings
 /// screens share the same large-screen layout as the dashboard and exercise
 /// lists.
 class SettingsBody extends StatelessWidget {
@@ -15,7 +15,7 @@ class SettingsBody extends StatelessWidget {
   Widget build(BuildContext context) {
     return Center(
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: FitFatTokens.kContentMaxWidth),
+        constraints: BoxConstraints(maxWidth: MaiaTokens.kContentMaxWidth),
         child: child,
       ),
     );
@@ -47,7 +47,7 @@ class SettingsSection extends StatelessWidget {
     if (subtitle != null) {
       items.add(
         Padding(
-          padding: const EdgeInsets.only(bottom: FitFatTokens.spaceS),
+          padding: const EdgeInsets.only(bottom: MaiaTokens.spaceS),
           child: Text(
             subtitle!,
             style: theme.textTheme.bodySmall?.copyWith(
@@ -60,7 +60,7 @@ class SettingsSection extends StatelessWidget {
     items.addAll(children);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: FitFatTokens.spaceS,
+      spacing: MaiaTokens.spaceS,
       children: items,
     );
   }
@@ -91,7 +91,7 @@ class SettingsTile extends StatelessWidget {
       title: Text(title),
       subtitle: subtitle == null ? null : Text(subtitle!),
       trailing: trailing,
-      minLeadingWidth: FitFatTokens.spaceL,
+      minLeadingWidth: MaiaTokens.spaceL,
     );
   }
 }
@@ -108,7 +108,7 @@ class SettingsGroup extends StatelessWidget {
   Widget build(BuildContext context) {
     final divider = Divider(
       height: 1,
-      indent: FitFatTokens.spaceL + 30 + FitFatTokens.spaceM,
+      indent: MaiaTokens.spaceL + 30 + MaiaTokens.spaceM,
       color: Theme.of(context).colorScheme.outlineVariant,
     );
     return Column(
@@ -118,10 +118,10 @@ class SettingsGroup extends StatelessWidget {
           SectionHeader(
             title!,
             padding: const EdgeInsets.fromLTRB(
-              FitFatTokens.spaceXs,
-              FitFatTokens.spaceL,
-              FitFatTokens.spaceXs,
-              FitFatTokens.spaceS,
+              MaiaTokens.spaceXs,
+              MaiaTokens.spaceL,
+              MaiaTokens.spaceXs,
+              MaiaTokens.spaceS,
             ),
           ),
         Card(
@@ -174,23 +174,21 @@ class SettingsRow extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(
-          minHeight: FitFatTokens.rowHeight + 4,
-        ),
+        constraints: const BoxConstraints(minHeight: MaiaTokens.rowHeight + 4),
         child: Padding(
           padding: const EdgeInsets.symmetric(
-            horizontal: FitFatTokens.spaceL,
-            vertical: FitFatTokens.spaceS,
+            horizontal: MaiaTokens.spaceL,
+            vertical: MaiaTokens.spaceS,
           ),
           child: Row(
-            spacing: FitFatTokens.spaceM,
+            spacing: MaiaTokens.spaceM,
             children: [
               Container(
                 width: 30,
                 height: 30,
                 decoration: BoxDecoration(
                   color: tint.withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(FitFatTokens.radiusS),
+                  borderRadius: BorderRadius.circular(MaiaTokens.radiusS),
                 ),
                 child: Icon(icon, size: 18, color: tint),
               ),
@@ -257,10 +255,10 @@ Future<T?> showSettingsChoiceSheet<T>(
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(
-              FitFatTokens.spaceXl,
+              MaiaTokens.spaceXl,
               0,
-              FitFatTokens.spaceXl,
-              FitFatTokens.spaceS,
+              MaiaTokens.spaceXl,
+              MaiaTokens.spaceS,
             ),
             child: Text(title, style: Theme.of(ctx).textTheme.titleMedium),
           ),
@@ -274,7 +272,7 @@ Future<T?> showSettingsChoiceSheet<T>(
               ],
             ),
           ),
-          const SizedBox(height: FitFatTokens.spaceS),
+          const SizedBox(height: MaiaTokens.spaceS),
         ],
       ),
     ),

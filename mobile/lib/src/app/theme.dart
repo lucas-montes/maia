@@ -8,9 +8,9 @@ import '../ui/tokens.dart';
 /// Builds the app theme from a [ThemePalette] in the "Inset" style: grouped
 /// sections on a tinted canvas, flat cards, fields on a solid surface, 50dp
 /// rows. Color comes only from the palette; shape and density come from
-/// [FitFatTokens].
-final class FitFatTheme {
-  FitFatTheme._();
+/// [MaiaTokens].
+final class MaiaTheme {
+  MaiaTheme._();
 
   /// Default light theme (Alucard).
   static ThemeData get light => fromPalette(defaultLightPalette);
@@ -70,8 +70,8 @@ final class FitFatTheme {
   static ThemeData _build(ThemePalette p) {
     final scheme = schemeFor(p);
     final brightness = p.brightness;
-    final radius = BorderRadius.circular(FitFatTokens.radiusM);
-    final radiusL = BorderRadius.circular(FitFatTokens.radiusL);
+    final radius = BorderRadius.circular(MaiaTokens.radiusM);
+    final radiusL = BorderRadius.circular(MaiaTokens.radiusL);
 
     return ThemeData(
       useMaterial3: true,
@@ -80,12 +80,12 @@ final class FitFatTheme {
       scaffoldBackgroundColor: p.bg,
       canvasColor: p.bg,
       dividerColor: p.line,
-      extensions: [FitFatColors.fromPalette(p)],
+      extensions: [MaiaColors.fromPalette(p)],
       dividerTheme: DividerThemeData(color: p.line, thickness: 1, space: 1),
       cardTheme: CardThemeData(
         elevation: 0,
         color: p.surface,
-        margin: const EdgeInsets.all(FitFatTokens.spaceXs),
+        margin: const EdgeInsets.all(MaiaTokens.spaceXs),
         shape: RoundedRectangleBorder(borderRadius: radius),
         clipBehavior: Clip.antiAlias,
       ),
@@ -131,8 +131,8 @@ final class FitFatTheme {
           borderSide: BorderSide(color: p.danger, width: 2),
         ),
         contentPadding: const EdgeInsets.symmetric(
-          horizontal: FitFatTokens.spaceL,
-          vertical: FitFatTokens.spaceM,
+          horizontal: MaiaTokens.spaceL,
+          vertical: MaiaTokens.spaceM,
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
@@ -166,7 +166,7 @@ final class FitFatTheme {
         dragHandleColor: p.line,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(
-            top: Radius.circular(FitFatTokens.radiusL),
+            top: Radius.circular(MaiaTokens.radiusL),
           ),
         ),
       ),
@@ -178,20 +178,18 @@ final class FitFatTheme {
         side: BorderSide(color: p.line),
         selectedColor: scheme.secondaryContainer,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(FitFatTokens.radiusS),
+          borderRadius: BorderRadius.circular(MaiaTokens.radiusS),
         ),
       ),
       expansionTileTheme: ExpansionTileThemeData(
         shape: const Border(),
         collapsedShape: const Border(),
-        tilePadding: const EdgeInsets.symmetric(
-          horizontal: FitFatTokens.spaceL,
-        ),
-        childrenPadding: const EdgeInsets.only(bottom: FitFatTokens.spaceS),
+        tilePadding: const EdgeInsets.symmetric(horizontal: MaiaTokens.spaceL),
+        childrenPadding: const EdgeInsets.only(bottom: MaiaTokens.spaceS),
       ),
       listTileTheme: ListTileThemeData(
         iconColor: p.muted,
-        minTileHeight: FitFatTokens.rowHeight,
+        minTileHeight: MaiaTokens.rowHeight,
       ),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: scheme.primaryContainer,

@@ -645,7 +645,7 @@ final class _WorkoutFormScreenState extends ConsumerState<WorkoutFormScreen> {
       padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(FitFatTokens.radiusM),
+        borderRadius: BorderRadius.circular(MaiaTokens.radiusM),
       ),
       child: _isCompletedEdit
           ? Column(

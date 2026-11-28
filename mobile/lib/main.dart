@@ -104,7 +104,7 @@ final class _AppRootState extends State<_AppRoot> {
   Widget build(BuildContext context) {
     return UncontrolledProviderScope(
       container: _container,
-      child: const FitFatApp(),
+      child: const MaiaApp(),
     );
   }
 }

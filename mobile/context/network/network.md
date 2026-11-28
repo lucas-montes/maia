@@ -1,4 +1,4 @@
-# FitFat — Network Layer
+# Maia — Network Layer
 
 ## Overview
 
@@ -24,7 +24,7 @@ Abstract interface with four decoded-JSON verbs:
 
 - **`HttpApiClient`** (`lib/src/network/api_client.dart`) — production client
   backed by `package:http`: joins requests onto a `baseUrl`, 15 s timeout,
-  JSON `Content-Type` + `User-Agent: FitFat/1.0`, UTF-8 JSON decode.
+  JSON `Content-Type` + `User-Agent: Maia/1.0`, UTF-8 JSON decode.
 - **`MockApiClient`** — scripted in-memory client for tests: a single
   `onRequest(method, path, body)` callback returns the canned decoded JSON (or
   throws to simulate an HTTP failure); no handler yields `null`.

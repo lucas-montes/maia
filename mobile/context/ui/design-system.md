@@ -1,4 +1,4 @@
-# FitFat — Design System
+# Maia — Design System
 
 The app-wide design system lives in `lib/src/ui/` and is wired through `lib/src/app/theme.dart`.
 Established in plan `ui-ux-improvements` T01 (polished Material 3, teal seed kept).
@@ -19,8 +19,8 @@ needed, it moves into the ⋮ More menu instead.
 
 ```
 lib/src/ui/
- ├─ tokens.dart             FitFatTokens — spacing, radii, motion, kContentMaxWidth
- ├─ theme_extensions.dart   FitFatColors — ThemeExtension (success/warning + on*), light + dark
+ ├─ tokens.dart             MaiaTokens — spacing, radii, motion, kContentMaxWidth
+ ├─ theme_extensions.dart   MaiaColors — ThemeExtension (success/warning + on*), light + dark
  ├─ date_formats.dart       DateFormats — locale-aware date/time helpers
  ├─ format.dart             formatDecimal — whole-or-one-decimal number formatting
  ├─ haptics.dart            Haptics — selection/mediumImpact/lightImpact feedback helpers
@@ -30,7 +30,7 @@ lib/src/ui/
      └─ metric_card.dart    MetricCard — stat-card shell (title/value/icon/subtitle/trailing)
 ```
 
-## FitFatTokens (`lib/src/ui/tokens.dart`)
+## MaiaTokens (`lib/src/ui/tokens.dart`)
 
 - **Spacing**: `spaceXs` 4, `spaceS` 8, `spaceM` 12, `spaceL` 16, `spaceXl` 24, `spaceXxl` 32.
 - **Radii**: `radiusS` 8, `radiusM` 12, `radiusL` 14, `radiusFull` 999.
@@ -47,10 +47,10 @@ Settings › Appearance (preview tiles, `settings/widgets/palette_picker.dart`);
 `settings_dark_palette` / `settings_light_palette` by `appearanceProvider`
 (`settings/providers/appearance.dart`) and apply instantly. Defaults: **Dracula** (dark) and
 **Alucard** (light). Also available: Catppuccin Mocha/Latte, Nord/Nord Light, Gruvbox Dark/Light,
-Solarized Dark/Light, Tokyo Night/Day, FitFat Teal. `test/theme_palette_test.dart` checks every
+Solarized Dark/Light, Tokyo Night/Day, Maia Teal. `test/theme_palette_test.dart` checks every
 palette for ≥ 4.5:1 text contrast.
 
-**Style** is "Inset", fixed in code (`FitFatTheme.fromPalette`, `lib/src/app/theme.dart`): grouped
+**Style** is "Inset", fixed in code (`MaiaTheme.fromPalette`, `lib/src/app/theme.dart`): grouped
 sections on the `bg` canvas, flat cards on `surface`, fields on a solid `surface` fill with no
 border (accent focus ring), 50dp rows, sheets/dialogs on `raise`. Palette → `ColorScheme`:
 
@@ -66,14 +66,14 @@ border (accent focus ring), 50dp rows, sheets/dialogs on `raise`. Palette → `C
 | `error` / `onError` | `danger` / `onDanger` |
 | `tertiary` | `warning` |
 
-Never hard-code colors in widgets; read the scheme or `FitFatColors`. `FitFatTheme.light` /
+Never hard-code colors in widgets; read the scheme or `MaiaColors`. `MaiaTheme.light` /
 `.dark` return the default palettes (used by tests).
 
-## FitFatColors (`lib/src/ui/theme_extensions.dart`)
+## MaiaColors (`lib/src/ui/theme_extensions.dart`)
 
 `success` / `warning` (+ on-colors), built from the active palette with
-`FitFatColors.fromPalette`. Danger is `colorScheme.error`. Read with
-`Theme.of(context).extension<FitFatColors>()`. "Pending"/neutral statuses use
+`MaiaColors.fromPalette`. Danger is `colorScheme.error`. Read with
+`Theme.of(context).extension<MaiaColors>()`. "Pending"/neutral statuses use
 `colorScheme.outline`.
 
 ## Local-first: no loading or error screens
@@ -184,7 +184,7 @@ platform does not support haptics (T04).
   affordance is a `Tooltip` (`commonEdit`).
 - **Dynamic type**: the set table in `workout_detail.dart` uses flex columns (`Expanded(flex: 2)` `#` /
   `flex: 5` planned / `flex: 5` actual) — rows wrap instead of clipping at large text scales.
-- **Contrast**: `FitFatColors` verified ≥ 4.5:1 in both brightnesses (light success 5.13:1 / warning
+- **Contrast**: `MaiaColors` verified ≥ 4.5:1 in both brightnesses (light success 5.13:1 / warning
   6.56:1 vs white; dark success 8.46:1 / warning 9.83:1 vs `surfaceContainerLow`) — no palette changes
   were needed.
 - **Edge-to-edge**: Android renders edge-to-edge (`SystemUiMode.edgeToEdge` in `main()`); status-bar
@@ -193,7 +193,7 @@ platform does not support haptics (T04).
 ## Contract
 
 - No `Colors.green` / `Colors.orange` / `Colors.grey` outside `lib/src/ui/` (grep-clean, verified in
-  T01); status colors come from `FitFatColors`, neutrals from `colorScheme`.
+  T01); status colors come from `MaiaColors`, neutrals from `colorScheme`.
 - No manual `padLeft(2, '0')` date/time formatting outside `date_formats.dart` (grep-clean, verified
   in T02); calendar dates and clock times render per locale via `DateFormats`.
 - **No hardcoded user-facing strings.** Every label goes through an ARB key in all three locales,

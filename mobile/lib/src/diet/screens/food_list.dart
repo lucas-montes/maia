@@ -148,18 +148,18 @@ final class _FoodListScreenState extends ConsumerState<FoodListScreen> {
           : Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(
-                  maxWidth: FitFatTokens.kContentMaxWidth,
+                  maxWidth: MaiaTokens.kContentMaxWidth,
                 ),
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(
-                    FitFatTokens.spaceL,
-                    FitFatTokens.spaceXs,
-                    FitFatTokens.spaceL,
+                    MaiaTokens.spaceL,
+                    MaiaTokens.spaceXs,
+                    MaiaTokens.spaceL,
                     88,
                   ),
                   children: [
                     Wrap(
-                      spacing: FitFatTokens.spaceS,
+                      spacing: MaiaTokens.spaceS,
                       children: [
                         for (final (f, label) in [
                           (RecipeFilter.active, l10n.recipeFilterActive),
@@ -174,7 +174,7 @@ final class _FoodListScreenState extends ConsumerState<FoodListScreen> {
                       ],
                     ),
                     Wrap(
-                      spacing: FitFatTokens.spaceS,
+                      spacing: MaiaTokens.spaceS,
                       children: [
                         for (final (s, label) in [
                           (RecipeSort.newest, l10n.recipeSortNewest),
@@ -188,7 +188,7 @@ final class _FoodListScreenState extends ConsumerState<FoodListScreen> {
                           ),
                       ],
                     ),
-                    const SizedBox(height: FitFatTokens.spaceS),
+                    const SizedBox(height: MaiaTokens.spaceS),
                     for (final r in recipes) ...[
                       RecipeCard(
                         key: ValueKey(r.food.id),
@@ -203,7 +203,7 @@ final class _FoodListScreenState extends ConsumerState<FoodListScreen> {
                         onSetFinished: (finished) =>
                             _setFinished(r, finished: finished),
                       ),
-                      const SizedBox(height: FitFatTokens.spaceS),
+                      const SizedBox(height: MaiaTokens.spaceS),
                     ],
                   ],
                 ),
@@ -270,17 +270,17 @@ class RecipeCard extends StatelessWidget {
         onTap: onToggle,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(
-            FitFatTokens.spaceL,
-            FitFatTokens.spaceM,
-            FitFatTokens.spaceM,
-            FitFatTokens.spaceM,
+            MaiaTokens.spaceL,
+            MaiaTokens.spaceM,
+            MaiaTokens.spaceM,
+            MaiaTokens.spaceM,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: FitFatTokens.spaceS,
+            spacing: MaiaTokens.spaceS,
             children: [
               Row(
-                spacing: FitFatTokens.spaceS,
+                spacing: MaiaTokens.spaceS,
                 children: [
                   Expanded(
                     child: Text(
@@ -307,7 +307,7 @@ class RecipeCard extends StatelessWidget {
                     ),
                   AnimatedRotation(
                     turns: open ? 0.5 : 0,
-                    duration: FitFatTokens.motionFast,
+                    duration: MaiaTokens.motionFast,
                     child: Icon(
                       Icons.expand_more,
                       size: 20,
@@ -342,22 +342,22 @@ class RecipeCard extends StatelessWidget {
               if (open) ...[
                 Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: FitFatTokens.spaceM,
-                    vertical: FitFatTokens.spaceXs,
+                    horizontal: MaiaTokens.spaceM,
+                    vertical: MaiaTokens.spaceXs,
                   ),
                   decoration: BoxDecoration(
                     color: scheme.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(FitFatTokens.radiusS),
+                    borderRadius: BorderRadius.circular(MaiaTokens.radiusS),
                   ),
                   child: Column(
                     children: [
                       for (final c in food.components)
                         Padding(
                           padding: const EdgeInsets.symmetric(
-                            vertical: FitFatTokens.spaceXs + 1,
+                            vertical: MaiaTokens.spaceXs + 1,
                           ),
                           child: Row(
-                            spacing: FitFatTokens.spaceS,
+                            spacing: MaiaTokens.spaceS,
                             children: [
                               Expanded(
                                 child: Text(
@@ -431,10 +431,10 @@ class RecipeCard extends StatelessWidget {
       background: Container(
         decoration: BoxDecoration(
           color: scheme.secondaryContainer,
-          borderRadius: BorderRadius.circular(FitFatTokens.radiusM),
+          borderRadius: BorderRadius.circular(MaiaTokens.radiusM),
         ),
         alignment: Alignment.centerRight,
-        padding: const EdgeInsets.only(right: FitFatTokens.spaceL),
+        padding: const EdgeInsets.only(right: MaiaTokens.spaceL),
         child: Icon(
           marked ? Icons.replay : Icons.check_circle_outline,
           color: scheme.onSecondaryContainer,
@@ -463,7 +463,7 @@ class FinishedTag extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
         color: scheme.secondaryContainer,
-        borderRadius: BorderRadius.circular(FitFatTokens.radiusS),
+        borderRadius: BorderRadius.circular(MaiaTokens.radiusS),
       ),
       child: Text(
         label,
@@ -491,7 +491,7 @@ class EatenBar extends StatelessWidget {
     final nf = NumberFormat.decimalPattern(
       Localizations.localeOf(context).toLanguageTag(),
     );
-    final success = theme.extension<FitFatColors>()?.success ?? scheme.primary;
+    final success = theme.extension<MaiaColors>()?.success ?? scheme.primary;
     final style = theme.textTheme.labelSmall?.copyWith(
       fontSize: 11,
       height: 1,

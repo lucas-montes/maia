@@ -14,8 +14,8 @@ class SectionHeader extends StatelessWidget {
     this.trailing,
     this.trailingWidget,
     this.padding = const EdgeInsets.only(
-      top: FitFatTokens.spaceM,
-      bottom: FitFatTokens.spaceXs,
+      top: MaiaTokens.spaceM,
+      bottom: MaiaTokens.spaceXs,
     ),
   });
 

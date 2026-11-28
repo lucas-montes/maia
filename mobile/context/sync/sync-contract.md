@@ -1,4 +1,4 @@
-# FitFat — Data Sync Contract
+# Maia — Data Sync Contract
 
 **Version:** 1.0-draft (2026-08-22) · **Status:** design draft + MVP client implemented (2026-08-23)
 **Scope of this document:** the contract a future sync server (and the client

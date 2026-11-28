@@ -1,4 +1,4 @@
-import 'package:fitfat/src/dashboard/screens/dashboard.dart';
+import 'package:maia/src/dashboard/screens/dashboard.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Replaces the `CalorieBar.geometryFor` coverage deleted with the widget.

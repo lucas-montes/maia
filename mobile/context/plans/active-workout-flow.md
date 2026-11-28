@@ -349,7 +349,7 @@ Decisions resolved with the user (2026-08-08): rest is **required** for every se
     completed case now `context.go('/workout-summary/${workout.id}')`; the `WorkoutDetailScreen` push
     and its now-unused import removed — user-approved decision from the T07 review), `lib/src/exercise/
     screens/workout_detail.dart` (workout-level completed branches removed: status ternary → always
-    `statusPending`/`outline` and the completed-duration row deleted; `FitFatColors` import kept —
+    `statusPending`/`outline` and the completed-duration row deleted; `MaiaColors` import kept —
     still used for set-level styling), context files synced (`architecture.md`,
     `exercise/workout-crud.md`, `context-map.md`; verified `database/schema.md` already v5,
     `notifications.md`, `diet/meal-crud.md`, `glossary.md`, `overview.md`), this plan (validation
@@ -360,7 +360,7 @@ Decisions resolved with the user (2026-08-08): rest is **required** for every se
     greps — `w.isCompleted|w.isActive|_RestTimerCard|_completeWorkout` absent from workout_detail.dart
     (set-level `set.isCompleted` strikethrough remains), dashboard → `/workout-summary/${id}`,
     all 4 summary entry points wired (router:63, active_workout_screen:215, workout_list:85,
-    dashboard:503), `FitFatColors`/`DateFormats` invariants intact
+    dashboard:503), `MaiaColors`/`DateFormats` invariants intact
   - Goal: Full verification suite, remove dead code (the completed/active branches left in
     `WorkoutDetailScreen`), sync `context/`, and run `sce-validation`.
   - Boundaries (in/out of scope):
@@ -408,7 +408,7 @@ durable context source; final behavior lives in `context/`).
   - `rg -n "isActive|isCompleted" lib/src/exercise/screens/workout_detail.dart` -> only set-level `set.isCompleted` (strikethrough styling) remains; no workout-level active/completed branches
   - `rg -n "WorkoutDetailScreen" lib/src/app/router.dart lib/src/exercise/screens/workout_list.dart lib/src/dashboard/screens/dashboard.dart` -> absent from router + dashboard; present only in workout_list (pending push)
   - `rg -n "workout-summary" lib/src/app/router.dart lib/src/exercise/screens/active_workout_screen.dart lib/src/exercise/screens/workout_list.dart lib/src/dashboard/screens/dashboard.dart` -> route (router:63) + all 3 entry points wired (active_workout_screen:215, workout_list:85, dashboard:503)
-  - `rg -c "FitFatColors|DateFormats" lib/src/` -> invariants intact across ui/, dashboard, notifications, exercise, diet (colors/date-format single-path usage preserved)
+  - `rg -c "MaiaColors|DateFormats" lib/src/` -> invariants intact across ui/, dashboard, notifications, exercise, diet (colors/date-format single-path usage preserved)
   - `rg -n "w\.isCompleted|w\.isActive|workoutDetailBtnComplete|_RestTimerCard|_completeWorkout" lib/src/exercise/screens/workout_detail.dart` -> clean (no matches)
 
 ### Success-criteria verification (plan-level)

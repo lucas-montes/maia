@@ -4,7 +4,7 @@
 
 ## Change Summary
 
-Add Flutter l10n (internationalization) to the FitFat app. The `l10n.yaml` config exists but `lib/l10n/app_en.arb` is missing, causing the build to fail. Create all required ARB files (en, fr, es), wire `AppLocalizations` into the app shell, and replace all hardcoded user-facing string literals with calls to `AppLocalizations.of(context)!`.
+Add Flutter l10n (internationalization) to the Maia app. The `l10n.yaml` config exists but `lib/l10n/app_en.arb` is missing, causing the build to fail. Create all required ARB files (en, fr, es), wire `AppLocalizations` into the app shell, and replace all hardcoded user-facing string literals with calls to `AppLocalizations.of(context)!`.
 
 ## Success Criteria
 

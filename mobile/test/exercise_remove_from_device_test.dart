@@ -1,9 +1,9 @@
 import 'dart:io';
 
 import 'package:drift/native.dart';
-import 'package:fitfat/src/database/app_database.dart' hide Exercise;
-import 'package:fitfat/src/exercise/repositories/exercise_repository.dart';
-import 'package:fitfat/src/models/exercise.dart';
+import 'package:maia/src/database/app_database.dart' hide Exercise;
+import 'package:maia/src/exercise/repositories/exercise_repository.dart';
+import 'package:maia/src/models/exercise.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

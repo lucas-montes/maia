@@ -222,7 +222,7 @@ final class _FoodFormScreenState extends ConsumerState<FoodFormScreen> {
       f += i.fatPer100g * e.value / 100;
     }
     final per100 = _preview?.per100g;
-    final success = theme.extension<FitFatColors>()?.success ?? scheme.primary;
+    final success = theme.extension<MaiaColors>()?.success ?? scheme.primary;
 
     String n(double v) => nf.format(v.round());
 
@@ -262,15 +262,15 @@ final class _FoodFormScreenState extends ConsumerState<FoodFormScreen> {
               : null,
           textCapitalization: TextCapitalization.sentences,
         ),
-        const SizedBox(height: FitFatTokens.spaceM),
+        const SizedBox(height: MaiaTokens.spaceM),
         Card(
           margin: EdgeInsets.zero,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(
-              FitFatTokens.spaceM,
-              FitFatTokens.spaceS,
-              FitFatTokens.spaceM,
-              FitFatTokens.spaceS,
+              MaiaTokens.spaceM,
+              MaiaTokens.spaceS,
+              MaiaTokens.spaceM,
+              MaiaTokens.spaceS,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -287,9 +287,7 @@ final class _FoodFormScreenState extends ConsumerState<FoodFormScreen> {
                     direction: DismissDirection.endToStart,
                     background: Container(
                       alignment: Alignment.centerRight,
-                      padding: const EdgeInsets.only(
-                        right: FitFatTokens.spaceM,
-                      ),
+                      padding: const EdgeInsets.only(right: MaiaTokens.spaceM),
                       color: scheme.errorContainer,
                       child: Icon(Icons.delete_outline, color: scheme.error),
                     ),
@@ -418,8 +416,8 @@ final class _FoodFormScreenState extends ConsumerState<FoodFormScreen> {
                 if (per100 != null)
                   Padding(
                     padding: const EdgeInsets.only(
-                      top: FitFatTokens.spaceXs,
-                      bottom: FitFatTokens.spaceXs,
+                      top: MaiaTokens.spaceXs,
+                      bottom: MaiaTokens.spaceXs,
                     ),
                     child: MacroBar(MacroValues.of(per100)),
                   ),
@@ -429,10 +427,10 @@ final class _FoodFormScreenState extends ConsumerState<FoodFormScreen> {
         ),
         if (query.isNotEmpty)
           Card(
-            margin: const EdgeInsets.only(top: FitFatTokens.spaceS),
+            margin: const EdgeInsets.only(top: MaiaTokens.spaceS),
             child: candidates.isEmpty
                 ? Padding(
-                    padding: const EdgeInsets.all(FitFatTokens.spaceM),
+                    padding: const EdgeInsets.all(MaiaTokens.spaceM),
                     child: Text(
                       l10n.foodFormNoMatches,
                       style: theme.textTheme.bodySmall,

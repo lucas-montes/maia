@@ -1,12 +1,12 @@
 import 'package:drift/native.dart';
-import 'package:fitfat/src/database/app_database.dart' as db;
-import 'package:fitfat/src/diet/repositories/food_repository.dart';
-import 'package:fitfat/src/diet/repositories/ingredient_repository.dart';
-import 'package:fitfat/src/diet/repositories/meal_repository.dart';
-import 'package:fitfat/src/models/food.dart';
+import 'package:maia/src/database/app_database.dart' as db;
+import 'package:maia/src/diet/repositories/food_repository.dart';
+import 'package:maia/src/diet/repositories/ingredient_repository.dart';
+import 'package:maia/src/diet/repositories/meal_repository.dart';
+import 'package:maia/src/models/food.dart';
 import 'package:uuid/uuid.dart';
-import 'package:fitfat/src/models/meal_entry.dart';
-import 'package:fitfat/src/models/meal_food.dart';
+import 'package:maia/src/models/meal_entry.dart';
+import 'package:maia/src/models/meal_food.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

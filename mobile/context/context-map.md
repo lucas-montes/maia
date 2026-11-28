@@ -1,4 +1,4 @@
-# FitFat — Context Map
+# Maia — Context Map
 
 | Area | File | Description |
 |------|------|-------------|
@@ -11,7 +11,7 @@
 | Area | File | Description |
 |------|------|-------------|
 | Database | [database/schema.md](database/schema.md) | Full schema: tables, columns, types, generated code, and the migration history up to the current version |
-| UI | [ui/design-system.md](ui/design-system.md) | Design system: tokens, tuned light+dark themes, `FitFatColors`, `DateFormats`, shared widgets (incl. `EmptyState`), `lib/src/ui/` layout |
+| UI | [ui/design-system.md](ui/design-system.md) | Design system: tokens, tuned light+dark themes, `MaiaColors`, `DateFormats`, shared widgets (incl. `EmptyState`), `lib/src/ui/` layout |
 | Diet | [diet/ingredient-crud.md](diet/ingredient-crud.md) | Ingredient CRUD: repository, providers, screens, soft-archive semantics |
 | Diet | [diet/food-crud.md](diet/food-crud.md) | Food CRUD: the `meal → food → ingredient` layer, per-100g resolution, repository, providers, screens |
 | Diet | [diet/meal-crud.md](diet/meal-crud.md) | Meal CRUD: repository, providers, screens |

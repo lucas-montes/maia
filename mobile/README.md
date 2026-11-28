@@ -1,4 +1,4 @@
-# fitfat
+# Maia
 
 ## Regenerate generated files
 

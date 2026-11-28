@@ -1,7 +1,7 @@
 {
   "@@locale": "en",
   "@@last_modified": "2026-07-02",
-  "appTitle": "FitFat",
+  "appTitle": "Maia",
   "tabDashboard": "Dashboard",
   "tabExercise": "Exercise",
   "tabDiet": "Diet",
@@ -12,7 +12,7 @@
   "dashboardTodayCalories": "Today's Calories",
   "dashboardLatestWorkout": "Latest Workout",
   "dashboardNoWorkouts": "No completed workouts yet.",
-  "dashboardWelcomeTitle": "Welcome to FitFat",
+  "dashboardWelcomeTitle": "Welcome to Maia",
   "dashboardWelcomeBody": "Start by adding an ingredient, a meal, or a workout.",
   "dashboardWelcomeActionIngredients": "Add an ingredient",
   "dashboardWelcomeActionMeals": "Log a meal",
@@ -2130,6 +2130,7 @@
   "syncEntityBudget": "Budget",
   "syncEntityTransactions": "Transactions",
   "syncEntityReceipts": "Receipts",
+  "syncEntitySettings": "Settings",
   "syncBackupFormatHint": "JSON → .json.gz (compressed, filtered by selection)",
   "syncBackupGroupsSelected": "{selected}/{total} groups — applies to both Export and Import",
   "@syncBackupGroupsSelected": {

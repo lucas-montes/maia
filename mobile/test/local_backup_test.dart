@@ -3,8 +3,8 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
-import 'package:fitfat/src/database/app_database.dart';
-import 'package:fitfat/src/sync/local_backup.dart';
+import 'package:maia/src/database/app_database.dart';
+import 'package:maia/src/sync/local_backup.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -169,7 +169,7 @@ void main() {
     expect(bytes.sublist(0, 2), [0x1F, 0x8B]);
     expect(decodeBackupBytes(bytes), dump);
 
-    final dir = await Directory.systemTemp.createTemp('fitfat-backup-test');
+    final dir = await Directory.systemTemp.createTemp('maia-backup-test');
     addTearDown(() async {
       if (await dir.exists()) await dir.delete(recursive: true);
     });

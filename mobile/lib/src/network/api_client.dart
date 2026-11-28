@@ -121,7 +121,7 @@ final class HttpApiClient implements ApiClient {
   static const Duration defaultTimeout = Duration(seconds: 15);
   static const Map<String, String> _headers = {
     'Content-Type': 'application/json',
-    'User-Agent': 'FitFat/1.0',
+    'User-Agent': 'Maia/1.0',
   };
 
   final http.Client _client;

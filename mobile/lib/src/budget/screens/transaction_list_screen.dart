@@ -101,18 +101,18 @@ final class _TransactionListScreenState
                 : Center(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(
-                        maxWidth: FitFatTokens.kContentMaxWidth,
+                        maxWidth: MaiaTokens.kContentMaxWidth,
                       ),
                       child: ListView.separated(
                         padding: const EdgeInsets.fromLTRB(
-                          FitFatTokens.spaceL,
-                          FitFatTokens.spaceXs,
-                          FitFatTokens.spaceL,
-                          FitFatTokens.spaceXl,
+                          MaiaTokens.spaceL,
+                          MaiaTokens.spaceXs,
+                          MaiaTokens.spaceL,
+                          MaiaTokens.spaceXl,
                         ),
                         itemCount: days.length,
                         separatorBuilder: (_, _) =>
-                            const SizedBox(height: FitFatTokens.spaceM),
+                            const SizedBox(height: MaiaTokens.spaceM),
                         itemBuilder: (_, i) => MoneyDayCard(
                           day: days[i],
                           baseCode: base,
@@ -207,8 +207,8 @@ class _FilterLine extends StatelessWidget {
       child: ListView(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(
-          horizontal: FitFatTokens.spaceL,
-          vertical: FitFatTokens.spaceXs,
+          horizontal: MaiaTokens.spaceL,
+          vertical: MaiaTokens.spaceXs,
         ),
         children: [
           ActionChip(
@@ -223,7 +223,7 @@ class _FilterLine extends StatelessWidget {
           ),
           for (final c in chips)
             Padding(
-              padding: const EdgeInsets.only(left: FitFatTokens.spaceS),
+              padding: const EdgeInsets.only(left: MaiaTokens.spaceS),
               child: c,
             ),
         ],
@@ -263,8 +263,8 @@ Future<MoneyFilter?> showMoneyFilterSheet(
           final count = entries.where(f.matches).length;
           Widget label(String text) => Padding(
             padding: const EdgeInsets.only(
-              top: FitFatTokens.spaceM,
-              bottom: FitFatTokens.spaceXs,
+              top: MaiaTokens.spaceM,
+              bottom: MaiaTokens.spaceXs,
             ),
             child: Text(
               text.toUpperCase(),
@@ -276,8 +276,8 @@ Future<MoneyFilter?> showMoneyFilterSheet(
             ),
           );
           Widget wrap(List<Widget> children) => Wrap(
-            spacing: FitFatTokens.spaceS,
-            runSpacing: FitFatTokens.spaceXs,
+            spacing: MaiaTokens.spaceS,
+            runSpacing: MaiaTokens.spaceXs,
             children: children,
           );
           Set<T> toggled<T>(Set<T> s, T v) =>
@@ -289,10 +289,10 @@ Future<MoneyFilter?> showMoneyFilterSheet(
               ),
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(
-                  FitFatTokens.spaceL,
+                  MaiaTokens.spaceL,
                   0,
-                  FitFatTokens.spaceL,
-                  FitFatTokens.spaceL,
+                  MaiaTokens.spaceL,
+                  MaiaTokens.spaceL,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -397,7 +397,7 @@ Future<MoneyFilter?> showMoneyFilterSheet(
                           ),
                         ),
                     ]),
-                    const SizedBox(height: FitFatTokens.spaceL),
+                    const SizedBox(height: MaiaTokens.spaceL),
                     FilledButton(
                       key: const ValueKey('moneyFilterApply'),
                       onPressed: () => Navigator.of(ctx).pop(f),

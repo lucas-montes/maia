@@ -1,7 +1,7 @@
 import 'dart:convert';
 
-import 'package:fitfat/src/settings/providers/settings.dart';
-import 'package:fitfat/src/settings/providers/sync_api_keys.dart';
+import 'package:maia/src/settings/providers/settings.dart';
+import 'package:maia/src/settings/providers/sync_api_keys.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';

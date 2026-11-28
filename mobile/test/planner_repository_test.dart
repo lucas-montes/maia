@@ -1,6 +1,6 @@
 import 'package:drift/native.dart';
-import 'package:fitfat/src/database/app_database.dart' show AppDatabase;
-import 'package:fitfat/src/planner/repositories/task_repository.dart';
+import 'package:maia/src/database/app_database.dart' show AppDatabase;
+import 'package:maia/src/planner/repositories/task_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

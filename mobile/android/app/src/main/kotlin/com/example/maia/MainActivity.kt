@@ -1,4 +1,4 @@
-package com.example.fitfat
+package com.example.maia
 
 import io.flutter.embedding.android.FlutterFragmentActivity
 

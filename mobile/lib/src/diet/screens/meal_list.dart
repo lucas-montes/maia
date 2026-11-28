@@ -201,7 +201,7 @@ final class _MealListScreenState extends ConsumerState<MealListScreen> {
             )
           : Column(
               children: [
-                const SizedBox(height: FitFatTokens.spaceXs),
+                const SizedBox(height: MaiaTokens.spaceXs),
                 DateFilterChips(
                   months: months,
                   value: _filter,
@@ -218,18 +218,18 @@ final class _MealListScreenState extends ConsumerState<MealListScreen> {
                       : Center(
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(
-                              maxWidth: FitFatTokens.kContentMaxWidth,
+                              maxWidth: MaiaTokens.kContentMaxWidth,
                             ),
                             child: ListView.separated(
                               padding: const EdgeInsets.fromLTRB(
-                                FitFatTokens.spaceL,
-                                FitFatTokens.spaceM,
-                                FitFatTokens.spaceL,
+                                MaiaTokens.spaceL,
+                                MaiaTokens.spaceM,
+                                MaiaTokens.spaceL,
                                 88,
                               ),
                               itemCount: days.length,
                               separatorBuilder: (_, _) =>
-                                  const SizedBox(height: FitFatTokens.spaceM),
+                                  const SizedBox(height: MaiaTokens.spaceM),
                               itemBuilder: (_, i) => MealDayCard(
                                 key: ValueKey(days[i].day),
                                 day: days[i],
@@ -300,14 +300,14 @@ class MealDayCard extends StatelessWidget {
           Container(
             color: scheme.surfaceContainerHighest,
             padding: const EdgeInsets.fromLTRB(
-              FitFatTokens.spaceL,
-              FitFatTokens.spaceM,
-              FitFatTokens.spaceL,
-              FitFatTokens.spaceM,
+              MaiaTokens.spaceL,
+              MaiaTokens.spaceM,
+              MaiaTokens.spaceL,
+              MaiaTokens.spaceM,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: FitFatTokens.spaceS,
+              spacing: MaiaTokens.spaceS,
               children: [
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.baseline,
@@ -348,8 +348,8 @@ class MealDayCard extends StatelessWidget {
             if (i > 0)
               Divider(
                 height: 1,
-                indent: FitFatTokens.spaceL,
-                endIndent: FitFatTokens.spaceL,
+                indent: MaiaTokens.spaceL,
+                endIndent: MaiaTokens.spaceL,
                 color: scheme.outlineVariant,
               ),
             MealRow(
@@ -400,16 +400,16 @@ class MealRow extends StatelessWidget {
       onTap: onToggle,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(
-          FitFatTokens.spaceL,
-          FitFatTokens.spaceS,
-          FitFatTokens.spaceXs,
-          FitFatTokens.spaceS,
+          MaiaTokens.spaceL,
+          MaiaTokens.spaceS,
+          MaiaTokens.spaceXs,
+          MaiaTokens.spaceS,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
-              spacing: FitFatTokens.spaceM,
+              spacing: MaiaTokens.spaceM,
               children: [
                 Text(
                   DateFormats.formatTime(
@@ -433,7 +433,7 @@ class MealRow extends StatelessWidget {
                 ),
                 AnimatedRotation(
                   turns: open ? 0.5 : 0,
-                  duration: FitFatTokens.motionFast,
+                  duration: MaiaTokens.motionFast,
                   child: Icon(
                     Icons.expand_more,
                     size: 20,
@@ -449,27 +449,27 @@ class MealRow extends StatelessWidget {
               ],
             ),
             Padding(
-              padding: const EdgeInsets.only(right: FitFatTokens.spaceM),
+              padding: const EdgeInsets.only(right: MaiaTokens.spaceM),
               child: MacroBar(mealMacros(meal)),
             ),
             if (open)
               Padding(
                 padding: const EdgeInsets.fromLTRB(
                   0,
-                  FitFatTokens.spaceS,
-                  FitFatTokens.spaceM,
+                  MaiaTokens.spaceS,
+                  MaiaTokens.spaceM,
                   0,
                 ),
                 child: Container(
                   padding: const EdgeInsets.fromLTRB(
-                    FitFatTokens.spaceM,
-                    FitFatTokens.spaceXs,
-                    FitFatTokens.spaceM,
+                    MaiaTokens.spaceM,
+                    MaiaTokens.spaceXs,
+                    MaiaTokens.spaceM,
                     0,
                   ),
                   decoration: BoxDecoration(
                     color: scheme.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(FitFatTokens.radiusS),
+                    borderRadius: BorderRadius.circular(MaiaTokens.radiusS),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -477,14 +477,14 @@ class MealRow extends StatelessWidget {
                       for (final item in meal.items)
                         Padding(
                           padding: const EdgeInsets.symmetric(
-                            vertical: FitFatTokens.spaceXs + 2,
+                            vertical: MaiaTokens.spaceXs + 2,
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
-                            spacing: FitFatTokens.spaceXs,
+                            spacing: MaiaTokens.spaceXs,
                             children: [
                               Row(
-                                spacing: FitFatTokens.spaceS,
+                                spacing: MaiaTokens.spaceS,
                                 children: [
                                   Expanded(
                                     child: Text(

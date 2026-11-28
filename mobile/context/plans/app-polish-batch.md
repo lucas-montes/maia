@@ -279,7 +279,7 @@ Two sequential schema bumps: **v5 → v6** (`planner_items.notes`, T04) and **v6
     (loading/error/empty/`ReorderableListView.builder` of `_PlannerItemTile` moved verbatim);
     `onPageChanged` sets `_selectedDay = _dayFromIndex(index)` (start-of-day);
     `_previousDay`/`_nextDay`/`_goToday` animate via `_pageController.animateToPage`
-    (`FitFatTokens.motionNormal` 250ms + `Curves.easeOutCubic`); `_DayNavHeader` + FAB + copy +
+    (`MaiaTokens.motionNormal` 250ms + `Curves.easeOutCubic`); `_DayNavHeader` + FAB + copy +
     add/edit/toggle/delete/reorder unchanged (all operate on `_selectedDay`; invalidations target
     `plannerItemsProvider(_selectedDay)`); `../../ui/tokens.dart` import added
   - Evidence: `dart analyze lib/` "No issues found!" exit 0; `flutter test` 1/1 passed exit 0;

@@ -149,7 +149,7 @@ final class _ShellWithNavBar extends ConsumerWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           AnimatedSwitcher(
-            duration: FitFatTokens.motionNormal,
+            duration: MaiaTokens.motionNormal,
             switchInCurve: Curves.easeOut,
             switchOutCurve: Curves.easeIn,
             transitionBuilder: (child, animation) => SlideTransition(
@@ -255,7 +255,7 @@ final class _ActiveWorkoutBarState extends State<_ActiveWorkoutBar> {
     final workout = widget.workout;
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
-    final statusColors = theme.extension<FitFatColors>()!;
+    final statusColors = theme.extension<MaiaColors>()!;
 
     return Material(
       color: theme.colorScheme.surfaceContainerHigh,
@@ -263,13 +263,13 @@ final class _ActiveWorkoutBarState extends State<_ActiveWorkoutBar> {
         onTap: () => _openDetail(context),
         child: Padding(
           padding: const EdgeInsets.symmetric(
-            horizontal: FitFatTokens.spaceL,
-            vertical: FitFatTokens.spaceS,
+            horizontal: MaiaTokens.spaceL,
+            vertical: MaiaTokens.spaceS,
           ),
           child: Row(
             children: [
               Icon(Icons.fitness_center, size: 18, color: statusColors.warning),
-              const SizedBox(width: FitFatTokens.spaceS),
+              const SizedBox(width: MaiaTokens.spaceS),
               Expanded(
                 child: Text(
                   workout.name,
@@ -278,19 +278,19 @@ final class _ActiveWorkoutBarState extends State<_ActiveWorkoutBar> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              const SizedBox(width: FitFatTokens.spaceS),
+              const SizedBox(width: MaiaTokens.spaceS),
               StatusBadge(
                 label: l10n.statusActive,
                 color: statusColors.warning,
               ),
-              const SizedBox(width: FitFatTokens.spaceM),
+              const SizedBox(width: MaiaTokens.spaceM),
               Text(
                 formatRestDuration(workout.duration),
                 style: theme.textTheme.bodyMedium?.copyWith(
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
-              const SizedBox(width: FitFatTokens.spaceS),
+              const SizedBox(width: MaiaTokens.spaceS),
               IconButton(
                 tooltip: l10n.activeWorkoutResume,
                 onPressed: () => _openDetail(context),

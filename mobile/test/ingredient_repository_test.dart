@@ -1,9 +1,9 @@
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
-import 'package:fitfat/src/database/app_database.dart' as db;
-import 'package:fitfat/src/diet/repositories/ingredient_repository.dart';
-import 'package:fitfat/src/diet/services/food_nutrition.dart';
-import 'package:fitfat/src/models/food.dart';
+import 'package:maia/src/database/app_database.dart' as db;
+import 'package:maia/src/diet/repositories/ingredient_repository.dart';
+import 'package:maia/src/diet/services/food_nutrition.dart';
+import 'package:maia/src/models/food.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// The derived-food contract: an ingredient and its auto-created 1:1 food are

@@ -1,16 +1,16 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
-import 'package:fitfat/l10n/app_localizations.dart';
-import 'package:fitfat/src/app/startup_gate.dart';
-import 'package:fitfat/src/app/theme.dart';
-import 'package:fitfat/src/budget/models/account.dart';
-import 'package:fitfat/src/budget/models/transaction.dart';
-import 'package:fitfat/src/budget/screens/account_detail_screen.dart';
-import 'package:fitfat/src/budget/screens/transaction_list_screen.dart';
-import 'package:fitfat/src/budget/services/money_data.dart';
-import 'package:fitfat/src/database/app_database.dart' as db;
-import 'package:fitfat/src/database/database_provider.dart';
-import 'package:fitfat/src/ui/widgets/date_filter_chips.dart';
+import 'package:maia/l10n/app_localizations.dart';
+import 'package:maia/src/app/startup_gate.dart';
+import 'package:maia/src/app/theme.dart';
+import 'package:maia/src/budget/models/account.dart';
+import 'package:maia/src/budget/models/transaction.dart';
+import 'package:maia/src/budget/screens/account_detail_screen.dart';
+import 'package:maia/src/budget/screens/transaction_list_screen.dart';
+import 'package:maia/src/budget/services/money_data.dart';
+import 'package:maia/src/database/app_database.dart' as db;
+import 'package:maia/src/database/database_provider.dart';
+import 'package:maia/src/ui/widgets/date_filter_chips.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
     hide GlobalMaterialLocalizations;
@@ -207,7 +207,7 @@ void main() {
         UncontrolledProviderScope(
           container: container!,
           child: MaterialApp(
-            theme: FitFatTheme.light,
+            theme: MaiaTheme.light,
             localizationsDelegates: const [
               AppLocalizations.delegate,
               GlobalMaterialLocalizations.delegate,

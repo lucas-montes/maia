@@ -197,16 +197,16 @@ final class _IngredientListScreenState
           : Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(
-                  maxWidth: FitFatTokens.kContentMaxWidth,
+                  maxWidth: MaiaTokens.kContentMaxWidth,
                 ),
                 child: Column(
                   children: [
                     Padding(
                       padding: const EdgeInsets.fromLTRB(
-                        FitFatTokens.spaceL,
-                        FitFatTokens.spaceXs,
-                        FitFatTokens.spaceL,
-                        FitFatTokens.spaceS,
+                        MaiaTokens.spaceL,
+                        MaiaTokens.spaceXs,
+                        MaiaTokens.spaceL,
+                        MaiaTokens.spaceS,
                       ),
                       child: TextField(
                         key: const ValueKey('ingredientSearch'),
@@ -225,14 +225,14 @@ final class _IngredientListScreenState
                     Expanded(
                       child: ListView.separated(
                         padding: const EdgeInsets.fromLTRB(
-                          FitFatTokens.spaceL,
+                          MaiaTokens.spaceL,
                           0,
-                          FitFatTokens.spaceL,
+                          MaiaTokens.spaceL,
                           88,
                         ),
                         itemCount: shown.length,
                         separatorBuilder: (_, _) =>
-                            const SizedBox(height: FitFatTokens.spaceS),
+                            const SizedBox(height: MaiaTokens.spaceS),
                         itemBuilder: (_, i) => _IngredientTile(
                           key: ValueKey(shown[i].id),
                           ingredient: shown[i],
@@ -344,10 +344,10 @@ final class _IngredientTile extends StatelessWidget {
       background: Container(
         decoration: BoxDecoration(
           color: scheme.errorContainer,
-          borderRadius: BorderRadius.circular(FitFatTokens.radiusM),
+          borderRadius: BorderRadius.circular(MaiaTokens.radiusM),
         ),
         alignment: Alignment.centerRight,
-        padding: const EdgeInsets.only(right: FitFatTokens.spaceL),
+        padding: const EdgeInsets.only(right: MaiaTokens.spaceL),
         child: Icon(Icons.archive_outlined, color: scheme.error),
       ),
       onDismissed: (_) => onDismissed(),
@@ -358,17 +358,17 @@ final class _IngredientTile extends StatelessWidget {
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(
-              FitFatTokens.spaceM,
-              FitFatTokens.spaceM,
-              FitFatTokens.spaceM,
-              FitFatTokens.spaceS,
+              MaiaTokens.spaceM,
+              MaiaTokens.spaceM,
+              MaiaTokens.spaceM,
+              MaiaTokens.spaceS,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: FitFatTokens.spaceS,
+              spacing: MaiaTokens.spaceS,
               children: [
                 Row(
-                  spacing: FitFatTokens.spaceM,
+                  spacing: MaiaTokens.spaceM,
                   children: [
                     _Thumb(path: thumbnail, name: i.name),
                     Expanded(
@@ -454,7 +454,7 @@ final class _Thumb extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: scheme.primaryContainer,
-        borderRadius: BorderRadius.circular(FitFatTokens.radiusS),
+        borderRadius: BorderRadius.circular(MaiaTokens.radiusS),
       ),
       child: Text(
         name.isEmpty ? '?' : name.characters.first.toUpperCase(),
@@ -466,7 +466,7 @@ final class _Thumb extends StatelessWidget {
     );
     if (path == null) return letter;
     return ClipRRect(
-      borderRadius: BorderRadius.circular(FitFatTokens.radiusS),
+      borderRadius: BorderRadius.circular(MaiaTokens.radiusS),
       child: Image.file(
         File(path!),
         width: 40,

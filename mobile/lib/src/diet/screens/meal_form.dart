@@ -276,18 +276,18 @@ final class _MealFormScreenState extends ConsumerState<MealFormScreen> {
 
     final pinned = Container(
       padding: const EdgeInsets.fromLTRB(
-        FitFatTokens.spaceL,
-        FitFatTokens.spaceM,
-        FitFatTokens.spaceL,
-        FitFatTokens.spaceM,
+        MaiaTokens.spaceL,
+        MaiaTokens.spaceM,
+        MaiaTokens.spaceL,
+        MaiaTokens.spaceM,
       ),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(FitFatTokens.radiusM),
+        borderRadius: BorderRadius.circular(MaiaTokens.radiusM),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: FitFatTokens.spaceS,
+        spacing: MaiaTokens.spaceS,
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.baseline,
@@ -363,9 +363,9 @@ final class _MealFormScreenState extends ConsumerState<MealFormScreen> {
       titleWidget: InkWell(
         key: const ValueKey('mealEditDate'),
         onTap: _pickDateTime,
-        borderRadius: BorderRadius.circular(FitFatTokens.radiusS),
+        borderRadius: BorderRadius.circular(MaiaTokens.radiusS),
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: FitFatTokens.spaceXs),
+          padding: const EdgeInsets.symmetric(vertical: MaiaTokens.spaceXs),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -391,7 +391,7 @@ final class _MealFormScreenState extends ConsumerState<MealFormScreen> {
       children: [
         if (_amounts.isNotEmpty)
           Card(
-            margin: const EdgeInsets.only(top: FitFatTokens.spaceS),
+            margin: const EdgeInsets.only(top: MaiaTokens.spaceS),
             child: Column(
               children: [
                 for (final id in _amounts.keys.toList())
@@ -400,9 +400,7 @@ final class _MealFormScreenState extends ConsumerState<MealFormScreen> {
                     direction: DismissDirection.endToStart,
                     background: Container(
                       alignment: Alignment.centerRight,
-                      padding: const EdgeInsets.only(
-                        right: FitFatTokens.spaceL,
-                      ),
+                      padding: const EdgeInsets.only(right: MaiaTokens.spaceL),
                       color: scheme.errorContainer,
                       child: Icon(Icons.delete_outline, color: scheme.error),
                     ),
@@ -426,7 +424,7 @@ final class _MealFormScreenState extends ConsumerState<MealFormScreen> {
               ],
             ),
           ),
-        const SizedBox(height: FitFatTokens.spaceM),
+        const SizedBox(height: MaiaTokens.spaceM),
         TextField(
           key: const ValueKey('mealEditSearch'),
           controller: _searchCtrl,
@@ -444,7 +442,7 @@ final class _MealFormScreenState extends ConsumerState<MealFormScreen> {
         ),
         if (q.isNotEmpty && suggestions.isEmpty)
           Padding(
-            padding: const EdgeInsets.all(FitFatTokens.spaceM),
+            padding: const EdgeInsets.all(MaiaTokens.spaceM),
             child: Text(
               l10n.mealEditNoMatch,
               style: theme.textTheme.bodySmall?.copyWith(
@@ -456,10 +454,10 @@ final class _MealFormScreenState extends ConsumerState<MealFormScreen> {
           if (q.isEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(
-                FitFatTokens.spaceXs,
-                FitFatTokens.spaceM,
+                MaiaTokens.spaceXs,
+                MaiaTokens.spaceM,
                 0,
-                FitFatTokens.spaceXs,
+                MaiaTokens.spaceXs,
               ),
               child: Text(
                 l10n.mealEditRecent.toUpperCase(),
@@ -471,7 +469,7 @@ final class _MealFormScreenState extends ConsumerState<MealFormScreen> {
               ),
             ),
           Card(
-            margin: const EdgeInsets.only(top: FitFatTokens.spaceXs),
+            margin: const EdgeInsets.only(top: MaiaTokens.spaceXs),
             child: Column(
               children: [
                 for (final f in suggestions.take(8))
@@ -549,20 +547,20 @@ final class _FoodRow extends StatelessWidget {
     final scheme = theme.colorScheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(
-        FitFatTokens.spaceM,
-        FitFatTokens.spaceS,
-        FitFatTokens.spaceXs,
-        FitFatTokens.spaceS,
+        MaiaTokens.spaceM,
+        MaiaTokens.spaceS,
+        MaiaTokens.spaceXs,
+        MaiaTokens.spaceS,
       ),
       child: Row(
-        spacing: FitFatTokens.spaceM,
+        spacing: MaiaTokens.spaceM,
         children: [
           Container(
             width: 32,
             height: 32,
             decoration: BoxDecoration(
               color: scheme.primaryContainer,
-              borderRadius: BorderRadius.circular(FitFatTokens.radiusS),
+              borderRadius: BorderRadius.circular(MaiaTokens.radiusS),
             ),
             child: Icon(
               isRecipe ? Icons.menu_book_outlined : Icons.eco_outlined,
@@ -596,8 +594,8 @@ final class _FoodRow extends StatelessWidget {
                 isDense: true,
                 suffixText: 'g',
                 contentPadding: EdgeInsets.symmetric(
-                  horizontal: FitFatTokens.spaceS,
-                  vertical: FitFatTokens.spaceS,
+                  horizontal: MaiaTokens.spaceS,
+                  vertical: MaiaTokens.spaceS,
                 ),
               ),
               onChanged: onChanged,

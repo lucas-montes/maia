@@ -33,7 +33,7 @@ class BudgetScreen extends ConsumerWidget {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final success = theme.extension<FitFatColors>()?.success ?? scheme.primary;
+    final success = theme.extension<MaiaColors>()?.success ?? scheme.primary;
     final base = ref.watch(settingsProvider).baseCurrency;
     final accounts = ref.watch(accountListProvider).value ?? const <Account>[];
     final txns =
@@ -87,19 +87,19 @@ class BudgetScreen extends ConsumerWidget {
           : Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(
-                  maxWidth: FitFatTokens.kContentMaxWidth,
+                  maxWidth: MaiaTokens.kContentMaxWidth,
                 ),
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(
                     0,
-                    FitFatTokens.spaceXs,
+                    MaiaTokens.spaceXs,
                     0,
-                    FitFatTokens.spaceXl,
+                    MaiaTokens.spaceXl,
                   ),
                   children: [
                     Padding(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: FitFatTokens.spaceL,
+                        horizontal: MaiaTokens.spaceL,
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -160,11 +160,11 @@ class BudgetScreen extends ConsumerWidget {
                           child: ListView.separated(
                             scrollDirection: Axis.horizontal,
                             padding: const EdgeInsets.symmetric(
-                              horizontal: FitFatTokens.spaceL,
+                              horizontal: MaiaTokens.spaceL,
                             ),
                             itemCount: list.length,
                             separatorBuilder: (_, _) =>
-                                const SizedBox(width: FitFatTokens.spaceS),
+                                const SizedBox(width: MaiaTokens.spaceS),
                             itemBuilder: (_, i) => AccountCard(
                               account: list[i],
                               balance: formatMoneyIn(
@@ -191,17 +191,17 @@ class BudgetScreen extends ConsumerWidget {
                     if (days.isEmpty)
                       Padding(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: FitFatTokens.spaceL,
+                          horizontal: MaiaTokens.spaceL,
                         ),
                         child: Text(l10n.budgetNoTransactions),
                       ),
                     for (final day in days)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(
-                          FitFatTokens.spaceL,
+                          MaiaTokens.spaceL,
                           0,
-                          FitFatTokens.spaceL,
-                          FitFatTokens.spaceS,
+                          MaiaTokens.spaceL,
+                          MaiaTokens.spaceS,
                         ),
                         child: MoneyDayCard(
                           day: day,
@@ -247,10 +247,10 @@ class _GroupHeader extends StatelessWidget {
     );
     return Padding(
       padding: const EdgeInsets.fromLTRB(
-        FitFatTokens.spaceL + FitFatTokens.spaceXs,
-        FitFatTokens.spaceL,
-        FitFatTokens.spaceL,
-        FitFatTokens.spaceXs,
+        MaiaTokens.spaceL + MaiaTokens.spaceXs,
+        MaiaTokens.spaceL,
+        MaiaTokens.spaceL,
+        MaiaTokens.spaceXs,
       ),
       child: SizedBox(
         height: 32,
@@ -298,7 +298,7 @@ class AccountCard extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.all(FitFatTokens.spaceM),
+            padding: const EdgeInsets.all(MaiaTokens.spaceM),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -307,7 +307,7 @@ class AccountCard extends StatelessWidget {
                   height: 30,
                   decoration: BoxDecoration(
                     color: scheme.primaryContainer,
-                    borderRadius: BorderRadius.circular(FitFatTokens.radiusS),
+                    borderRadius: BorderRadius.circular(MaiaTokens.radiusS),
                   ),
                   child: Icon(
                     accountTypeIcon(account.type),

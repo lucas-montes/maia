@@ -104,7 +104,7 @@ abstract class AppLocalizations {
   /// No description provided for @appTitle.
   ///
   /// In en, this message translates to:
-  /// **'FitFat'**
+  /// **'Maia'**
   String get appTitle;
 
   /// No description provided for @tabDashboard.
@@ -170,7 +170,7 @@ abstract class AppLocalizations {
   /// No description provided for @dashboardWelcomeTitle.
   ///
   /// In en, this message translates to:
-  /// **'Welcome to FitFat'**
+  /// **'Welcome to Maia'**
   String get dashboardWelcomeTitle;
 
   /// No description provided for @dashboardWelcomeBody.
@@ -6034,6 +6034,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Receipts'**
   String get syncEntityReceipts;
+
+  /// No description provided for @syncEntitySettings.
+  ///
+  /// In en, this message translates to:
+  /// **'Settings'**
+  String get syncEntitySettings;
 
   /// No description provided for @syncBackupFormatHint.
   ///

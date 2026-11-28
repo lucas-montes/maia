@@ -1,4 +1,4 @@
-import 'package:fitfat/src/models/planner_recurrence.dart';
+import 'package:maia/src/models/planner_recurrence.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

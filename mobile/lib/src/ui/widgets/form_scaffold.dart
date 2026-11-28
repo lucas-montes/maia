@@ -84,19 +84,19 @@ class FormScaffold extends StatelessWidget {
 
     Widget body = ListView(
       padding: const EdgeInsets.fromLTRB(
-        FitFatTokens.spaceL,
-        FitFatTokens.spaceS,
-        FitFatTokens.spaceL,
-        FitFatTokens.spaceXxl,
+        MaiaTokens.spaceL,
+        MaiaTokens.spaceS,
+        MaiaTokens.spaceL,
+        MaiaTokens.spaceXxl,
       ),
       children: [
         ...children,
         if (delete != null) ...[
-          const SizedBox(height: FitFatTokens.spaceXl),
+          const SizedBox(height: MaiaTokens.spaceXl),
           DangerRow(action: delete!),
         ],
         if (footer != null) ...[
-          const SizedBox(height: FitFatTokens.spaceM),
+          const SizedBox(height: MaiaTokens.spaceM),
           Text(
             footer!,
             textAlign: TextAlign.center,
@@ -116,13 +116,13 @@ class FormScaffold extends StatelessWidget {
         actions: [
           ...actions,
           Padding(
-            padding: const EdgeInsets.only(right: FitFatTokens.spaceM),
+            padding: const EdgeInsets.only(right: MaiaTokens.spaceM),
             child: FilledButton(
               onPressed: enabled ? onSave : null,
               style: FilledButton.styleFrom(
                 minimumSize: const Size(64, 36),
                 padding: const EdgeInsets.symmetric(
-                  horizontal: FitFatTokens.spaceL,
+                  horizontal: MaiaTokens.spaceL,
                 ),
                 visualDensity: VisualDensity.compact,
               ),
@@ -139,7 +139,7 @@ class FormScaffold extends StatelessWidget {
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(
-            maxWidth: FitFatTokens.kContentMaxWidth,
+            maxWidth: MaiaTokens.kContentMaxWidth,
           ),
           child: pinned == null
               ? body
@@ -148,10 +148,10 @@ class FormScaffold extends StatelessWidget {
                   children: [
                     Padding(
                       padding: const EdgeInsets.fromLTRB(
-                        FitFatTokens.spaceL,
-                        FitFatTokens.spaceS,
-                        FitFatTokens.spaceL,
-                        FitFatTokens.spaceXs,
+                        MaiaTokens.spaceL,
+                        MaiaTokens.spaceS,
+                        MaiaTokens.spaceL,
+                        MaiaTokens.spaceXs,
                       ),
                       child: pinned,
                     ),

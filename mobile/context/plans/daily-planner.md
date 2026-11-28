@@ -4,7 +4,7 @@
 
 ## Change Summary
 
-Add a new "Plan" tab to FitFat that provides a per-day planning/todo list to track the user's daily routine. Each day has its own independent list of simple tasks (title, done state, sort order). Features: day navigation (previous/next arrows + "Today" button), add/edit/delete/toggle tasks, reorder tasks within a day, and "copy from previous day" to carry pending tasks forward. Follows the existing repo pattern: new Drift table + domain model, repository, Riverpod providers, screens, l10n via ARB (en/fr/es), and a 5th `StatefulShellBranch` in the router.
+Add a new "Plan" tab to Maia that provides a per-day planning/todo list to track the user's daily routine. Each day has its own independent list of simple tasks (title, done state, sort order). Features: day navigation (previous/next arrows + "Today" button), add/edit/delete/toggle tasks, reorder tasks within a day, and "copy from previous day" to carry pending tasks forward. Follows the existing repo pattern: new Drift table + domain model, repository, Riverpod providers, screens, l10n via ARB (en/fr/es), and a 5th `StatefulShellBranch` in the router.
 
 ## Success Criteria
 

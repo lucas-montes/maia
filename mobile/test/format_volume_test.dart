@@ -1,5 +1,5 @@
-import 'package:fitfat/src/models/units.dart';
-import 'package:fitfat/src/ui/units.dart';
+import 'package:maia/src/models/units.dart';
+import 'package:maia/src/ui/units.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Weekly tonnage crosses into five figures, so `formatVolume` compacts to metric

@@ -1,9 +1,9 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:fitfat/src/network/api_client.dart';
-import 'package:fitfat/src/sync/exercise_media_sync.dart';
-import 'package:fitfat/src/sync/exercise_sync_client.dart';
+import 'package:maia/src/network/api_client.dart';
+import 'package:maia/src/sync/exercise_media_sync.dart';
+import 'package:maia/src/sync/exercise_sync_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

@@ -1,12 +1,12 @@
 import 'package:drift/native.dart';
-import 'package:fitfat/l10n/app_localizations.dart';
-import 'package:fitfat/src/app/startup_gate.dart';
-import 'package:fitfat/src/app/theme.dart';
-import 'package:fitfat/src/database/app_database.dart' as db;
-import 'package:fitfat/src/database/database_provider.dart';
-import 'package:fitfat/src/planner/screens/planner_screen.dart';
-import 'package:fitfat/src/settings/providers/settings.dart';
-import 'package:fitfat/src/settings/providers/sync_api_keys.dart';
+import 'package:maia/l10n/app_localizations.dart';
+import 'package:maia/src/app/startup_gate.dart';
+import 'package:maia/src/app/theme.dart';
+import 'package:maia/src/database/app_database.dart' as db;
+import 'package:maia/src/database/database_provider.dart';
+import 'package:maia/src/planner/screens/planner_screen.dart';
+import 'package:maia/src/settings/providers/settings.dart';
+import 'package:maia/src/settings/providers/sync_api_keys.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
     hide GlobalMaterialLocalizations;
@@ -49,7 +49,7 @@ void main() {
       UncontrolledProviderScope(
         container: c!,
         child: MaterialApp(
-          theme: FitFatTheme.light,
+          theme: MaiaTheme.light,
           localizationsDelegates: const [
             AppLocalizations.delegate,
             GlobalMaterialLocalizations.delegate,

@@ -2,11 +2,11 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
-import 'package:fitfat/src/database/app_database.dart' as db;
-import 'package:fitfat/src/network/api_client.dart';
-import 'package:fitfat/src/sync/personal_pull_service.dart';
-import 'package:fitfat/src/sync/sync_models.dart';
-import 'package:fitfat/src/sync/sync_state_store.dart';
+import 'package:maia/src/database/app_database.dart' as db;
+import 'package:maia/src/network/api_client.dart';
+import 'package:maia/src/sync/personal_pull_service.dart';
+import 'package:maia/src/sync/sync_models.dart';
+import 'package:maia/src/sync/sync_state_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 

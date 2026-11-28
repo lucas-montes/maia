@@ -1,5 +1,5 @@
-import 'package:fitfat/src/exercise/exercise_filter.dart';
-import 'package:fitfat/src/models/exercise.dart';
+import 'package:maia/src/exercise/exercise_filter.dart';
+import 'package:maia/src/models/exercise.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Exercise _exercise({

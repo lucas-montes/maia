@@ -93,7 +93,7 @@ final class _WorkoutHistoryScreenState
       ),
       body: Column(
         children: [
-          const SizedBox(height: FitFatTokens.spaceXs),
+          const SizedBox(height: MaiaTokens.spaceXs),
           chips,
           Expanded(
             child: weeks.isEmpty
@@ -105,13 +105,13 @@ final class _WorkoutHistoryScreenState
                 : Center(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(
-                        maxWidth: FitFatTokens.kContentMaxWidth,
+                        maxWidth: MaiaTokens.kContentMaxWidth,
                       ),
                       child: ListView.separated(
-                        padding: const EdgeInsets.all(FitFatTokens.spaceL),
+                        padding: const EdgeInsets.all(MaiaTokens.spaceL),
                         itemCount: weeks.length,
                         separatorBuilder: (_, _) =>
-                            const SizedBox(height: FitFatTokens.spaceM),
+                            const SizedBox(height: MaiaTokens.spaceM),
                         itemBuilder: (_, i) => WeekCard(
                           week: weeks[i],
                           unit: unit,

@@ -99,9 +99,9 @@ final class _InitiativesViewState extends ConsumerState<InitiativesView> {
     ];
     return ListView(
       padding: const EdgeInsets.fromLTRB(
-        FitFatTokens.spaceL,
-        FitFatTokens.spaceXs,
-        FitFatTokens.spaceL,
+        MaiaTokens.spaceL,
+        MaiaTokens.spaceXs,
+        MaiaTokens.spaceL,
         96,
       ),
       children: [
@@ -110,7 +110,7 @@ final class _InitiativesViewState extends ConsumerState<InitiativesView> {
             if (label != null) header(label),
             for (final g in list)
               Padding(
-                padding: const EdgeInsets.only(bottom: FitFatTokens.spaceS),
+                padding: const EdgeInsets.only(bottom: MaiaTokens.spaceS),
                 child: _GoalCard(key: ValueKey(g.id), goal: g),
               ),
           ],
@@ -334,13 +334,13 @@ final class _GoalCardBody extends ConsumerWidget {
           MaterialPageRoute(builder: (_) => GoalDetailScreen(goalId: goal.id)),
         ),
         child: Padding(
-          padding: const EdgeInsets.all(FitFatTokens.spaceM),
+          padding: const EdgeInsets.all(MaiaTokens.spaceM),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: FitFatTokens.spaceS,
+            spacing: MaiaTokens.spaceS,
             children: [
               Row(
-                spacing: FitFatTokens.spaceS,
+                spacing: MaiaTokens.spaceS,
                 children: [
                   Expanded(
                     child: Text(

@@ -11,7 +11,7 @@ class AppLocalizationsFr extends AppLocalizations {
   AppLocalizationsFr([String locale = 'fr']) : super(locale);
 
   @override
-  String get appTitle => 'FitFat';
+  String get appTitle => 'Maia';
 
   @override
   String get tabDashboard => 'Tableau de bord';
@@ -44,7 +44,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get dashboardNoWorkouts => 'Aucune séance terminée.';
 
   @override
-  String get dashboardWelcomeTitle => 'Bienvenue sur FitFat';
+  String get dashboardWelcomeTitle => 'Bienvenue sur Maia';
 
   @override
   String get dashboardWelcomeBody =>
@@ -3419,6 +3419,9 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get syncEntityReceipts => 'Tickets';
+
+  @override
+  String get syncEntitySettings => 'Réglages';
 
   @override
   String get syncBackupFormatHint =>

@@ -4,14 +4,14 @@
 
 ## Change Summary
 
-A coordinated UI/UX overhaul of FitFat across seven areas, executed **after** the active
+A coordinated UI/UX overhaul of Maia across seven areas, executed **after** the active
 `app-improvements` plan (T05–T11) lands. Decisions below were resolved with the user over two
 discussion rounds; design direction is **polished Material 3, teal seed kept**.
 
 1. **Design system & theme pass**: expand `theme.dart` into a real token system — tuned light AND
    dark palettes (teal-tinted dark surfaces), component themes (Card, FilledButton, OutlinedButton,
    TextButton, InputDecoration, NavigationBar, AppBar, Dialog, SnackBar, ExpansionTile, ListTile,
-   FloatingActionButton), a `FitFatColors` `ThemeExtension` for status colors (success/warning),
+   FloatingActionButton), a `MaiaColors` `ThemeExtension` for status colors (success/warning),
    spacing/radius/motion tokens, and shared widgets in a new `lib/src/ui/` (StatusBadge, EmptyState,
    MetricCard). Sweep all hardcoded `Colors.green/orange/grey` and inline styles out of screens —
    this is also the dark-mode correctness pass for the `app-improvements` T07 theme.
@@ -21,7 +21,7 @@ discussion rounds; design direction is **polished Material 3, teal seed kept**.
    badge (promotes to "Continue workout" when active), Today's plan strip (pending planner tasks),
    body-metrics card restyled, welcome hub as the no-data state, max-width wrapper for wide screens.
 3. **Empty states & first-run onboarding**: reusable `EmptyState` widget (tonal-circle icon + title +
-   description + CTA) on every empty list; dashboard shows a quick-start hub ("Welcome to FitFat" with
+   description + CTA) on every empty list; dashboard shows a quick-start hub ("Welcome to Maia" with
    three actions) when there is no data at all. No dedicated welcome flow.
 4. **Interactions & feedback**: haptics (checkbox toggles, deletes, set completion), save/start/complete
    SnackBars, M3-default page transitions + targeted micro-motion (`AnimatedSwitcher` on the hero
@@ -46,7 +46,7 @@ No new dependencies. All new user-facing strings localized en/fr/es.
 
 ## Success Criteria
 
-- `lib/src/ui/` exists with tokens, `FitFatColors` theme extension, and shared widgets; `theme.dart`
+- `lib/src/ui/` exists with tokens, `MaiaColors` theme extension, and shared widgets; `theme.dart`
   defines tuned light + dark themes with component themes; **no** hardcoded `Colors.green/orange/grey`
   remain in screens (grep-clean); dark mode (from `app-improvements` T07) renders correctly with
   status colors that meet contrast in both brightnesses.
@@ -98,7 +98,7 @@ No new dependencies. All new user-facing strings localized en/fr/es.
 
 - Dark palette tuning lives in this plan (user decision) on top of `app-improvements` T07's themeMode
   switching; T01 replaces T07's standard dark `ThemeData` with the tuned one and registers
-  `FitFatColors` in both themes.
+  `MaiaColors` in both themes.
 - Status colors are the only hand-picked colors; everything else stays M3-derived from teal
   (user decision: no warm tertiary accent).
 - `activeWorkoutProvider` (new, in `lib/src/exercise/providers/workouts.dart`) is created in T08 and
@@ -119,19 +119,19 @@ No new dependencies. All new user-facing strings localized en/fr/es.
 - [x] T01: `Design tokens, tuned light+dark themes, shared UI widgets, color sweep` (status:done) — mostly met: hardcoded `Colors.green` remain in five screens (`budget_overview_screen.dart`, `transaction_tile.dart`, `receipt_viewer_screen.dart`, `goal_detail_screen.dart`, `initiatives_view.dart`)
   - Task ID: T01
   - Completed: 2026-08-06
-  - Files changed: `lib/src/ui/tokens.dart` (new — spacing/radii/motion/kContentMaxWidth), `lib/src/ui/theme_extensions.dart` (new — `FitFatColors` light+dark), `lib/src/ui/widgets/status_badge.dart` (new), `lib/src/ui/widgets/empty_state.dart` (new), `lib/src/ui/widgets/metric_card.dart` (new), `lib/src/app/theme.dart` (tuned light+dark + component themes + extension registration), `lib/src/exercise/screens/workout_list.dart` (status pill → `StatusBadge`), `lib/src/exercise/screens/workout_detail.dart` (status pill → `StatusBadge`; completed-set row + edit icon colors)
+  - Files changed: `lib/src/ui/tokens.dart` (new — spacing/radii/motion/kContentMaxWidth), `lib/src/ui/theme_extensions.dart` (new — `MaiaColors` light+dark), `lib/src/ui/widgets/status_badge.dart` (new), `lib/src/ui/widgets/empty_state.dart` (new), `lib/src/ui/widgets/metric_card.dart` (new), `lib/src/app/theme.dart` (tuned light+dark + component themes + extension registration), `lib/src/exercise/screens/workout_list.dart` (status pill → `StatusBadge`), `lib/src/exercise/screens/workout_detail.dart` (status pill → `StatusBadge`; completed-set row + edit icon colors)
   - Evidence: `dart analyze lib/` "No issues found!"; `flutter test` 1/1 passed; `dart format --output=none --set-exit-if-changed lib/src/ui lib/src/app/theme.dart lib/src/exercise/screens/workout_list.dart lib/src/exercise/screens/workout_detail.dart` exit 0 (8 files, 0 changed); `rg "Colors\.(green|orange|grey)" lib/src` → zero hits (grep-clean)
-  - Notes: Palette — success `0xFF2E7D32` light / `0xFF81C784` dark; warning `0xFF8A4F00` light / `0xFFFFB74D` dark; "Pending" uses M3 `colorScheme.outline` (no extra hand-picked color). Light palette ≥ 4.5:1 on white (≈5.1 / 6.6); dark palette ≈8.4 / 9.8:1 on the tuned surfaces; `onSuccess`/`onWarning` defined for solid fills. Dark surfaces tuned teal-tinted family (`surface` 0xFF101415, cards `surfaceContainerLow` 0xFF181D1E, container/high/highest 0xFF1D2324/0xFF282F30/0xFF333B3C) layered on the T07 standard dark theme. Component themes registered: Card (flat, elevation 0, `surfaceContainerLow`), Filled/Outlined/TextButton shape, InputDecoration (filled + rounded), NavigationBar, AppBar (flat, no surface tint), Dialog, SnackBar (floating), ExpansionTile (borderless), ListTile, FAB. Set-row completed styling now `FitFatColors.success` (actuals) + `onSurfaceVariant` (struck-through planned, edit icon). `Colors.white` fl_chart tooltip style in `body_metrics_card.dart` left untouched (outside the green/orange/grey criterion). `EmptyState`/`MetricCard` created but unused in T01 (consumed in T03/T09). Manual (deferred): toggle dark mode, verify cards/pills/status render and contrast.
+  - Notes: Palette — success `0xFF2E7D32` light / `0xFF81C784` dark; warning `0xFF8A4F00` light / `0xFFFFB74D` dark; "Pending" uses M3 `colorScheme.outline` (no extra hand-picked color). Light palette ≥ 4.5:1 on white (≈5.1 / 6.6); dark palette ≈8.4 / 9.8:1 on the tuned surfaces; `onSuccess`/`onWarning` defined for solid fills. Dark surfaces tuned teal-tinted family (`surface` 0xFF101415, cards `surfaceContainerLow` 0xFF181D1E, container/high/highest 0xFF1D2324/0xFF282F30/0xFF333B3C) layered on the T07 standard dark theme. Component themes registered: Card (flat, elevation 0, `surfaceContainerLow`), Filled/Outlined/TextButton shape, InputDecoration (filled + rounded), NavigationBar, AppBar (flat, no surface tint), Dialog, SnackBar (floating), ExpansionTile (borderless), ListTile, FAB. Set-row completed styling now `MaiaColors.success` (actuals) + `onSurfaceVariant` (struck-through planned, edit icon). `Colors.white` fl_chart tooltip style in `body_metrics_card.dart` left untouched (outside the green/orange/grey criterion). `EmptyState`/`MetricCard` created but unused in T01 (consumed in T03/T09). Manual (deferred): toggle dark mode, verify cards/pills/status render and contrast.
   - Goal: Establish the design system foundation: tokens, tuned light + dark themes with component
-    themes, a `FitFatColors` theme extension, shared widgets, and a sweep replacing hardcoded status
+    themes, a `MaiaColors` theme extension, shared widgets, and a sweep replacing hardcoded status
     colors / inline styles across screens.
   - Boundaries (in/out of scope):
     - In: `lib/src/ui/tokens.dart` (new — spacing scale, radii, motion durations, `kContentMaxWidth`),
-      `lib/src/ui/theme_extensions.dart` (new — `FitFatColors` with success/warning/on\* for light+dark),
+      `lib/src/ui/theme_extensions.dart` (new — `MaiaColors` with success/warning/on\* for light+dark),
       `lib/src/ui/widgets/status_badge.dart` (new — shared status pill with animated color flip),
       `lib/src/ui/widgets/empty_state.dart` (new — used by T03), `lib/src/ui/widgets/metric_card.dart`
       (new — shared stat card shell), `lib/src/app/theme.dart` (light + dark, component themes,
-      registers the extension; `FitFatApp` already applies `themeMode`/`darkTheme` via T07),
+      registers the extension; `MaiaApp` already applies `themeMode`/`darkTheme` via T07),
       sweep `workout_list.dart` + `workout_detail.dart` status pills to `StatusBadge`, remove other
       hardcoded `Colors.*` / inline `textTheme` duplication in screens where a component theme now
       covers it.
@@ -139,7 +139,7 @@ No new dependencies. All new user-facing strings localized en/fr/es.
       exist; no new keys in T01), custom fonts, icon/branding assets.
   - Done when:
     - `theme.dart` exposes tuned `light` and `dark` (teal-tinted surfaces, cards = `surfaceContainerLow`,
-      status colors via `FitFatColors` meeting ≥ 4.5:1 contrast in both brightnesses).
+      status colors via `MaiaColors` meeting ≥ 4.5:1 contrast in both brightnesses).
     - No `Colors.green` / `Colors.orange` / `Colors.grey` remain in `lib/src/` outside `lib/src/ui/`
       (grep-clean); workout list + detail use `StatusBadge`.
     - `dart analyze lib/` — zero errors; `flutter test` — passes.
@@ -214,7 +214,7 @@ No new dependencies. All new user-facing strings localized en/fr/es.
     - In: `EmptyState` usage in `ingredient_list.dart`, `meal_list.dart`, `exercise_list.dart`,
       `workout_list.dart`, `planner_screen.dart`, `workout_detail.dart` (no-exercises), body-metrics
       empty state (post-T06); dashboard no-data state renders the welcome hub (icon `rocket_launch`,
-      "Welcome to FitFat", three action rows → ingredient form / meal form / workout form) instead of
+      "Welcome to Maia", three action rows → ingredient form / meal form / workout form) instead of
       the two empty cards; new ARB keys en/fr/es (per-screen title/body/CTA + hub) + `flutter gen-l10n`.
     - Out: Dedicated onboarding screens, empty states on the meal-form ingredient picker, archived-
       ingredient empty copy (T05).
@@ -408,7 +408,7 @@ No new dependencies. All new user-facing strings localized en/fr/es.
   - Completed: 2026-08-08
   - Files changed: `lib/src/dashboard/providers/dashboard.dart` (new `todayMacrosProvider` — `FutureProvider<TodayMacros>` P/C/F gram sums for today via the `MealIngredient.protein/carbs/fat` getters; new `weeklyCaloriesProvider` — `List<(DateTime, double)>` per-day totals for today + previous 6 days, start-of-day keyed, chronological), `lib/src/dashboard/screens/dashboard.dart` (full "today at a glance" rebuild: `_GreetingHeader` time-based greeting ×3 + `DateFormats.formatDate`, `_HeroCaloriesCard` on `MetricCard` with `AnimatedSwitcher` number + `_MacroCompositionBars` stacked 4/4/9-kcal share segments + colored `_MacroLegend`, `_QuickActions` `ActionChip`s — Log meal → `MealFormScreen` (invalidates meal/macro/weekly providers on save), adaptive Start/Resume workout → `context.go('/exercise')` or push `WorkoutDetailScreen` of `activeWorkoutProvider`, Log weight → `showBodyMetricDialog` + upsert + invalidate + `commonSaved` SnackBar, `_WeeklyCaloriesCard` `fl_chart` `BarChart` with `TweenAnimationBuilder` first-paint growth + `duration`/`curve` update animation + `formatDecimal(day.day)` x-labels + tooltip, `_LatestWorkoutCard` → `_ActiveWorkoutCardBody` "Continue workout" `FilledButton.tonalIcon` + `StatusBadge` Active when active, else `_WorkoutCardBody` latest completed + `StatusBadge` Completed + `OutlinedButton` Open workout, `_TodayPlanStrip` pending `plannerItemsProvider(today)` items → `context.go('/plan')`, welcome hub stays for no-data, `BodyMetricsCard` stays, `Center`+`ConstrainedBox(maxWidth: kContentMaxWidth)` wrapper), `lib/src/ui/widgets/metric_card.dart` (optional `child` slot + `AnimatedSwitcher` around the value keyed by string), `lib/l10n/app_en.arb`, `lib/l10n/app_fr.arb`, `lib/l10n/app_es.arb` (added `dashboardGreetingMorning`/`Afternoon`/`Evening`, `dashboardMacroProtein`/`Carbs`/`Fat`, `dashboardChipLogMeal`/`StartWorkout`/`ResumeWorkout`/`LogWeight`, `dashboardWeeklyCalories`, `dashboardContinueWorkout`, `dashboardOpenWorkout`, `dashboardTodayPlan`), `lib/l10n/app_localizations*.dart` (regenerated)
   - Evidence: `flutter gen-l10n` exit 0; `dart analyze lib/` "No issues found!"; `flutter test` 1/1 passed; `dart format --output=none --set-exit-if-changed lib test` exit 0 (65 files, 0 changed)
-  - Notes: Scope decisions matched the plan brief (no open questions). Tab switching from the dashboard uses `context.go('/exercise')` / `context.go('/plan')` — verified go_router 15.1.3 `StatefulShellRoute` switches the active branch when `go` targets a route inside another branch (`goBranch`/`currentIndex` internals confirmed in the cached package), so the chips/plan strip land on the right tab without threading the shell down. `MetricCard` gained an optional `child` slot so the hero card can host the composition bars without dropping the shared shell. `AnimatedSwitcher` on the hero number (deferred from T04) is implemented generically inside `MetricCard` keyed by the value string — any metric card animates its number. Composition bars: share = macro kcal (protein/carbs × 4, fat × 9) ÷ total; stacked bar segments use `scheme.primary` (P), `scheme.tertiary` (C), `FitFatColors.warning` (F) — no new hand-picked colors; legend uses the existing `macroGrams` key. Chart: `BarChartRodData.fromY` defaults to 0 (verified in fl_chart 1.2.0) so bars grow from zero; `TweenAnimationBuilder` (motionSlow, easeOutCubic) drives first-paint growth, and `BarChart(duration: motionNormal, curve:)` animates subsequent data changes; x-labels use `formatDecimal(day.day)` because `MaterialLocalizations` has no `formatShortWeekday` (verified in SDK source); tooltip uses `formatDate` + kcal with `Colors.white` text (matches the `body_metrics_card.dart` `_LineChart` precedent). Latest workout card: active workout wins over the latest-completed (plan's "promotes to Continue workout when active"); when no active workout the card falls back to `latestWorkoutProvider` (completed only) or `dashboardNoWorkouts`. Plan strip shows only the not-done items for today and hides entirely when none are pending; tapping switches to the Plan tab. Macro/weekly invalidation added to the hub's meal-save path too so a meal saved from the welcome hub refreshes the hero/chart once data exists. Manual (deferred): log meals across 3 days → hero number + bars + 7-day chart update; start a workout → chip becomes "Resume workout"; add pending planner task → strip shows it; large-screen layout max-width 600.
+  - Notes: Scope decisions matched the plan brief (no open questions). Tab switching from the dashboard uses `context.go('/exercise')` / `context.go('/plan')` — verified go_router 15.1.3 `StatefulShellRoute` switches the active branch when `go` targets a route inside another branch (`goBranch`/`currentIndex` internals confirmed in the cached package), so the chips/plan strip land on the right tab without threading the shell down. `MetricCard` gained an optional `child` slot so the hero card can host the composition bars without dropping the shared shell. `AnimatedSwitcher` on the hero number (deferred from T04) is implemented generically inside `MetricCard` keyed by the value string — any metric card animates its number. Composition bars: share = macro kcal (protein/carbs × 4, fat × 9) ÷ total; stacked bar segments use `scheme.primary` (P), `scheme.tertiary` (C), `MaiaColors.warning` (F) — no new hand-picked colors; legend uses the existing `macroGrams` key. Chart: `BarChartRodData.fromY` defaults to 0 (verified in fl_chart 1.2.0) so bars grow from zero; `TweenAnimationBuilder` (motionSlow, easeOutCubic) drives first-paint growth, and `BarChart(duration: motionNormal, curve:)` animates subsequent data changes; x-labels use `formatDecimal(day.day)` because `MaterialLocalizations` has no `formatShortWeekday` (verified in SDK source); tooltip uses `formatDate` + kcal with `Colors.white` text (matches the `body_metrics_card.dart` `_LineChart` precedent). Latest workout card: active workout wins over the latest-completed (plan's "promotes to Continue workout when active"); when no active workout the card falls back to `latestWorkoutProvider` (completed only) or `dashboardNoWorkouts`. Plan strip shows only the not-done items for today and hides entirely when none are pending; tapping switches to the Plan tab. Macro/weekly invalidation added to the hub's meal-save path too so a meal saved from the welcome hub refreshes the hero/chart once data exists. Manual (deferred): log meals across 3 days → hero number + bars + 7-day chart update; start a workout → chip becomes "Resume workout"; add pending planner task → strip shows it; large-screen layout max-width 600.
   - Goal: Rebuild the dashboard as "today at a glance": greeting + locale date header, hero calories
     card with read-only P/C/F composition bars and a 7-day calories bar chart, quick-action chips
     (log meal / adaptive start-or-resume workout / log weight), latest workout card with status badge
@@ -458,7 +458,7 @@ No new dependencies. All new user-facing strings localized en/fr/es.
     1/1 passed; `dart format --output=none --set-exit-if-changed lib test` exit 0 (65 files,
     0 changed); `rg` sweep — all 9 `IconButton`s in `lib/src` carry `tooltip:`, no
     `SizedBox(width: 24` remains in `workout_detail.dart`
-  - Notes: Contrast verification — computed WCAG ratios for the T01 `FitFatColors` palette: light
+  - Notes: Contrast verification — computed WCAG ratios for the T01 `MaiaColors` palette: light
     success `#2E7D32` 5.13:1 / warning `#8A4F00` 6.56:1 vs white surface; dark success `#81C784`
     8.46:1 / warning `#FFB74D` 9.83:1 vs `surfaceContainerLow` (0xFF181D1E); `onSuccess`/`onWarning`
     6.83:1 / 8.29:1 vs their chips. All ≥ 4.5:1 → plan's "tune only if failing" clause NOT
@@ -479,7 +479,7 @@ No new dependencies. All new user-facing strings localized en/fr/es.
     - In: `lib/src/exercise/screens/workout_detail.dart` (set-table columns use flexible widths /
       `Expanded` instead of fixed `SizedBox(width: 24)`; no clipping at large text scales), tooltip /
       `Semantics` sweep across IconButtons that lack them (e.g., meal tile edit, planner copy,
-      day-nav chevrons), status-color contrast tuning in `FitFatColors` if the T01 palette fails the
+      day-nav chevrons), status-color contrast tuning in `MaiaColors` if the T01 palette fails the
       ≥ 4.5:1 check in either brightness, `AppBarTheme.systemOverlayStyle` / `SystemChrome` edge-to-edge
       on Android (per-brightness status bar), a quick text-scale smoke check documented in the task notes.
     - Out: Font/asset changes, full WCAG audit, screen-reader-optimized chart semantics (fl_chart
@@ -536,7 +536,7 @@ No new dependencies. All new user-facing strings localized en/fr/es.
       set table.
     - Context synced:
       - `context/database/schema.md` — v4 (`ingredients.is_archived`), 9 tables.
-      - `context/ui/design-system.md` — new domain doc (tokens, light/dark themes, `FitFatColors`,
+      - `context/ui/design-system.md` — new domain doc (tokens, light/dark themes, `MaiaColors`,
         shared widgets, `lib/src/ui/` layout).
       - `context/dashboard/dashboard.md` — new layout, providers (macros, weekly calories), quick
         actions, Today's plan strip, welcome hub.
@@ -546,7 +546,7 @@ No new dependencies. All new user-facing strings localized en/fr/es.
       - `context/exercise/workout-crud.md` — delete + undo (snapshot restore), floating bar,
         activeWorkoutProvider.
       - `context/planner/planner.md` — delete + undo, empty state.
-      - `context/glossary.md` — `is_archived`, `WorkoutSnapshot`, floating bar, `FitFatColors` as needed.
+      - `context/glossary.md` — `is_archived`, `WorkoutSnapshot`, floating bar, `MaiaColors` as needed.
       - `context/overview.md` — design system, dark mode, dashboard, delete semantics.
       - `context/architecture.md` — theme now light+dark, `lib/src/ui/`, floating bar in shell,
         undo/archive data flows.
@@ -589,7 +589,7 @@ Plan complete (T01–T11 all done). Final sign-off via `sce-validation`.
 - `context/tmp/t06_roundtrip_test.dart` (T06 throwaway in-memory round-trip test) + `context/tmp/` dir.
 
 ### Success-criteria verification
-- [x] `lib/src/ui/` with tokens + `FitFatColors` + shared widgets; tuned light+dark themes with component
+- [x] `lib/src/ui/` with tokens + `MaiaColors` + shared widgets; tuned light+dark themes with component
   themes -> present; grep-clean (T01)
 - [x] Status colors meet contrast in both brightnesses -> computed ratios light 5.13/6.56:1, dark
   8.46/9.83:1 (T01, re-verified T10)

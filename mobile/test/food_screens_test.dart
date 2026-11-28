@@ -1,23 +1,23 @@
 import 'package:drift/native.dart';
-import 'package:fitfat/l10n/app_localizations.dart';
-import 'package:fitfat/src/app/startup_gate.dart';
-import 'package:fitfat/src/app/theme.dart';
-import 'package:fitfat/src/database/app_database.dart' as db;
-import 'package:fitfat/src/database/database_provider.dart';
-import 'package:fitfat/src/diet/providers/foods.dart';
-import 'package:fitfat/src/diet/repositories/food_repository.dart';
-import 'package:fitfat/src/diet/repositories/ingredient_repository.dart';
-import 'package:fitfat/src/diet/repositories/meal_repository.dart';
-import 'package:fitfat/src/diet/screens/food_list.dart';
-import 'package:fitfat/src/diet/screens/ingredient_detail_screen.dart';
-import 'package:fitfat/src/diet/screens/ingredient_list.dart';
-import 'package:fitfat/src/diet/screens/meal_form.dart';
-import 'package:fitfat/src/diet/screens/meal_list.dart';
-import 'package:fitfat/src/models/food.dart';
-import 'package:fitfat/src/models/meal_entry.dart';
-import 'package:fitfat/src/models/meal_food.dart';
-import 'package:fitfat/src/ui/widgets/date_filter_chips.dart';
-import 'package:fitfat/src/ui/widgets/macro_bar.dart';
+import 'package:maia/l10n/app_localizations.dart';
+import 'package:maia/src/app/startup_gate.dart';
+import 'package:maia/src/app/theme.dart';
+import 'package:maia/src/database/app_database.dart' as db;
+import 'package:maia/src/database/database_provider.dart';
+import 'package:maia/src/diet/providers/foods.dart';
+import 'package:maia/src/diet/repositories/food_repository.dart';
+import 'package:maia/src/diet/repositories/ingredient_repository.dart';
+import 'package:maia/src/diet/repositories/meal_repository.dart';
+import 'package:maia/src/diet/screens/food_list.dart';
+import 'package:maia/src/diet/screens/ingredient_detail_screen.dart';
+import 'package:maia/src/diet/screens/ingredient_list.dart';
+import 'package:maia/src/diet/screens/meal_form.dart';
+import 'package:maia/src/diet/screens/meal_list.dart';
+import 'package:maia/src/models/food.dart';
+import 'package:maia/src/models/meal_entry.dart';
+import 'package:maia/src/models/meal_food.dart';
+import 'package:maia/src/ui/widgets/date_filter_chips.dart';
+import 'package:maia/src/ui/widgets/macro_bar.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
     hide GlobalMaterialLocalizations;
@@ -96,7 +96,7 @@ void main() {
         container: container!,
         child: MaterialApp(
           navigatorKey: nav,
-          theme: FitFatTheme.light,
+          theme: MaiaTheme.light,
           localizationsDelegates: const [
             AppLocalizations.delegate,
             GlobalMaterialLocalizations.delegate,

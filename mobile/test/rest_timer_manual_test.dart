@@ -1,9 +1,9 @@
 import 'package:drift/native.dart';
-import 'package:fitfat/src/database/app_database.dart' as db;
-import 'package:fitfat/src/database/database_provider.dart';
-import 'package:fitfat/src/exercise/repositories/workout_repository.dart';
-import 'package:fitfat/src/notifications/rest_timer.dart';
-import 'package:fitfat/src/settings/providers/settings.dart';
+import 'package:maia/src/database/app_database.dart' as db;
+import 'package:maia/src/database/database_provider.dart';
+import 'package:maia/src/exercise/repositories/workout_repository.dart';
+import 'package:maia/src/notifications/rest_timer.dart';
+import 'package:maia/src/settings/providers/settings.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';

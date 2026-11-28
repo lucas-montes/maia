@@ -1,10 +1,10 @@
 import 'package:drift/native.dart';
-import 'package:fitfat/l10n/app_localizations.dart';
-import 'package:fitfat/src/database/app_database.dart' as db;
-import 'package:fitfat/src/database/database_provider.dart';
-import 'package:fitfat/src/exercise/repositories/exercise_repository.dart';
-import 'package:fitfat/src/exercise/screens/exercise_form.dart';
-import 'package:fitfat/src/models/exercise.dart';
+import 'package:maia/l10n/app_localizations.dart';
+import 'package:maia/src/database/app_database.dart' as db;
+import 'package:maia/src/database/database_provider.dart';
+import 'package:maia/src/exercise/repositories/exercise_repository.dart';
+import 'package:maia/src/exercise/screens/exercise_form.dart';
+import 'package:maia/src/models/exercise.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
     hide GlobalMaterialLocalizations;

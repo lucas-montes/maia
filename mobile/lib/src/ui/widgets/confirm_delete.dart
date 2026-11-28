@@ -79,18 +79,18 @@ class _CascadeSheet extends StatelessWidget {
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(
-          FitFatTokens.spaceXl,
+          MaiaTokens.spaceXl,
           0,
-          FitFatTokens.spaceXl,
-          FitFatTokens.spaceL,
+          MaiaTokens.spaceXl,
+          MaiaTokens.spaceL,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: FitFatTokens.spaceM,
+          spacing: MaiaTokens.spaceM,
           children: [
             Row(
-              spacing: FitFatTokens.spaceM,
+              spacing: MaiaTokens.spaceM,
               children: [
                 CircleAvatar(
                   backgroundColor: scheme.errorContainer,
@@ -106,10 +106,10 @@ class _CascadeSheet extends StatelessWidget {
               Card(
                 margin: EdgeInsets.zero,
                 child: Padding(
-                  padding: const EdgeInsets.all(FitFatTokens.spaceM),
+                  padding: const EdgeInsets.all(MaiaTokens.spaceM),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
-                    spacing: FitFatTokens.spaceS,
+                    spacing: MaiaTokens.spaceS,
                     children: [
                       Text(
                         alsoDeleted.toUpperCase(),

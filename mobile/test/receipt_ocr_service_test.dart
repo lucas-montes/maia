@@ -1,8 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:fitfat/src/budget/services/http_remote_receipt_ocr.dart';
-import 'package:fitfat/src/network/api_client.dart';
+import 'package:maia/src/budget/services/http_remote_receipt_ocr.dart';
+import 'package:maia/src/network/api_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

@@ -1,7 +1,7 @@
 import 'package:drift/native.dart';
-import 'package:fitfat/src/database/app_database.dart' as db;
-import 'package:fitfat/src/diet/repositories/meal_repository.dart';
-import 'package:fitfat/src/models/meal_entry.dart';
+import 'package:maia/src/database/app_database.dart' as db;
+import 'package:maia/src/diet/repositories/meal_repository.dart';
+import 'package:maia/src/models/meal_entry.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Meals have no name in the UI; the column stays and stores an empty string.

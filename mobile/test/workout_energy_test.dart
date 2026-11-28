@@ -1,7 +1,7 @@
-import 'package:fitfat/src/exercise/repositories/workout_repository.dart';
-import 'package:fitfat/src/exercise/services/workout_energy.dart';
-import 'package:fitfat/src/models/exercise.dart';
-import 'package:fitfat/src/models/exercise_set.dart';
+import 'package:maia/src/exercise/repositories/workout_repository.dart';
+import 'package:maia/src/exercise/services/workout_energy.dart';
+import 'package:maia/src/models/exercise.dart';
+import 'package:maia/src/models/exercise_set.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// kcal ≈ MET × kg × hours. Cardio brings its own duration; strength shares

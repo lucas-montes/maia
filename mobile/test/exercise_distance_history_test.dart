@@ -1,6 +1,6 @@
 import 'package:drift/native.dart';
-import 'package:fitfat/src/database/app_database.dart' as db;
-import 'package:fitfat/src/exercise/repositories/workout_repository.dart';
+import 'package:maia/src/database/app_database.dart' as db;
+import 'package:maia/src/exercise/repositories/workout_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Cardio editors open with distance shown only for exercises that have

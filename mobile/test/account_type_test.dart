@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fitfat/src/budget/models/account.dart';
+import 'package:maia/src/budget/models/account.dart';
 
 void main() {
   test('a securities account reads as one, not as "other"', () {

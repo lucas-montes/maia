@@ -421,7 +421,7 @@ final class _GoalFormScreenState extends ConsumerState<GoalFormScreen> {
                     ? l10n.goalsFormTitleRequired
                     : null,
               ),
-              const SizedBox(height: FitFatTokens.spaceM),
+              const SizedBox(height: MaiaTokens.spaceM),
               TextFormField(
                 controller: _descriptionCtrl,
                 minLines: 2,
@@ -432,12 +432,12 @@ final class _GoalFormScreenState extends ConsumerState<GoalFormScreen> {
                   border: const OutlineInputBorder(),
                 ),
               ),
-              const SizedBox(height: FitFatTokens.spaceM),
+              const SizedBox(height: MaiaTokens.spaceM),
               TagPicker(
                 tags: _tags,
                 onChanged: (t) => setState(() => _tags = t),
               ),
-              const SizedBox(height: FitFatTokens.spaceM),
+              const SizedBox(height: MaiaTokens.spaceM),
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text(l10n.goalsFormStartLabel),
@@ -467,14 +467,14 @@ final class _GoalFormScreenState extends ConsumerState<GoalFormScreen> {
                     : const Icon(Icons.calendar_today),
                 onTap: _pickEndDate,
               ),
-              const SizedBox(height: FitFatTokens.spaceL),
+              const SizedBox(height: MaiaTokens.spaceL),
               Text(
                 l10n.goalsTargetTypeLabel,
                 style: theme.textTheme.titleSmall?.copyWith(
                   fontWeight: FontWeight.w600,
                 ),
               ),
-              const SizedBox(height: FitFatTokens.spaceS),
+              const SizedBox(height: MaiaTokens.spaceS),
               SegmentedButton<GoalTargetType>(
                 segments: [
                   ButtonSegment(
@@ -497,7 +497,7 @@ final class _GoalFormScreenState extends ConsumerState<GoalFormScreen> {
                     setState(() => _targetType = s.first),
               ),
               if (isNumeric) ...[
-                const SizedBox(height: FitFatTokens.spaceM),
+                const SizedBox(height: MaiaTokens.spaceM),
                 Row(
                   children: [
                     Expanded(
@@ -518,7 +518,7 @@ final class _GoalFormScreenState extends ConsumerState<GoalFormScreen> {
                             : null,
                       ),
                     ),
-                    const SizedBox(width: FitFatTokens.spaceM),
+                    const SizedBox(width: MaiaTokens.spaceM),
                     Expanded(
                       child: TextFormField(
                         controller: _targetCtrl,
@@ -535,7 +535,7 @@ final class _GoalFormScreenState extends ConsumerState<GoalFormScreen> {
                             : null,
                       ),
                     ),
-                    const SizedBox(width: FitFatTokens.spaceM),
+                    const SizedBox(width: MaiaTokens.spaceM),
                     Expanded(
                       child: TextFormField(
                         controller: _unitCtrl,
@@ -549,14 +549,14 @@ final class _GoalFormScreenState extends ConsumerState<GoalFormScreen> {
                 ),
               ],
               if (isNumeric) ...[
-                const SizedBox(height: FitFatTokens.spaceS),
+                const SizedBox(height: MaiaTokens.spaceS),
                 _TrackRow(
                   source: _trackSource,
                   param: _trackParam,
                   onTap: _pickTrack,
                 ),
               ],
-              const SizedBox(height: FitFatTokens.spaceL),
+              const SizedBox(height: MaiaTokens.spaceL),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text(l10n.goalsReminderLabel),
@@ -575,10 +575,10 @@ final class _GoalFormScreenState extends ConsumerState<GoalFormScreen> {
                   onTap: _pickReminderTime,
                 ),
               if (_isEditing) ...[
-                const SizedBox(height: FitFatTokens.spaceL),
+                const SizedBox(height: MaiaTokens.spaceL),
                 _RelatedTasksSection(goalId: widget.goalId!),
               ] else ...[
-                const SizedBox(height: FitFatTokens.spaceL),
+                const SizedBox(height: MaiaTokens.spaceL),
                 _PendingTasksSection(
                   links: _taskLinks,
                   onChanged: (l) => setState(() => _taskLinks = l),
@@ -681,7 +681,7 @@ final class _RelatedTasksSectionState
             fontWeight: FontWeight.w600,
           ),
         ),
-        const SizedBox(height: FitFatTokens.spaceS),
+        const SizedBox(height: MaiaTokens.spaceS),
         tasksAsync.when(
           loading: () => const Center(
             child: Padding(
@@ -932,7 +932,7 @@ final class _PendingTasksSection extends ConsumerWidget {
             fontWeight: FontWeight.w600,
           ),
         ),
-        const SizedBox(height: FitFatTokens.spaceS),
+        const SizedBox(height: MaiaTokens.spaceS),
         links.isEmpty
             ? Text(
                 l10n.goalsNoLinkedTasks,

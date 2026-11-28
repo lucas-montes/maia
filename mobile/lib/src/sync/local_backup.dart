@@ -8,10 +8,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../database/app_database.dart';
+import '../dashboard/providers/dashboard_layout.dart';
 import '../database/database_provider.dart' as db;
+import '../settings/providers/appearance.dart';
+import '../settings/providers/settings.dart';
 import 'entity_labels.dart';
 import 'sync_refresh.dart';
 
@@ -49,6 +53,8 @@ const _ownership = <String, List<String>>{
   'Body': ['body_metrics'],
   'Budget': ['accounts', 'fx_rates', 'transactions'],
   'Receipts': ['receipts'],
+  // The app's preferences; they live in SharedPreferences, not in a table.
+  settingsGroup: [],
 };
 
 /// Groups offered by the backup UI, ordered like the app's tabs rather than by
@@ -66,7 +72,95 @@ const backupEntityGroups = <String>[
   'Exercises',
   'Foods',
   'Ingredients',
+  settingsGroup,
 ];
+
+/// The backup group holding the app's preferences (body profile, units,
+/// diet phases, appearance, dashboard, reminders, ...).
+const settingsGroup = 'Settings';
+
+/// The archive key the preferences travel under. Table names never start
+/// with an underscore, so it cannot collide with one.
+const settingsArchiveKey = '_settings';
+
+/// Preferences that describe the server connection. A backup file travels
+/// through chat apps and must not carry a way into the server, so these stay
+/// out: after a restore, scan the server's QR code again.
+const _connectionPrefs = {
+  'settings_sync_servers',
+  'settings_sync_active_id',
+  'settings_remote_sync_api_key',
+  'settings_remote_sync_base_url',
+};
+
+/// Whether a preference belongs in the backup: every user setting (they all
+/// share the `settings_` prefix) except the server connection. Sync cursors,
+/// the running workout and scheduled-notification bookkeeping are device
+/// state and are left out by the prefix.
+bool isBackedUpPref(String key) =>
+    key.startsWith('settings_') && !_connectionPrefs.contains(key);
+
+/// The backed-up preferences, each tagged with its type so a restore writes it
+/// back with the same setter (JSON alone cannot tell `80.0` from `80`).
+Map<String, Map<String, Object>> dumpSettings(SharedPreferences prefs) => {
+  for (final key in prefs.getKeys().where(isBackedUpPref).toList()..sort())
+    key: ?_typedPref(prefs.get(key)),
+};
+
+Map<String, Object>? _typedPref(Object? value) => switch (value) {
+  final bool v => {'bool': v},
+  final int v => {'int': v},
+  final double v => {'double': v},
+  final String v => {'string': v},
+  final List<Object?> v => {'strings': v.whereType<String>().toList()},
+  _ => null,
+};
+
+/// Replaces the backed-up preferences with [raw] (an archive's
+/// [settingsArchiveKey] section) and returns how many were written. An
+/// archive without that section (one made before settings were backed up)
+/// leaves the current settings untouched.
+Future<int> restoreSettings(SharedPreferences prefs, Object? raw) async {
+  if (raw is! Map) return 0;
+  for (final key in prefs.getKeys().where(isBackedUpPref).toList()) {
+    await prefs.remove(key);
+  }
+  var restored = 0;
+  for (final MapEntry(:key, :value) in raw.entries) {
+    if (key is! String || !isBackedUpPref(key)) continue;
+    if (value is! Map || value.length != 1) continue;
+    final write = switch (value.entries.single) {
+      MapEntry(key: 'bool', value: final bool v) => prefs.setBool(key, v),
+      MapEntry(key: 'int', value: final int v) => prefs.setInt(key, v),
+      MapEntry(key: 'double', value: final num v) => prefs.setDouble(
+        key,
+        v.toDouble(),
+      ),
+      MapEntry(key: 'string', value: final String v) => prefs.setString(key, v),
+      MapEntry(key: 'strings', value: final List<Object?> v) =>
+        prefs.setStringList(key, v.whereType<String>().toList()),
+      _ => null,
+    };
+    if (write == null) continue;
+    await write;
+    restored++;
+  }
+  return restored;
+}
+
+/// The full archive for [entities]: their tables, plus the preferences when
+/// [settingsGroup] is selected.
+Future<Map<String, Object?>> buildBackupDump(
+  WidgetRef ref,
+  Set<String> entities,
+) async {
+  final groups = expandEntities(entities);
+  return {
+    ...await dumpTables(ref.read(db.databaseProvider), groups),
+    if (groups.contains(settingsGroup))
+      settingsArchiveKey: dumpSettings(ref.read(sharedPreferencesProvider)),
+  };
+}
 
 /// Every group, i.e. a full logical backup.
 final Set<String> allBackupEntities = backupEntityGroups.toSet();
@@ -212,10 +306,10 @@ Map<String, dynamic> decodeBackupBytes(List<int> bytes) {
     }
     decoded = jsonDecode(text);
   } on FormatException {
-    throw const BackupException('That file is not a FitFat backup export.');
+    throw const BackupException('That file is not a Maia backup export.');
   }
   if (decoded is! Map<String, dynamic>) {
-    throw const BackupException('That file is not a FitFat backup export.');
+    throw const BackupException('That file is not a Maia backup export.');
   }
   return decoded;
 }
@@ -226,11 +320,7 @@ Future<Uint8List> buildBackupArchive(
   WidgetRef ref,
   Set<String> entities,
 ) async {
-  final dump = await dumpTables(
-    ref.read(db.databaseProvider),
-    expandEntities(entities),
-  );
-  return encodeBackup(dump);
+  return encodeBackup(await buildBackupDump(ref, entities));
 }
 
 /// Exports the selected entity groups as one compressed JSON document of raw
@@ -240,20 +330,22 @@ Future<int> exportJsonPerEntity(
   WidgetRef ref,
   Set<String> entities,
 ) async {
-  final groups = expandEntities(entities);
-  final dump = await dumpTables(ref.read(db.databaseProvider), groups);
-  final rows = dump.values.fold<int>(0, (sum, list) => sum + list.length);
+  final dump = await buildBackupDump(ref, entities);
+  final rows = dump.values.fold<int>(
+    0,
+    (sum, value) => sum + (value is List ? value.length : 0),
+  );
   final stamp = DateTime.now().toIso8601String().replaceAll(
     RegExp(r'[:.]'),
     '-',
   );
   final tmp = await getTemporaryDirectory();
-  final path = p.join(tmp.path, 'fitfat-$stamp.json.gz');
+  final path = p.join(tmp.path, 'maia-$stamp.json.gz');
   await File(path).writeAsBytes(encodeBackup(dump), flush: true);
   await SharePlus.instance.share(
     ShareParams(
       files: [XFile(path, mimeType: 'application/gzip')],
-      text: 'fitfat backup — $rows rows',
+      text: 'maia backup — $rows rows',
     ),
   );
   return rows;
@@ -336,12 +428,23 @@ Future<int> importBackupArchive(
   Set<String>? entities,
 }) async {
   final data = decodeBackupBytes(bytes);
+  final groups = entities ?? allBackupEntities;
   final imported = await importJson(
     ref.read(db.databaseProvider),
-    entities ?? allBackupEntities,
+    groups,
     data,
     replace: true,
   );
+  if (groups.contains(settingsGroup)) {
+    await restoreSettings(
+      ref.read(sharedPreferencesProvider),
+      data[settingsArchiveKey],
+    );
+    // These read their preferences once, in build().
+    ref.invalidate(settingsProvider);
+    ref.invalidate(appearanceProvider);
+    ref.invalidate(dashboardLayoutProvider);
+  }
   invalidateAllData(ref);
   return imported;
 }
@@ -364,7 +467,7 @@ Future<void> importBackup(
   final head = bytes.length > 64 ? bytes.sublist(0, 64) : bytes;
   if (detectBackupFormat(head) == BackupFormat.unknown) {
     throw const BackupException(
-      'Unsupported file — expected a FitFat JSON backup (.json or .json.gz).',
+      'Unsupported file — expected a Maia JSON backup (.json or .json.gz).',
     );
   }
 

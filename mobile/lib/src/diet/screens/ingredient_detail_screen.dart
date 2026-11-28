@@ -280,13 +280,13 @@ final class _PhotoHeaderState extends State<_PhotoHeader> {
           ),
           if (widget.paths.length > 1)
             Positioned(
-              right: FitFatTokens.spaceM,
-              bottom: FitFatTokens.spaceM,
+              right: MaiaTokens.spaceM,
+              bottom: MaiaTokens.spaceM,
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
                   color: Colors.black54,
-                  borderRadius: BorderRadius.circular(FitFatTokens.radiusFull),
+                  borderRadius: BorderRadius.circular(MaiaTokens.radiusFull),
                 ),
                 child: Text(
                   '${_page + 1}/${widget.paths.length}',
@@ -344,10 +344,10 @@ final class _NutritionTab extends StatelessWidget {
     );
     return ListView(
       padding: const EdgeInsets.fromLTRB(
-        FitFatTokens.spaceL,
-        FitFatTokens.spaceM,
-        FitFatTokens.spaceL,
-        FitFatTokens.spaceXxl,
+        MaiaTokens.spaceL,
+        MaiaTokens.spaceM,
+        MaiaTokens.spaceL,
+        MaiaTokens.spaceXxl,
       ),
       children: [
         if (meta.isNotEmpty) ...[
@@ -357,12 +357,12 @@ final class _NutritionTab extends StatelessWidget {
               color: scheme.onSurfaceVariant,
             ),
           ),
-          const SizedBox(height: FitFatTokens.spaceS),
+          const SizedBox(height: MaiaTokens.spaceS),
         ],
         Card(
           margin: EdgeInsets.zero,
           child: Padding(
-            padding: const EdgeInsets.all(FitFatTokens.spaceM),
+            padding: const EdgeInsets.all(MaiaTokens.spaceM),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -377,7 +377,7 @@ final class _NutritionTab extends StatelessWidget {
                     Text(l10n.ingredientPer100.toUpperCase(), style: capStyle),
                   ],
                 ),
-                const SizedBox(height: FitFatTokens.spaceXs),
+                const SizedBox(height: MaiaTokens.spaceXs),
                 for (var k = 0; k < rows.length; k++)
                   Container(
                     padding: const EdgeInsets.symmetric(vertical: 6),
@@ -414,7 +414,7 @@ final class _NutritionTab extends StatelessWidget {
                       ],
                     ),
                   ),
-                const SizedBox(height: FitFatTokens.spaceS),
+                const SizedBox(height: MaiaTokens.spaceS),
                 MacroBar(
                   MacroValues(
                     protein: i.proteinPer100g,
@@ -429,7 +429,7 @@ final class _NutritionTab extends StatelessWidget {
           ),
         ),
         const _OwnFoodNote(),
-        const SizedBox(height: FitFatTokens.spaceXl),
+        const SizedBox(height: MaiaTokens.spaceXl),
         DangerRow(
           action: FormDeleteAction(
             label: l10n.ingredientDelete,
@@ -466,9 +466,9 @@ final class _OwnFoodNote extends StatelessWidget {
     final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(
-        FitFatTokens.spaceL,
-        FitFatTokens.spaceM,
-        FitFatTokens.spaceL,
+        MaiaTokens.spaceL,
+        MaiaTokens.spaceM,
+        MaiaTokens.spaceL,
         0,
       ),
       child: Column(
@@ -478,7 +478,7 @@ final class _OwnFoodNote extends StatelessWidget {
             l10n.ingredientDetailOwnFoodTitle,
             style: theme.textTheme.titleSmall,
           ),
-          const SizedBox(height: FitFatTokens.spaceXs),
+          const SizedBox(height: MaiaTokens.spaceXs),
           Text(
             l10n.ingredientDetailOwnFoodBody,
             style: theme.textTheme.bodySmall?.copyWith(

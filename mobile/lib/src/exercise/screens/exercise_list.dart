@@ -829,7 +829,7 @@ final class _ExerciseThumbnail extends StatelessWidget {
       return SizedBox(width: 48, height: 48, child: Center(child: fallback));
     }
     return ClipRRect(
-      borderRadius: BorderRadius.circular(FitFatTokens.radiusM),
+      borderRadius: BorderRadius.circular(MaiaTokens.radiusM),
       child: SizedBox(
         width: 48,
         height: 48,
@@ -931,14 +931,14 @@ final class _ExerciseGridTile extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       onLongPress: onLongPress,
-      borderRadius: BorderRadius.circular(FitFatTokens.radiusM),
+      borderRadius: BorderRadius.circular(MaiaTokens.radiusM),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           AspectRatio(
             aspectRatio: 4 / 3,
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(FitFatTokens.radiusM),
+              borderRadius: BorderRadius.circular(MaiaTokens.radiusM),
               child: exercise.imagePath == null
                   ? fallback
                   : Image.file(

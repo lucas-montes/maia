@@ -32,7 +32,7 @@ final class EmptyState extends StatelessWidget {
     // overflowing. When everything fits, this centers exactly as before.
     return Center(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(FitFatTokens.spaceXl),
+        padding: const EdgeInsets.all(MaiaTokens.spaceXl),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -45,13 +45,13 @@ final class EmptyState extends StatelessWidget {
               ),
               child: Icon(icon, size: 36, color: scheme.onSecondaryContainer),
             ),
-            const SizedBox(height: FitFatTokens.spaceL),
+            const SizedBox(height: MaiaTokens.spaceL),
             Text(
               title,
               textAlign: TextAlign.center,
               style: theme.textTheme.titleMedium,
             ),
-            const SizedBox(height: FitFatTokens.spaceS),
+            const SizedBox(height: MaiaTokens.spaceS),
             Text(
               description,
               textAlign: TextAlign.center,
@@ -60,7 +60,7 @@ final class EmptyState extends StatelessWidget {
               ),
             ),
             if (hasCta) ...[
-              const SizedBox(height: FitFatTokens.spaceL),
+              const SizedBox(height: MaiaTokens.spaceL),
               FilledButton(onPressed: onCtaPressed, child: Text(ctaLabel!)),
             ],
           ],

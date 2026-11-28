@@ -251,7 +251,7 @@ final class _SetChip extends ConsumerWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(FitFatTokens.radiusM),
+        borderRadius: BorderRadius.circular(MaiaTokens.radiusM),
       ),
       child: Text(label, style: theme.textTheme.bodyMedium),
     );

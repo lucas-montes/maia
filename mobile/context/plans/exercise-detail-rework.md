@@ -55,7 +55,7 @@ Improve the per-workout history card on `ExerciseDetailScreen` (History tab):
   - Boundaries (in/out of scope):
     - In: `_SetRow` rewrite — columns `# | Planned | Actual | Δ | Rest` using the
       flex-width column pattern from `active_workout_screen.dart` (tabular
-      figures, wrapped text at large scales); Δ colored via `FitFatColors`
+      figures, wrapped text at large scales); Δ colored via `MaiaColors`
       success/error; completion icon retained.
     - Out: chart changes (T03), editing sets from history.
   - Done when: rows are aligned columns with colored deltas; `dart analyze lib/`

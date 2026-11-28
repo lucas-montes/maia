@@ -36,14 +36,14 @@ import '../sync/sync_service.dart';
 import 'router.dart';
 import 'startup_gate.dart';
 
-final class FitFatApp extends ConsumerStatefulWidget {
-  const FitFatApp({super.key});
+final class MaiaApp extends ConsumerStatefulWidget {
+  const MaiaApp({super.key});
 
   @override
-  ConsumerState<FitFatApp> createState() => _FitFatAppState();
+  ConsumerState<MaiaApp> createState() => _MaiaAppState();
 }
 
-final class _FitFatAppState extends ConsumerState<FitFatApp> {
+final class _MaiaAppState extends ConsumerState<MaiaApp> {
   @override
   void initState() {
     super.initState();
@@ -58,7 +58,7 @@ final class _FitFatAppState extends ConsumerState<FitFatApp> {
     final settings = ref.watch(settingsProvider);
     final appearance = ref.watch(appearanceProvider);
     return MaterialApp.router(
-      title: 'FitFat',
+      title: 'Maia',
       debugShowCheckedModeBanner: false,
       theme: appearance.lightTheme,
       darkTheme: appearance.darkTheme,

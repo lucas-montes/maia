@@ -113,14 +113,14 @@ class WeekCard extends StatelessWidget {
           Container(
             color: scheme.surfaceContainerHighest,
             padding: const EdgeInsets.fromLTRB(
-              FitFatTokens.spaceL,
-              FitFatTokens.spaceM,
-              FitFatTokens.spaceL,
-              FitFatTokens.spaceM,
+              MaiaTokens.spaceL,
+              MaiaTokens.spaceM,
+              MaiaTokens.spaceL,
+              MaiaTokens.spaceM,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: FitFatTokens.spaceXs,
+              spacing: MaiaTokens.spaceXs,
               children: [
                 Row(
                   children: [
@@ -148,8 +148,8 @@ class WeekCard extends StatelessWidget {
             if (i > 0)
               Divider(
                 height: 1,
-                indent: FitFatTokens.spaceL,
-                endIndent: FitFatTokens.spaceL,
+                indent: MaiaTokens.spaceL,
+                endIndent: MaiaTokens.spaceL,
                 color: scheme.outlineVariant,
               ),
             children[i],
@@ -188,13 +188,13 @@ class WorkoutRow extends StatelessWidget {
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(
-          FitFatTokens.spaceL,
-          FitFatTokens.spaceS,
-          FitFatTokens.spaceXs,
-          FitFatTokens.spaceS,
+          MaiaTokens.spaceL,
+          MaiaTokens.spaceS,
+          MaiaTokens.spaceXs,
+          MaiaTokens.spaceS,
         ),
         child: Row(
-          spacing: FitFatTokens.spaceM,
+          spacing: MaiaTokens.spaceM,
           children: [
             TrainingIcon(cardio: summary.isCardio),
             Expanded(
@@ -202,7 +202,7 @@ class WorkoutRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
-                    spacing: FitFatTokens.spaceS,
+                    spacing: MaiaTokens.spaceS,
                     children: [
                       Flexible(
                         child: Text(
@@ -257,7 +257,7 @@ class TrainingIcon extends StatelessWidget {
       height: 32,
       decoration: BoxDecoration(
         color: scheme.primary.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(FitFatTokens.radiusS),
+        borderRadius: BorderRadius.circular(MaiaTokens.radiusS),
       ),
       child: Icon(
         icon ?? (cardio ? Icons.directions_run : Icons.fitness_center),
@@ -277,7 +277,7 @@ class PrBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     return _Pill(
       label: label,
-      color: Theme.of(context).extension<FitFatColors>()!.success,
+      color: Theme.of(context).extension<MaiaColors>()!.success,
     );
   }
 }
@@ -293,7 +293,7 @@ class _Pill extends StatelessWidget {
     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
     decoration: BoxDecoration(
       color: color.withValues(alpha: 0.18),
-      borderRadius: BorderRadius.circular(FitFatTokens.radiusFull),
+      borderRadius: BorderRadius.circular(MaiaTokens.radiusFull),
     ),
     child: Text(
       label,
@@ -341,12 +341,12 @@ class StartCard extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.all(FitFatTokens.spaceM),
+            padding: const EdgeInsets.all(MaiaTokens.spaceM),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(children: [icon, const Spacer(), ?badge]),
-                const SizedBox(height: FitFatTokens.spaceS),
+                const SizedBox(height: MaiaTokens.spaceS),
                 Text(
                   title,
                   maxLines: 1,

@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 /// A color palette: the 13 roles every screen draws from.
 ///
 /// The theme is built from one palette per brightness (see
-/// `FitFatTheme.fromPalette`); the user picks both in Settings › Appearance.
+/// `MaiaTheme.fromPalette`); the user picks both in Settings › Appearance.
 /// Values follow each theme's published colors, with `muted` nudged where
 /// needed so secondary text keeps ≥ 4.5:1 contrast on `bg` and `surface`.
 @immutable
@@ -174,7 +174,7 @@ const List<ThemePalette> darkPalettes = [
   ),
   ThemePalette(
     id: 'teal',
-    name: 'FitFat Teal',
+    name: 'Maia Teal',
     brightness: Brightness.dark,
     bg: Color(0xFF101415),
     surface: Color(0xFF181D1E),
@@ -304,7 +304,7 @@ const List<ThemePalette> lightPalettes = [
   ),
   ThemePalette(
     id: 'teal',
-    name: 'FitFat Teal',
+    name: 'Maia Teal',
     brightness: Brightness.light,
     bg: Color(0xFFF4FBF9),
     surface: Color(0xFFEEF5F3),

@@ -1,4 +1,4 @@
-# FitFat — Planner (Daily Todo)
+# Maia — Planner (Daily Todo)
 
 Per-day planning/todo list for tracking the user's daily routine. Lives in `lib/src/planner/`.
 

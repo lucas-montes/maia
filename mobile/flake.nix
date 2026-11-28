@@ -1,5 +1,5 @@
 {
-  description = "fitfat my fitness app";
+  description = "Maia mobile app";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

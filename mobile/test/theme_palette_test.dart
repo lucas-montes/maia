@@ -1,9 +1,9 @@
-import 'package:fitfat/l10n/app_localizations.dart';
-import 'package:fitfat/src/app/theme.dart';
-import 'package:fitfat/src/settings/providers/appearance.dart';
-import 'package:fitfat/src/settings/providers/settings.dart';
-import 'package:fitfat/src/ui/palettes.dart';
-import 'package:fitfat/src/ui/widgets/confirm_delete.dart';
+import 'package:maia/l10n/app_localizations.dart';
+import 'package:maia/src/app/theme.dart';
+import 'package:maia/src/settings/providers/appearance.dart';
+import 'package:maia/src/settings/providers/settings.dart';
+import 'package:maia/src/ui/palettes.dart';
+import 'package:maia/src/ui/widgets/confirm_delete.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -42,12 +42,12 @@ void main() {
 
     test('theme maps palette roles onto the color scheme', () {
       final p = defaultDarkPalette;
-      final t = FitFatTheme.fromPalette(p);
+      final t = MaiaTheme.fromPalette(p);
       expect(t.colorScheme.primary, p.accent);
       expect(t.colorScheme.error, p.danger);
       expect(t.scaffoldBackgroundColor, p.bg);
       expect(t.cardTheme.color, p.surface);
-      expect(identical(t, FitFatTheme.fromPalette(p)), isTrue);
+      expect(identical(t, MaiaTheme.fromPalette(p)), isTrue);
     });
   });
 
@@ -78,7 +78,7 @@ void main() {
       late BuildContext ctx;
       await tester.pumpWidget(
         MaterialApp(
-          theme: FitFatTheme.dark,
+          theme: MaiaTheme.dark,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(

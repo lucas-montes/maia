@@ -38,7 +38,7 @@ final class _AccountDetailScreenState
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final success = theme.extension<FitFatColors>()?.success ?? scheme.primary;
+    final success = theme.extension<MaiaColors>()?.success ?? scheme.primary;
     final locale = Localizations.localeOf(context).toLanguageTag();
     final base = ref.watch(settingsProvider).baseCurrency;
     final accounts = ref.watch(accountListProvider).value ?? const <Account>[];
@@ -75,25 +75,25 @@ final class _AccountDetailScreenState
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(
-            maxWidth: FitFatTokens.kContentMaxWidth,
+            maxWidth: MaiaTokens.kContentMaxWidth,
           ),
           child: ListView(
-            padding: const EdgeInsets.only(bottom: FitFatTokens.spaceXl),
+            padding: const EdgeInsets.only(bottom: MaiaTokens.spaceXl),
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(
-                  FitFatTokens.spaceL,
-                  FitFatTokens.spaceXs,
-                  FitFatTokens.spaceL,
-                  FitFatTokens.spaceS,
+                  MaiaTokens.spaceL,
+                  MaiaTokens.spaceXs,
+                  MaiaTokens.spaceL,
+                  MaiaTokens.spaceS,
                 ),
                 child: Card(
                   margin: EdgeInsets.zero,
                   child: Padding(
-                    padding: const EdgeInsets.all(FitFatTokens.spaceL),
+                    padding: const EdgeInsets.all(MaiaTokens.spaceL),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
-                      spacing: FitFatTokens.spaceXs,
+                      spacing: MaiaTokens.spaceXs,
                       children: [
                         Row(
                           spacing: 6,
@@ -123,7 +123,7 @@ final class _AccountDetailScreenState
                           ),
                         ),
                         Wrap(
-                          spacing: FitFatTokens.spaceM,
+                          spacing: MaiaTokens.spaceM,
                           children: [
                             Text(
                               l10n.moneyIn(
@@ -161,7 +161,7 @@ final class _AccountDetailScreenState
                           ],
                         ),
                         if (series.length > 1) ...[
-                          const SizedBox(height: FitFatTokens.spaceS),
+                          const SizedBox(height: MaiaTokens.spaceS),
                           SizedBox(
                             height: 72,
                             child: _BalanceChart(series: series),
@@ -196,10 +196,10 @@ final class _AccountDetailScreenState
                           .reduce((a, b) => a.isBefore(b) ? a : b),
                 onChanged: (f) => setState(() => _filter = f),
               ),
-              const SizedBox(height: FitFatTokens.spaceS),
+              const SizedBox(height: MaiaTokens.spaceS),
               if (days.isEmpty)
                 Padding(
-                  padding: const EdgeInsets.all(FitFatTokens.spaceL),
+                  padding: const EdgeInsets.all(MaiaTokens.spaceL),
                   child: Text(
                     l10n.budgetNoTransactions,
                     textAlign: TextAlign.center,
@@ -211,10 +211,10 @@ final class _AccountDetailScreenState
               for (final day in days)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(
-                    FitFatTokens.spaceL,
+                    MaiaTokens.spaceL,
                     0,
-                    FitFatTokens.spaceL,
-                    FitFatTokens.spaceM,
+                    MaiaTokens.spaceL,
+                    MaiaTokens.spaceM,
                   ),
                   child: MoneyDayCard(
                     day: day,

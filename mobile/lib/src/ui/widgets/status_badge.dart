@@ -11,21 +11,21 @@ final class StatusBadge extends StatelessWidget {
   /// Localized status label (e.g. "Completed", "Active", "Pending").
   final String label;
 
-  /// Status color from `FitFatColors` (or the M3-neutral for "Pending").
+  /// Status color from `MaiaColors` (or the M3-neutral for "Pending").
   final Color color;
 
   @override
   Widget build(BuildContext context) {
     return AnimatedContainer(
-      duration: FitFatTokens.motionFast,
+      duration: MaiaTokens.motionFast,
       curve: Curves.easeOut,
       padding: const EdgeInsets.symmetric(
-        horizontal: FitFatTokens.spaceS,
+        horizontal: MaiaTokens.spaceS,
         vertical: 2,
       ),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.15),
-        borderRadius: BorderRadius.circular(FitFatTokens.radiusFull),
+        borderRadius: BorderRadius.circular(MaiaTokens.radiusFull),
       ),
       child: Text(
         label,

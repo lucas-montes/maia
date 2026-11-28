@@ -1,7 +1,7 @@
-import 'package:fitfat/src/diet/services/activity_factor_source.dart';
-import 'package:fitfat/src/diet/services/calorie_inputs.dart';
-import 'package:fitfat/src/models/activity_level.dart';
-import 'package:fitfat/src/models/gender.dart';
+import 'package:maia/src/diet/services/activity_factor_source.dart';
+import 'package:maia/src/diet/services/calorie_inputs.dart';
+import 'package:maia/src/models/activity_level.dart';
+import 'package:maia/src/models/gender.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

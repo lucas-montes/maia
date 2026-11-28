@@ -59,7 +59,7 @@ rounds 6–10):
 - Exercise detail and workout detail follow D4/D5; Edit lives in the ⋮ menu;
   Delete is a `DangerRow` at the bottom that goes through `confirmDelete`
   (cascade sheet lists sets / voice notes).
-- Only theme colors (`ColorScheme`, `FitFatColors`) — no `Colors.*` literals in
+- Only theme colors (`ColorScheme`, `MaiaColors`) — no `Colors.*` literals in
   touched files; section labels use `SectionHeader`.
 - `flutter gen-l10n` exit 0; `flutter analyze` clean; `flutter test` green;
   new widget tests for the list, grid and both detail screens.

@@ -70,7 +70,7 @@ class DateFilterChips extends StatelessWidget {
       height: 40,
       child: ListView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: FitFatTokens.spaceL),
+        padding: const EdgeInsets.symmetric(horizontal: MaiaTokens.spaceL),
         children: [
           for (final chip in [
             ChoiceChip(
@@ -104,7 +104,7 @@ class DateFilterChips extends StatelessWidget {
             ),
           ])
             Padding(
-              padding: const EdgeInsets.only(right: FitFatTokens.spaceS),
+              padding: const EdgeInsets.only(right: MaiaTokens.spaceS),
               child: chip,
             ),
         ],
@@ -131,23 +131,23 @@ Future<DateTimeRange?> pickDateRange(
     builder: (ctx) => SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(
-          FitFatTokens.spaceL,
+          MaiaTokens.spaceL,
           0,
-          FitFatTokens.spaceL,
-          FitFatTokens.spaceL,
+          MaiaTokens.spaceL,
+          MaiaTokens.spaceL,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: FitFatTokens.spaceM,
+          spacing: MaiaTokens.spaceM,
           children: [
             Text(
               l10n.trainingRange,
               style: Theme.of(ctx).textTheme.titleMedium,
             ),
             Wrap(
-              spacing: FitFatTokens.spaceS,
-              runSpacing: FitFatTokens.spaceS,
+              spacing: MaiaTokens.spaceS,
+              runSpacing: MaiaTokens.spaceS,
               children: [
                 for (final (label, range) in [
                   (l10n.trainingLastDays(7), quick(7)),

@@ -125,7 +125,7 @@ Rework the active-workout experience per review (2026-08-17):
       vs `weightKg/reps`; cardio compares `actualDurationMinutes`/`actualDistanceMeters`;
       statuses pending/partial/done/failed (assumption: failed = logged at zero).
       Applies to the leading status icon + actual text color + row tint; per-exercise
-      `LinearProgressIndicator` with completed/total label. Uses `FitFatColors`.
+      `LinearProgressIndicator` with completed/total label. Uses `MaiaColors`.
     - Out: changing data model.
   - Done when: each set shows the correct status color and the exercise shows the
     progress bar; `dart analyze lib/` clean.
