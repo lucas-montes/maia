@@ -1,12 +1,11 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:logging/logging.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
 import 'notification_plugin.dart';
+import 'time_zone.dart';
 
 /// Android channel for the one-shot rest alarm fired when the planned rest
 /// between sets elapses. Channel name/description are system-level Android
@@ -61,7 +60,7 @@ final class RestAlarmScheduler {
     required int plannedSeconds,
   }) async {
     try {
-      await _ensureTimeZone();
+      await ensureTimeZone();
       await cancel(setId);
       final prefs = await SharedPreferences.getInstance();
       final title = prefs.getString(restAlarmTitleKey) ?? 'Rest is over';
@@ -124,23 +123,6 @@ String _formatSeconds(int totalSeconds) {
   final mm = m.toString().padLeft(2, '0');
   final ss = s.toString().padLeft(2, '0');
   return '$mm:$ss';
-}
-
-bool _tzInitialized = false;
-
-Future<void> _ensureTimeZone() async {
-  if (_tzInitialized) return;
-  try {
-    tzdata.initializeTimeZones();
-    try {
-      tz.setLocalLocation(
-        tz.getLocation((await FlutterTimezone.getLocalTimezone()).identifier),
-      );
-    } catch (_) {
-      tz.setLocalLocation(tz.getLocation('UTC'));
-    }
-    _tzInitialized = true;
-  } catch (_) {}
 }
 
 final restAlarmSchedulerProvider = Provider<RestAlarmScheduler>((ref) {

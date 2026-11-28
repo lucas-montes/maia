@@ -9,6 +9,7 @@ import 'package:timezone/timezone.dart' as tz;
 import '../../models/goal.dart';
 import '../repositories/goal_repository.dart';
 import '../../notifications/notification_plugin.dart';
+import '../../notifications/time_zone.dart';
 
 /// Android channel for daily goal reminders. Channel name/description are
 /// system-level Android settings and stay in English (they are configured
@@ -57,6 +58,7 @@ final class GoalReminderScheduler {
       return;
     }
 
+    await ensureTimeZone();
     final now = DateTime.now();
     final fireAt = tz.TZDateTime(
       tz.local,

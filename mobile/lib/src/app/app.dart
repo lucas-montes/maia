@@ -4,9 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
     hide GlobalMaterialLocalizations;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_timezone/flutter_timezone.dart';
-import 'package:timezone/data/latest_all.dart' as tzdata;
-import 'package:timezone/timezone.dart' as tz;
 
 import 'dart:developer' as developer;
 
@@ -26,6 +23,7 @@ import '../database/database_provider.dart';
 import '../notifications/active_workout_notifier.dart';
 import '../notifications/notification_plugin.dart';
 import '../notifications/rest_alarm.dart';
+import '../notifications/time_zone.dart';
 import '../goals/notifications/goal_reminder.dart';
 import '../goals/providers/goals.dart';
 import '../goals/services/goal_tracking.dart';
@@ -268,7 +266,7 @@ final class _BackgroundStartupState extends ConsumerState<_BackgroundStartup>
         settings.plannerNotifications ||
         goals.any((g) => g.isActive && g.reminderEnabled);
     if (needsTimezone) {
-      await _initTimeZone();
+      await ensureTimeZone();
     }
 
     if (settings.plannerNotifications) {
@@ -308,7 +306,7 @@ final class _BackgroundStartupState extends ConsumerState<_BackgroundStartup>
     final l10n = AppLocalizations.of(context);
     if (l10n == null) return;
     try {
-      await _initTimeZone();
+      await ensureTimeZone(refresh: true);
       await ref
           .read(taskReminderSchedulerProvider)
           .reschedulePending(
@@ -343,20 +341,6 @@ final class _BackgroundStartupState extends ConsumerState<_BackgroundStartup>
       ref.invalidate(goalStatusProvider);
     } catch (_) {
       return; // A bad queued line must never break startup.
-    }
-  }
-
-  /// Loads the IANA timezone database and pins the device's local zone so
-  /// `zonedSchedule` fires at the right wall-clock time. Deferred until a
-  /// reminder actually needs scheduling.
-  Future<void> _initTimeZone() async {
-    tzdata.initializeTimeZones();
-    try {
-      tz.setLocalLocation(
-        tz.getLocation((await FlutterTimezone.getLocalTimezone()).identifier),
-      );
-    } catch (_) {
-      tz.setLocalLocation(tz.getLocation('UTC'));
     }
   }
 

@@ -10,6 +10,7 @@ import '../models/task.dart';
 import '../planner/repositories/task_repository.dart';
 import '../settings/providers/settings.dart';
 import 'notification_plugin.dart';
+import 'time_zone.dart';
 
 /// Android channel for planner task reminders (due-time + 30-min
 /// pre-reminder). Channel name/description are system-level Android settings
@@ -190,6 +191,7 @@ final class TaskReminderScheduler {
     );
     if (times.isEmpty) return;
 
+    await ensureTimeZone();
     final tzDue = tz.TZDateTime.from(times.last, tz.local);
     const details = NotificationDetails(
       android: AndroidNotificationDetails(
@@ -272,14 +274,15 @@ final class TaskReminderScheduler {
   int preReminderNotificationId(String taskId) =>
       (dueNotificationId(taskId) + 1) & 0x3FFFFFFF;
 
+  /// Always a fresh growable list, so callers may add to it.
   List<String> _registeredIds() {
     final raw = _prefs.getString(scheduledTasksKey);
-    if (raw == null || raw.isEmpty) return const [];
+    if (raw == null || raw.isEmpty) return [];
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is List) return decoded.cast<String>();
+      if (decoded is List) return decoded.cast<String>().toList();
     } catch (_) {}
-    return const [];
+    return [];
   }
 
   Future<void> _addToRegistry(String taskId) async {
