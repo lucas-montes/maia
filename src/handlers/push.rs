@@ -333,6 +333,10 @@ pub struct FoodPush {
     /// must not overwrite a stored value with NULL.
     #[serde(rename = "cookedWeight", default)]
     pub cooked_weight: Option<f64>,
+    /// When the user marked the batch as finished. Null clears the mark, so
+    /// unlike `cooked_weight` it is written as given.
+    #[serde(rename = "finishedAt", default)]
+    pub finished_at: Option<i64>,
     #[serde(default)]
     pub components: Vec<FoodComponentPush>,
 }
@@ -357,14 +361,15 @@ pub async fn push_foods(
 
     for food in payload.items {
         tx.execute(
-            "INSERT INTO foods (id, name, created_at, archived_at, updated_at, deleted_at, cooked_weight) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6) ON CONFLICT(id) DO UPDATE SET name=excluded.name, created_at=excluded.created_at, archived_at=excluded.archived_at, updated_at=excluded.updated_at, deleted_at=NULL, cooked_weight=COALESCE(excluded.cooked_weight, foods.cooked_weight)",
+            "INSERT INTO foods (id, name, created_at, archived_at, updated_at, deleted_at, cooked_weight, finished_at) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7) ON CONFLICT(id) DO UPDATE SET name=excluded.name, created_at=excluded.created_at, archived_at=excluded.archived_at, updated_at=excluded.updated_at, deleted_at=NULL, cooked_weight=COALESCE(excluded.cooked_weight, foods.cooked_weight), finished_at=excluded.finished_at",
             rusqlite::params![
                 food.id,
                 food.name,
                 food.created_at,
                 food.archived_at,
                 server_time,
-                food.cooked_weight
+                food.cooked_weight,
+                food.finished_at
             ],
         )
         .unwrap();

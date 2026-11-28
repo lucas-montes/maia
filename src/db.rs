@@ -310,7 +310,19 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
     // `updated_at` on purpose: that is the only way phones pull the value, at
     // the cost of one catalogue re-pull.
     (19, Step::Guarded(add_exercise_met)),
+    // A recipe batch the user marked as finished on the phone. Separate from
+    // `archived_at` (delete): a finished recipe stays listed with its eaten
+    // bar and only leaves the meal picker. NULL = not marked.
+    (20, Step::Guarded(add_food_finished_at)),
 ];
+
+/// v20: `foods.finished_at`, the manual "finished" mark on a recipe batch.
+fn add_food_finished_at(conn: &Connection) -> anyhow::Result<()> {
+    if !column_exists(conn, "foods", "finished_at")? {
+        conn.execute_batch("ALTER TABLE foods ADD COLUMN finished_at INTEGER")?;
+    }
+    Ok(())
+}
 
 /// v19: the `exercises.met` column, filled for catalogue rows that lack one.
 /// Rows that already have a value (a replay after a walk-back) are left alone.
@@ -410,7 +422,7 @@ fn add_receipt_matching(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 19;
+pub const LATEST_VERSION: i64 = 20;
 
 /// The v1 schema, exactly as it shipped.
 ///
