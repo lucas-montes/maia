@@ -2,11 +2,13 @@ import 'package:drift/native.dart';
 import 'package:maia/l10n/app_localizations.dart';
 import 'package:maia/src/database/app_database.dart' as db;
 import 'package:maia/src/database/database_provider.dart';
+import 'package:maia/src/app/theme.dart';
 import 'package:maia/src/notes/screens/note_editor_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
     hide GlobalMaterialLocalizations;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/rendering.dart' show RenderEditable, RenderObject;
 import 'package:flutter_test/flutter_test.dart';
 
 /// The editor's body field is raw markdown with a preview toggle (T06): the
@@ -21,18 +23,19 @@ void main() {
 
   tearDown(() => database.close());
 
-  Future<void> pumpEditor(WidgetTester tester) async {
+  Future<void> pumpEditor(WidgetTester tester, {ThemeData? theme}) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [databaseProvider.overrideWithValue(database)],
-        child: const MaterialApp(
-          localizationsDelegates: [
+        child: MaterialApp(
+          theme: theme,
+          localizationsDelegates: const [
             AppLocalizations.delegate,
             GlobalMaterialLocalizations.delegate,
             GlobalWidgetsLocalizations.delegate,
           ],
-          supportedLocales: [Locale('en')],
-          home: Scaffold(body: NoteEditorScreen()),
+          supportedLocales: const [Locale('en')],
+          home: const Scaffold(body: NoteEditorScreen()),
         ),
       ),
     );
@@ -133,5 +136,50 @@ void main() {
       find.byKey(const ValueKey('notesBodyField')),
     );
     expect(field.controller!.text, '# Title');
+  });
+
+  testWidgets('preview text uses the theme colours in dark mode', (
+    tester,
+  ) async {
+    final theme = MaiaTheme.dark;
+    await pumpEditor(tester, theme: theme);
+
+    await tester.enterText(
+      find.byKey(const ValueKey('notesBodyField')),
+      '## Shopping\n\nplain text',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('notesBodyPreviewToggle')));
+    await tester.pumpAndSettle();
+
+    // The markdown package would otherwise fall back to a light
+    // flutter/material theme and paint black text on the dark background.
+    // The innermost non-null colour of the rendered span holding [text].
+    Color? colorOf(String text) {
+      final editable = find
+          .byType(EditableText)
+          .evaluate()
+          .map((e) => e.findRenderObject())
+          .expand((r) {
+            final found = <RenderEditable>[];
+            void visit(RenderObject o) {
+              if (o is RenderEditable) found.add(o);
+              o.visitChildren(visit);
+            }
+
+            if (r != null) visit(r);
+            return found;
+          })
+          .singleWhere((r) => r.text!.toPlainText() == text);
+      Color? color;
+      editable.text!.visitChildren((span) {
+        color = span.style?.color ?? color;
+        return true;
+      });
+      return color;
+    }
+
+    expect(colorOf('Shopping'), theme.colorScheme.onSurface);
+    expect(colorOf('plain text'), theme.colorScheme.onSurface);
   });
 }

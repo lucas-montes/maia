@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import '../../ui/widgets/themed_markdown.dart';
 import '../../ui/widgets/top_banner.dart';
-import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
@@ -203,7 +203,7 @@ final class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
             ),
             // An empty body renders an empty box — no placeholder text is
             // needed, since the edit toggle is one tap away.
-            child: MarkdownBody(data: _bodyCtrl.text, selectable: true),
+            child: ThemedMarkdownBody(data: _bodyCtrl.text, selectable: true),
           )
         else ...[
           _buildMarkdownToolbar(l10n),
