@@ -3,6 +3,7 @@ import 'package:maia/l10n/app_localizations.dart';
 import 'package:maia/src/database/app_database.dart' as db;
 import 'package:maia/src/database/database_provider.dart';
 import 'package:maia/src/app/theme.dart';
+import 'package:maia/src/ui/theme_extensions.dart';
 import 'package:maia/src/notes/screens/note_editor_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
@@ -137,16 +138,17 @@ void main() {
     );
     expect(field.controller!.text, '# Title');
   });
-
-  testWidgets('preview text uses the theme colours in dark mode', (
+  testWidgets('preview colours each markdown element by palette role', (
     tester,
   ) async {
     final theme = MaiaTheme.dark;
+    final scheme = theme.colorScheme;
+    final status = theme.extension<MaiaColors>()!;
     await pumpEditor(tester, theme: theme);
 
     await tester.enterText(
       find.byKey(const ValueKey('notesBodyField')),
-      '## Shopping\n\nplain text',
+      '## Shopping\n\nplain **bold** `code`\n\n> quoted',
     );
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('notesBodyPreviewToggle')));
@@ -154,32 +156,42 @@ void main() {
 
     // The markdown package would otherwise fall back to a light
     // flutter/material theme and paint black text on the dark background.
-    // The innermost non-null colour of the rendered span holding [text].
-    Color? colorOf(String text) {
-      final editable = find
-          .byType(EditableText)
-          .evaluate()
-          .map((e) => e.findRenderObject())
-          .expand((r) {
-            final found = <RenderEditable>[];
-            void visit(RenderObject o) {
-              if (o is RenderEditable) found.add(o);
-              o.visitChildren(visit);
-            }
-
-            if (r != null) visit(r);
-            return found;
-          })
-          .singleWhere((r) => r.text!.toPlainText() == text);
-      Color? color;
-      editable.text!.visitChildren((span) {
-        color = span.style?.color ?? color;
-        return true;
-      });
-      return color;
+    final roots = <TextSpan>[];
+    void collect(RenderObject o) {
+      if (o is RenderEditable) roots.add(o.text! as TextSpan);
+      o.visitChildren(collect);
     }
 
-    expect(colorOf('Shopping'), theme.colorScheme.onSurface);
-    expect(colorOf('plain text'), theme.colorScheme.onSurface);
+    for (final e in find.byType(EditableText).evaluate()) {
+      final r = e.findRenderObject();
+      if (r != null) collect(r);
+    }
+
+    // Effective (inherited) colour of the span whose own text is [text].
+    Color? colorOf(String text) {
+      Color? walk(InlineSpan span, Color? inherited) {
+        final color = span.style?.color ?? inherited;
+        if (span is TextSpan) {
+          if (span.text?.trim() == text) return color;
+          for (final child in span.children ?? const <InlineSpan>[]) {
+            final hit = walk(child, color);
+            if (hit != null) return hit;
+          }
+        }
+        return null;
+      }
+
+      for (final root in roots) {
+        final hit = walk(root, null);
+        if (hit != null) return hit;
+      }
+      fail('no rendered span "$text"');
+    }
+
+    expect(colorOf('Shopping'), scheme.primary);
+    expect(colorOf('plain'), scheme.onSurface);
+    expect(colorOf('bold'), status.warning);
+    expect(colorOf('code'), status.success);
+    expect(colorOf('quoted'), scheme.onSurfaceVariant);
   });
 }

@@ -1,12 +1,17 @@
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../theme_extensions.dart';
+
 /// [MarkdownBody] styled from the app's `material_ui` theme.
 ///
 /// flutter_markdown_plus derives its default style sheet from
 /// `package:flutter/material`'s `Theme`, which this app never sets (it uses
 /// `material_ui`), so it falls back to a light theme: black text that is
-/// unreadable on the dark background. Every style is passed explicitly here.
+/// unreadable on the dark background. Every style is passed explicitly here,
+/// coloured by palette role so the preview follows the chosen palette:
+/// headings, links and bullets in the accent, bold in the warning colour,
+/// code in the success colour and quotes muted.
 final class ThemedMarkdownBody extends StatelessWidget {
   final String data;
   final bool selectable;
@@ -28,12 +33,15 @@ final class ThemedMarkdownBody extends StatelessWidget {
 
   static MarkdownStyleSheet _styleSheet(ThemeData theme) {
     final scheme = theme.colorScheme;
+    final status = theme.extension<MaiaColors>();
+    final strongColor = status?.warning ?? scheme.primary;
+    final codeColor = status?.success ?? scheme.onSurface;
     final text = theme.textTheme;
     final body = (text.bodyMedium ?? const TextStyle(fontSize: 14)).copyWith(
       color: scheme.onSurface,
     );
     TextStyle heading(TextStyle? style) =>
-        (style ?? body).copyWith(color: scheme.onSurface);
+        (style ?? body).copyWith(color: scheme.primary);
     final divider = scheme.outlineVariant;
 
     return MarkdownStyleSheet(
@@ -43,6 +51,7 @@ final class ThemedMarkdownBody extends StatelessWidget {
       ),
       p: body,
       code: body.copyWith(
+        color: codeColor,
         fontFamily: 'monospace',
         fontSize: (body.fontSize ?? 14) * 0.85,
         backgroundColor: scheme.surfaceContainerHighest,
@@ -54,12 +63,12 @@ final class ThemedMarkdownBody extends StatelessWidget {
       h5: heading(text.bodyLarge),
       h6: heading(text.bodyLarge),
       em: const TextStyle(fontStyle: FontStyle.italic),
-      strong: const TextStyle(fontWeight: FontWeight.bold),
+      strong: TextStyle(fontWeight: FontWeight.bold, color: strongColor),
       del: const TextStyle(decoration: TextDecoration.lineThrough),
-      blockquote: body,
+      blockquote: body.copyWith(color: scheme.onSurfaceVariant),
       img: body,
       checkbox: body.copyWith(color: scheme.primary),
-      listBullet: body,
+      listBullet: body.copyWith(color: scheme.primary),
       tableHead: body.copyWith(fontWeight: FontWeight.w600),
       tableBody: body,
       tableBorder: TableBorder.all(color: divider),
