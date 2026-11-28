@@ -38,11 +38,10 @@ Future<CascadeChoice?> showCascadeDeleteDialog(
           onPressed: () => Navigator.of(ctx).pop(CascadeChoice.deleteOnly),
           child: Text(l10n.cascadeDeleteKeepTasks),
         ),
-        if (linkedTaskCount > 0)
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(CascadeChoice.cascade),
-            child: Text(l10n.cascadeDeleteWithTasks),
-          ),
+        FilledButton(
+          onPressed: () => Navigator.of(ctx).pop(CascadeChoice.cascade),
+          child: Text(l10n.cascadeDeleteWithTasks),
+        ),
       ],
     ),
   );
