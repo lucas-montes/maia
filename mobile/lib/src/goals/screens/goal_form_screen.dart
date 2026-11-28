@@ -18,6 +18,7 @@ import '../../tags/widgets/tag_picker.dart';
 import '../../tags/providers/tags.dart';
 import '../../ui/date_formats.dart';
 import '../../ui/tokens.dart';
+import '../../ui/widgets/form_scaffold.dart';
 import '../notifications/goal_reminder.dart';
 import '../providers/goals.dart';
 
@@ -397,201 +398,194 @@ final class _GoalFormScreenState extends ConsumerState<GoalFormScreen> {
     final theme = Theme.of(context);
     final isNumeric = _targetType == GoalTargetType.numeric;
 
-    return Scaffold(
-      appBar: AppBar(title: Text(_isEditing ? l10n.goalsEdit : l10n.goalsNew)),
-      body: _isEditing && !_loaded
-          ? const Center(child: CircularProgressIndicator())
-          : Form(
-              key: _formKey,
-              child: ListView(
-                padding: const EdgeInsets.all(FitFatTokens.spaceL),
-                children: [
-                  TextFormField(
-                    controller: _titleCtrl,
-                    autofocus: !_isEditing,
-                    textCapitalization: TextCapitalization.sentences,
-                    decoration: InputDecoration(
-                      labelText: l10n.goalsFormTitleLabel,
-                      hintText: l10n.goalsFormTitleHint,
-                      border: const OutlineInputBorder(),
-                    ),
-                    validator: (v) => (v == null || v.trim().isEmpty)
-                        ? l10n.goalsFormTitleRequired
-                        : null,
+    final loading = _isEditing && !_loaded;
+    return FormScaffold(
+      title: _isEditing ? l10n.goalsEdit : l10n.goalsNew,
+      formKey: _formKey,
+      canSave: !loading,
+      saving: _saving,
+      onSave: _save,
+      children: loading
+          ? const [Center(child: CircularProgressIndicator())]
+          : [
+              TextFormField(
+                controller: _titleCtrl,
+                autofocus: !_isEditing,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: InputDecoration(
+                  labelText: l10n.goalsFormTitleLabel,
+                  hintText: l10n.goalsFormTitleHint,
+                  border: const OutlineInputBorder(),
+                ),
+                validator: (v) => (v == null || v.trim().isEmpty)
+                    ? l10n.goalsFormTitleRequired
+                    : null,
+              ),
+              const SizedBox(height: FitFatTokens.spaceM),
+              TextFormField(
+                controller: _descriptionCtrl,
+                minLines: 2,
+                maxLines: 4,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: InputDecoration(
+                  labelText: l10n.goalsFormDescriptionLabel,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: FitFatTokens.spaceM),
+              TagPicker(
+                tags: _tags,
+                onChanged: (t) => setState(() => _tags = t),
+              ),
+              const SizedBox(height: FitFatTokens.spaceM),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(l10n.goalsFormStartLabel),
+                subtitle: Text(
+                  MaterialLocalizations.of(
+                    context,
+                  ).formatMediumDate(_startDate),
+                ),
+                trailing: const Icon(Icons.calendar_today),
+                onTap: _pickStartDate,
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  _endDate == null
+                      ? l10n.goalsNoEndDate
+                      : MaterialLocalizations.of(
+                          context,
+                        ).formatMediumDate(_endDate!),
+                ),
+                subtitle: Text(l10n.goalsFormEndLabel),
+                trailing: _endDate != null
+                    ? IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => setState(() => _endDate = null),
+                      )
+                    : const Icon(Icons.calendar_today),
+                onTap: _pickEndDate,
+              ),
+              const SizedBox(height: FitFatTokens.spaceL),
+              Text(
+                l10n.goalsTargetTypeLabel,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: FitFatTokens.spaceS),
+              SegmentedButton<GoalTargetType>(
+                segments: [
+                  ButtonSegment(
+                    value: GoalTargetType.none,
+                    label: Text(l10n.goalsTargetTypeNone),
                   ),
-                  const SizedBox(height: FitFatTokens.spaceM),
-                  TextFormField(
-                    controller: _descriptionCtrl,
-                    minLines: 2,
-                    maxLines: 4,
-                    textCapitalization: TextCapitalization.sentences,
-                    decoration: InputDecoration(
-                      labelText: l10n.goalsFormDescriptionLabel,
-                      border: const OutlineInputBorder(),
-                    ),
+                  ButtonSegment(
+                    value: GoalTargetType.numeric,
+                    icon: const Icon(Icons.tag),
+                    label: Text(l10n.goalsTargetTypeNumeric),
                   ),
-                  const SizedBox(height: FitFatTokens.spaceM),
-                  TagPicker(
-                    tags: _tags,
-                    onChanged: (t) => setState(() => _tags = t),
-                  ),
-                  const SizedBox(height: FitFatTokens.spaceM),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(l10n.goalsFormStartLabel),
-                    subtitle: Text(
-                      MaterialLocalizations.of(
-                        context,
-                      ).formatMediumDate(_startDate),
-                    ),
-                    trailing: const Icon(Icons.calendar_today),
-                    onTap: _pickStartDate,
-                  ),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      _endDate == null
-                          ? l10n.goalsNoEndDate
-                          : MaterialLocalizations.of(
-                              context,
-                            ).formatMediumDate(_endDate!),
-                    ),
-                    subtitle: Text(l10n.goalsFormEndLabel),
-                    trailing: _endDate != null
-                        ? IconButton(
-                            icon: const Icon(Icons.close),
-                            onPressed: () => setState(() => _endDate = null),
-                          )
-                        : const Icon(Icons.calendar_today),
-                    onTap: _pickEndDate,
-                  ),
-                  const SizedBox(height: FitFatTokens.spaceL),
-                  Text(
-                    l10n.goalsTargetTypeLabel,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: FitFatTokens.spaceS),
-                  SegmentedButton<GoalTargetType>(
-                    segments: [
-                      ButtonSegment(
-                        value: GoalTargetType.none,
-                        label: Text(l10n.goalsTargetTypeNone),
-                      ),
-                      ButtonSegment(
-                        value: GoalTargetType.numeric,
-                        icon: const Icon(Icons.tag),
-                        label: Text(l10n.goalsTargetTypeNumeric),
-                      ),
-                      ButtonSegment(
-                        value: GoalTargetType.boolean,
-                        icon: const Icon(Icons.check_circle_outline),
-                        label: Text(l10n.goalsTargetTypeBoolean),
-                      ),
-                    ],
-                    selected: {_targetType},
-                    onSelectionChanged: (s) =>
-                        setState(() => _targetType = s.first),
-                  ),
-                  if (isNumeric) ...[
-                    const SizedBox(height: FitFatTokens.spaceM),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextFormField(
-                            controller: _baselineCtrl,
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
-                            decoration: InputDecoration(
-                              labelText: l10n.goalsBaselineLabel,
-                              border: const OutlineInputBorder(),
-                            ),
-                            validator: (v) =>
-                                v != null &&
-                                    v.isNotEmpty &&
-                                    double.tryParse(v.replaceAll(',', '.')) ==
-                                        null
-                                ? l10n.goalsTargetValueInvalid
-                                : null,
-                          ),
-                        ),
-                        const SizedBox(width: FitFatTokens.spaceM),
-                        Expanded(
-                          child: TextFormField(
-                            controller: _targetCtrl,
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
-                            decoration: InputDecoration(
-                              labelText: l10n.goalsTargetValueLabel,
-                              border: const OutlineInputBorder(),
-                            ),
-                            validator: (v) =>
-                                double.tryParse(v!.replaceAll(',', '.')) == null
-                                ? l10n.goalsTargetValueInvalid
-                                : null,
-                          ),
-                        ),
-                        const SizedBox(width: FitFatTokens.spaceM),
-                        Expanded(
-                          child: TextFormField(
-                            controller: _unitCtrl,
-                            decoration: InputDecoration(
-                              labelText: l10n.goalsUnitLabel,
-                              border: const OutlineInputBorder(),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                  if (isNumeric) ...[
-                    const SizedBox(height: FitFatTokens.spaceS),
-                    _TrackRow(
-                      source: _trackSource,
-                      param: _trackParam,
-                      onTap: _pickTrack,
-                    ),
-                  ],
-                  const SizedBox(height: FitFatTokens.spaceL),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(l10n.goalsReminderLabel),
-                    subtitle: Text(l10n.goalsReminderSubtitle),
-                    value: _reminderEnabled,
-                    onChanged: (v) => setState(() => _reminderEnabled = v),
-                  ),
-                  if (_reminderEnabled)
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(l10n.goalsReminderTimeLabel),
-                      subtitle: Text(
-                        DateFormats.formatTime(context, _reminderTime),
-                      ),
-                      trailing: const Icon(Icons.access_time),
-                      onTap: _pickReminderTime,
-                    ),
-                  if (_isEditing) ...[
-                    const SizedBox(height: FitFatTokens.spaceL),
-                    _RelatedTasksSection(goalId: widget.goalId!),
-                  ] else ...[
-                    const SizedBox(height: FitFatTokens.spaceL),
-                    _PendingTasksSection(
-                      links: _taskLinks,
-                      onChanged: (l) => setState(() => _taskLinks = l),
-                      excludeGoalId: '',
-                    ),
-                  ],
-                  const SizedBox(height: FitFatTokens.spaceL),
-                  FilledButton(
-                    onPressed: _saving ? null : _save,
-                    child: Text(l10n.commonSave),
+                  ButtonSegment(
+                    value: GoalTargetType.boolean,
+                    icon: const Icon(Icons.check_circle_outline),
+                    label: Text(l10n.goalsTargetTypeBoolean),
                   ),
                 ],
+                selected: {_targetType},
+                onSelectionChanged: (s) =>
+                    setState(() => _targetType = s.first),
               ),
-            ),
+              if (isNumeric) ...[
+                const SizedBox(height: FitFatTokens.spaceM),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: _baselineCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: InputDecoration(
+                          labelText: l10n.goalsBaselineLabel,
+                          border: const OutlineInputBorder(),
+                        ),
+                        validator: (v) =>
+                            v != null &&
+                                v.isNotEmpty &&
+                                double.tryParse(v.replaceAll(',', '.')) == null
+                            ? l10n.goalsTargetValueInvalid
+                            : null,
+                      ),
+                    ),
+                    const SizedBox(width: FitFatTokens.spaceM),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _targetCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: InputDecoration(
+                          labelText: l10n.goalsTargetValueLabel,
+                          border: const OutlineInputBorder(),
+                        ),
+                        validator: (v) =>
+                            double.tryParse(v!.replaceAll(',', '.')) == null
+                            ? l10n.goalsTargetValueInvalid
+                            : null,
+                      ),
+                    ),
+                    const SizedBox(width: FitFatTokens.spaceM),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _unitCtrl,
+                        decoration: InputDecoration(
+                          labelText: l10n.goalsUnitLabel,
+                          border: const OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+              if (isNumeric) ...[
+                const SizedBox(height: FitFatTokens.spaceS),
+                _TrackRow(
+                  source: _trackSource,
+                  param: _trackParam,
+                  onTap: _pickTrack,
+                ),
+              ],
+              const SizedBox(height: FitFatTokens.spaceL),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(l10n.goalsReminderLabel),
+                subtitle: Text(l10n.goalsReminderSubtitle),
+                value: _reminderEnabled,
+                onChanged: (v) => setState(() => _reminderEnabled = v),
+              ),
+              if (_reminderEnabled)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(l10n.goalsReminderTimeLabel),
+                  subtitle: Text(
+                    DateFormats.formatTime(context, _reminderTime),
+                  ),
+                  trailing: const Icon(Icons.access_time),
+                  onTap: _pickReminderTime,
+                ),
+              if (_isEditing) ...[
+                const SizedBox(height: FitFatTokens.spaceL),
+                _RelatedTasksSection(goalId: widget.goalId!),
+              ] else ...[
+                const SizedBox(height: FitFatTokens.spaceL),
+                _PendingTasksSection(
+                  links: _taskLinks,
+                  onChanged: (l) => setState(() => _taskLinks = l),
+                  excludeGoalId: '',
+                ),
+              ],
+            ],
     );
   }
 }
