@@ -73,10 +73,15 @@ const REQUEST_TIMEOUT_SECS: u64 = 90;
 
 /// Configs saved before the move to the Interactions API point at
 /// `…/v1beta/models` (where `generateContent` lives); the interactions
-/// endpoint is a sibling of `models`, so that suffix is dropped.
+/// endpoint is a sibling of `models`, so that suffix is dropped. A URL that
+/// already names the endpoint (`…/v1beta/interactions`) is cut back to the
+/// root too, since the endpoint is appended on every request.
 fn normalize_base_url(base_url: &str) -> String {
     let url = base_url.trim().trim_end_matches('/');
-    url.strip_suffix("/models").unwrap_or(url).to_string()
+    url.strip_suffix("/models")
+        .or_else(|| url.strip_suffix("/interactions"))
+        .unwrap_or(url)
+        .to_string()
 }
 
 impl Model {
@@ -138,13 +143,7 @@ impl Model {
                         .and_then(|m| m.as_str())
                         .map(|s| s.to_string())
                 })
-                .unwrap_or_else(|| {
-                    if body.trim().is_empty() {
-                        status.canonical_reason().unwrap_or("request failed").to_string()
-                    } else {
-                        body
-                    }
-                });
+                .unwrap_or_else(|| crate::http::error_text(status, &body, &url));
             tracing::error!(%status, %message, "gemini request rejected");
             return Err(GeminiError::Api { status: status.as_u16(), message });
         }
@@ -265,6 +264,7 @@ mod tests {
             "https://generativelanguage.googleapis.com/v1beta/models/",
             "https://generativelanguage.googleapis.com/v1beta/",
             " https://generativelanguage.googleapis.com/v1beta ",
+            "https://generativelanguage.googleapis.com/v1beta/interactions",
         ] {
             assert_eq!(normalize_base_url(url), "https://generativelanguage.googleapis.com/v1beta");
         }

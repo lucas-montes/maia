@@ -64,7 +64,7 @@ impl Model {
         Self {
             name,
             api_key: api_key.trim().to_string(),
-            base_url: base_url.trim_end_matches('/').to_string(),
+            base_url: normalize_base_url(&base_url),
             client,
         }
     }
@@ -128,10 +128,8 @@ impl Model {
     }
 
     async fn send(&self, body: &Value) -> Result<Option<Value>, OpenAiError> {
-        let mut request = self
-            .client
-            .post(format!("{}/chat/completions", self.base_url))
-            .json(body);
+        let url = format!("{}/chat/completions", self.base_url);
+        let mut request = self.client.post(&url).json(body);
         if !self.api_key.is_empty() {
             request = request.bearer_auth(&self.api_key);
         }
@@ -148,13 +146,7 @@ impl Model {
                         .and_then(Value::as_str)
                         .map(str::to_owned)
                 })
-                .unwrap_or_else(|| {
-                    if text.trim().is_empty() {
-                        status.canonical_reason().unwrap_or("request failed").to_string()
-                    } else {
-                        text
-                    }
-                });
+                .unwrap_or_else(|| crate::http::error_text(status, &text, &url));
             tracing::error!(%status, %message, model = %self.name, "openai-compatible request rejected");
             return Err(OpenAiError::Api { status: status.as_u16(), message });
         }
@@ -165,6 +157,14 @@ impl Model {
             .and_then(Value::as_str)
             .and_then(parse_json_answer))
     }
+}
+
+/// The API root, which `/chat/completions` is appended to. A URL copied with
+/// the endpoint already on it (`…/v1/chat/completions`, as Ollama's docs show
+/// it) is cut back to the root instead of calling the endpoint twice.
+fn normalize_base_url(base_url: &str) -> String {
+    let url = base_url.trim().trim_end_matches('/');
+    url.strip_suffix("/chat/completions").unwrap_or(url).to_string()
 }
 
 fn schema_text(schema: &Value) -> String {
@@ -188,6 +188,18 @@ fn parse_json_answer(text: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_base_url_with_the_endpoint_on_it_points_at_the_api_root() {
+        for url in [
+            "http://127.0.0.1:11434/v1",
+            "http://127.0.0.1:11434/v1/",
+            "http://127.0.0.1:11434/v1/chat/completions",
+            " http://127.0.0.1:11434/v1/chat/completions/ ",
+        ] {
+            assert_eq!(normalize_base_url(url), "http://127.0.0.1:11434/v1");
+        }
+    }
 
     #[test]
     fn answers_are_read_with_or_without_a_fence() {

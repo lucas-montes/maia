@@ -44,10 +44,16 @@ const PROVIDER_LABELS: { provider: ModelSettings["provider"]; baseUrl: string; l
 ];
 
 function providerLabel(model: ModelSettings): string {
-  // Gemini configs saved before the Interactions API point at `…/v1beta/models`.
-  let url = (model.baseUrl ?? "").replace(/\/+$/, "");
-  if (model.provider === "gemini") url = url.replace(/\/models$/, "");
-  return PROVIDER_LABELS.find((p) => p.provider === model.provider && p.baseUrl === url)?.label ?? "OpenAI-compatible";
+  // The server cuts these suffixes off before calling, so match the same way:
+  // Gemini configs from before the Interactions API end in `/models`, and an
+  // OpenAI-style URL may be copied with the endpoint on it.
+  let url = (model.baseUrl ?? "").trim().replace(/\/+$/, "");
+  url = model.provider === "gemini"
+    ? url.replace(/\/(models|interactions)$/, "")
+    : url.replace(/\/chat\/completions$/, "").replace("//127.0.0.1:", "//localhost:");
+  const known = PROVIDER_LABELS.find((p) => p.provider === model.provider && p.baseUrl === url)?.label;
+  // An unrecognised URL says which protocol it is spoken to with, not a guess.
+  return known ?? (model.provider === "gemini" ? "Gemini (custom URL)" : "OpenAI-compatible");
 }
 
 interface SectionState {

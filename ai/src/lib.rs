@@ -1,4 +1,5 @@
 mod google;
+mod http;
 mod model;
 mod openai;
 pub mod schema;
