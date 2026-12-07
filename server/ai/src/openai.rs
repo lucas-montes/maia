@@ -9,6 +9,7 @@
 use serde_json::{Value, json};
 
 pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
+pub const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
 
 /// Same ceiling as the Gemini backend: a local vision model on a CPU can be
 /// slow, but a hung upstream must not pin a request forever.

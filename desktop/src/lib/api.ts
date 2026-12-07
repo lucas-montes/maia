@@ -369,7 +369,7 @@ export interface StatementFeedStatus {
 
 /** One saved model, as the Nix module's `services.maia.models.<id>` takes it. */
 export interface ModelSettings {
-  provider: "gemini" | "openai";
+  provider: "gemini" | "openai" | "openrouter";
   baseUrl?: string | null;
   model: string;
   vision?: boolean;

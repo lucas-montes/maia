@@ -878,11 +878,12 @@ mod tests {
                     "gemini-flash": { "provider": "gemini", "model": "gemini-2.5-flash", "vision": true },
                     "local": { "provider": "openai", "base_url": "http://localhost:11434/v1", "model": "qwen2.5vl:7b", "vision": true },
                     "text-only": { "provider": "openai", "model": "gpt-4.1-mini" },
+                    "router": { "provider": "openrouter", "model": "qwen/qwen2.5-vl-72b-instruct", "vision": true },
                     "typo": { "provider": "anthropic-ish", "model": "x" }
                 },
                 "tasks": {
                     "receipt_ocr": ["local", "text-only", "missing", "gemini-flash"],
-                    "receipt_matching": ["text-only", "gemini-flash"],
+                    "receipt_matching": ["text-only", "router", "gemini-flash"],
                     "statement_extraction": []
                 },
                 // Ignored once `models` exists.
@@ -891,12 +892,14 @@ mod tests {
             obj(json!({ "models": { "gemini-flash": { "api_key": " g-key " }, "text-only": { "api_key": "o-key" } } })),
         );
         let ids: Vec<&str> = cfg.models.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(ids, ["gemini-flash", "local", "text-only"], "an unknown provider is skipped");
+        assert_eq!(ids, ["gemini-flash", "local", "router", "text-only"], "an unknown provider is skipped");
         let by_id = |id: &str| cfg.models.iter().find(|m| m.id == id).unwrap();
         assert_eq!(by_id("gemini-flash").api_key, "g-key");
         assert_eq!(by_id("local").api_key, "", "no key is fine for a local endpoint");
         assert_eq!(by_id("local").provider, ai::Provider::OpenAi);
         assert_eq!(by_id("local").base_url.as_deref(), Some("http://localhost:11434/v1"));
+        assert_eq!(by_id("router").provider, ai::Provider::OpenRouter);
+        assert_eq!(by_id("router").provider.default_base_url(), "https://openrouter.ai/api/v1");
 
         let chain_ids = |chain: ai::ModelChain| -> Vec<String> {
             chain.models().iter().map(|m| m.id().to_string()).collect()
@@ -906,7 +909,7 @@ mod tests {
             ["local", "gemini-flash"],
             "OCR skips a non-vision model and an unknown id, keeping the order"
         );
-        assert_eq!(chain_ids(cfg.receipt_matching_chain()), ["text-only", "gemini-flash"]);
+        assert_eq!(chain_ids(cfg.receipt_matching_chain()), ["text-only", "router", "gemini-flash"]);
         assert!(cfg.statement_extraction_chain().is_empty());
     }
 

@@ -92,13 +92,15 @@ pub trait Vllm {
 
 pub trait Mllm: Llm + Vllm {}
 
-/// Which wire protocol a model speaks.
+/// Who serves a model, which decides the wire protocol and the default URL.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Provider {
     /// Google's Interactions API (`POST /v1beta/interactions`).
     Gemini,
-    /// `POST /chat/completions`: OpenAI, OpenRouter, Ollama, llama.cpp, vLLM.
+    /// `POST /chat/completions`: OpenAI, Ollama, llama.cpp, vLLM.
     OpenAi,
+    /// OpenRouter: the same protocol as [`Provider::OpenAi`] at its own URL.
+    OpenRouter,
 }
 
 impl Provider {
@@ -108,6 +110,7 @@ impl Provider {
         match value.trim().to_ascii_lowercase().as_str() {
             "gemini" | "google" => Some(Provider::Gemini),
             "openai" | "openai-compatible" => Some(Provider::OpenAi),
+            "openrouter" => Some(Provider::OpenRouter),
             _ => None,
         }
     }
@@ -116,6 +119,7 @@ impl Provider {
         match self {
             Provider::Gemini => "gemini",
             Provider::OpenAi => "openai",
+            Provider::OpenRouter => "openrouter",
         }
     }
 
@@ -123,6 +127,7 @@ impl Provider {
         match self {
             Provider::Gemini => google::DEFAULT_BASE_URL,
             Provider::OpenAi => openai::DEFAULT_BASE_URL,
+            Provider::OpenRouter => openai::OPENROUTER_BASE_URL,
         }
     }
 }
@@ -258,7 +263,7 @@ impl Model {
                 spec.model.clone(),
                 base_url,
             )),
-            Provider::OpenAi => Backend::OpenAi(openai::Model::new(
+            Provider::OpenAi | Provider::OpenRouter => Backend::OpenAi(openai::Model::new(
                 spec.api_key.clone(),
                 spec.model.clone(),
                 base_url,

@@ -35,7 +35,7 @@ desktop ──► │  maia-ui     │ ─────────────�
 | Crate / app         | Path                | Role                                                                                  |
 |---------------------|---------------------|---------------------------------------------------------------------------------------|
 | `maia`              | `server/`           | Axum HTTP API, schema migrations, file watchers, background jobs. The only writer.    |
-| `ai`                | `server/ai/`        | Model clients for Gemini and OpenAI-compatible endpoints, with ordered fallback chains. |
+| `ai`                | `server/ai/`        | Model clients for Gemini, OpenRouter and OpenAI-compatible endpoints, with ordered fallback chains. |
 | `ai-derive`         | `server/ai-derive/` | Proc-macro companion to `ai`.                                                         |
 | `maia-read`         | `server/read/`      | Shared read-only queries and config loading. Nothing in it writes.                    |
 | `maia-ui`           | `desktop/src-tauri/`| Tauri shell for the desktop UI (Vite + TypeScript frontend in `desktop/src/`).        |
@@ -226,7 +226,7 @@ receipt OCR test is ignored by default and needs a receipt photo in
 
 Maia is designed for a single household on a private network. The database,
 archived receipts, notes and statement files stay on the machine running the
-server. Model providers (Gemini, or any OpenAI-compatible endpoint) receive
+server. Model providers (Gemini, OpenRouter, or any OpenAI-compatible endpoint) receive
 receipt images, statement text, or both, only for the tasks that use them. Set
 no model key if that is not acceptable; the AI features then fail with a clear
 "needs a model key" message and nothing else changes.

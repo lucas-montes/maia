@@ -116,23 +116,26 @@
   modelType = types.submodule ({config, ...}: {
     options = {
       provider = mkOption {
-        type = types.enum ["gemini" "openai"];
+        type = types.enum ["gemini" "openai" "openrouter"];
         default = "gemini";
         description = ''
-          Wire protocol. `openai` is any OpenAI-compatible
-          `/chat/completions` endpoint: OpenAI, OpenRouter, Ollama, llama.cpp,
-          vLLM.
+          Who serves the model. `openai` is any OpenAI-compatible
+          `/chat/completions` endpoint: OpenAI, Ollama, llama.cpp, vLLM.
+          `openrouter` is the same protocol at OpenRouter's URL.
         '';
       };
       baseUrl = mkOption {
         type = types.str;
         default =
-          if config.provider == "gemini"
-          then "https://generativelanguage.googleapis.com/v1beta"
-          else "https://api.openai.com/v1";
+          {
+            gemini = "https://generativelanguage.googleapis.com/v1beta";
+            openai = "https://api.openai.com/v1";
+            openrouter = "https://openrouter.ai/api/v1";
+          }
+          .${config.provider};
         defaultText = "the provider's public endpoint";
         example = "http://localhost:11434/v1";
-        description = "API root. For OpenRouter `https://openrouter.ai/api/v1`; for a local Ollama `http://localhost:11434/v1`.";
+        description = "API root. Only needed for an endpoint of your own; for a local Ollama `http://localhost:11434/v1`.";
       };
       model = mkOption {
         type = types.str;
@@ -295,6 +298,11 @@ in {
           provider = "openai";
           baseUrl = "http://localhost:11434/v1";
           model = "qwen2.5vl:7b";
+          vision = true;
+        };
+        router = {
+          provider = "openrouter";
+          model = "qwen/qwen2.5-vl-72b-instruct";
           vision = true;
         };
       };

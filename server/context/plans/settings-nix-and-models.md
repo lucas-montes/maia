@@ -88,9 +88,10 @@ checks against real Gemini, OpenRouter and Ollama models and the `~/.dotfiles` r
 
 ## Models (`ai` crate)
 
-- **Providers:** `ai::Provider::{Gemini, OpenAi}`.
-  - `OpenAi` is any `POST {base}/chat/completions` endpoint: OpenAI, OpenRouter, Ollama,
+- **Providers:** `ai::Provider::{Gemini, OpenAi, OpenRouter}`.
+  - `OpenAi` is any `POST {base}/chat/completions` endpoint: OpenAI, Ollama,
     llama.cpp, vLLM (`ai/src/openai.rs`).
+  - `OpenRouter` uses the same backend, with `https://openrouter.ai/api/v1` as its default URL.
   - Images go as `image_url` data URIs.
   - Structured output asks for `response_format: json_schema` (strict false). On a 400 it retries
     once with `json_object` and the schema in the system prompt, which covers servers without

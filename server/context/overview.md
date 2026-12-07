@@ -11,7 +11,7 @@ A personal productivity suite with AI-powered features for managing todos, notes
 - **Background notifier**: a 60-second tick that fires `notify-send` once per task whose due instant newly passed (`src/notifier.rs`).
 - **FX puller**: a 6-hour tick that backfills ECB daily rates from Frankfurter into `fx_rates` (`src/fx.rs`). The server is the only writer of rates; clients only pull them.
 - **Chrome extension** (`chrome_ext/`): posts the current page — and optionally its HTML — straight to the server's `/urls` resource. There is no native-messaging host and no daemon behind it.
-- **AI integration** (`ai` crate): Gemini or any OpenAI-compatible endpoint (OpenAI, OpenRouter, Ollama). Models are declared in Nix (`services.maia.models`) with keys in the overlay. Each task (receipt OCR, receipt matching, Firstrade PDF extraction) has an ordered fallback chain (`ai::ModelChain`), and the model that answered is recorded beside the result. See `context/plans/settings-nix-and-models.md`
+- **AI integration** (`ai` crate): Gemini, OpenRouter or any OpenAI-compatible endpoint (OpenAI, Ollama). Models are declared in Nix (`services.maia.models`) with keys in the overlay. Each task (receipt OCR, receipt matching, Firstrade PDF extraction) has an ordered fallback chain (`ai::ModelChain`), and the model that answered is recorded beside the result. See `context/plans/settings-nix-and-models.md`
 - **Open Food Facts**: server-side ingredient lookup by barcode (`src/openfoodfacts.rs`)
 
 ## Key Constraints

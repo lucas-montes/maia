@@ -39,6 +39,8 @@ const TASKS: { id: TaskName; label: string; hint: string }[] = [
 const PROVIDER_LABELS: { provider: ModelSettings["provider"]; baseUrl: string; label: string }[] = [
   { provider: "gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta", label: "Gemini" },
   { provider: "openai", baseUrl: "https://api.openai.com/v1", label: "OpenAI" },
+  { provider: "openrouter", baseUrl: "https://openrouter.ai/api/v1", label: "OpenRouter" },
+  // How OpenRouter was declared before it was a provider of its own.
   { provider: "openai", baseUrl: "https://openrouter.ai/api/v1", label: "OpenRouter" },
   { provider: "openai", baseUrl: "http://localhost:11434/v1", label: "Ollama (local)" },
 ];
@@ -53,7 +55,10 @@ function providerLabel(model: ModelSettings): string {
     : url.replace(/\/chat\/completions$/, "").replace("//127.0.0.1:", "//localhost:");
   const known = PROVIDER_LABELS.find((p) => p.provider === model.provider && p.baseUrl === url)?.label;
   // An unrecognised URL says which protocol it is spoken to with, not a guess.
-  return known ?? (model.provider === "gemini" ? "Gemini (custom URL)" : "OpenAI-compatible");
+  if (known) return known;
+  if (model.provider === "gemini") return "Gemini (custom URL)";
+  if (model.provider === "openrouter") return "OpenRouter (custom URL)";
+  return "OpenAI-compatible";
 }
 
 interface SectionState {
@@ -201,7 +206,7 @@ export function mount(root: HTMLElement): () => void {
     return section(
       "models",
       "Models",
-      `Endpoints the server can call: Gemini, or anything OpenAI-compatible (OpenAI, OpenRouter, Ollama…).
+      `Endpoints the server can call: Gemini, OpenRouter, or anything OpenAI-compatible (OpenAI, Ollama…).
        They are declared in <code>services.maia.models</code> ${chip("nix", "models")}; their keys are saved here ${chip("secret")}.`,
       rows || `<p class="text-xs text-ink-500">No models. Declare them in <code>services.maia.models</code>.</p>`,
     );
