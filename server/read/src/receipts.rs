@@ -128,6 +128,20 @@ pub fn picture_paths(conn: &Connection, id: &str) -> rusqlite::Result<Option<(Op
     .optional()
 }
 
+/// The live receipts in one upload state, oldest first:
+/// `(id, remote_path, archived_path)`.
+pub fn with_upload_status(
+    conn: &Connection,
+    status: i64,
+) -> rusqlite::Result<Vec<(String, Option<String>, Option<String>)>> {
+    conn.prepare(
+        "SELECT id, remote_path, archived_path FROM receipts
+          WHERE deleted_at IS NULL AND upload_status = ?1 ORDER BY created_at, id",
+    )?
+    .query_map(params![status], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+    .collect()
+}
+
 /// [`picture_paths`] of every live receipt.
 pub fn all_picture_paths(conn: &Connection) -> rusqlite::Result<Vec<(Option<String>, Option<String>)>> {
     conn.prepare("SELECT remote_path, archived_path FROM receipts WHERE deleted_at IS NULL")?

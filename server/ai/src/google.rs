@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::http::{Limit, Rejection, rejection};
 use crate::reply::{Reply, Usage};
 
 #[derive(Debug, Serialize)]
@@ -134,19 +135,10 @@ impl Model {
             .send()
             .await?;
 
-        let status = response.status();
-        if !status.is_success() {
-            let body = response.text().await.unwrap_or_default();
-            let message = serde_json::from_str::<serde_json::Value>(&body)
-                .ok()
-                .and_then(|v| {
-                    v.pointer("/error/message")
-                        .and_then(|m| m.as_str())
-                        .map(|s| s.to_string())
-                })
-                .unwrap_or_else(|| crate::http::error_text(status, &body, &url));
-            tracing::error!(%status, %message, "gemini request rejected");
-            return Err(GeminiError::Api { status: status.as_u16(), message });
+        if !response.status().is_success() {
+            let Rejection { status, message, limit } = rejection(response, &url).await;
+            tracing::error!(status, %message, "gemini request rejected");
+            return Err(GeminiError::Api { status, message, limit });
         }
 
         response.json().await.map_err(GeminiError::Http)
@@ -226,14 +218,14 @@ pub enum GeminiError {
     /// Transport-level failure, or a response that did not match the schema.
     Http(reqwest::Error),
     /// The API answered with a non-2xx status.
-    Api { status: u16, message: String },
+    Api { status: u16, message: String, limit: Option<Limit> },
 }
 
 impl std::fmt::Display for GeminiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             GeminiError::Http(e) => write!(f, "{e}"),
-            GeminiError::Api { status, message } => write!(f, "gemini {status}: {message}"),
+            GeminiError::Api { status, message, .. } => write!(f, "gemini {status}: {message}"),
         }
     }
 }

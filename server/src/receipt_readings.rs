@@ -20,6 +20,8 @@ pub const OK: &str = "ok";
 pub enum Cause {
     Upload,
     Reread,
+    /// A read a server restart cut short.
+    Resume,
 }
 
 impl Cause {
@@ -27,6 +29,7 @@ impl Cause {
         match self {
             Cause::Upload => "upload",
             Cause::Reread => "reread",
+            Cause::Resume => "resume",
         }
     }
 }

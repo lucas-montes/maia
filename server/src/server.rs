@@ -419,6 +419,8 @@ where
     crate::notes_mirror::watch::spawn(state.clone());
     crate::notifier::spawn(state.clone());
     crate::fx::spawn(state.clone());
+    // Before the listener serves, so a new upload cannot be taken for an old one.
+    crate::handlers::receipt_ocr::resume_unfinished(&state);
     let router = create_router(state);
     let handle = tokio::spawn(async move {
         // Logged rather than unwrapped: a bind failure surfaces here after the

@@ -11,4 +11,5 @@ pub use model::{
     Attempt, Call, ChainError, Generated, Llm, Mllm, Model, ModelChain, ModelError, ModelRef, ModelSpec,
     Provider, RECEIPT_INSTRUCTION, StructuredOutput, Vllm,
 };
+pub use http::Limit;
 pub use reply::{Failure, Usage};

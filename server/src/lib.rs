@@ -2027,7 +2027,7 @@ mod tests {
             .expect_err("a 400 must not be reported as success");
 
         match err {
-            ai::ModelError::Api { status, ref message } => {
+            ai::ModelError::Api { status, ref message, .. } => {
                 assert_eq!(status, 400);
                 assert!(
                     message.contains("API key not valid"),
@@ -2140,6 +2140,119 @@ mod tests {
         assert!(image.starts_with("data:image/png;base64,"), "{image}");
         gemini.abort();
         openai.abort();
+    }
+
+    /// A short rate limit is waited out on the same model; a text question,
+    /// which someone may be waiting for, falls back at once.
+    #[tokio::test]
+    async fn a_short_rate_limit_is_waited_out_when_reading_an_image() {
+        use crate::receipt_ocr::ParsedReceipt;
+        let busy = (
+            axum::http::StatusCode::TOO_MANY_REQUESTS,
+            serde_json::json!({"error": {"message": "Please try again in 50ms"}}),
+        );
+        let reading = r#"{"merchant":"Lidl","date":"2026-11-01","total":1,"currency":"EUR","items":[]}"#;
+        let ok = (axum::http::StatusCode::OK, chat_reply(reading));
+        let (first_url, first_seen, first) =
+            stub_openai(vec![busy.clone(), ok.clone(), busy.clone(), busy.clone(), busy]).await;
+        let (second_url, second_seen, second) = stub_openai(vec![ok]).await;
+        let chain = ai::ModelChain::new(vec![
+            ai::Model::from_spec(&openai_spec("first", first_url)),
+            ai::Model::from_spec(&openai_spec("second", second_url)),
+        ]);
+        let image = || chain.extract_image_bytes::<ParsedReceipt>(b"\xff\xd8\xff".to_vec(), "image/jpeg");
+
+        let read = image().await.unwrap();
+        assert_eq!(read.model.id, "first", "the better model read it after the wait");
+        assert_eq!(read.attempts.len(), 1);
+        assert_eq!(read.attempts[0].failure, ai::Failure::RateLimited);
+
+        let read = image().await.unwrap();
+        assert_eq!(read.model.id, "second", "limited twice in a row, it falls back");
+        assert_eq!(read.attempts.len(), 2);
+
+        let asked = first_seen.lock().unwrap().len();
+        let answer = chain.generate_json("s", "p", &serde_json::json!({"type": "object"})).await.unwrap();
+        assert_eq!(answer.model.id, "second");
+        assert_eq!(first_seen.lock().unwrap().len(), asked + 1, "asked once, not waited for");
+        assert_eq!(second_seen.lock().unwrap().len(), 2);
+        first.abort();
+        second.abort();
+    }
+
+    /// A model whose quota is used up is not asked first again, but is still
+    /// there when every other model fails.
+    #[tokio::test]
+    async fn a_used_up_model_is_left_for_last() {
+        let spent = (
+            axum::http::StatusCode::TOO_MANY_REQUESTS,
+            serde_json::json!({"error": {"message": "Rate limit exceeded: free-models-per-day"}}),
+        );
+        let ok = (axum::http::StatusCode::OK, chat_reply(r#"{"ok": true}"#));
+        let broken = (axum::http::StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({"error": {"message": "down"}}));
+        let (first_url, first_seen, first) = stub_openai(vec![spent, ok.clone()]).await;
+        let (second_url, _, second) = stub_openai(vec![ok.clone(), ok, broken]).await;
+        let chain = ai::ModelChain::new(vec![
+            ai::Model::from_spec(&openai_spec("first", first_url)),
+            ai::Model::from_spec(&openai_spec("second", second_url)),
+        ]);
+        let schema = serde_json::json!({"type": "object"});
+
+        let one = chain.generate_json("s", "p", &schema).await.unwrap();
+        assert_eq!((one.model.id.as_str(), one.attempts[0].failure), ("second", ai::Failure::QuotaExhausted));
+        let two = chain.generate_json("s", "p", &schema).await.unwrap();
+        assert_eq!(two.model.id, "second");
+        assert!(two.attempts.is_empty(), "the used-up model was not asked");
+        assert_eq!(first_seen.lock().unwrap().len(), 1);
+        let three = chain.generate_json("s", "p", &schema).await.unwrap();
+        assert_eq!(three.model.id, "first", "the last resort");
+        first.abort();
+        second.abort();
+    }
+
+    /// Receipts a restart cut short are read when the server comes back; ones
+    /// that had finished are not.
+    #[tokio::test]
+    async fn unfinished_receipts_are_resumed_at_startup() {
+        let reading = r#"{"merchant":"Lidl","date":"2026-11-01","total":1,"currency":"EUR","items":[]}"#;
+        let (url, seen, stub) = stub_openai(vec![(axum::http::StatusCode::OK, chat_reply(reading))]).await;
+        let dir = std::env::temp_dir().join(format!("maia-test-resume-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("receipt_pictures")).unwrap();
+        std::fs::write(dir.join("receipt_pictures/cut.jpg"), b"\xff\xd8\xff").unwrap();
+        let mut config = crate::config::Config::new(dir.join("maia.db"), "test-key".to_string());
+        config.models = vec![openai_spec("m", url)];
+        config.tasks.receipt_ocr = vec!["m".into()];
+        let pool = crate::db::init_db(&config.db_path).unwrap();
+        pool.get().unwrap().execute_batch(
+            "INSERT INTO receipts (id, local_path, remote_path, upload_status, parsed, created_at, updated_at, deleted_at) VALUES
+                ('cut', '', 'receipt_pictures/cut.jpg', 4, 0, 1, 1, NULL),
+                ('gone', '', 'receipt_pictures/gone.jpg', 4, 0, 2, 2, NULL),
+                ('failed', '', 'receipt_pictures/cut.jpg', 3, 0, 3, 3, NULL),
+                ('deleted', '', 'receipt_pictures/cut.jpg', 4, 0, 4, 4, 4);",
+        ).unwrap();
+        crate::handlers::receipt_ocr::resume_unfinished(&crate::AppState::new(config, pool.clone()));
+
+        let row = |id: &str| -> (i64, i64, Option<String>) {
+            pool.get().unwrap().query_row(
+                "SELECT upload_status, parsed, parse_error FROM receipts WHERE id = ?1", [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            ).unwrap()
+        };
+        for _ in 0..100 {
+            if row("cut").0 != 4 && row("gone").0 != 4 { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        }
+        assert_eq!(row("cut"), (2, 1, None));
+        let (status, _, error) = row("gone");
+        assert_eq!(status, 3, "a missing picture ends as an error, not parsing forever");
+        assert!(error.unwrap().contains("cannot read the image"));
+        assert_eq!(row("failed"), (3, 0, None), "a finished failure is the user's to retry");
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        let cause: String = pool.get().unwrap()
+            .query_row("SELECT cause FROM receipt_readings WHERE receipt_id = 'cut'", [], |r| r.get(0)).unwrap();
+        assert_eq!(cause, "resume");
+        stub.abort();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A folder sent in one go is read a few at a time, and all of it is read.

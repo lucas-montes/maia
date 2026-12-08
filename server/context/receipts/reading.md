@@ -21,7 +21,9 @@ makes proposals the user has to accept.
 **The queue.** Uploads are accepted at once, but only two receipts are read at
 a time (`AppState::ocr_slots`); the others wait on `parsing`. A folder sent in
 one go would otherwise hit the first model's rate limit and fall through to
-the weaker ones. The picture is read from disk when its turn comes.
+the weaker ones. The picture is read from disk when its turn comes. At startup,
+receipts still on `parsing` are queued again (`resume_unfinished`), because
+their jobs died with the last process.
 
 **Sending a folder.** The desktop's "Import folder"
 (`desktop/src-tauri/src/receipt_folder.rs`) takes every picture in a folder
@@ -59,6 +61,22 @@ An OpenAI-compatible server that answers `400` to `json_schema` is retried
 once with `json_object` and the schema in the prompt, as part of the same
 attempt.
 
+**Limits.** `ai/src/http.rs` tells two kinds apart from the provider's answer:
+
+| Limit | Reading a picture | "Improve with AI", statement PDFs |
+|---|---|---|
+| **Busy**: too many requests for now | waits as long as the provider asks (15 s if it does not say) and asks the same model once more, then moves on | moves on at once |
+| **Busy for over a minute** | moves on; the model is left for last for that time, at most an hour | the same |
+| **Used up**: the day's quota or the credit | moves on; the model is left for last for an hour | the same |
+
+"Left for last" means it goes to the end of the list, so it is still tried if
+every other model fails. Each task remembers this separately, and a restart
+forgets it. While a model is left for last it has no row in
+`receipt_readings`, unless it was reached.
+
+If every model fails, the receipt ends as an error naming each failure.
+Nothing retries it later; "Read again" does.
+
 "Usable" means it fits the schema, not that it is right. A wrong total from
 the first model is accepted and the second model is never asked. "Read again"
 starts from the top of the same list; a model cannot be picked for one
@@ -87,18 +105,19 @@ own text: a key the struct does not know is dropped.
 ## Every attempt: `receipt_readings`
 
 Server-only, migration v21, written by `src/receipt_readings.rs`. One row per
-model tried, whether its answer was used or not. "Read again" adds rows and
+call, whether its answer was used or not; a model asked again after a rate
+limit has two. "Read again" adds rows and
 never replaces any. `receipts.parsed_json` stays the current reading and the
 only one matching uses. Receipts read before v21 have no rows.
 
 | Column | Meaning |
 |---|---|
-| `run_id`, `position`, `cause` | the read it belongs to, its place in the fallback order, `upload` or `reread` |
+| `run_id`, `position`, `cause` | the read it belongs to, its place in the order tried, and `upload`, `reread` or `resume` |
 | `model_id`, `provider`, `model` | the config id, the provider, the provider's model name |
-| `outcome`, `error` | `ok`, or why the answer was not used: `api_error`, `timeout`, `network_error`, `empty`, `incomplete`, `bad_json`, `schema_mismatch` (the error names the field) |
+| `outcome`, `error` | `ok`, or why the answer was not used: `rate_limited`, `quota_exhausted`, `api_error`, `timeout`, `network_error`, `empty`, `incomplete`, `bad_json`, `schema_mismatch` (the error names the field) |
 | `raw_text` | the model's own text, untouched |
 | `parsed_json`, `checks_json` | the reading and its checks at that moment; `ok` rows only |
-| `duration_ms` | the whole call, including a `json_object` retry |
+| `duration_ms` | the whole call, including a `json_object` retry but not the wait for a rate limit |
 | `input_tokens`, `output_tokens`, `thought_tokens` | as reported by the provider; output includes thinking |
 | `prompt_hash`, `schema_hash` | fingerprints of `RECEIPT_INSTRUCTION` and the `ParsedReceipt` schema; a new value means the prompt or schema changed |
 | `image_bytes`, `image_mime` | the picture that was sent |
@@ -138,9 +157,6 @@ this reading".
 - **A reading cannot be corrected**, so there is no correct version to score
   models against. Store, link and line choices correct the matching only.
 - **AI proposals that were not accepted** are not kept.
-- **A server restart during step 2 loses the job.** Nothing resumes it, and
-  the row stays on `parsing` until "Read again". Receipts still waiting in the
-  queue are lost the same way, so a restart during a folder import leaves several.
 
 ## Where the picture is
 

@@ -22,6 +22,10 @@ pub struct Usage {
 pub enum Failure {
     /// The provider refused the request (key, quota, 5xx).
     Api,
+    /// Too many requests for now.
+    RateLimited,
+    /// The day's quota or the credit is used up.
+    QuotaExhausted,
     Timeout,
     /// No usable response: connection refused, broken transfer.
     Network,
@@ -39,6 +43,8 @@ impl Failure {
     pub fn as_str(self) -> &'static str {
         match self {
             Failure::Api => "api_error",
+            Failure::RateLimited => "rate_limited",
+            Failure::QuotaExhausted => "quota_exhausted",
             Failure::Timeout => "timeout",
             Failure::Network => "network_error",
             Failure::Empty => "empty",

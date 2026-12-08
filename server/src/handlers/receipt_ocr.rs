@@ -262,6 +262,34 @@ pub async fn reparse_receipt_picture(
         .into_response()
 }
 
+/// Queues again every receipt still marked `parsing`: the job reading it, or
+/// waiting to, died with the last server process. Called once at startup.
+/// Without a model they are left as they are, for a start that has one.
+pub fn resume_unfinished(state: &AppState) {
+    let Some(model) = &state.ocr else { return };
+    let rows = {
+        let conn = state.db.get().unwrap();
+        maia_read::receipts::with_upload_status(&conn, UPLOAD_STATUS_PARSING)
+    };
+    let rows = match rows {
+        Ok(rows) => rows,
+        Err(e) => return tracing::error!(error = %e, "could not look for unfinished receipts"),
+    };
+    if !rows.is_empty() {
+        tracing::info!(count = rows.len(), "resuming unfinished receipts");
+    }
+    let base = db_dir(state);
+    for (id, remote_path, archived_path) in rows {
+        let Some(path) = image_file(&base, remote_path.as_deref(), archived_path.as_deref()) else {
+            record_failure(&state.db, &id, "the receipt has no stored image", db::server_time_ms());
+            continue;
+        };
+        let ext = path.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_default();
+        let mime = content_type_for_ext(&ext).to_string();
+        tokio::spawn(run_ocr(state.clone(), model.clone(), id, path, mime, Cause::Resume));
+    }
+}
+
 /// Waits for a free slot, runs the vision parse and records the outcome on the
 /// receipt row. The image is read only once its turn comes, so a long queue
 /// does not hold every picture in memory.

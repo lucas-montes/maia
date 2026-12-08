@@ -502,8 +502,9 @@ function plural(n: number): string {
 }
 
 /** How long to wait without any receipt finishing before giving up watching.
- *  The server reads a few at a time, so a folder takes a while in all. */
-const STALLED_MS = 180_000;
+ *  The server reads a few at a time, and one read can wait out a rate limit
+ *  and try several models. */
+const STALLED_MS = 300_000;
 
 /** Watches uploaded receipts until each is read, then sums up the import. */
 const followImport = async (uploads: UploadResult[]): Promise<void> => {

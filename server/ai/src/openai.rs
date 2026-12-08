@@ -8,6 +8,7 @@
 
 use serde_json::{Value, json};
 
+use crate::http::{Limit, Rejection, rejection};
 use crate::reply::{Reply, Usage};
 
 pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
@@ -29,14 +30,14 @@ pub struct Model {
 #[derive(Debug)]
 pub enum OpenAiError {
     Http(reqwest::Error),
-    Api { status: u16, message: String },
+    Api { status: u16, message: String, limit: Option<Limit> },
 }
 
 impl std::fmt::Display for OpenAiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             OpenAiError::Http(e) => write!(f, "{e}"),
-            OpenAiError::Api { status, message } => write!(f, "openai-compatible {status}: {message}"),
+            OpenAiError::Api { status, message, .. } => write!(f, "openai-compatible {status}: {message}"),
         }
     }
 }
@@ -102,7 +103,7 @@ impl Model {
             })))
             .await;
         match strict {
-            Err(OpenAiError::Api { status: 400, ref message }) => {
+            Err(OpenAiError::Api { status: 400, ref message, .. }) => {
                 tracing::warn!(model = %self.name, %message, "json_schema rejected; retrying with json_object");
                 let system = format!(
                     "{}Answer with a single JSON object matching this JSON Schema, and nothing else:\n{}",
@@ -137,20 +138,10 @@ impl Model {
         }
         let response = request.send().await?;
 
-        let status = response.status();
-        if !status.is_success() {
-            let text = response.text().await.unwrap_or_default();
-            let message = serde_json::from_str::<Value>(&text)
-                .ok()
-                .and_then(|v| {
-                    v.pointer("/error/message")
-                        .or_else(|| v.get("error"))
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                })
-                .unwrap_or_else(|| crate::http::error_text(status, &text, &url));
-            tracing::error!(%status, %message, model = %self.name, "openai-compatible request rejected");
-            return Err(OpenAiError::Api { status: status.as_u16(), message });
+        if !response.status().is_success() {
+            let Rejection { status, message, limit } = rejection(response, &url).await;
+            tracing::error!(status, %message, model = %self.name, "openai-compatible request rejected");
+            return Err(OpenAiError::Api { status, message, limit });
         }
 
         let reply: Value = response.json().await?;

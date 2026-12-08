@@ -1,9 +1,12 @@
+use std::collections::VecDeque;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose};
 use serde::de::DeserializeOwned;
 
+use crate::http::Limit;
 use crate::reply::{Failure, Reply, Usage};
 use crate::{google, openai, schema};
 
@@ -18,7 +21,7 @@ pub enum ModelError {
     Io(std::io::Error),
     /// The model API rejected the request (bad key, quota, malformed request).
     /// Carries the provider's own error message so the cause is legible.
-    Api { status: u16, message: String },
+    Api { status: u16, message: String, limit: Option<Limit> },
 }
 
 impl std::fmt::Display for ModelError {
@@ -27,7 +30,7 @@ impl std::fmt::Display for ModelError {
             ModelError::ReqwestError(e) => write!(f, "{e}"),
             ModelError::SerdeError(e) => write!(f, "{e}"),
             ModelError::Io(e) => write!(f, "{e}"),
-            ModelError::Api { status, message } => write!(f, "{status}: {message}"),
+            ModelError::Api { status, message, .. } => write!(f, "{status}: {message}"),
         }
     }
 }
@@ -37,9 +40,18 @@ impl std::error::Error for ModelError {}
 impl ModelError {
     fn failure(&self) -> Failure {
         match self {
+            ModelError::Api { limit: Some(Limit::Busy(_)), .. } => Failure::RateLimited,
+            ModelError::Api { limit: Some(Limit::Exhausted), .. } => Failure::QuotaExhausted,
             ModelError::Api { .. } => Failure::Api,
             ModelError::ReqwestError(e) if e.is_timeout() => Failure::Timeout,
             _ => Failure::Network,
+        }
+    }
+
+    fn limit(&self) -> Option<Limit> {
+        match self {
+            ModelError::Api { limit, .. } => *limit,
+            _ => None,
         }
     }
 }
@@ -54,7 +66,7 @@ impl From<google::GeminiError> for ModelError {
     fn from(err: google::GeminiError) -> Self {
         match err {
             google::GeminiError::Http(e) => ModelError::ReqwestError(e),
-            google::GeminiError::Api { status, message } => ModelError::Api { status, message },
+            google::GeminiError::Api { status, message, limit } => ModelError::Api { status, message, limit },
         }
     }
 }
@@ -63,7 +75,7 @@ impl From<openai::OpenAiError> for ModelError {
     fn from(err: openai::OpenAiError) -> Self {
         match err {
             openai::OpenAiError::Http(e) => ModelError::ReqwestError(e),
-            openai::OpenAiError::Api { status, message } => ModelError::Api { status, message },
+            openai::OpenAiError::Api { status, message, limit } => ModelError::Api { status, message, limit },
         }
     }
 }
@@ -187,6 +199,9 @@ pub struct Model {
     id: String,
     provider: Provider,
     backend: Backend,
+    /// Until when a chain leaves it for last, after it reported a limit that
+    /// a short wait does not lift. Shared by clones.
+    resting_until: Arc<Mutex<Option<Instant>>>,
 }
 
 /// Default MIME for [`Vllm::extract_image`], which takes only a path.
@@ -233,6 +248,7 @@ impl Model {
             id: name.clone(),
             provider: Provider::Gemini,
             backend: Backend::Gemini(google::Model::with_base_url(api_key, name, base_url)),
+            resting_until: Default::default(),
         }
     }
 
@@ -254,7 +270,7 @@ impl Model {
                 base_url,
             )),
         };
-        Self { id: spec.id.clone(), provider: spec.provider, backend }
+        Self { id: spec.id.clone(), provider: spec.provider, backend, resting_until: Default::default() }
     }
 
     pub fn id(&self) -> &str {
@@ -267,6 +283,15 @@ impl Model {
             Backend::Gemini(model) => model.name(),
             Backend::OpenAi(model) => model.name(),
         }
+    }
+
+    fn is_resting(&self) -> bool {
+        self.resting_until.lock().unwrap().is_some_and(|until| until > Instant::now())
+    }
+
+    fn rest(&self, time: Duration) {
+        tracing::warn!(model = %self.reference(), seconds = time.as_secs(), "model reached its limit; left for last");
+        *self.resting_until.lock().unwrap() = Some(Instant::now() + time);
     }
 
     pub fn reference(&self) -> ModelRef {
@@ -389,12 +414,26 @@ impl std::fmt::Display for ChainError {
 
 impl std::error::Error for ChainError {}
 
+/// The longest limit an image waits out.
+const MAX_WAIT: Duration = Duration::from_secs(60);
+/// How long to wait when the provider does not say.
+const DEFAULT_WAIT: Duration = Duration::from_secs(15);
+/// How long a used-up model is left for last. Quotas reset at times providers
+/// do not report, so it is asked again now and then.
+const REST: Duration = Duration::from_secs(60 * 60);
+
 /// An ordered fallback list for one task.
 ///
 /// Each model is tried in turn until one returns a usable answer. Every kind
 /// of failure moves on — a rejected key, a quota, a timeout, a 5xx, or an
 /// answer that is empty or does not fit the schema — because each of those is
 /// specific to the model that gave it, and the next one may well succeed.
+///
+/// Limits get two exceptions. Reading an image waits out a short one and asks
+/// the same model once more, since nobody is watching and the next model may
+/// read worse. And a model whose quota is used up goes to the end of the list
+/// for a while: still there if every other model fails, but no longer asked
+/// first each time.
 #[derive(Debug, Clone, Default)]
 pub struct ModelChain {
     models: Vec<Model>,
@@ -419,7 +458,7 @@ impl ModelChain {
         mime: &str,
     ) -> Result<Generated<T>, ChainError> {
         let bytes = &bytes;
-        self.run(|model| model.ask_image(bytes, mime, T::to_schema())).await
+        self.run(MAX_WAIT, |model| model.ask_image(bytes, mime, T::to_schema())).await
     }
 
     pub async fn generate_json(
@@ -428,10 +467,14 @@ impl ModelChain {
         prompt: &str,
         schema: &serde_json::Value,
     ) -> Result<Generated<serde_json::Value>, ChainError> {
-        self.run(|model| model.ask_text(system.to_string(), prompt.to_string(), schema.clone())).await
+        // Someone may be waiting for this one: fall back rather than wait.
+        self.run(Duration::ZERO, |model| {
+            model.ask_text(system.to_string(), prompt.to_string(), schema.clone())
+        })
+        .await
     }
 
-    async fn run<'a, T, F, Fut>(&'a self, ask: F) -> Result<Generated<T>, ChainError>
+    async fn run<'a, T, F, Fut>(&'a self, max_wait: Duration, ask: F) -> Result<Generated<T>, ChainError>
     where
         T: DeserializeOwned,
         F: Fn(&'a Model) -> Fut,
@@ -440,8 +483,11 @@ impl ModelChain {
         if self.models.is_empty() {
             return Err(ChainError::Empty);
         }
+        let (resting, ready): (Vec<&Model>, Vec<&Model>) = self.models.iter().partition(|m| m.is_resting());
+        let mut queue: VecDeque<&Model> = ready.into_iter().chain(resting).collect();
         let mut attempts = Vec::new();
-        for model in &self.models {
+        let mut waited = false;
+        while let Some(model) = queue.pop_front() {
             let started = Instant::now();
             let replied = ask(model).await;
             let mut call = Call {
@@ -450,6 +496,7 @@ impl ModelChain {
                 duration: started.elapsed(),
                 usage: Usage::default(),
             };
+            let mut limit = None;
             let (failure, error) = match replied {
                 Ok(reply) => {
                     let decoded = reply.decode();
@@ -464,10 +511,29 @@ impl ModelChain {
                         }
                     }
                 }
-                Err(e) => (e.failure(), e.to_string()),
+                Err(e) => {
+                    limit = e.limit();
+                    (e.failure(), e.to_string())
+                }
             };
-            tracing::warn!(model = %model.reference(), %error, "model failed; trying the next one");
+            tracing::warn!(model = %model.reference(), %error, "model failed");
             attempts.push(Attempt { model: model.reference(), failure, error, call });
+
+            let retried = std::mem::take(&mut waited);
+            match limit {
+                Some(Limit::Exhausted) => model.rest(REST),
+                Some(Limit::Busy(Some(wait))) if wait > MAX_WAIT => model.rest(wait.min(REST)),
+                Some(Limit::Busy(wait)) if !retried => {
+                    let wait = wait.unwrap_or(DEFAULT_WAIT);
+                    if wait <= max_wait {
+                        tracing::info!(model = %model.reference(), seconds = wait.as_secs_f64(), "waiting out a rate limit");
+                        tokio::time::sleep(wait).await;
+                        queue.push_front(model);
+                        waited = true;
+                    }
+                }
+                _ => {}
+            }
         }
         Err(ChainError::AllFailed(attempts))
     }
