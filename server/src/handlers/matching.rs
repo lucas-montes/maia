@@ -147,11 +147,11 @@ pub async fn get_matching(
         Some(s) => stores::load(&conn, s).map_err(internal)?,
         None => None,
     };
-    let (transaction_id, link_source, read_by): (Option<String>, Option<String>, Option<String>) = conn
+    let (transaction_id, link_source, read_by, confirmed_at): (Option<String>, Option<String>, Option<String>, Option<i64>) = conn
         .query_row(
-            "SELECT transaction_id, link_source, parsed_model FROM receipts WHERE id = ?1",
+            "SELECT transaction_id, link_source, parsed_model, confirmed_at FROM receipts WHERE id = ?1",
             rusqlite::params![id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .map_err(internal)?;
     let (recommendations, candidates, lines) = match &reading {
@@ -178,6 +178,7 @@ pub async fn get_matching(
         // The model that read the image, `"<id> (<model>)"`; null for a
         // reading older than the column.
         "readBy": read_by,
+        "confirmedAt": confirmed_at,
         // Run on the current reading, so one older than the checks has them too.
         "checks": reading.as_ref().map(|r| receipt_checks::run(r, chrono::Utc::now().date_naive())).unwrap_or_default(),
         // Every model call made to read it, without the texts.
@@ -193,7 +194,11 @@ pub async fn get_matching(
     })))
 }
 
-/// Runs a page action in one transaction, then answers with the fresh page.
+/// What a change to a confirmed receipt is answered with.
+pub(super) const LOCKED: &str = "the receipt is confirmed; reopen it to change it";
+
+/// Runs a page action in one transaction, then answers with the fresh page. A
+/// confirmed receipt refuses it.
 async fn act<F>(state: AppState, id: String, model: Option<String>, action: F) -> Result<Json<Value>, ApiError>
 where
     F: FnOnce(&rusqlite::Connection, i64) -> Result<(), ApiError>,
@@ -201,6 +206,9 @@ where
     {
         let conn = state.db.get().map_err(internal)?;
         ensure_receipt(&conn, &id)?;
+        if matching::is_confirmed(&conn, &id).map_err(internal)? {
+            return Err(error(StatusCode::CONFLICT, LOCKED));
+        }
         let tx = conn.unchecked_transaction().map_err(internal)?;
         let now = db::server_time_ms();
         action(&tx, now)?;

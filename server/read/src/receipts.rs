@@ -34,20 +34,23 @@ pub struct Receipt {
     /// How the store and the transaction were decided: auto, ai or manual.
     pub store_source: Option<String>,
     pub link_source: Option<String>,
+    /// When the user confirmed it; `None` is still to review.
+    pub confirmed_at: Option<i64>,
 }
 
 const RECEIPT_COLUMNS: &str = "id, local_path, remote_path, upload_status, parsed, parsed_json, \
      parse_error, transaction_id, archived_path, archived_at, created_at, updated_at";
 
-/// [`RECEIPT_COLUMNS`] plus the matching columns (server migration v16), or
-/// NULLs on a database the server has not migrated yet.
+/// [`RECEIPT_COLUMNS`] plus the matching columns (server migration v16) and
+/// `confirmed_at` (v22), or NULLs on a database the server has not migrated yet.
 fn receipt_columns(conn: &Connection) -> String {
     let extra = if column_exists(conn, "receipts", "store_id") {
         "store_id, store_source, link_source"
     } else {
         "NULL, NULL, NULL"
     };
-    format!("{RECEIPT_COLUMNS}, {extra}")
+    let confirmed = if column_exists(conn, "receipts", "confirmed_at") { "confirmed_at" } else { "NULL" };
+    format!("{RECEIPT_COLUMNS}, {extra}, {confirmed}")
 }
 
 /// Builds a [`Receipt`] from a `receipts` row, columns in `receipt_columns` order.
@@ -68,6 +71,7 @@ fn map_receipt(r: &rusqlite::Row<'_>) -> rusqlite::Result<Receipt> {
         store_id: r.get(12)?,
         store_source: r.get(13)?,
         link_source: r.get(14)?,
+        confirmed_at: r.get(15)?,
     })
 }
 
@@ -105,7 +109,7 @@ pub fn resolve_stored_path(db_dir: &Path, stored: &str) -> Option<PathBuf> {
 ///
 /// `remote_path` is relative to the *database's* directory, not to the picture
 /// directory inside it. `archived_path` is a folder, normally absolute and
-/// only ever written by the server's archive handler, which moved the image
+/// only ever written by the server's confirm handler, which moved the image
 /// there as `receipt.<ext>` with the extension `remote_path` has.
 pub fn image_file(db_dir: &Path, remote_path: Option<&str>, archived_path: Option<&str>) -> Option<PathBuf> {
     let Some(folder) = archived_path.filter(|p| !p.is_empty()) else {

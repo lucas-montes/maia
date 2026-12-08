@@ -261,7 +261,7 @@ fn list_receipts(state: tauri::State<AppState>) -> CommandResult<Vec<Receipt>> {
     read(&state, receipts::list)
 }
 
-/// One receipt; also what the archive/restore commands re-read after a push.
+/// One receipt; also what the confirm/reopen commands re-read after a push.
 fn load_receipt(state: &AppState, id: &str) -> CommandResult<Receipt> {
     read_one(state, "Receipt", |conn| receipts::get(conn, id))
 }
@@ -331,19 +331,14 @@ fn base64_encode(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
-/// Archives a parsed receipt: moves its image into the archive folder and writes
-/// the manifest beside it.
-///
-/// The move belongs to the server, which is the only process allowed to write.
-/// The desktop app no longer touches the filesystem for this, so the pairing of
-/// "file moved" and "row updated" cannot drift apart.
+/// Confirms a receipt: the server locks it and files its picture away.
 #[tauri::command]
-async fn archive_receipt(
+async fn confirm_receipt(
     state: tauri::State<'_, AppState>,
     id: String,
 ) -> Result<CommandResult<Receipt>, String> {
     let result = push_ok(
-        &format!("/receipt-pictures/{id}/archive"),
+        &format!("/receipt-pictures/{id}/confirm"),
         &serde_json::json!({}),
         serde_json::json!({}),
     )
@@ -351,14 +346,14 @@ async fn archive_receipt(
     Ok(reload_receipt(&state, &id, result))
 }
 
-/// The inverse of [`archive_receipt`]: puts the image back where it was.
+/// The inverse of [`confirm_receipt`].
 #[tauri::command]
-async fn restore_receipt(
+async fn reopen_receipt(
     state: tauri::State<'_, AppState>,
     id: String,
 ) -> Result<CommandResult<Receipt>, String> {
     let result = push_ok(
-        &format!("/receipt-pictures/{id}/restore"),
+        &format!("/receipt-pictures/{id}/reopen"),
         &serde_json::json!({}),
         serde_json::json!({}),
     )
@@ -2453,8 +2448,8 @@ pub fn run() {
             list_receipts,
             read_receipt,
             read_receipt_picture,
-            archive_receipt,
-            restore_receipt,
+            confirm_receipt,
+            reopen_receipt,
             reparse_receipt,
             list_tasks,
             list_tasks_range,

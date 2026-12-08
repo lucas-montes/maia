@@ -36,7 +36,7 @@ const PICTURE_SUBDIR: &str = "receipt_pictures";
 /// `0 local`, `1 uploading`, `2 uploaded`, `3 error`, `4 parsing`.
 const UPLOAD_STATUS_UPLOADED: i64 = 2;
 const UPLOAD_STATUS_ERROR: i64 = 3;
-const UPLOAD_STATUS_PARSING: i64 = 4;
+pub(super) const UPLOAD_STATUS_PARSING: i64 = 4;
 
 pub(super) fn db_dir(state: &AppState) -> PathBuf {
     state
@@ -150,6 +150,18 @@ pub async fn upload_receipt_picture(
         None => uuid::Uuid::now_v7().to_string(),
     };
 
+    // A phone that missed the first answer sends the same receipt again. Once
+    // confirmed it is settled: accept, so the phone drops its copy, and keep it.
+    let confirmed = {
+        let conn = state.db.get().unwrap();
+        crate::matching::is_confirmed(&conn, &id).unwrap_or(false)
+    };
+    if confirmed {
+        let now = db::server_time_ms();
+        return (StatusCode::ACCEPTED, Json(json!({ "id": id, "status": "parsed", "server_time": now })))
+            .into_response();
+    }
+
     let dir = picture_dir(&state);
     if let Err(e) = tokio::fs::create_dir_all(&dir).await {
         return error_response(
@@ -247,12 +259,18 @@ pub async fn reparse_receipt_picture(
         .unwrap_or_else(|| "jpg".to_string());
     let mime = content_type_for_ext(&ext).to_string();
     let now = db::server_time_ms();
-    {
+    let started = {
         let conn = state.db.get().unwrap();
-        let _ = conn.execute(
-            "UPDATE receipts SET upload_status = ?1, parse_error = NULL, updated_at = ?2 WHERE id = ?3",
+        conn.execute(
+            "UPDATE receipts SET upload_status = ?1, parse_error = NULL, updated_at = ?2
+              WHERE id = ?3 AND confirmed_at IS NULL",
             rusqlite::params![UPLOAD_STATUS_PARSING, now, id],
-        );
+        )
+    };
+    match started {
+        Ok(0) => return error_response(StatusCode::CONFLICT, super::matching::LOCKED).into_response(),
+        Ok(_) => {}
+        Err(e) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
     tokio::spawn(run_ocr(state, model, id.clone(), path, mime, Cause::Reread));
     (

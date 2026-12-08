@@ -80,13 +80,13 @@ pub async fn push_receipt_pictures(
             // client, so it must not disclose the server's directory layout.
             let remote = format!("receipt_pictures/{file_name}");
             conn.execute(
-                "INSERT INTO receipts (id, local_path, remote_path, upload_status, parsed, parsed_json, transaction_id, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL) ON CONFLICT(id) DO UPDATE SET local_path=excluded.local_path, remote_path=excluded.remote_path, upload_status=excluded.upload_status, parsed=excluded.parsed, parsed_json=excluded.parsed_json, transaction_id=COALESCE(receipts.transaction_id, excluded.transaction_id), created_at=excluded.created_at, updated_at=excluded.updated_at, deleted_at=NULL",
+                "INSERT INTO receipts (id, local_path, remote_path, upload_status, parsed, parsed_json, transaction_id, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL) ON CONFLICT(id) DO UPDATE SET local_path=excluded.local_path, remote_path=excluded.remote_path, upload_status=excluded.upload_status, parsed=excluded.parsed, parsed_json=excluded.parsed_json, transaction_id=COALESCE(receipts.transaction_id, excluded.transaction_id), created_at=excluded.created_at, updated_at=excluded.updated_at, deleted_at=NULL WHERE receipts.confirmed_at IS NULL",
                 rusqlite::params![receipt.id, receipt.local_path, remote, receipt.upload_status, if receipt.parsed {1} else {0}, receipt.parsed_json, receipt.transaction_id, receipt.created_at, server_time],
             )
             .unwrap();
         } else {
             conn.execute(
-                "INSERT INTO receipts (id, local_path, remote_path, upload_status, parsed, parsed_json, transaction_id, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL) ON CONFLICT(id) DO UPDATE SET local_path=excluded.local_path, remote_path=excluded.remote_path, upload_status=excluded.upload_status, parsed=excluded.parsed, parsed_json=excluded.parsed_json, transaction_id=COALESCE(receipts.transaction_id, excluded.transaction_id), created_at=excluded.created_at, updated_at=excluded.updated_at, deleted_at=NULL",
+                "INSERT INTO receipts (id, local_path, remote_path, upload_status, parsed, parsed_json, transaction_id, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL) ON CONFLICT(id) DO UPDATE SET local_path=excluded.local_path, remote_path=excluded.remote_path, upload_status=excluded.upload_status, parsed=excluded.parsed, parsed_json=excluded.parsed_json, transaction_id=COALESCE(receipts.transaction_id, excluded.transaction_id), created_at=excluded.created_at, updated_at=excluded.updated_at, deleted_at=NULL WHERE receipts.confirmed_at IS NULL",
                 rusqlite::params![receipt.id, receipt.local_path, receipt.remote_path, receipt.upload_status, if receipt.parsed {1} else {0}, receipt.parsed_json, receipt.transaction_id, receipt.created_at, server_time],
             )
             .unwrap();
@@ -103,13 +103,13 @@ pub async fn push_receipt_pictures(
         let tx = conn.unchecked_transaction().unwrap();
         for r in payload.receipts {
             tx.execute(
-                "INSERT INTO receipts (id, local_path, remote_path, upload_status, parsed, parsed_json, transaction_id, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL) ON CONFLICT(id) DO UPDATE SET local_path=excluded.local_path, remote_path=excluded.remote_path, upload_status=excluded.upload_status, parsed=excluded.parsed, parsed_json=excluded.parsed_json, transaction_id=COALESCE(receipts.transaction_id, excluded.transaction_id), created_at=excluded.created_at, updated_at=excluded.updated_at, deleted_at=NULL",
+                "INSERT INTO receipts (id, local_path, remote_path, upload_status, parsed, parsed_json, transaction_id, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL) ON CONFLICT(id) DO UPDATE SET local_path=excluded.local_path, remote_path=excluded.remote_path, upload_status=excluded.upload_status, parsed=excluded.parsed, parsed_json=excluded.parsed_json, transaction_id=COALESCE(receipts.transaction_id, excluded.transaction_id), created_at=excluded.created_at, updated_at=excluded.updated_at, deleted_at=NULL WHERE receipts.confirmed_at IS NULL",
                 rusqlite::params![r.id, r.local_path, r.remote_path, r.upload_status, if r.parsed {1} else {0}, r.parsed_json, r.transaction_id, r.created_at, server_time],
             )
             .unwrap();
         }
         for id in payload.deleted {
-            let _ = tx.execute("UPDATE receipts SET deleted_at=?1, updated_at=?1 WHERE id=?2", rusqlite::params![server_time, id]);
+            let _ = tx.execute("UPDATE receipts SET deleted_at=?1, updated_at=?1 WHERE id=?2 AND confirmed_at IS NULL", rusqlite::params![server_time, id]);
         }
         tx.commit().unwrap();
         (StatusCode::OK, Json(serde_json::json!({"server_time": server_time}))).into_response()
@@ -200,6 +200,18 @@ fn link_error(e: crate::receipt_links::LinkError) -> axum::response::Response {
     crate::error::error_response(status, e.to_string()).into_response()
 }
 
+/// Why a confirmed receipt's link cannot be changed, if it cannot. One without
+/// a transaction can still be given one.
+fn locked(conn: &rusqlite::Connection, id: &str) -> Option<axum::response::Response> {
+    let locked = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM receipts WHERE id = ?1 AND confirmed_at IS NOT NULL AND transaction_id IS NOT NULL)",
+        [id],
+        |r| r.get::<_, bool>(0),
+    );
+    matches!(locked, Ok(true))
+        .then(|| crate::error::error_response(StatusCode::CONFLICT, crate::handlers::matching::LOCKED).into_response())
+}
+
 /// `PUT /receipt-pictures/:id/transaction`: links the receipt to a transaction,
 /// at both ends (see [`crate::receipt_links`]).
 pub async fn put_receipt_transaction(
@@ -213,6 +225,9 @@ pub async fn put_receipt_transaction(
     };
     let model = crate::handlers::matching::proposed_by(source, request.model.as_deref());
     let conn = state.db.get().unwrap();
+    if let Some(refusal) = locked(&conn, &id) {
+        return refusal;
+    }
     let now = db::server_time_ms();
     match crate::receipt_links::link(&conn, &id, request.transaction_id.trim(), source, now) {
         Ok(outcome) => {
@@ -233,6 +248,9 @@ pub async fn delete_receipt_transaction(
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> axum::response::Response {
     let conn = state.db.get().unwrap();
+    if let Some(refusal) = locked(&conn, &id) {
+        return refusal;
+    }
     match crate::receipt_links::unlink(&conn, &id, db::server_time_ms()) {
         Ok(outcome) => Json(outcome).into_response(),
         Err(e) => link_error(e),

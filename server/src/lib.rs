@@ -988,7 +988,7 @@ mod tests {
             let conn = pool.get().unwrap();
             conn.execute(
                 "INSERT INTO receipts (id, local_path, remote_path, upload_status, parsed, parsed_json, created_at, updated_at)
-                 VALUES ('r1', '/tmp/r1.jpg', 'receipt_pictures/r1.jpg', 4, 1, '{\"total\":12.5}', 1000, 1000)",
+                 VALUES ('r1', '/tmp/r1.jpg', 'receipt_pictures/r1.jpg', 2, 1, '{\"total\":12.5}', 1000, 1000)",
                 [],
             ).unwrap();
         }
@@ -1000,14 +1000,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn archive_then_restore_round_trips_the_image() {
+    async fn confirm_then_reopen_round_trips_the_image() {
         let (dir, pool, config) = archive_fixture("archive");
         let (port, handle) = crate::server::start_test_server_with_config(config, pool).await;
         let client = reqwest::Client::new();
         let folder = dir.join("receipts_archive/r1");
 
         let resp = client
-            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r1/archive"))
+            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r1/confirm"))
             .header("Authorization", "Bearer test-key")
             .send().await.unwrap();
         assert_eq!(resp.status(), 200);
@@ -1032,7 +1032,7 @@ mod tests {
         assert_eq!(manifest["parsedJson"]["total"], 12.5);
 
         let resp = client
-            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r1/restore"))
+            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r1/reopen"))
             .header("Authorization", "Bearer test-key")
             .send().await.unwrap();
         assert_eq!(resp.status(), 200);
@@ -1044,18 +1044,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn archiving_twice_is_a_conflict_not_a_second_move() {
+    async fn confirming_twice_is_a_conflict_not_a_second_move() {
         let (_dir, pool, config) = archive_fixture("archive-twice");
         let (port, handle) = crate::server::start_test_server_with_config(config, pool).await;
         let client = reqwest::Client::new();
-        let url = format!("http://127.0.0.1:{port}/receipt-pictures/r1/archive");
+        let url = format!("http://127.0.0.1:{port}/receipt-pictures/r1/confirm");
 
         assert_eq!(
             client.post(&url).header("Authorization", "Bearer test-key").send().await.unwrap().status(),
             200
         );
         let resp = client.post(&url).header("Authorization", "Bearer test-key").send().await.unwrap();
-        assert_eq!(resp.status(), 409, "a second archive should be refused");
+        assert_eq!(resp.status(), 409, "a second confirm should be refused");
         handle.abort();
     }
 
@@ -1152,6 +1152,87 @@ mod tests {
         handle.abort();
     }
 
+    /// A confirmed receipt keeps its reading, store, lines and link, whatever
+    /// asks; reopening unlocks it.
+    #[tokio::test]
+    async fn a_confirmed_receipt_is_locked_until_reopened() {
+        let (_dir, pool, port, handle) = delete_fixture("confirm-lock").await;
+        let call = async |method: &str, path: &str, body: serde_json::Value| -> u16 {
+            reqwest::Client::new()
+                .request(method.parse().unwrap(), format!("http://127.0.0.1:{port}/receipt-pictures{path}"))
+                .header("Authorization", "Bearer test-key").json(&body).send().await.unwrap().status().as_u16()
+        };
+        let none = serde_json::json!({});
+        let undo = format!("/r1/effects/{}/undo", effect_id(&pool, "price_recorded"));
+        let snapshot = || -> String {
+            pool.get().unwrap().query_row(
+                "SELECT parsed_json || store_id || transaction_id || (SELECT count(*) FROM receipt_line_matches)
+                   FROM receipts WHERE id = 'r1' AND deleted_at IS NULL", [], |r| r.get(0)).unwrap()
+        };
+        let before = snapshot();
+        assert_eq!(call("POST", "/r1/confirm", none.clone()).await, 200);
+        for (method, path, body) in [
+            ("POST", "/r1/store", serde_json::json!({"name": "Other"})),
+            ("DELETE", "/r1/lines/0", none.clone()),
+            ("DELETE", "/r1/transaction", none.clone()),
+            ("PUT", "/r1/transaction", serde_json::json!({"transactionId": "t1"})),
+            ("POST", undo.as_str(), none.clone()),
+        ] {
+            assert_eq!(call(method, path, body).await, 409, "{method} {path}");
+        }
+        // An old client's push is accepted and changes nothing.
+        let push = serde_json::json!({
+            "receipts": [{"id": "r1", "localPath": "", "uploadStatus": 2, "parsed": false, "createdAt": 1}],
+            "deleted": ["r1"]
+        });
+        assert_eq!(call("POST", "", push).await, 200);
+        assert_eq!(snapshot(), before);
+
+        assert_eq!(call("POST", "/r1/reopen", none.clone()).await, 200);
+        assert_eq!(call("POST", &undo, none).await, 200);
+        handle.abort();
+    }
+
+    /// The statement often comes after the receipt was checked: the rules may
+    /// still link its transaction, and touch nothing else.
+    #[tokio::test]
+    async fn a_confirmed_receipt_still_gets_a_late_transaction() {
+        let (_dir, pool, port, handle) = delete_fixture("confirm-late").await;
+        {
+            let conn = pool.get().unwrap();
+            // r2 alone, with the transaction not there yet and no store.
+            conn.execute_batch(
+                "UPDATE receipts SET deleted_at = 1 WHERE id = 'r1';
+                 UPDATE transactions SET receipt_id = NULL, deleted_at = 1 WHERE id = 't1';
+                 UPDATE receipts SET store_id = NULL WHERE id = 'r2';").unwrap();
+        }
+        let resp = reqwest::Client::new()
+            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r2/confirm"))
+            .header("Authorization", "Bearer test-key").send().await.unwrap();
+        assert_eq!(resp.status(), 200, "a receipt without a picture can be confirmed");
+        let conn = pool.get().unwrap();
+        conn.execute("UPDATE transactions SET deleted_at = NULL WHERE id = 't1'", []).unwrap();
+        crate::matching::run_all(&conn, 9).unwrap();
+        let row: (Option<String>, Option<String>, bool) = conn.query_row(
+            "SELECT transaction_id, store_id, confirmed_at IS NOT NULL FROM receipts WHERE id = 'r2'", [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!(row, (Some("t1".into()), None, true));
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn confirming_only_moves_a_picture() {
+        let (dir, pool, config) = archive_fixture("confirm-path");
+        pool.get().unwrap().execute("UPDATE receipts SET remote_path = 'maia.db' WHERE id = 'r1'", []).unwrap();
+        let (port, handle) = crate::server::start_test_server_with_config(config, pool).await;
+        let resp = reqwest::Client::new()
+            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r1/confirm"))
+            .header("Authorization", "Bearer test-key").send().await.unwrap();
+        assert_eq!(resp.status(), 200);
+        assert!(dir.join("maia.db").exists());
+        handle.abort();
+    }
+
     /// `remote_path` can come from a phone: a delete must not follow it to
     /// another file beside the database.
     #[tokio::test]
@@ -1170,7 +1251,7 @@ mod tests {
         let (dir, pool, config) = archive_fixture("delete-archived");
         let (port, handle) = crate::server::start_test_server_with_config(config, pool).await;
         let resp = reqwest::Client::new()
-            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r1/archive"))
+            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r1/confirm"))
             .header("Authorization", "Bearer test-key").send().await.unwrap();
         assert_eq!(resp.status(), 200);
         assert_eq!(delete_r1(port, &[]).await.0, 200);
@@ -1180,12 +1261,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn restore_refuses_a_receipt_that_was_never_archived() {
+    async fn reopen_refuses_a_receipt_that_was_never_confirmed() {
         let (_dir, pool, config) = archive_fixture("restore-unarchived");
         let (port, handle) = crate::server::start_test_server_with_config(config, pool).await;
         let client = reqwest::Client::new();
         let resp = client
-            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r1/restore"))
+            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r1/reopen"))
             .header("Authorization", "Bearer test-key")
             .send().await.unwrap();
         assert_eq!(resp.status(), 409);
@@ -1193,10 +1274,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn archive_refuses_a_receipt_that_was_never_parsed() {
+    async fn confirm_refuses_a_receipt_that_was_never_parsed() {
         let (dir, pool, config) = archive_fixture("archive-unparsed");
-        // An unparsed receipt has nothing worth keeping, so archiving it would
-        // produce a folder holding a picture and no data.
+        // There is nothing to have checked on a receipt that was not read.
         {
             let conn = pool.get().unwrap();
             conn.execute("UPDATE receipts SET parsed = 0 WHERE id = 'r1'", []).unwrap();
@@ -1204,24 +1284,24 @@ mod tests {
         let (port, handle) = crate::server::start_test_server_with_config(config, pool).await;
         let client = reqwest::Client::new();
         let resp = client
-            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r1/archive"))
+            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r1/confirm"))
             .header("Authorization", "Bearer test-key")
             .send().await.unwrap();
         assert_eq!(resp.status(), 409);
         assert!(
             !dir.join("receipts_archive/r1").exists(),
-            "a refused archive must not leave a folder behind"
+            "a refused confirm must not leave a folder behind"
         );
         handle.abort();
     }
 
     #[tokio::test]
-    async fn archiving_an_unknown_receipt_is_a_404() {
+    async fn confirming_an_unknown_receipt_is_a_404() {
         let (_dir, pool, config) = archive_fixture("archive-missing");
         let (port, handle) = crate::server::start_test_server_with_config(config, pool).await;
         let client = reqwest::Client::new();
         let resp = client
-            .post(format!("http://127.0.0.1:{port}/receipt-pictures/nope/archive"))
+            .post(format!("http://127.0.0.1:{port}/receipt-pictures/nope/confirm"))
             .header("Authorization", "Bearer test-key")
             .send().await.unwrap();
         assert_eq!(resp.status(), 404);

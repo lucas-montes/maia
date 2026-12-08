@@ -138,6 +138,32 @@ suggested, and so is a matching barcode.
 that changes a line's printed name makes its match stale. Deposits, bags and
 fees are never matched.
 
+## Confirming a receipt
+
+`receipts.confirmed_at` (v22) says the user checked the receipt and it is
+done. NULL is still to review. `POST /receipt-pictures/:id/confirm` and
+`/reopen` (`src/handlers/receipt_confirm.rs`) replaced archive and restore.
+
+- **Confirming** needs a reading and no read in progress. The desktop asks
+  first when a check failed or something is open, but allows it: a cash
+  receipt never gets a transaction, and not every line is food.
+- **Locked:** the reading, the store, the lines, undo and an existing link.
+  The rules skip them, "Read again" and the page's actions answer `409`, and a
+  phone sending the receipt again is accepted and ignored.
+- **Not locked:** a receipt without a transaction can still be given one, by
+  the rules after a later import or by hand. Deleting also works.
+- **The picture** moves to `<archive dir>/<id>/receipt.<ext>` with a
+  `receipt.json` of the reading, store and model as confirmed. Reopening moves
+  it back. A missing picture blocks neither.
+- **Comparing models:** of the receipts each model read, how many were
+  confirmed. It does not mean every field was right, since a reading cannot
+  be corrected yet.
+
+```sql
+SELECT parsed_model, count(*) AS read, count(confirmed_at) AS confirmed
+  FROM receipts WHERE deleted_at IS NULL AND parsed = 1 GROUP BY parsed_model;
+```
+
 ## Deleting a receipt
 
 `POST /receipt-pictures/:id/delete {undo: [effectId]}`
@@ -154,9 +180,6 @@ still in use), the answer is `409` and nothing is deleted.
 Afterwards the rules run over the other receipts, so a second copy can take
 the transaction. The row, its reading and its `receipt_readings` stay in the
 database, hidden.
-
-**Archiving is not a confirmation.** It only moves the picture to the archive
-folder. An archived receipt is matched like any other.
 
 ## Improve with AI
 
@@ -179,6 +202,7 @@ opens a small form, then the match.
 | `PUT`/`DELETE /receipt-pictures/:id/lines/:line` | match a line (`{ingredientId, packageGrams?, sourceUrl?, source?}`), or unmatch it and forget the name |
 | `POST /receipt-pictures/:id/effects/:effect/undo` | undo one effect; `409` when its target changed since |
 | `POST /receipt-pictures/:id/assist` | AI proposals |
+| `POST /receipt-pictures/:id/confirm`, `/reopen` | lock a checked receipt and file its picture, or unlock it |
 | `POST /receipt-pictures/:id/delete {undo}` | delete the receipt and its picture, and undo the chosen effects |
 | `GET /receipt-pictures/:id/readings` | every attempt at reading it, with the model's raw text |
 | `PUT /stores/:id/name {name, receiptId?}`, `PUT /stores/:id/details` | rename a store (an effect when `receiptId` is given), or edit its identifiers |

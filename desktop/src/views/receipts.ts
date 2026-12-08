@@ -2,7 +2,7 @@ import { api, type Receipt } from "../lib/api";
 import { escapeHtml, formatEpoch, setHtml } from "../lib/dom";
 import { refreshIcons } from "../lib/icons";
 import { checklistDialog, confirmDialog, toast } from "../lib/overlay";
-import { deletionChoices, folderLeftovers } from "../lib/receiptPage";
+import { beforeConfirming, deletionChoices, folderLeftovers } from "../lib/receiptPage";
 import { addressLine, isOldReading, readReading } from "../lib/receiptReading";
 import { receiptsAtom } from "../lib/stores";
 import { mountReceiptPage } from "./receiptPage";
@@ -17,7 +17,7 @@ function importBanner(s: { status: string; message: string }): string {
 
 /** Display status derived from the row; there is no status column in the schema. */
 function receiptStatus(r: Receipt): string {
-  if (r.archivedAt !== null) return "archived";
+  if (r.confirmedAt) return "confirmed";
   if (r.parsed) return "parsed";
   switch (r.uploadStatus) {
     case 1: return "uploading";
@@ -30,8 +30,8 @@ function receiptStatus(r: Receipt): string {
 
 function badgeClass(r: Receipt): string {
   switch (receiptStatus(r)) {
-    case "parsed": return "badge-ok";
-    case "archived": return "badge-warn";
+    case "confirmed": return "badge-ok";
+    case "parsed": return "badge-warn";
     case "error": return "badge-err";
     default: return "badge-muted";
   }
@@ -54,7 +54,7 @@ function parsedText(r: Receipt, key: string): string | null {
   return typeof v === "object" ? JSON.stringify(v) : String(v);
 }
 
-function listHtml(items: Receipt[], selectedId: string | null): string {
+function listHtml(items: Receipt[], selectedId: string | null, empty: string): string {
   const rows = items
     .map((r) => {
       const merchant = parsedText(r, "merchant");
@@ -78,7 +78,7 @@ function listHtml(items: Receipt[], selectedId: string | null): string {
     .join("");
   return rows
     ? `<div class="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">${rows}</div>`
-    : `<div class="p-4 text-center text-sm text-ink-500">No receipts captured yet.</div>`;
+    : `<div class="p-4 text-center text-sm text-ink-500">${escapeHtml(empty)}</div>`;
 }
 
 function detailHtml(r: Receipt): string {
@@ -88,9 +88,7 @@ function detailHtml(r: Receipt): string {
   const currency = parsedText(r, "currency");
   const date = parsedText(r, "date");
   const items = parsed(r)?.items;
-  // Archiving requires a parse, and only makes sense once one exists.
-  const canArchive = r.parsed && r.archivedAt === null;
-  const canRestore = r.archivedAt !== null;
+  const canConfirm = r.parsed && !r.confirmedAt && r.uploadStatus !== 4;
 
   return `
     <div class="min-h-0 flex-1 space-y-4 overflow-auto">
@@ -98,7 +96,7 @@ function detailHtml(r: Receipt): string {
         <h3 class="mb-3 text-sm font-medium text-ink-200">Receipt Info</h3>
         <div class="grid grid-cols-2 gap-3 text-sm">
           <div class="col-span-2"><span class="text-ink-500">ID:</span> <span class="break-all font-mono text-xs text-ink-300">${escapeHtml(r.id)}</span></div>
-          <div><span class="text-ink-500">Status:</span> ${status === "archived" ? `<span class="text-warn-400">` : status === "parsed" ? `<span class="text-ok-400">` : status === "error" ? `<span class="text-err-400">` : `<span class="text-ink-400">`}${escapeHtml(status)}</span></div>
+          <div><span class="text-ink-500">Status:</span> ${status === "parsed" ? `<span class="text-warn-400">` : status === "confirmed" ? `<span class="text-ok-400">` : status === "error" ? `<span class="text-err-400">` : `<span class="text-ink-400">`}${escapeHtml(status)}</span></div>
           <div><span class="text-ink-500">Uploaded:</span> <span class="text-ink-300">${escapeHtml(formatEpoch(r.createdAt))}</span></div>
           ${merchant ? `<div class="col-span-2"><span class="text-ink-500">Merchant:</span> <span class="text-ink-200">${escapeHtml(merchant)}</span></div>` : ""}
           ${total ? `<div><span class="text-ink-500">Total:</span> <span class="font-mono text-ink-200">${escapeHtml(total)}${currency ? ` ${escapeHtml(currency)}` : ""}</span></div>` : ""}
@@ -129,8 +127,8 @@ function detailHtml(r: Receipt): string {
 
       <div class="flex flex-wrap items-center gap-3">
         <button class="btn btn-ghost btn-sm" type="button" data-action="receipts-back" title="Back to all receipts">← Back to list</button>
-        ${canArchive ? `<button class="btn btn-primary btn-sm" type="button" data-action="archive-receipt" data-receipt-id="${escapeHtml(r.id)}" title="File the picture away in the archive folder. Only moves the picture: it confirms nothing, and the receipt, its matches and its prices stay.">Archive</button>` : ""}
-        ${canRestore ? `<button class="btn btn-secondary btn-sm" type="button" data-action="restore-receipt" data-receipt-id="${escapeHtml(r.id)}" title="Move the picture back out of the archive folder">Restore</button>` : ""}
+        ${canConfirm ? `<button class="btn btn-primary btn-sm" type="button" data-action="confirm-receipt" data-receipt-id="${escapeHtml(r.id)}" title="You checked this receipt and it is right: lock it, and file its picture in the archive folder. A later statement can still add a missing transaction.">Confirm</button>` : ""}
+        ${r.confirmedAt ? `<button class="btn btn-secondary btn-sm" type="button" data-action="reopen-receipt" data-receipt-id="${escapeHtml(r.id)}" title="Unlock this receipt to change it, and put it back in the list to review">Reopen</button>` : ""}
         <button class="btn btn-ghost btn-sm text-err-400" type="button" data-action="delete-receipt" data-receipt-id="${escapeHtml(r.id)}" title="Delete this receipt and its picture. You choose which of its prices, names and stores go too.">Delete…</button>
       </div>
     </div>`;
@@ -145,7 +143,7 @@ function money(value: number): string {
 function readingHtml(r: Receipt): string {
   const reading = readReading(r.parsedJson);
   const id = escapeHtml(r.id);
-  const reread = `<button class="btn btn-secondary btn-xs" type="button" data-action="reparse-receipt" data-receipt-id="${id}" title="Send the picture to the AI model again. A new reading replaces this one and is matched again; if it fails, this one stays.">Read again</button>`;
+  const reread = r.confirmedAt ? "" : `<button class="btn btn-secondary btn-xs" type="button" data-action="reparse-receipt" data-receipt-id="${id}" title="Send the picture to the AI model again. A new reading replaces this one and is matched again; if it fails, this one stays.">Read again</button>`;
   if (!reading) {
     return r.remotePath || r.archivedPath
       ? `<div class="rounded border border-surface-800 bg-base-100 p-4"><div class="flex items-center justify-between"><h3 class="text-sm font-medium text-ink-200">Reading</h3>${reread}</div><div class="mt-2 text-sm text-ink-500">Not read yet.</div></div>`
@@ -188,12 +186,13 @@ function readingHtml(r: Receipt): string {
     </div>`;
 }
 
-/** Receipts — list, detail pane with lazily loaded image, archive/restore.
+/** Receipts — to review and confirmed, detail pane with lazily loaded image.
  *  The header carries the import form: pick one or many receipt pictures,
  *  they upload to the server's OCR endpoint and are read and matched there. */
 export function mount(root: HTMLElement): () => void {
   let pageEl: HTMLElement | null = null;
   let pageFor: string | null = null;
+  let showConfirmed = false;
   root.innerHTML = `
     <div data-slot="content"></div>
     <input type="file" accept="image/*" multiple hidden data-import-input />
@@ -227,13 +226,20 @@ export function mount(root: HTMLElement): () => void {
       }
       void loadImages();
     } else {
+      const confirmed = s.items.filter((r) => r.confirmedAt);
+      const toReview = s.items.filter((r) => !r.confirmedAt);
+      const tab = (label: string, n: number, on: boolean, action: string, hint: string): string =>
+        `<button class="btn btn-sm ${on ? "btn-primary" : "btn-ghost"}" type="button" aria-pressed="${on}" data-action="${action}" title="${hint}">${label} (${n})</button>`;
       setHtml(
         content,
         `
         ${panelOpen("Receipts", "Track and manage your expenses", "panel-fit")}
           ${importBanner(s)}
           <div class="flex items-center justify-between">
-            <span class="text-sm text-ink-400">${s.items.length} receipt${s.items.length !== 1 ? "s" : ""}</span>
+            <div class="flex gap-2">
+              ${tab("To review", toReview.length, !showConfirmed, "show-to-review", "Receipts you have not confirmed yet")}
+              ${tab("Confirmed", confirmed.length, showConfirmed, "show-confirmed", "Receipts you checked and confirmed")}
+            </div>
             <div class="flex flex-wrap gap-2">
               <button class="btn btn-secondary btn-sm" type="button" data-action="import-receipts" title="Choose one or more pictures to send to the server, which reads and matches each one">
                 <i data-lucide="image-plus" class="h-4 w-4"></i>
@@ -245,7 +251,7 @@ export function mount(root: HTMLElement): () => void {
               </button>
             </div>
           </div>
-          ${listHtml(s.items, s.selectedId)}
+          ${listHtml(showConfirmed ? confirmed : toReview, s.selectedId, showConfirmed ? "No confirmed receipts yet." : s.items.length ? "Nothing to review." : "No receipts captured yet.")}
           <div>${backToDashboard()}</div>
         ${panelClose}`,
       );
@@ -315,39 +321,50 @@ export function mount(root: HTMLElement): () => void {
     }
   };
 
-  const archive = async (id: string): Promise<void> => {
-    receiptsAtom.set({ ...receiptsAtom.get(), status: "loading", message: "" });
+  const fail = (message: string): void => receiptsAtom.set({ ...receiptsAtom.get(), status: "error", message });
+
+  /** Confirms a receipt and goes back to the ones left to review. Asks first
+   *  only when a check failed or something is still open. */
+  const confirm = async (id: string): Promise<void> => {
     try {
-      const res = await api.archiveReceipt(id);
-      if (!res.success) {
-        receiptsAtom.set({ ...receiptsAtom.get(), status: "error", message: res.error ?? "Failed to archive receipt" });
-        return;
+      const page = await api.getReceiptMatching(id);
+      if (!page.success || !page.data) return fail(page.error ?? "Could not check the receipt");
+      const open = beforeConfirming(page.data);
+      if (open.length) {
+        const ok = await confirmDialog(
+          "Confirm anyway?",
+          `Still open: ${open.join(" · ")}. Confirming locks the receipt as it is.${page.data.transactionId ? "" : " A later statement can still add its transaction."}`,
+          "Confirm",
+          "btn-primary",
+        );
+        if (!ok) return;
       }
+      const res = await api.confirmReceipt(id);
+      if (!res.success) return fail(res.error ?? "Could not confirm the receipt");
+      pageFor = null;
+      receiptsAtom.set({ ...receiptsAtom.get(), selectedId: null });
+      await list();
+      toast("Receipt confirmed", "ok");
     } catch (e) {
-      receiptsAtom.set({ ...receiptsAtom.get(), status: "error", message: `Failed to archive receipt: ${e}` });
-      return;
+      fail(`Could not confirm the receipt: ${e}`);
     }
-    await list();
   };
 
-  const restore = async (id: string): Promise<void> => {
-    receiptsAtom.set({ ...receiptsAtom.get(), status: "loading", message: "" });
+  /** Unlocks a receipt, which stays open so it can be changed. */
+  const reopen = async (id: string): Promise<void> => {
     try {
-      const res = await api.restoreReceipt(id);
-      if (!res.success) {
-        receiptsAtom.set({ ...receiptsAtom.get(), status: "error", message: res.error ?? "Failed to restore receipt" });
-        return;
-      }
+      const res = await api.reopenReceipt(id);
+      if (!res.success) return fail(res.error ?? "Could not reopen the receipt");
+      // The matching page was drawn locked; have it loaded again.
+      pageFor = null;
+      await list();
     } catch (e) {
-      receiptsAtom.set({ ...receiptsAtom.get(), status: "error", message: `Failed to restore receipt: ${e}` });
-      return;
+      fail(`Could not reopen the receipt: ${e}`);
     }
-    await list();
   };
 
   /** Deletes a receipt, after asking which of its changes go with it. */
   const remove = async (id: string): Promise<void> => {
-    const fail = (message: string): void => receiptsAtom.set({ ...receiptsAtom.get(), status: "error", message });
     try {
       const page = await api.getReceiptMatching(id);
       if (!page.success || !page.data) return fail(page.error ?? "Could not load what this receipt did");
@@ -397,10 +414,16 @@ export function mount(root: HTMLElement): () => void {
       void importFolder();
       return;
     }
-    const archiveBtn = target.closest<HTMLElement>("[data-action='archive-receipt']");
-    if (archiveBtn?.dataset.receiptId) void archive(archiveBtn.dataset.receiptId);
-    const restoreBtn = target.closest<HTMLElement>("[data-action='restore-receipt']");
-    if (restoreBtn?.dataset.receiptId) void restore(restoreBtn.dataset.receiptId);
+    const tabBtn = target.closest<HTMLElement>("[data-action='show-to-review'], [data-action='show-confirmed']");
+    if (tabBtn) {
+      showConfirmed = tabBtn.dataset.action === "show-confirmed";
+      render();
+      return;
+    }
+    const confirmBtn = target.closest<HTMLElement>("[data-action='confirm-receipt']");
+    if (confirmBtn?.dataset.receiptId) void confirm(confirmBtn.dataset.receiptId);
+    const reopenBtn = target.closest<HTMLElement>("[data-action='reopen-receipt']");
+    if (reopenBtn?.dataset.receiptId) void reopen(reopenBtn.dataset.receiptId);
     const deleteBtn = target.closest<HTMLElement>("[data-action='delete-receipt']");
     if (deleteBtn?.dataset.receiptId) void remove(deleteBtn.dataset.receiptId);
     const reparseBtn = target.closest<HTMLElement>("[data-action='reparse-receipt']");

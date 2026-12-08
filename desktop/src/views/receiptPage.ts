@@ -83,7 +83,12 @@ const HINTS = {
   "toggle-undone": "Show or hide the changes that were undone or replaced",
 } as const;
 
-function btn(action: keyof typeof HINTS, label: string, data: Record<string, string | number> = {}, kind = "btn-secondary"): string {
+/** What a confirmed receipt still offers: looking, and linking a transaction
+ *  when it has none. The server refuses the rest. */
+const WHEN_CONFIRMED: (keyof typeof HINTS)[] = ["open-store", "open-transaction", "open", "toggle-undone"];
+const WHEN_UNLINKED: (keyof typeof HINTS)[] = ["link", "pick-transaction"];
+
+function button(action: keyof typeof HINTS, label: string, data: Record<string, string | number> = {}, kind = "btn-secondary"): string {
   const attrs = Object.entries(data)
     .map(([k, v]) => `data-${k}="${escapeHtml(String(v))}"`)
     .join(" ");
@@ -106,6 +111,12 @@ export function mountReceiptPage(slot: HTMLElement, receiptId: string, onChanged
   let busy = "";
   let stores: StoreDetails[] = [];
   let ledger: FinanceTransaction[] = [];
+
+  const btn: typeof button = (action, ...rest) => {
+    const allowed =
+      !page?.confirmedAt || WHEN_CONFIRMED.includes(action) || (!page.transactionId && WHEN_UNLINKED.includes(action));
+    return allowed ? button(action, ...rest) : "";
+  };
 
   const path = (suffix = ""): string => `/receipt-pictures/${encodeURIComponent(receiptId)}${suffix}`;
 
@@ -132,6 +143,15 @@ export function mountReceiptPage(slot: HTMLElement, receiptId: string, onChanged
   // --- sections -----------------------------------------------------------
 
   const summaryHtml = (p: MatchingPage): string => {
+    if (p.confirmedAt) {
+      return `
+        <div class="rounded border border-surface-800 bg-base-100 p-3 text-sm text-ok-400">
+          Confirmed on ${escapeHtml(new Date(p.confirmedAt).toLocaleString())}. Reopen it to change anything.
+          ${p.transactionId ? "" : `<div class="mt-0.5 text-xs text-ink-500">It has no transaction yet; a later statement can still bring one.</div>`}
+          ${p.readBy ? `<div class="mt-0.5 text-xs text-ink-500">Read by <span class="font-mono">${escapeHtml(p.readBy)}</span></div>` : ""}
+          ${busy ? `<div class="mt-0.5 text-xs text-ink-500">${escapeHtml(busy)}</div>` : ""}
+        </div>`;
+    }
     const open = openItems(p);
     return `
       <div class="flex flex-wrap items-center justify-between gap-2 rounded border border-surface-800 bg-base-100 p-3">
@@ -185,7 +205,7 @@ export function mountReceiptPage(slot: HTMLElement, receiptId: string, onChanged
       ? `<div class="flex items-center gap-2"><span class="text-sm text-ink-100">${escapeHtml(s.name)}</span>${badge(p.storeSource)}</div>
          <div class="text-xs text-ink-500">${escapeHtml([s.legalName, s.country, s.taxId ? `${(s.taxIdKind ?? "tax").toUpperCase()} ${s.taxId}` : null, s.city].filter(Boolean).join(" · "))}</div>`
       : `<div class="text-sm text-ink-500">No store yet.</div>`;
-    const recs = p.recommendations
+    const recs = (p.confirmedAt ? [] : p.recommendations)
       .map((r) => {
         let action = "";
         if (r.kind === "rename") action = btn("rename-store", `Rename to “${escapeHtml(r.proposed)}”`, { store: r.storeId, name: r.proposed });

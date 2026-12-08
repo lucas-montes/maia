@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ReadingAttempt, MatchingPage, ReceiptEffect } from "./api";
-import { attemptSummary, deletionChoices, failedChecks, folderLeftovers, effectSentence, openItems, openTarget, recommendationSentence, splitEffects } from "./receiptPage";
+import { attemptSummary, beforeConfirming, deletionChoices, failedChecks, folderLeftovers, effectSentence, openItems, openTarget, recommendationSentence, splitEffects } from "./receiptPage";
 
 function effect(over: Partial<ReceiptEffect>): ReceiptEffect {
   return {
@@ -139,4 +139,12 @@ test("deleting offers prices ticked, what it taught unticked, and leaves out its
     effect({ id: "undone", kind: "price_recorded", undoneAt: 5 }),
   ]);
   expect(choices.map((c) => [c.id, c.checked])).toEqual([["price", true], ["created", false]]);
+});
+
+test("confirming mentions failed checks first, then what is open", () => {
+  const page = {
+    read: true, store: null, recommendations: [], transactionId: "t1", lines: [],
+    checks: [{ name: "date", status: "failed", detail: "2027-01-01 is in the future" }],
+  } as unknown as MatchingPage;
+  expect(beforeConfirming(page)).toEqual(["Date: 2027-01-01 is in the future", "no store"]);
 });

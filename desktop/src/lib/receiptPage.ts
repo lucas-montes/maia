@@ -129,6 +129,11 @@ export function openItems(page: MatchingPage): string[] {
   return out;
 }
 
+/** What a confirmation should mention first: failed checks, then what is open. */
+export function beforeConfirming(page: MatchingPage): string[] {
+  return [...failedChecks(page.checks), ...openItems(page)];
+}
+
 /** A recommendation as the sentence its button stands next to. */
 export function recommendationSentence(r: StoreRecommendation): string {
   switch (r.kind) {

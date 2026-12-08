@@ -171,6 +171,8 @@ export interface Receipt {
   /** How the store and the transaction were decided: auto, ai or manual. */
   storeSource: string | null;
   linkSource: string | null;
+  /** When the user confirmed it, which locks it; null is still to review. */
+  confirmedAt: number | null;
 }
 
 /** A staged statement section or provider bucket, as `GET /statements` returns it. */
@@ -741,9 +743,10 @@ export const api = {
   readReceiptPicture: (id: string) =>
     invoke<Envelope<{ base64: string; contentType: string }>>("read_receipt_picture", { id }),
 
-  archiveReceipt: (id: string) => invoke<Envelope<void>>("archive_receipt", { id }),
+  /** Marks a receipt as checked: locks it and files its picture away. */
+  confirmReceipt: (id: string) => invoke<Envelope<Receipt>>("confirm_receipt", { id }),
 
-  restoreReceipt: (id: string) => invoke<Envelope<void>>("restore_receipt", { id }),
+  reopenReceipt: (id: string) => invoke<Envelope<Receipt>>("reopen_receipt", { id }),
 
   /** Reads a receipt again on the server; the new reading lands asynchronously. */
   /** The receipt's page from the server: reading, store, transaction, lines, effects. */
@@ -1264,6 +1267,7 @@ export interface MatchingPage {
   read: boolean;
   /** Which saved model read the receipt image. */
   readBy: string | null;
+  confirmedAt?: number | null;
   /** Absent from a server older than the checks. */
   checks?: ReceiptCheck[];
   readings?: ReadingAttempt[];

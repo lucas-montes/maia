@@ -347,7 +347,19 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
             CREATE INDEX IF NOT EXISTS idx_receipt_readings_receipt ON receipt_readings(receipt_id, created_at);",
         ),
     ),
+    // When the user confirmed a receipt, which locks it (`receipt_confirm`).
+    // NULL = still to review, which is what every older receipt is, archived
+    // or not: archiving never meant it was checked.
+    (22, Step::Guarded(add_receipt_confirmed_at)),
 ];
+
+/// v22: `receipts.confirmed_at`.
+fn add_receipt_confirmed_at(conn: &Connection) -> anyhow::Result<()> {
+    if !column_exists(conn, "receipts", "confirmed_at")? {
+        conn.execute_batch("ALTER TABLE receipts ADD COLUMN confirmed_at INTEGER")?;
+    }
+    Ok(())
+}
 
 /// v20: `foods.finished_at`, the manual "finished" mark on a recipe batch.
 fn add_food_finished_at(conn: &Connection) -> anyhow::Result<()> {
@@ -455,7 +467,7 @@ fn add_receipt_matching(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 21;
+pub const LATEST_VERSION: i64 = 22;
 
 /// The v1 schema, exactly as it shipped.
 ///
@@ -1081,7 +1093,7 @@ fn table_exists(conn: &Connection, table: &str) -> anyhow::Result<bool> {
 const RECEIPT_COLUMNS: &[(&str, &str)] = &[
     // Set when a background OCR job fails, so the phone can report why.
     ("parse_error", "TEXT"),
-    // Desktop-side archive location and time; see `archive_receipt`.
+    // Desktop-side archive location and time; see `handlers::receipt_confirm`.
     ("archived_path", "TEXT"),
     ("archived_at", "INTEGER"),
 ];

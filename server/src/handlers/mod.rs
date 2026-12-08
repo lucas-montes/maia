@@ -1,7 +1,6 @@
 pub mod accounts;
 pub mod positions;
 pub mod agenda;
-pub mod archive;
 pub mod backup;
 pub mod finance_scenarios;
 pub mod health;
@@ -11,6 +10,7 @@ pub mod media;
 pub mod pull;
 pub mod push;
 pub mod read;
+pub mod receipt_confirm;
 pub mod receipt_delete;
 pub mod receipt_ocr;
 pub mod receipts;

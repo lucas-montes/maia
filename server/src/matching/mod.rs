@@ -41,6 +41,15 @@ pub fn reading(conn: &Connection, receipt_id: &str) -> rusqlite::Result<Option<P
     Ok(json.and_then(|j| serde_json::from_str(&j).ok()))
 }
 
+/// True when the user confirmed the receipt (`handlers::receipt_confirm`).
+pub fn is_confirmed(conn: &Connection, receipt_id: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM receipts WHERE id = ?1 AND confirmed_at IS NOT NULL AND deleted_at IS NULL)",
+        params![receipt_id],
+        |r| r.get(0),
+    )
+}
+
 /// What one matching pass decided, for the caller to report.
 #[derive(Debug, Default, Clone, serde::Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -60,6 +69,15 @@ pub fn run(conn: &Connection, receipt_id: &str, now: i64) -> anyhow::Result<Pass
             ..Default::default()
         });
     };
+    if is_confirmed(conn, receipt_id)? {
+        // Locked, except that a later statement may bring its transaction.
+        return Ok(Pass {
+            receipt_id: receipt_id.to_string(),
+            store_id: stores::current(conn, receipt_id)?.and_then(|(store, _)| store),
+            transaction_id: transactions::resolve(conn, receipt_id, &reading, now)?,
+            priced_lines: 0,
+        });
+    }
     let store_id = stores::resolve(conn, receipt_id, &reading, now)?;
     let transaction_id = transactions::resolve(conn, receipt_id, &reading, now)?;
     let priced_lines = products::resolve(conn, receipt_id, &reading, now)?;
