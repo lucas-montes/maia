@@ -2142,6 +2142,54 @@ mod tests {
         openai.abort();
     }
 
+    /// A folder sent in one go is read a few at a time, and all of it is read.
+    #[tokio::test]
+    async fn receipts_wait_their_turn_to_be_read() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        static NOW: AtomicUsize = AtomicUsize::new(0);
+        static MOST: AtomicUsize = AtomicUsize::new(0);
+        async fn slow() -> axum::Json<serde_json::Value> {
+            MOST.fetch_max(NOW.fetch_add(1, SeqCst) + 1, SeqCst);
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            NOW.fetch_sub(1, SeqCst);
+            axum::Json(chat_reply(r#"{"merchant":"Lidl","date":"2026-11-01","total":1,"currency":"EUR","items":[]}"#))
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stub_port = listener.local_addr().unwrap().port();
+        let app = axum::Router::new().fallback(axum::routing::post(slow));
+        let stub = tokio::spawn(async move { let _ = axum::serve(listener, app).await; });
+
+        let dir = std::env::temp_dir().join(format!("maia-test-queue-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut config = crate::config::Config::new(dir.join("maia.db"), "test-key".to_string())
+            .with_bind_addr("127.0.0.1:0");
+        config.models = vec![openai_spec("m", format!("http://127.0.0.1:{stub_port}/v1"))];
+        config.tasks.receipt_ocr = vec!["m".into()];
+        let pool = crate::db::init_db(&config.db_path).unwrap();
+        let (port, server) = crate::server::start_test_server_with_config(config, pool.clone()).await;
+        let client = reqwest::Client::new();
+        for i in 0..6 {
+            let resp = client
+                .post(format!("http://127.0.0.1:{port}/receipt-pictures/upload"))
+                .header("Authorization", "Bearer test-key")
+                .multipart(ocr_form(&format!("q{i}"), b"\xff\xd8\xff", "image/jpeg"))
+                .send().await.unwrap();
+            assert_eq!(resp.status(), 202, "an upload never waits for the queue");
+        }
+        let mut read = 0;
+        for _ in 0..100 {
+            read = pool.get().unwrap()
+                .query_row("SELECT count(*) FROM receipts WHERE parsed = 1", [], |r| r.get::<_, i64>(0)).unwrap();
+            if read == 6 { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(read, 6);
+        assert!(MOST.load(SeqCst) <= 2, "{} at once", MOST.load(SeqCst));
+        server.abort();
+        stub.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Every attempt of a read is kept: the model whose answer did not fit,
     /// with its text and the reason, then the one that read it, with its cost
     /// and checks. A second read adds to them.

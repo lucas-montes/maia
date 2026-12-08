@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ReadingAttempt, MatchingPage, ReceiptEffect } from "./api";
-import { attemptSummary, failedChecks, effectSentence, openItems, openTarget, recommendationSentence, splitEffects } from "./receiptPage";
+import { attemptSummary, failedChecks, folderLeftovers, effectSentence, openItems, openTarget, recommendationSentence, splitEffects } from "./receiptPage";
 
 function effect(over: Partial<ReceiptEffect>): ReceiptEffect {
   return {
@@ -118,4 +118,13 @@ describe("reading attempts", () => {
     );
     expect(attemptSummary({ ...attempt, outcome: "schema_mismatch", inputTokens: null, outputTokens: null })).toBe("schema mismatch · 4.2 s");
   });
+});
+
+test("a folder import says what it leaves out", () => {
+  const scan = { folder: "/r", files: [], duplicates: 0, unusable: [] as string[] };
+  expect(folderLeftovers(scan)).toEqual([]);
+  expect(folderLeftovers({ ...scan, duplicates: 2, unusable: ["a", "b", "c", "d"] })).toEqual([
+    "2 already imported or duplicated, skipped",
+    "4 too large or unreadable, skipped (a, b, c and 1 more)",
+  ]);
 });

@@ -27,6 +27,7 @@ export function confirmDialog(
   title: string,
   body: string,
   confirmLabel = "Delete",
+  kind: "btn-error" | "btn-primary" = "btn-error",
 ): Promise<boolean> {
   let root = document.getElementById("modal-root") as HTMLElement | null;
   if (!root) {
@@ -41,7 +42,7 @@ export function confirmDialog(
         <p class="py-4 text-sm text-ink-400"></p>
         <div class="modal-action">
           <button class="btn btn-ghost btn-sm" data-x="cancel">Cancel</button>
-          <button class="btn btn-error btn-sm" data-x="confirm"></button>
+          <button class="btn ${kind} btn-sm" data-x="confirm"></button>
         </div>
       </div>
       <form method="dialog" class="modal-backdrop"><button>close</button></form>

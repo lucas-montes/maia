@@ -1107,6 +1107,11 @@ export const api = {
       { files },
     ),
 
+  /** Asks for a folder and says which pictures it would send; no data when
+   *  the picker is cancelled. */
+  scanReceiptFolder: () => invoke<Envelope<ReceiptFolderScan>>("scan_receipt_folder"),
+  uploadReceiptPath: (path: string) => invoke<Envelope<string>>("upload_receipt_path", { path }),
+
   listStatementFeeds: () =>
     invoke<Envelope<{ items: StatementFeedStatus[] }>>("list_statement_feeds"),
 
@@ -1210,6 +1215,15 @@ export interface ReceiptEffect {
   undoneAt: number | null;
   targetLabel: string | null;
   targetLive: boolean;
+}
+
+export interface ReceiptFolderScan {
+  folder: string;
+  files: string[];
+  /** Already a receipt, or twice in the folder. */
+  duplicates: number;
+  /** Too large for the server, empty or unreadable. */
+  unusable: string[];
 }
 
 /** Whether a reading adds up (`maia::receipt_checks`). */

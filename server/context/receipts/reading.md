@@ -18,6 +18,20 @@ rules in full, with stores, lines and endpoints, are in
 Automatic matching never calls a model. A model only reads the picture, or
 makes proposals the user has to accept.
 
+**The queue.** Uploads are accepted at once, but only two receipts are read at
+a time (`AppState::ocr_slots`); the others wait on `parsing`. A folder sent in
+one go would otherwise hit the first model's rate limit and fall through to
+the weaker ones. The picture is read from disk when its turn comes.
+
+**Sending a folder.** The desktop's "Import folder"
+(`desktop/src-tauri/src/receipt_folder.rs`) takes every picture in a folder
+and its subfolders, without hidden files and links. It leaves out empty files,
+files over the server's 20 MB limit, and pictures byte-identical to a live
+receipt's or to another in the folder: a second copy of a receipt would stop
+both from being linked automatically. It asks before sending, then sends one
+picture per request. "Import receipts" and the phone do not check for
+duplicates.
+
 ## Which model reads it
 
 **Configuration.** `services.maia.models` (`nix/module.nix`) declares the
@@ -125,7 +139,8 @@ this reading".
   models against. Store, link and line choices correct the matching only.
 - **AI proposals that were not accepted** are not kept.
 - **A server restart during step 2 loses the job.** Nothing resumes it, and
-  the row stays on `parsing` until "Read again".
+  the row stays on `parsing` until "Read again". Receipts still waiting in the
+  queue are lost the same way, so a restart during a folder import leaves several.
 
 ## Where the picture is
 

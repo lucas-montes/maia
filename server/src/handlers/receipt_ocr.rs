@@ -159,7 +159,8 @@ pub async fn upload_receipt_picture(
         .into_response();
     }
     let file_name = format!("{id}.{ext}");
-    if let Err(e) = write_file_atomic(&dir.join(&file_name), &bytes).await {
+    let stored = dir.join(&file_name);
+    if let Err(e) = write_file_atomic(&stored, &bytes).await {
         return error_response(StatusCode::INTERNAL_SERVER_ERROR, format!("cannot store image: {e}"))
             .into_response();
     }
@@ -193,13 +194,8 @@ pub async fn upload_receipt_picture(
         return error_response(StatusCode::INTERNAL_SERVER_ERROR, format!("db: {e}")).into_response();
     }
 
-    // Detached: the model call outlives this request. `DbPool` and `Model` are
-    // both `Arc`-backed, so cloning them here is cheap and `'static`.
-    let db_pool = state.db.clone();
-    let job_id = id.clone();
-    tokio::spawn(async move {
-        run_ocr(db_pool, model, job_id, bytes, mime.to_string(), Cause::Upload).await;
-    });
+    // Detached: the model call outlives this request.
+    tokio::spawn(run_ocr(state, model, id.clone(), stored, mime.to_string(), Cause::Upload));
 
     (
         StatusCode::ACCEPTED,
@@ -242,13 +238,9 @@ pub async fn reparse_receipt_picture(
     let Some(path) = image_file(&base, remote_path.as_deref(), archived_path.as_deref()) else {
         return error_response(StatusCode::NOT_FOUND, "the receipt has no stored image").into_response();
     };
-    let bytes = match tokio::fs::read(&path).await {
-        Ok(b) => b,
-        Err(e) => {
-            return error_response(StatusCode::NOT_FOUND, format!("cannot read the image: {e}"))
-                .into_response()
-        }
-    };
+    if let Err(e) = tokio::fs::metadata(&path).await {
+        return error_response(StatusCode::NOT_FOUND, format!("cannot read the image: {e}")).into_response();
+    }
     let ext = path
         .extension()
         .map(|e| e.to_string_lossy().to_string())
@@ -262,11 +254,7 @@ pub async fn reparse_receipt_picture(
             rusqlite::params![UPLOAD_STATUS_PARSING, now, id],
         );
     }
-    let db_pool = state.db.clone();
-    let job_id = id.clone();
-    tokio::spawn(async move {
-        run_ocr(db_pool, model, job_id, bytes, mime, Cause::Reread).await;
-    });
+    tokio::spawn(run_ocr(state, model, id.clone(), path, mime, Cause::Reread));
     (
         StatusCode::ACCEPTED,
         Json(json!({ "id": id, "status": "parsing", "server_time": now })),
@@ -274,20 +262,29 @@ pub async fn reparse_receipt_picture(
         .into_response()
 }
 
-/// Runs the vision parse and records the outcome on the receipt row.
+/// Waits for a free slot, runs the vision parse and records the outcome on the
+/// receipt row. The image is read only once its turn comes, so a long queue
+/// does not hold every picture in memory.
 ///
 /// Always writes a terminal state, so a client polling `/:id/parse` can never
 /// hang on `parsing` forever.
 async fn run_ocr(
-    db_pool: db::DbPool,
+    state: AppState,
     model: std::sync::Arc<ai::ModelChain>,
     id: String,
-    bytes: Vec<u8>,
+    path: PathBuf,
     mime: String,
     cause: Cause,
 ) {
-    tracing::info!(id = %id, bytes = bytes.len(), mime = %mime, "starting receipt parse");
+    let db_pool = state.db.clone();
+    // Only a closed semaphore fails, and nothing closes this one.
+    let _slot = state.ocr_slots.acquire().await;
     let now = db::server_time_ms();
+    let bytes = match tokio::fs::read(&path).await {
+        Ok(bytes) => bytes,
+        Err(e) => return record_failure(&db_pool, &id, &format!("cannot read the image: {e}"), now),
+    };
+    tracing::info!(id = %id, bytes = bytes.len(), mime = %mime, "starting receipt parse");
 
     let run = receipt_readings::Run {
         receipt_id: id.clone(),
@@ -325,16 +322,20 @@ async fn run_ocr(
     };
 
     if let Err(message) = outcome {
-        tracing::error!(id = %id, error = %message, "receipt parse failed");
-        let conn = db_pool.get().unwrap();
-        let _ = conn.execute(
-            // A failed re-read keeps the reading it had: `parsed` only drops when
-            // there is none. The status leaves "parsing" either way, so a poll ends.
-            "UPDATE receipts SET parsed = CASE WHEN parsed_json IS NULL THEN 0 ELSE parsed END,
-                    parse_error = ?1, upload_status = ?4, updated_at = ?2 WHERE id = ?3",
-            rusqlite::params![message, now, id, UPLOAD_STATUS_ERROR],
-        );
+        record_failure(&db_pool, &id, &message, now);
     }
+}
+
+/// A failed re-read keeps the reading it had: `parsed` only drops when there is
+/// none. The status leaves "parsing" either way, so a poll ends.
+fn record_failure(db_pool: &db::DbPool, id: &str, message: &str, now: i64) {
+    tracing::error!(id = %id, error = %message, "receipt parse failed");
+    let conn = db_pool.get().unwrap();
+    let _ = conn.execute(
+        "UPDATE receipts SET parsed = CASE WHEN parsed_json IS NULL THEN 0 ELSE parsed END,
+                parse_error = ?1, upload_status = ?4, updated_at = ?2 WHERE id = ?3",
+        rusqlite::params![message, now, id, UPLOAD_STATUS_ERROR],
+    );
 }
 
 /// `GET /receipt-pictures/:id/parse`

@@ -1,4 +1,5 @@
 pub mod api;
+mod receipt_folder;
 mod settings;
 use std::fs;
 use std::net::UdpSocket;
@@ -2434,6 +2435,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(app_state)
         .invoke_handler(tauri::generate_handler![
             settings::read_settings,
@@ -2483,6 +2485,8 @@ pub fn run() {
             list_transactions,
             get_base_currency,
             upload_receipt_files,
+            receipt_folder::scan_receipt_folder,
+            receipt_folder::upload_receipt_path,
             get_receipt_matching,
             matching_request,
             save_account,

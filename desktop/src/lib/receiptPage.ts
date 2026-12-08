@@ -1,4 +1,4 @@
-import type { MatchingPage, ReadingAttempt, ReceiptCheck, ReceiptEffect, StoreRecommendation } from "./api";
+import type { MatchingPage, ReadingAttempt, ReceiptCheck, ReceiptEffect, ReceiptFolderScan, StoreRecommendation } from "./api";
 
 const CHECK_LABELS: Record<string, string> = {
   lines_total: "Total",
@@ -27,6 +27,16 @@ export function attemptSummary(a: ReadingAttempt): string {
   const tokens =
     a.inputTokens === null && a.outputTokens === null ? null : `${a.inputTokens ?? "?"} in / ${a.outputTokens ?? "?"} out tokens`;
   return [result, `${(a.durationMs / 1000).toFixed(1)} s`, tokens].filter(Boolean).join(" · ");
+}
+
+/** What a folder import leaves out, as short notes. */
+export function folderLeftovers(scan: ReceiptFolderScan): string[] {
+  const shown = scan.unusable.slice(0, 3).join(", ");
+  const more = scan.unusable.length > 3 ? ` and ${scan.unusable.length - 3} more` : "";
+  return [
+    ...(scan.duplicates ? [`${scan.duplicates} already imported or duplicated, skipped`] : []),
+    ...(scan.unusable.length ? [`${scan.unusable.length} too large or unreadable, skipped (${shown}${more})`] : []),
+  ];
 }
 
 /** Where "Open" goes for an effect: a view, and the row to show there. */

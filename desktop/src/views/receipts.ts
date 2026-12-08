@@ -1,10 +1,19 @@
 import { api, type Receipt } from "../lib/api";
 import { escapeHtml, formatEpoch, setHtml } from "../lib/dom";
 import { refreshIcons } from "../lib/icons";
+import { confirmDialog } from "../lib/overlay";
+import { folderLeftovers } from "../lib/receiptPage";
 import { addressLine, isOldReading, readReading } from "../lib/receiptReading";
 import { receiptsAtom } from "../lib/stores";
 import { mountReceiptPage } from "./receiptPage";
 import { backToDashboard, panelClose, panelOpen, statusBanner } from "./shared";
+
+/** The shared banner, plus the progress and notes an import or a re-read leaves,
+ *  which it does not show. */
+function importBanner(s: { status: string; message: string }): string {
+  const plain = (s.status === "saving" || s.status === "idle") && s.message;
+  return plain ? `<div class="banner">${escapeHtml(s.message)}</div>` : statusBanner(s);
+}
 
 /** Display status derived from the row; there is no status column in the schema. */
 function receiptStatus(r: Receipt): string {
@@ -199,7 +208,7 @@ export function mount(root: HTMLElement): () => void {
         content,
         `
         ${panelOpen("Receipt Details", r ? `ID: ${r.id}` : "", "panel-fit")}
-          ${statusBanner(s)}
+          ${importBanner(s)}
           ${r ? detailHtml(r) : `<div class="flex h-full items-center justify-center text-sm text-ink-500">Receipt not found</div>`}
         ${panelClose}`,
       );
@@ -221,13 +230,19 @@ export function mount(root: HTMLElement): () => void {
         content,
         `
         ${panelOpen("Receipts", "Track and manage your expenses", "panel-fit")}
-          ${statusBanner(s)}
+          ${importBanner(s)}
           <div class="flex items-center justify-between">
             <span class="text-sm text-ink-400">${s.items.length} receipt${s.items.length !== 1 ? "s" : ""}</span>
-            <button class="btn btn-secondary btn-sm" type="button" data-action="import-receipts">
-              <i data-lucide="image-plus" class="h-4 w-4"></i>
-              Import receipts
-            </button>
+            <div class="flex flex-wrap gap-2">
+              <button class="btn btn-secondary btn-sm" type="button" data-action="import-receipts">
+                <i data-lucide="image-plus" class="h-4 w-4"></i>
+                Import receipts
+              </button>
+              <button class="btn btn-secondary btn-sm" type="button" data-action="import-receipt-folder">
+                <i data-lucide="folder-plus" class="h-4 w-4"></i>
+                Import folder
+              </button>
+            </div>
           </div>
           ${listHtml(s.items, s.selectedId)}
           <div>${backToDashboard()}</div>
@@ -329,7 +344,9 @@ export function mount(root: HTMLElement): () => void {
     await list();
   };
 
-  root.addEventListener("click", (event) => {
+  // On the view's own element: the router reuses `root`, so a listener there would
+  // outlive the view and import a folder once per past visit.
+  content.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
     const row = target.closest<HTMLElement>("[data-receipt-id]");
     if (row?.dataset.receiptId && !target.closest("[data-action]")) {
@@ -343,6 +360,10 @@ export function mount(root: HTMLElement): () => void {
     if (target.closest("[data-action='import-receipts']")) {
       importInput.value = "";
       importInput.click();
+      return;
+    }
+    if (target.closest("[data-action='import-receipt-folder']")) {
+      void importFolder();
       return;
     }
     const archiveBtn = target.closest<HTMLElement>("[data-action='archive-receipt']");
@@ -409,7 +430,6 @@ export function mount(root: HTMLElement): () => void {
  *  against `/:id/parse`); the server matches each receipt once it is read. */
 const importFiles = async (picked: File[]): Promise<void> => {
   if (picked.length === 0) return;
-  const plural = (n: number): string => `${n} receipt${n !== 1 ? "s" : ""}`;
   receiptsAtom.set({
     ...receiptsAtom.get(),
     status: "saving",
@@ -431,8 +451,64 @@ const importFiles = async (picked: File[]): Promise<void> => {
     });
     return;
   }
-  const imported = uploaded.data.filter((r) => r.id);
-  const uploadFailed = uploaded.data.filter((r) => !r.id).map((r) => `${r.name}: ${r.error}`);
+  await followImport(uploaded.data);
+};
+
+/** Picks a folder, says what would be sent, and sends it once confirmed: one
+ *  request per picture, so the banner can count them. */
+const importFolder = async (): Promise<void> => {
+  const banner = (status: "idle" | "saving" | "error", message: string): void =>
+    receiptsAtom.set({ ...receiptsAtom.get(), status, message });
+  try {
+    const res = await api.scanReceiptFolder();
+    if (!res.success) return banner("error", res.error ?? "Could not read the folder");
+    const scan = res.data;
+    if (!scan) return;
+    const left = folderLeftovers(scan);
+    if (scan.files.length === 0) {
+      return banner("idle", [`Nothing to send from ${scan.folder}`, ...left].join(" · "));
+    }
+    const ok = await confirmDialog(
+      `Send ${plural(scan.files.length)}?`,
+      [`From ${scan.folder}, subfolders included.`, ...left.map((l) => `${l}.`)].join(" "),
+      "Send",
+      "btn-primary",
+    );
+    if (!ok) return;
+    const results: UploadResult[] = [];
+    for (const [i, path] of scan.files.entries()) {
+      banner("saving", `Uploading ${i + 1} of ${plural(scan.files.length)}...`);
+      const sent = await api.uploadReceiptPath(path).catch((e) => ({ success: false, data: null, error: String(e) }));
+      results.push({
+        name: path.split("/").pop() ?? path,
+        id: sent.success ? (sent.data ?? null) : null,
+        error: sent.error ?? null,
+      });
+    }
+    await followImport(results);
+  } catch (e) {
+    banner("error", `Could not import the folder: ${e}`);
+  }
+};
+
+interface UploadResult {
+  name: string;
+  id: string | null;
+  error: string | null;
+}
+
+function plural(n: number): string {
+  return `${n} receipt${n !== 1 ? "s" : ""}`;
+}
+
+/** How long to wait without any receipt finishing before giving up watching.
+ *  The server reads a few at a time, so a folder takes a while in all. */
+const STALLED_MS = 180_000;
+
+/** Watches uploaded receipts until each is read, then sums up the import. */
+const followImport = async (uploads: UploadResult[]): Promise<void> => {
+  const imported = uploads.filter((r) => r.id);
+  const uploadFailed = uploads.filter((r) => !r.id).map((r) => `${r.name}: ${r.error}`);
   if (imported.length === 0) {
     receiptsAtom.set({
       ...receiptsAtom.get(),
@@ -452,6 +528,8 @@ const importFiles = async (picked: File[]): Promise<void> => {
         const selected = current.selectedId
           ? res.data.find((r) => r.id === current.selectedId) ?? null
           : null;
+        // Leave the view alone when nothing moved: a folder is watched for minutes.
+        if (current.message === message && JSON.stringify(current.items) === JSON.stringify(res.data)) return true;
         receiptsAtom.set({
           items: res.data,
           selectedId: selected?.id ?? null,
@@ -466,11 +544,11 @@ const importFiles = async (picked: File[]): Promise<void> => {
     return false;
   };
 
-  const deadline = Date.now() + 120_000;
+  let deadline = Date.now() + STALLED_MS;
   const unresolved = new Set(ids);
   /** Upload responses already account for every receipt; parse result is
-   *  tracked here: value = final `parseError` text when resolved, null when
-   *  the poll ran out before the OCR did. */
+   *  tracked here: the final `parseError`, null when it was
+   *  read. One still in `unresolved` at the end ran out of time. */
   const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
   const parseOutcome = new Map<string, string | null>();
   while (Date.now() < deadline && unresolved.size > 0) {
@@ -484,11 +562,10 @@ const importFiles = async (picked: File[]): Promise<void> => {
       if (row.parsed || row.parseError) {
         parseOutcome.set(id, row.parseError);
         unresolved.delete(id);
+        deadline = Date.now() + STALLED_MS;
       }
     }
   }
-  for (const id of unresolved) parseOutcome.set(id, null);
-
   // Nothing is booked from a receipt: the server has matched each one that
   // parsed (store, transaction, lines) and its page shows what it did.
   await refreshQuiet("");
@@ -497,25 +574,19 @@ const importFiles = async (picked: File[]): Promise<void> => {
     .map(([id, err]) => `${idShort(id)}: ${err}`);
   const notes = [
     ...(parseFailed.length ? [`${plural(parseFailed.length)} did not parse (${parseFailed.join("; ")})`] : []),
-    ...(unresolvedCount(parseOutcome) > 0
-      ? [`${plural(unresolvedCount(parseOutcome))} still parsing`]
-      : []),
+    ...(unresolved.size > 0 ? [`${plural(unresolved.size)} still parsing`] : []),
     ...(uploadFailed.length ? [`uploads failed: ${uploadFailed.join("; ")}`] : []),
   ];
   receiptsAtom.set({
     ...receiptsAtom.get(),
     status: notes.length ? "idle" : "saved",
-    message: notes.length ? notes.join(" · ") : `Imported ${plural(ids.length)}; each one is matched on its page`,
+    message: notes.length ? [`Sent ${plural(ids.length)}`, ...notes].join(" · ") : `Imported ${plural(ids.length)}; each one is matched on its page`,
   });
 };
 
 /** Short label for a receipt id in the summary line. */
 function idShort(id: string): string {
   return id.slice(0, 8);
-}
-
-function unresolvedCount(parseOutcome: Map<string, string | null>): number {
-  return [...parseOutcome.values()].filter((v) => v === null).length;
 }
 
 /** Reads a picked file as its data URL; the upload command strips the

@@ -28,6 +28,9 @@ const MAX_STATEMENT_BYTES: usize = 32 * 1024 * 1024;
 /// a heavy single-page app can run past axum's 2 MB default.
 const MAX_URL_CONTENT_BYTES: usize = 16 * 1024 * 1024;
 
+/// See [`AppState::ocr_slots`].
+const OCR_AT_ONCE: usize = 2;
+
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<Config>,
@@ -36,6 +39,10 @@ pub struct AppState {
     /// Fallback chain for receipt OCR, `None` when no vision model is assigned.
     /// Handlers check this to report `503` instead of calling a model.
     pub ocr: Option<Arc<ai::ModelChain>>,
+    /// Receipts being read at once; the rest wait their turn. A folder sent in
+    /// one go would otherwise hit the first model's rate limit and fall through
+    /// to the weaker ones.
+    pub ocr_slots: Arc<tokio::sync::Semaphore>,
     /// Fallback chain for receipt-matching assists.
     pub matching: Option<Arc<ai::ModelChain>>,
     /// Fallback chain for reading statement activity out of PDFs.
@@ -65,6 +72,7 @@ impl AppState {
             db,
             logs: logs::new_buffer(200),
             ocr,
+            ocr_slots: Arc::new(tokio::sync::Semaphore::new(OCR_AT_ONCE)),
             matching,
             statement_extraction,
             http,
