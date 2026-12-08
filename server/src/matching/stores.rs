@@ -113,7 +113,7 @@ impl Store {
 }
 
 /// What a reading says about who issued it, cleaned.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Issuer {
     pub merchant: String,
     pub brand: Option<String>,

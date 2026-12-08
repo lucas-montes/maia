@@ -88,6 +88,7 @@ receipt.
 |---|---|
 | the picture | `receipt_pictures/<id>.<ext>` beside the database, or the archive |
 | the extracted JSON | `receipts.parsed_json` |
+| what the model read, when the user corrected it | `receipts.model_json`, since migration v23 |
 | the model that read it | `receipts.parsed_model`, as `<config id> (<provider model>)`, since migration v18 |
 | the last failure, naming every model tried | `receipts.parse_error` |
 | every attempt, with the raw answer, timing and tokens | `receipt_readings`, since migration v21 |
@@ -154,8 +155,6 @@ this reading".
 - **A failed check does not try the next model.** That would change which
   model wins, so it should wait until the checks have proved reliable on real
   receipts.
-- **A reading cannot be corrected**, so there is no correct version to score
-  models against. Store, link and line choices correct the matching only.
 - **AI proposals that were not accepted** are not kept.
 
 ## Where the picture is

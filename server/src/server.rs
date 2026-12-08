@@ -215,6 +215,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/receipt-pictures/:id/parse", get(crate::handlers::receipt_ocr::get_receipt_parse).post(crate::handlers::receipt_ocr::reparse_receipt_picture))
         .route("/receipt-pictures/:id/picture", get(crate::handlers::receipt_ocr::get_receipt_picture))
         .route("/receipt-pictures/:id/readings", get(crate::handlers::receipt_ocr::get_receipt_readings))
+        .route("/receipt-pictures/:id/reading", axum::routing::put(crate::handlers::matching::put_reading))
         .route("/receipt-pictures/:id/confirm", post(crate::handlers::receipt_confirm::confirm_receipt))
         .route("/receipt-pictures/:id/delete", post(crate::handlers::receipt_delete::delete_receipt))
         .route("/receipt-pictures/:id/reopen", post(crate::handlers::receipt_confirm::reopen_receipt))

@@ -173,6 +173,8 @@ export interface Receipt {
   linkSource: string | null;
   /** When the user confirmed it, which locks it; null is still to review. */
   confirmedAt: number | null;
+  /** The user changed what the model read. */
+  corrected: boolean;
 }
 
 /** A staged statement section or provider bucket, as `GET /statements` returns it. */
@@ -1268,6 +1270,7 @@ export interface MatchingPage {
   /** Which saved model read the receipt image. */
   readBy: string | null;
   confirmedAt?: number | null;
+  corrected?: boolean;
   /** Absent from a server older than the checks. */
   checks?: ReceiptCheck[];
   readings?: ReadingAttempt[];

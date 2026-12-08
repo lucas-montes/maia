@@ -7,6 +7,7 @@
 //! - [`transactions`]: the statement transaction the receipt paid for.
 //! - [`products`]: each line's ingredient, and the price it records.
 //! - [`assist`]: on demand, the model's proposals for what the rules left.
+//! - [`correct`]: the user fixes the reading, and what came of it follows.
 //! - [`effects`]: every change a receipt made, so each can be undone.
 //!
 //! Every decision records who made it: `auto` (a rule), `ai` (an accepted
@@ -14,6 +15,7 @@
 //! is remembered so the rule does not make the same decision again.
 
 pub mod assist;
+pub mod correct;
 pub mod effects;
 pub mod products;
 pub mod stores;

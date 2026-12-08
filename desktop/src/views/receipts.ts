@@ -5,6 +5,7 @@ import { checklistDialog, confirmDialog, toast } from "../lib/overlay";
 import { beforeConfirming, deletionChoices, folderLeftovers } from "../lib/receiptPage";
 import { addressLine, isOldReading, readReading } from "../lib/receiptReading";
 import { receiptsAtom } from "../lib/stores";
+import { openReceiptEditor } from "./receiptEditor";
 import { mountReceiptPage } from "./receiptPage";
 import { backToDashboard, panelClose, panelOpen, statusBanner } from "./shared";
 
@@ -164,6 +165,8 @@ function readingHtml(r: Receipt): string {
         <h3 class="text-sm font-medium text-ink-200">Reading</h3>
         <div class="flex items-center gap-2">
           ${isOldReading(reading) ? `<span class="text-xs text-warn-400">read by the old reader</span>` : ""}
+          ${r.corrected ? `<span class="text-xs text-ok-400">corrected by you</span>` : ""}
+          ${r.confirmedAt || r.uploadStatus === 4 ? "" : `<button class="btn btn-secondary btn-xs" type="button" data-action="correct-receipt" data-receipt-id="${id}" title="Fix what was read wrong: the shop, the date, the total or the lines. The picture is shown beside the form.">Correct…</button>`}
           ${reread}
         </div>
       </div>
@@ -426,6 +429,17 @@ export function mount(root: HTMLElement): () => void {
     if (reopenBtn?.dataset.receiptId) void reopen(reopenBtn.dataset.receiptId);
     const deleteBtn = target.closest<HTMLElement>("[data-action='delete-receipt']");
     if (deleteBtn?.dataset.receiptId) void remove(deleteBtn.dataset.receiptId);
+    const correctBtn = target.closest<HTMLElement>("[data-action='correct-receipt']");
+    if (correctBtn?.dataset.receiptId) {
+      const receipt = receiptsAtom.get().items.find((x) => x.id === correctBtn.dataset.receiptId);
+      if (receipt)
+        openReceiptEditor(receipt, () => {
+          // The matching page shows the old reading's lines; have it loaded again.
+          pageFor = null;
+          void list().then(() => toast("Correction saved", "ok"));
+        });
+      return;
+    }
     const reparseBtn = target.closest<HTMLElement>("[data-action='reparse-receipt']");
     if (reparseBtn?.dataset.receiptId) {
       void reparse(reparseBtn.dataset.receiptId);
@@ -439,6 +453,10 @@ export function mount(root: HTMLElement): () => void {
   /** Asks the server to read the receipt again, then watches the row until
    *  the new reading (or its error) lands, as the import does. */
   const reparse = async (id: string): Promise<void> => {
+    if (receiptsAtom.get().items.find((x) => x.id === id)?.corrected) {
+      const ok = await confirmDialog("Read again?", "A new reading replaces your corrections.", "Read again");
+      if (!ok) return;
+    }
     const before = receiptsAtom.get().items.find((x) => x.id === id)?.updatedAt ?? 0;
     receiptsAtom.set({ ...receiptsAtom.get(), status: "saving", message: "Reading the receipt again..." });
     try {

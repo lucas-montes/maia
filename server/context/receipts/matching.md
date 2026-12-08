@@ -138,6 +138,32 @@ suggested, and so is a matching barcode.
 that changes a line's printed name makes its match stale. Deposits, bags and
 fees are never matched.
 
+## Correcting a reading
+
+`PUT /receipt-pictures/:id/reading {base, reading, from}`
+(`src/matching/correct.rs`; the desktop's form is `views/receiptEditor.ts`,
+its logic `lib/receiptEdit.ts`). `base` is the `parsed_json` it was made from,
+and `from` says which of its lines each line was (null for a new one). A
+reading that changed meanwhile, is being read, or is confirmed answers `409`.
+
+What came of the misread values follows, in one transaction:
+
+| Corrected | What follows |
+|---|---|
+| a line | it stays matched, and its price is recorded again; a new name is learned |
+| a line removed, or no longer a product | its price goes |
+| the date | the prices move to that day |
+| the shop, its country or tax number | what the misread values taught the store is taken back; an automatic store is looked for again, a chosen one is kept and taught the right values |
+| the total, date or currency | an automatic link that no longer passes is dropped, and the rules look again; a link by hand or AI stays |
+
+A price edited by hand is left alone. If no store fits any more, the matched
+lines whose price needs one are open again.
+
+`receipts.model_json` (v23) keeps what the model read while the reading is
+corrected, and is NULL when the reading is the model's own. "Read again"
+replaces a correction, after asking. VAT, the address and product codes cannot
+be corrected in the form.
+
 ## Confirming a receipt
 
 `receipts.confirmed_at` (v22) says the user checked the receipt and it is
@@ -155,13 +181,12 @@ done. NULL is still to review. `POST /receipt-pictures/:id/confirm` and
 - **The picture** moves to `<archive dir>/<id>/receipt.<ext>` with a
   `receipt.json` of the reading, store and model as confirmed. Reopening moves
   it back. A missing picture blocks neither.
-- **Comparing models:** of the receipts each model read, how many were
-  confirmed. It does not mean every field was right, since a reading cannot
-  be corrected yet.
+- **Comparing models:** a confirmed receipt without `model_json` was read right
+  the first time, as far as the user checked.
 
 ```sql
-SELECT parsed_model, count(*) AS read, count(confirmed_at) AS confirmed
-  FROM receipts WHERE deleted_at IS NULL AND parsed = 1 GROUP BY parsed_model;
+SELECT parsed_model, count(*) AS confirmed, sum(model_json IS NULL) AS right_first_time
+  FROM receipts WHERE deleted_at IS NULL AND confirmed_at IS NOT NULL GROUP BY parsed_model;
 ```
 
 ## Deleting a receipt
@@ -202,6 +227,7 @@ opens a small form, then the match.
 | `PUT`/`DELETE /receipt-pictures/:id/lines/:line` | match a line (`{ingredientId, packageGrams?, sourceUrl?, source?}`), or unmatch it and forget the name |
 | `POST /receipt-pictures/:id/effects/:effect/undo` | undo one effect; `409` when its target changed since |
 | `POST /receipt-pictures/:id/assist` | AI proposals |
+| `PUT /receipt-pictures/:id/reading` | correct what was read |
 | `POST /receipt-pictures/:id/confirm`, `/reopen` | lock a checked receipt and file its picture, or unlock it |
 | `POST /receipt-pictures/:id/delete {undo}` | delete the receipt and its picture, and undo the chosen effects |
 | `GET /receipt-pictures/:id/readings` | every attempt at reading it, with the model's raw text |

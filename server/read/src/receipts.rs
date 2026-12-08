@@ -36,13 +36,15 @@ pub struct Receipt {
     pub link_source: Option<String>,
     /// When the user confirmed it; `None` is still to review.
     pub confirmed_at: Option<i64>,
+    /// The user changed what the model read.
+    pub corrected: bool,
 }
 
 const RECEIPT_COLUMNS: &str = "id, local_path, remote_path, upload_status, parsed, parsed_json, \
      parse_error, transaction_id, archived_path, archived_at, created_at, updated_at";
 
 /// [`RECEIPT_COLUMNS`] plus the matching columns (server migration v16) and
-/// `confirmed_at` (v22), or NULLs on a database the server has not migrated yet.
+/// `confirmed_at` and `model_json` (v22, v23), or NULLs on a database the server has not migrated yet.
 fn receipt_columns(conn: &Connection) -> String {
     let extra = if column_exists(conn, "receipts", "store_id") {
         "store_id, store_source, link_source"
@@ -50,7 +52,8 @@ fn receipt_columns(conn: &Connection) -> String {
         "NULL, NULL, NULL"
     };
     let confirmed = if column_exists(conn, "receipts", "confirmed_at") { "confirmed_at" } else { "NULL" };
-    format!("{RECEIPT_COLUMNS}, {extra}, {confirmed}")
+    let corrected = if column_exists(conn, "receipts", "model_json") { "model_json IS NOT NULL" } else { "0" };
+    format!("{RECEIPT_COLUMNS}, {extra}, {confirmed}, {corrected}")
 }
 
 /// Builds a [`Receipt`] from a `receipts` row, columns in `receipt_columns` order.
@@ -72,6 +75,7 @@ fn map_receipt(r: &rusqlite::Row<'_>) -> rusqlite::Result<Receipt> {
         store_source: r.get(13)?,
         link_source: r.get(14)?,
         confirmed_at: r.get(15)?,
+        corrected: r.get(16)?,
     })
 }
 

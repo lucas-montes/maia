@@ -190,6 +190,7 @@ pub async fn upload_receipt_picture(
                                            upload_status = excluded.upload_status,
                                            parsed = 0,
                                            parsed_json = NULL,
+                                           model_json = NULL,
                                            parse_error = NULL,
                                            updated_at = excluded.updated_at,
                                            deleted_at = NULL",
@@ -356,7 +357,7 @@ async fn run_ocr(
             let conn = db_pool.get().unwrap();
             let _ = conn.execute(
                 "UPDATE receipts SET parsed = 1, parsed_json = ?1, parse_error = NULL, upload_status = ?2,
-                        updated_at = ?3, parsed_model = ?5 WHERE id = ?4",
+                        updated_at = ?3, parsed_model = ?5, model_json = NULL WHERE id = ?4",
                 rusqlite::params![json_text, UPLOAD_STATUS_UPLOADED, now, id, read_by],
             );
             if let Err(e) = crate::matching::after_parse(&conn, &id, now) {

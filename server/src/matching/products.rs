@@ -86,7 +86,7 @@ pub fn price_of(item: &ParsedItem) -> (f64, Option<f64>) {
 }
 
 /// A live match of the line, unless the line now reads as something else.
-fn current_match(
+pub(super) fn current_match(
     conn: &Connection,
     receipt_id: &str,
     line: usize,

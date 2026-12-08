@@ -351,7 +351,18 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
     // NULL = still to review, which is what every older receipt is, archived
     // or not: archiving never meant it was checked.
     (22, Step::Guarded(add_receipt_confirmed_at)),
+    // What the model read, kept when the user corrects it (`matching::correct`).
+    // NULL = the current reading is the model's own.
+    (23, Step::Guarded(add_receipt_model_json)),
 ];
+
+/// v23: `receipts.model_json`.
+fn add_receipt_model_json(conn: &Connection) -> anyhow::Result<()> {
+    if !column_exists(conn, "receipts", "model_json")? {
+        conn.execute_batch("ALTER TABLE receipts ADD COLUMN model_json TEXT")?;
+    }
+    Ok(())
+}
 
 /// v22: `receipts.confirmed_at`.
 fn add_receipt_confirmed_at(conn: &Connection) -> anyhow::Result<()> {
@@ -467,7 +478,7 @@ fn add_receipt_matching(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 22;
+pub const LATEST_VERSION: i64 = 23;
 
 /// The v1 schema, exactly as it shipped.
 ///

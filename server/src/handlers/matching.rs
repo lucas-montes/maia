@@ -20,7 +20,9 @@ use crate::{
     error::ErrorBody,
     handlers::attempts_json,
     matching::{self, MANUAL, effects, products, stores, transactions},
-    receipt_checks, receipt_readings,
+    receipt_checks,
+    receipt_ocr::ParsedReceipt,
+    receipt_readings,
     server::AppState,
 };
 
@@ -147,11 +149,17 @@ pub async fn get_matching(
         Some(s) => stores::load(&conn, s).map_err(internal)?,
         None => None,
     };
-    let (transaction_id, link_source, read_by, confirmed_at): (Option<String>, Option<String>, Option<String>, Option<i64>) = conn
+    let (transaction_id, link_source, read_by, confirmed_at, corrected): (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<i64>,
+        bool,
+    ) = conn
         .query_row(
-            "SELECT transaction_id, link_source, parsed_model, confirmed_at FROM receipts WHERE id = ?1",
+            "SELECT transaction_id, link_source, parsed_model, confirmed_at, model_json IS NOT NULL FROM receipts WHERE id = ?1",
             rusqlite::params![id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .map_err(internal)?;
     let (recommendations, candidates, lines) = match &reading {
@@ -179,6 +187,8 @@ pub async fn get_matching(
         // reading older than the column.
         "readBy": read_by,
         "confirmedAt": confirmed_at,
+        // The user changed what the model read.
+        "corrected": corrected,
         // Run on the current reading, so one older than the checks has them too.
         "checks": reading.as_ref().map(|r| receipt_checks::run(r, chrono::Utc::now().date_naive())).unwrap_or_default(),
         // Every model call made to read it, without the texts.
@@ -218,6 +228,46 @@ where
         tx.commit().map_err(internal)?;
     }
     get_matching(State(state), Path(id)).await
+}
+
+#[derive(Deserialize)]
+pub struct CorrectedReading {
+    /// The `parsed_json` the correction was made from. `from` counts its lines,
+    /// so a reading that changed meanwhile refuses it.
+    pub base: String,
+    pub reading: ParsedReceipt,
+    /// For each line, which line of `base` it was; null for a new one.
+    pub from: Vec<Option<usize>>,
+}
+
+/// `PUT /receipt-pictures/:id/reading` — the user corrects what was read.
+pub async fn put_reading(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(mut body): Json<CorrectedReading>,
+) -> Result<Json<Value>, ApiError> {
+    let receipt = id.clone();
+    act(state, id, None, move |conn, now| {
+        let (current, status): (Option<String>, i64) = conn
+            .query_row(
+                "SELECT parsed_json, upload_status FROM receipts WHERE id = ?1",
+                rusqlite::params![receipt],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(internal)?;
+        if status == super::receipt_ocr::UPLOAD_STATUS_PARSING {
+            return Err(error(StatusCode::CONFLICT, "the receipt is being read; correct it once that is done"));
+        }
+        if current.as_deref() != Some(body.base.as_str()) {
+            return Err(error(StatusCode::CONFLICT, "the reading changed meanwhile; open it again"));
+        }
+        let old = matching::reading(conn, &receipt)
+            .map_err(internal)?
+            .ok_or_else(|| bad("the receipt has not been read"))?;
+        matching::correct::validate(&mut body.reading, &body.from, old.items.len()).map_err(bad)?;
+        matching::correct::apply(conn, &receipt, &body.reading, &body.from, now).map_err(internal)
+    })
+    .await
 }
 
 #[derive(Deserialize)]
