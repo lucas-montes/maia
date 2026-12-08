@@ -1059,6 +1059,126 @@ mod tests {
         handle.abort();
     }
 
+    /// Two copies of one receipt; the first made a store and a price, taught
+    /// both names and holds the transaction.
+    async fn delete_fixture(tag: &str) -> (std::path::PathBuf, crate::db::DbPool, u16, tokio::task::JoinHandle<()>) {
+        let (dir, pool, config) = archive_fixture(tag);
+        let reading = serde_json::json!({
+            "merchant": "LIDL HRVATSKA d.o.o.", "brand": "Lidl", "country": "HR",
+            "date": "2026-11-01T10:00:00", "total": 1.99, "currency": "EUR",
+            "items": [{"name": "BANANE", "price": 1.99, "currency": "EUR"}]
+        }).to_string();
+        {
+            let conn = pool.get().unwrap();
+            conn.execute("UPDATE receipts SET parsed_json = ?1, upload_status = 2 WHERE id = 'r1'", [&reading]).unwrap();
+            conn.execute(
+                "INSERT INTO receipts (id, local_path, upload_status, parsed, parsed_json, created_at, updated_at)
+                 VALUES ('r2', '', 2, 1, ?1, 2000, 2000)", [&reading]).unwrap();
+            conn.execute(
+                "INSERT INTO ingredients (id, name, calories_per100g, protein_per100g, carbs_per100g, fat_per100g, created_at, updated_at)
+                 VALUES ('banana', 'Banana', 89, 1, 23, 0, 1, 1)", []).unwrap();
+            let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 2).unwrap().and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp_millis();
+            conn.execute(
+                "INSERT INTO transactions (id, type, amount, currency_code, amount_base, rate_used, date, note, is_draft, created_at, updated_at)
+                 VALUES ('t1', 'expense', 1.99, 'EUR', 1.99, 1.0, ?1, 'LIDL HRVATSKA', 0, 1, 1)", [day]).unwrap();
+        }
+        let (port, handle) = crate::server::start_test_server_with_config(config, pool.clone()).await;
+        for (method, path, body) in [
+            ("POST", "store", serde_json::json!({"name": "Lidl Hrvatska"})),
+            ("PUT", "lines/0", serde_json::json!({"ingredientId": "banana"})),
+            ("PUT", "transaction", serde_json::json!({"transactionId": "t1"})),
+        ] {
+            let resp = reqwest::Client::new()
+                .request(method.parse().unwrap(), format!("http://127.0.0.1:{port}/receipt-pictures/r1/{path}"))
+                .header("Authorization", "Bearer test-key").json(&body).send().await.unwrap();
+            assert_eq!(resp.status(), 200, "{path}: {}", resp.text().await.unwrap());
+        }
+        (dir, pool, port, handle)
+    }
+
+    fn effect_id(pool: &crate::db::DbPool, kind: &str) -> String {
+        pool.get().unwrap()
+            .query_row("SELECT id FROM receipt_effects WHERE receipt_id = 'r1' AND kind = ?1", [kind], |r| r.get(0))
+            .unwrap_or_else(|e| panic!("{kind}: {e}"))
+    }
+
+    async fn delete_r1(port: u16, undo: &[String]) -> (u16, serde_json::Value) {
+        let resp = reqwest::Client::new()
+            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r1/delete"))
+            .header("Authorization", "Bearer test-key")
+            .json(&serde_json::json!({ "undo": undo })).send().await.unwrap();
+        (resp.status().as_u16(), resp.json().await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn deleting_a_receipt_undoes_only_what_was_chosen() {
+        let (dir, pool, port, handle) = delete_fixture("delete").await;
+        let count = |sql: &str| -> i64 { pool.get().unwrap().query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(count("SELECT count(*) FROM ingredient_prices WHERE deleted_at IS NULL"), 1);
+
+        let (status, body) = delete_r1(port, &[effect_id(&pool, "price_recorded")]).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["pictureRemoved"], true);
+        assert!(!dir.join("receipt_pictures/r1.jpg").exists());
+        assert_eq!(count("SELECT count(*) FROM receipts WHERE id = 'r1' AND deleted_at IS NULL"), 0);
+        assert_eq!(count("SELECT count(*) FROM stores WHERE name = 'Lidl Hrvatska' AND deleted_at IS NULL"), 1, "the store stays");
+        assert!(count("SELECT count(*) FROM product_aliases") > 0, "so does the learned name");
+        assert_eq!(count("SELECT count(*) FROM transactions WHERE id = 't1' AND deleted_at IS NULL"), 1);
+        // The other copy takes the transaction the first one held.
+        assert_eq!(count("SELECT count(*) FROM transactions WHERE id = 't1' AND receipt_id = 'r2'"), 1);
+        assert_eq!(delete_r1(port, &[]).await.0, 404, "it is gone");
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn a_delete_that_cannot_undo_something_changes_nothing() {
+        let (dir, pool, port, handle) = delete_fixture("delete-conflict").await;
+        // The store goes, but its price is kept: the price still needs it.
+        let store = effect_id(&pool, "store_created");
+        let (status, body) = delete_r1(port, &[effect_id(&pool, "product_alias_learned"), store.clone()]).await;
+        assert_eq!(status, 409, "{body}");
+        assert!(body["message"].as_str().unwrap().contains("Lidl Hrvatska"), "{body}");
+        assert!(dir.join("receipt_pictures/r1.jpg").exists());
+        {
+            let conn = pool.get().unwrap();
+            let kept: i64 = conn.query_row(
+                "SELECT (SELECT count(*) FROM receipts WHERE id = 'r1' AND deleted_at IS NULL AND transaction_id = 't1')
+                      + (SELECT count(*) > 0 FROM product_aliases)", [], |r| r.get(0)).unwrap();
+            assert_eq!(kept, 2, "the receipt, its link and the name are as they were");
+        }
+        // With the price, in any order, the store can go.
+        let (status, body) = delete_r1(port, &[store, effect_id(&pool, "price_recorded")]).await;
+        assert_eq!(status, 200, "{body}");
+        handle.abort();
+    }
+
+    /// `remote_path` can come from a phone: a delete must not follow it to
+    /// another file beside the database.
+    #[tokio::test]
+    async fn deleting_a_receipt_only_removes_a_picture() {
+        let (dir, pool, config) = archive_fixture("delete-path");
+        pool.get().unwrap().execute("UPDATE receipts SET remote_path = 'maia.db' WHERE id = 'r1'", []).unwrap();
+        let (port, handle) = crate::server::start_test_server_with_config(config, pool).await;
+        let (status, body) = delete_r1(port, &[]).await;
+        assert_eq!((status, &body["pictureRemoved"]), (200, &serde_json::json!(false)));
+        assert!(dir.join("maia.db").exists());
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn deleting_an_archived_receipt_clears_its_folder() {
+        let (dir, pool, config) = archive_fixture("delete-archived");
+        let (port, handle) = crate::server::start_test_server_with_config(config, pool).await;
+        let resp = reqwest::Client::new()
+            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r1/archive"))
+            .header("Authorization", "Bearer test-key").send().await.unwrap();
+        assert_eq!(resp.status(), 200);
+        assert_eq!(delete_r1(port, &[]).await.0, 200);
+        assert!(!dir.join("receipts_archive/r1").exists());
+        assert!(dir.join("receipts_archive").exists());
+        handle.abort();
+    }
+
     #[tokio::test]
     async fn restore_refuses_a_receipt_that_was_never_archived() {
         let (_dir, pool, config) = archive_fixture("restore-unarchived");

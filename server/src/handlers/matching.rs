@@ -24,9 +24,9 @@ use crate::{
     server::AppState,
 };
 
-type ApiError = (StatusCode, Json<ErrorBody>);
+pub(super) type ApiError = (StatusCode, Json<ErrorBody>);
 
-fn error(status: StatusCode, message: impl Into<String>) -> ApiError {
+pub(super) fn error(status: StatusCode, message: impl Into<String>) -> ApiError {
     (
         status,
         Json(ErrorBody {
@@ -35,11 +35,11 @@ fn error(status: StatusCode, message: impl Into<String>) -> ApiError {
     )
 }
 
-fn internal(e: impl std::fmt::Display) -> ApiError {
+pub(super) fn internal(e: impl std::fmt::Display) -> ApiError {
     error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
 }
 
-fn bad(e: impl std::fmt::Display) -> ApiError {
+pub(super) fn bad(e: impl std::fmt::Display) -> ApiError {
     error(StatusCode::BAD_REQUEST, e.to_string())
 }
 
@@ -60,7 +60,7 @@ pub fn proposed_by(source: &str, model: Option<&str>) -> Option<String> {
         .flatten()
 }
 
-fn ensure_receipt(conn: &rusqlite::Connection, id: &str) -> Result<(), ApiError> {
+pub(super) fn ensure_receipt(conn: &rusqlite::Connection, id: &str) -> Result<(), ApiError> {
     let exists: bool = conn
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM receipts WHERE id = ?1 AND deleted_at IS NULL)",
@@ -88,7 +88,7 @@ pub struct EffectView {
     pub target_live: bool,
 }
 
-fn describe(conn: &rusqlite::Connection, e: effects::Effect) -> rusqlite::Result<EffectView> {
+pub(super) fn describe(conn: &rusqlite::Connection, e: effects::Effect) -> rusqlite::Result<EffectView> {
     use rusqlite::OptionalExtension;
     let (label, live): (Option<String>, bool) = match e.target_table.as_str() {
         "stores" => conn

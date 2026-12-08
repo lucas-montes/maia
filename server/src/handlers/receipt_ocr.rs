@@ -38,7 +38,7 @@ const UPLOAD_STATUS_UPLOADED: i64 = 2;
 const UPLOAD_STATUS_ERROR: i64 = 3;
 const UPLOAD_STATUS_PARSING: i64 = 4;
 
-fn db_dir(state: &AppState) -> PathBuf {
+pub(super) fn db_dir(state: &AppState) -> PathBuf {
     state
         .config
         .db_path
@@ -48,7 +48,7 @@ fn db_dir(state: &AppState) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-fn picture_dir(state: &AppState) -> PathBuf {
+pub(super) fn picture_dir(state: &AppState) -> PathBuf {
     db_dir(state).join(PICTURE_SUBDIR)
 }
 

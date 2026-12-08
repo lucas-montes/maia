@@ -753,6 +753,14 @@ export const api = {
   matchingRequest: <T = MatchingPage>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown) =>
     invoke<Envelope<T>>("matching_request", { method, path, body: body ?? null }),
 
+  /** Deletes a receipt and its picture, undoing the given effects with it. */
+  deleteReceipt: (id: string, undo: string[]) =>
+    invoke<Envelope<{ id: string; undone: number; pictureRemoved: boolean }>>("matching_request", {
+      method: "POST",
+      path: `/receipt-pictures/${encodeURIComponent(id)}/delete`,
+      body: { undo },
+    }),
+
   reparseReceipt: (id: string) => invoke<Envelope<Receipt>>("reparse_receipt", { id }),
 
   listTasks: () => invoke<Envelope<Todo[]>>("list_tasks"),

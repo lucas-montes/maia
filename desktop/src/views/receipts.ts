@@ -1,8 +1,8 @@
 import { api, type Receipt } from "../lib/api";
 import { escapeHtml, formatEpoch, setHtml } from "../lib/dom";
 import { refreshIcons } from "../lib/icons";
-import { confirmDialog } from "../lib/overlay";
-import { folderLeftovers } from "../lib/receiptPage";
+import { checklistDialog, confirmDialog, toast } from "../lib/overlay";
+import { deletionChoices, folderLeftovers } from "../lib/receiptPage";
 import { addressLine, isOldReading, readReading } from "../lib/receiptReading";
 import { receiptsAtom } from "../lib/stores";
 import { mountReceiptPage } from "./receiptPage";
@@ -128,9 +128,10 @@ function detailHtml(r: Receipt): string {
       </div>` : ""}
 
       <div class="flex flex-wrap items-center gap-3">
-        <button class="btn btn-ghost btn-sm" type="button" data-action="receipts-back">← Back to list</button>
-        ${canArchive ? `<button class="btn btn-primary btn-sm" type="button" data-action="archive-receipt" data-receipt-id="${escapeHtml(r.id)}">Archive</button>` : ""}
-        ${canRestore ? `<button class="btn btn-secondary btn-sm" type="button" data-action="restore-receipt" data-receipt-id="${escapeHtml(r.id)}">Restore</button>` : ""}
+        <button class="btn btn-ghost btn-sm" type="button" data-action="receipts-back" title="Back to all receipts">← Back to list</button>
+        ${canArchive ? `<button class="btn btn-primary btn-sm" type="button" data-action="archive-receipt" data-receipt-id="${escapeHtml(r.id)}" title="File the picture away in the archive folder. Only moves the picture: it confirms nothing, and the receipt, its matches and its prices stay.">Archive</button>` : ""}
+        ${canRestore ? `<button class="btn btn-secondary btn-sm" type="button" data-action="restore-receipt" data-receipt-id="${escapeHtml(r.id)}" title="Move the picture back out of the archive folder">Restore</button>` : ""}
+        <button class="btn btn-ghost btn-sm text-err-400" type="button" data-action="delete-receipt" data-receipt-id="${escapeHtml(r.id)}" title="Delete this receipt and its picture. You choose which of its prices, names and stores go too.">Delete…</button>
       </div>
     </div>`;
 }
@@ -144,7 +145,7 @@ function money(value: number): string {
 function readingHtml(r: Receipt): string {
   const reading = readReading(r.parsedJson);
   const id = escapeHtml(r.id);
-  const reread = `<button class="btn btn-secondary btn-xs" type="button" data-action="reparse-receipt" data-receipt-id="${id}">Read again</button>`;
+  const reread = `<button class="btn btn-secondary btn-xs" type="button" data-action="reparse-receipt" data-receipt-id="${id}" title="Send the picture to the AI model again. A new reading replaces this one and is matched again; if it fails, this one stays.">Read again</button>`;
   if (!reading) {
     return r.remotePath || r.archivedPath
       ? `<div class="rounded border border-surface-800 bg-base-100 p-4"><div class="flex items-center justify-between"><h3 class="text-sm font-medium text-ink-200">Reading</h3>${reread}</div><div class="mt-2 text-sm text-ink-500">Not read yet.</div></div>`
@@ -234,11 +235,11 @@ export function mount(root: HTMLElement): () => void {
           <div class="flex items-center justify-between">
             <span class="text-sm text-ink-400">${s.items.length} receipt${s.items.length !== 1 ? "s" : ""}</span>
             <div class="flex flex-wrap gap-2">
-              <button class="btn btn-secondary btn-sm" type="button" data-action="import-receipts">
+              <button class="btn btn-secondary btn-sm" type="button" data-action="import-receipts" title="Choose one or more pictures to send to the server, which reads and matches each one">
                 <i data-lucide="image-plus" class="h-4 w-4"></i>
                 Import receipts
               </button>
-              <button class="btn btn-secondary btn-sm" type="button" data-action="import-receipt-folder">
+              <button class="btn btn-secondary btn-sm" type="button" data-action="import-receipt-folder" title="Send every picture in a folder and its subfolders. Skips the ones already imported, and asks before sending.">
                 <i data-lucide="folder-plus" class="h-4 w-4"></i>
                 Import folder
               </button>
@@ -344,6 +345,36 @@ export function mount(root: HTMLElement): () => void {
     await list();
   };
 
+  /** Deletes a receipt, after asking which of its changes go with it. */
+  const remove = async (id: string): Promise<void> => {
+    const fail = (message: string): void => receiptsAtom.set({ ...receiptsAtom.get(), status: "error", message });
+    try {
+      const page = await api.getReceiptMatching(id);
+      if (!page.success || !page.data) return fail(page.error ?? "Could not load what this receipt did");
+      const choices = deletionChoices(page.data.effects);
+      const undo = await checklistDialog(
+        "Delete this receipt?",
+        [
+          "The receipt and its picture are deleted for good.",
+          page.data.transactionId ? "Its transaction stays, without a receipt." : "",
+          choices.length ? "Tick what else to undo:" : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+        choices,
+      );
+      if (!undo) return;
+      const res = await api.deleteReceipt(id, undo);
+      if (!res.success) return fail(res.error ?? "Could not delete the receipt");
+      receiptsAtom.set({ ...receiptsAtom.get(), selectedId: null });
+      await list();
+      if (res.data?.pictureRemoved === false) toast("Receipt deleted, but its picture could not be removed", "err");
+      else toast("Receipt deleted", "ok");
+    } catch (e) {
+      fail(`Could not delete the receipt: ${e}`);
+    }
+  };
+
   // On the view's own element: the router reuses `root`, so a listener there would
   // outlive the view and import a folder once per past visit.
   content.addEventListener("click", (event) => {
@@ -370,6 +401,8 @@ export function mount(root: HTMLElement): () => void {
     if (archiveBtn?.dataset.receiptId) void archive(archiveBtn.dataset.receiptId);
     const restoreBtn = target.closest<HTMLElement>("[data-action='restore-receipt']");
     if (restoreBtn?.dataset.receiptId) void restore(restoreBtn.dataset.receiptId);
+    const deleteBtn = target.closest<HTMLElement>("[data-action='delete-receipt']");
+    if (deleteBtn?.dataset.receiptId) void remove(deleteBtn.dataset.receiptId);
     const reparseBtn = target.closest<HTMLElement>("[data-action='reparse-receipt']");
     if (reparseBtn?.dataset.receiptId) {
       void reparse(reparseBtn.dataset.receiptId);

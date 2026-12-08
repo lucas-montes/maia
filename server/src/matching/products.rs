@@ -614,6 +614,11 @@ fn undo_price(conn: &Connection, effect: &Effect, forget: bool, now: i64) -> Res
     Ok(())
 }
 
+/// Undoes a recorded price and nothing else: the learned name stays.
+pub fn undo_price_only(conn: &Connection, effect: &Effect, now: i64) -> Result<(), UndoError> {
+    undo_price(conn, effect, false, now)
+}
+
 /// Undo for the two product effects, called from [`effects::undo`].
 pub fn undo_effect(conn: &Connection, effect: &Effect, now: i64) -> Result<(), UndoError> {
     match effect.kind.as_str() {

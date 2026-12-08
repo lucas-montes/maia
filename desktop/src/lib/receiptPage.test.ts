@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ReadingAttempt, MatchingPage, ReceiptEffect } from "./api";
-import { attemptSummary, failedChecks, folderLeftovers, effectSentence, openItems, openTarget, recommendationSentence, splitEffects } from "./receiptPage";
+import { attemptSummary, deletionChoices, failedChecks, folderLeftovers, effectSentence, openItems, openTarget, recommendationSentence, splitEffects } from "./receiptPage";
 
 function effect(over: Partial<ReceiptEffect>): ReceiptEffect {
   return {
@@ -127,4 +127,16 @@ test("a folder import says what it leaves out", () => {
     "2 already imported or duplicated, skipped",
     "4 too large or unreadable, skipped (a, b, c and 1 more)",
   ]);
+});
+
+test("deleting offers prices ticked, what it taught unticked, and leaves out its own links", () => {
+  const choices = deletionChoices([
+    effect({ id: "created", kind: "store_created" }),
+    effect({ id: "on", kind: "store_resolved" }),
+    effect({ id: "link", kind: "transaction_linked", targetTable: "transactions" }),
+    effect({ id: "price", kind: "price_recorded", targetTable: "ingredient_prices" }),
+    effect({ id: "gone", kind: "price_recorded", targetLive: false }),
+    effect({ id: "undone", kind: "price_recorded", undoneAt: 5 }),
+  ]);
+  expect(choices.map((c) => [c.id, c.checked])).toEqual([["price", true], ["created", false]]);
 });

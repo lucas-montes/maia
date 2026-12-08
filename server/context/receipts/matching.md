@@ -138,6 +138,26 @@ suggested, and so is a matching barcode.
 that changes a line's printed name makes its match stale. Deposits, bags and
 fees are never matched.
 
+## Deleting a receipt
+
+`POST /receipt-pictures/:id/delete {undo: [effectId]}`
+(`src/handlers/receipt_delete.rs`). The receipt (soft delete, like every row),
+its picture and its transaction link always go. The transaction stays.
+
+Everything else the receipt did stays unless its effect is in `undo`. The
+desktop offers these as a checklist: prices ticked, learned names and stores
+not. Here undoing a price leaves the learned name, unlike Undo on the page, so
+that each choice stands alone. Prices and names are undone before stores,
+whatever the order sent. If one cannot be undone (edited since, or a store
+still in use), the answer is `409` and nothing is deleted.
+
+Afterwards the rules run over the other receipts, so a second copy can take
+the transaction. The row, its reading and its `receipt_readings` stay in the
+database, hidden.
+
+**Archiving is not a confirmation.** It only moves the picture to the archive
+folder. An archived receipt is matched like any other.
+
 ## Improve with AI
 
 `POST /receipt-pictures/:id/assist` sends the model the reading, the stores,
@@ -159,6 +179,7 @@ opens a small form, then the match.
 | `PUT`/`DELETE /receipt-pictures/:id/lines/:line` | match a line (`{ingredientId, packageGrams?, sourceUrl?, source?}`), or unmatch it and forget the name |
 | `POST /receipt-pictures/:id/effects/:effect/undo` | undo one effect; `409` when its target changed since |
 | `POST /receipt-pictures/:id/assist` | AI proposals |
+| `POST /receipt-pictures/:id/delete {undo}` | delete the receipt and its picture, and undo the chosen effects |
 | `GET /receipt-pictures/:id/readings` | every attempt at reading it, with the model's raw text |
 | `PUT /stores/:id/name {name, receiptId?}`, `PUT /stores/:id/details` | rename a store (an effect when `receiptId` is given), or edit its identifiers |
 | `GET /receipt-effects?table=&id=` | the receipts that changed a row (back links) |

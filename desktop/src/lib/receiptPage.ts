@@ -76,6 +76,18 @@ export function effectSentence(e: ReceiptEffect): string {
   }
 }
 
+/** What can be undone along with deleting a receipt. Prices are ticked: they
+ *  are this receipt's data. Stores and learned names are not: they are usually
+ *  still right, and later receipts use them. The receipt's own store and
+ *  transaction link go with it, so they are not a choice. */
+export function deletionChoices(effects: ReceiptEffect[]): { id: string; label: string; checked: boolean }[] {
+  const order = ["price_recorded", "product_alias_learned", "alias_learned", "store_filled", "store_renamed", "store_created"];
+  return effects
+    .filter((e) => e.undoneAt === null && e.targetLive && order.includes(e.kind))
+    .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))
+    .map((e) => ({ id: e.id, label: effectSentence(e), checked: e.kind === "price_recorded" }));
+}
+
 /** Where an effect's target lives in the app, if it can be opened. */
 export function openTarget(e: ReceiptEffect): OpenTarget | null {
   if (!e.targetLive) return null;

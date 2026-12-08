@@ -125,11 +125,14 @@ pub fn for_receipt(conn: &Connection, receipt_id: &str) -> rusqlite::Result<Vec<
     stmt.query_map(params![receipt_id], from_row)?.collect()
 }
 
-/// The live effects that touched a row: what the "from receipt" back link reads.
+/// The live effects of live receipts that touched a row: what the "from
+/// receipt" back link reads.
 pub fn for_target(conn: &Connection, table: &str, id: &str) -> rusqlite::Result<Vec<Effect>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {COLUMNS} FROM receipt_effects
-         WHERE target_table = ?1 AND target_id = ?2 AND undone_at IS NULL ORDER BY created_at"
+         WHERE target_table = ?1 AND target_id = ?2 AND undone_at IS NULL
+           AND EXISTS (SELECT 1 FROM receipts r WHERE r.id = receipt_id AND r.deleted_at IS NULL)
+         ORDER BY created_at"
     ))?;
     stmt.query_map(params![table, id], from_row)?.collect()
 }

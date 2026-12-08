@@ -54,11 +54,40 @@ function card(title: string, body: string, actions = ""): string {
     </div>`;
 }
 
-function btn(action: string, label: string, data: Record<string, string | number> = {}, kind = "btn-secondary"): string {
+/** What each button does, as its tooltip. `btn` takes only these actions, so a
+ *  button cannot be added without one. */
+const HINTS = {
+  rematch: "Look for the store, the transaction and the known products again. Uses fixed rules, not AI, and keeps your own choices.",
+  assist: "Ask an AI model to propose a store, a transaction and ingredients. Nothing changes until you accept a proposal.",
+  "rename-store": "Give the store this clearer name everywhere",
+  "choose-store": "Put this receipt on this store, and remember the shop name for later receipts",
+  "create-store": "Create a store with this name from what the receipt prints, and put the receipt on it",
+  "ai-store": "Accept the AI's proposal: put this receipt on this store",
+  "ai-new-store": "Accept the AI's proposal: create this store and put the receipt on it",
+  "pick-store": "Choose which store this receipt is from",
+  "open-store": "Go to this store",
+  link: "This receipt is the proof of this transaction: link them",
+  "ai-link": "Accept the AI's proposal: link this transaction",
+  "pick-transaction": "Search your transactions for the one this receipt paid for",
+  "open-transaction": "Go to this transaction",
+  unlink: "Take the receipt off this transaction. The transaction itself stays.",
+  "match-line": "This line is this ingredient: record its price, and remember the name for this store",
+  "ai-line": "Accept the AI's proposal: record the price for this ingredient, and remember the name",
+  "ai-accept-all": "Accept every proposal the AI made for this receipt, the store and the transaction included",
+  "pick-ingredient": "Choose which ingredient this line is",
+  "new-ingredient": "Create this ingredient, then record the line's price for it",
+  unmatch: "This line is not that ingredient: delete the price it recorded and forget the name",
+  open: "Go to what was changed",
+  "edit-effect": "Correct this: choose another store, transaction, ingredient or name",
+  undo: "Reverse this change. An undone match is remembered, so it isn't made again.",
+  "toggle-undone": "Show or hide the changes that were undone or replaced",
+} as const;
+
+function btn(action: keyof typeof HINTS, label: string, data: Record<string, string | number> = {}, kind = "btn-secondary"): string {
   const attrs = Object.entries(data)
     .map(([k, v]) => `data-${k}="${escapeHtml(String(v))}"`)
     .join(" ");
-  return `<button class="btn ${kind} btn-xs" type="button" data-page-action="${action}" ${attrs}>${label}</button>`;
+  return `<button class="btn ${kind} btn-xs" type="button" data-page-action="${action}" title="${escapeHtml(HINTS[action])}" ${attrs}>${label}</button>`;
 }
 
 function aiNote(confidence: number, reason: string): string {
