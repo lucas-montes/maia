@@ -1,8 +1,10 @@
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose};
 use serde::de::DeserializeOwned;
 
+use crate::reply::{Failure, Reply, Usage};
 use crate::{google, openai, schema};
 
 pub trait StructuredOutput {
@@ -31,6 +33,16 @@ impl std::fmt::Display for ModelError {
 }
 
 impl std::error::Error for ModelError {}
+
+impl ModelError {
+    fn failure(&self) -> Failure {
+        match self {
+            ModelError::Api { .. } => Failure::Api,
+            ModelError::ReqwestError(e) if e.is_timeout() => Failure::Timeout,
+            _ => Failure::Network,
+        }
+    }
+}
 
 impl From<reqwest::Error> for ModelError {
     fn from(err: reqwest::Error) -> Self {
@@ -173,13 +185,15 @@ enum Backend {
 #[derive(Debug, Clone)]
 pub struct Model {
     id: String,
+    provider: Provider,
     backend: Backend,
 }
 
 /// Default MIME for [`Vllm::extract_image`], which takes only a path.
 const DEFAULT_IMAGE_MIME: &str = "image/jpeg";
 
-const RECEIPT_INSTRUCTION: &str =
+/// What a vision model is told beside the image.
+pub const RECEIPT_INSTRUCTION: &str =
     "Extract all receipt information from this image. Return as structured JSON matching the schema.";
 
 impl Vllm for Model {
@@ -197,37 +211,7 @@ impl Vllm for Model {
         bytes: Vec<u8>,
         mime: &str,
     ) -> Result<Option<T>, ModelError> {
-        tracing::info!(model = %self.reference(), mime, bytes = bytes.len(), "Extracting image content");
-        let image_base64 = general_purpose::STANDARD.encode(&bytes);
-
-        match &self.backend {
-            Backend::Gemini(model) => model
-                .generate_json(
-                    None,
-                    vec![
-                        google::Content::Text { text: RECEIPT_INSTRUCTION.to_string() },
-                        google::Content::Image { data: image_base64, mime_type: mime.to_string() },
-                    ],
-                    T::to_schema(),
-                )
-                .await
-                .map_err(ModelError::from),
-            Backend::OpenAi(model) => {
-                let value = model
-                    .generate_json(
-                        None,
-                        vec![
-                            openai::UserPart::Text(RECEIPT_INSTRUCTION.to_string()),
-                            openai::UserPart::Image { mime: mime.to_string(), base64: image_base64 },
-                        ],
-                        schema::to_json_schema(&T::to_schema()),
-                    )
-                    .await?;
-                // A JSON object that does not fit the struct is "no usable
-                // answer", the same as the Gemini backend treats it.
-                Ok(value.and_then(|v| serde_json::from_value(v).ok()))
-            }
-        }
+        Ok(self.ask_image(&bytes, mime, T::to_schema()).await?.decode().ok())
     }
 }
 
@@ -247,6 +231,7 @@ impl Model {
     pub fn with_base_url(api_key: String, name: String, base_url: String) -> Self {
         Self {
             id: name.clone(),
+            provider: Provider::Gemini,
             backend: Backend::Gemini(google::Model::with_base_url(api_key, name, base_url)),
         }
     }
@@ -269,7 +254,7 @@ impl Model {
                 base_url,
             )),
         };
-        Self { id: spec.id.clone(), backend }
+        Self { id: spec.id.clone(), provider: spec.provider, backend }
     }
 
     pub fn id(&self) -> &str {
@@ -298,28 +283,72 @@ impl Model {
         prompt: String,
         schema: serde_json::Value,
     ) -> Result<Option<serde_json::Value>, ModelError> {
-        match &self.backend {
-            Backend::Gemini(model) => model
-                .generate_json(Some(system), vec![google::Content::Text { text: prompt }], schema)
-                .await
-                .map_err(ModelError::from),
-            Backend::OpenAi(model) => model
-                .generate_json(
-                    Some(system),
-                    vec![openai::UserPart::Text(prompt)],
-                    schema::to_json_schema(&schema),
-                )
-                .await
-                .map_err(ModelError::from),
-        }
+        Ok(self.ask_text(system, prompt, schema).await?.decode().ok())
     }
+
+    async fn ask_text(
+        &self,
+        system: String,
+        prompt: String,
+        schema: serde_json::Value,
+    ) -> Result<Reply, ModelError> {
+        Ok(match &self.backend {
+            Backend::Gemini(model) => {
+                model.ask(Some(system), vec![google::Content::Text { text: prompt }], schema).await?
+            }
+            Backend::OpenAi(model) => {
+                model
+                    .ask(Some(system), vec![openai::UserPart::Text(prompt)], schema::to_json_schema(&schema))
+                    .await?
+            }
+        })
+    }
+
+    async fn ask_image(
+        &self,
+        bytes: &[u8],
+        mime: &str,
+        schema: serde_json::Value,
+    ) -> Result<Reply, ModelError> {
+        tracing::info!(model = %self.reference(), mime, bytes = bytes.len(), "Extracting image content");
+        let base64 = general_purpose::STANDARD.encode(bytes);
+        let instruction = RECEIPT_INSTRUCTION.to_string();
+        let mime = mime.to_string();
+        Ok(match &self.backend {
+            Backend::Gemini(model) => {
+                let input = vec![
+                    google::Content::Text { text: instruction },
+                    google::Content::Image { data: base64, mime_type: mime },
+                ];
+                model.ask(None, input, schema).await?
+            }
+            Backend::OpenAi(model) => {
+                let parts =
+                    vec![openai::UserPart::Text(instruction), openai::UserPart::Image { mime, base64 }];
+                model.ask(None, parts, schema::to_json_schema(&schema)).await?
+            }
+        })
+    }
+}
+
+/// What one call to a model cost and returned, kept whether or not the answer
+/// was usable.
+#[derive(Debug, Clone)]
+pub struct Call {
+    pub provider: Provider,
+    /// The model's text, untouched. `None` when the request itself failed.
+    pub raw_text: Option<String>,
+    pub duration: Duration,
+    pub usage: Usage,
 }
 
 /// One model that was tried and did not produce an answer.
 #[derive(Debug, Clone)]
 pub struct Attempt {
     pub model: ModelRef,
+    pub failure: Failure,
     pub error: String,
+    pub call: Call,
 }
 
 /// A result together with the model that produced it, and the ones that were
@@ -328,6 +357,7 @@ pub struct Attempt {
 pub struct Generated<T> {
     pub value: T,
     pub model: ModelRef,
+    pub call: Call,
     pub attempts: Vec<Attempt>,
 }
 
@@ -388,11 +418,8 @@ impl ModelChain {
         bytes: Vec<u8>,
         mime: &str,
     ) -> Result<Generated<T>, ChainError> {
-        self.run(|model| {
-            let bytes = bytes.clone();
-            async move { model.extract_image_bytes::<T>(bytes, mime).await }
-        })
-        .await
+        let bytes = &bytes;
+        self.run(|model| model.ask_image(bytes, mime, T::to_schema())).await
     }
 
     pub async fn generate_json(
@@ -401,33 +428,46 @@ impl ModelChain {
         prompt: &str,
         schema: &serde_json::Value,
     ) -> Result<Generated<serde_json::Value>, ChainError> {
-        self.run(|model| async move {
-            model
-                .generate_json(system.to_string(), prompt.to_string(), schema.clone())
-                .await
-        })
-        .await
+        self.run(|model| model.ask_text(system.to_string(), prompt.to_string(), schema.clone())).await
     }
 
-    async fn run<'a, T, F, Fut>(&'a self, call: F) -> Result<Generated<T>, ChainError>
+    async fn run<'a, T, F, Fut>(&'a self, ask: F) -> Result<Generated<T>, ChainError>
     where
+        T: DeserializeOwned,
         F: Fn(&'a Model) -> Fut,
-        Fut: std::future::Future<Output = Result<Option<T>, ModelError>>,
+        Fut: std::future::Future<Output = Result<Reply, ModelError>>,
     {
         if self.models.is_empty() {
             return Err(ChainError::Empty);
         }
         let mut attempts = Vec::new();
         for model in &self.models {
-            let error = match call(model).await {
-                Ok(Some(value)) => {
-                    return Ok(Generated { value, model: model.reference(), attempts });
+            let started = Instant::now();
+            let replied = ask(model).await;
+            let mut call = Call {
+                provider: model.provider,
+                raw_text: None,
+                duration: started.elapsed(),
+                usage: Usage::default(),
+            };
+            let (failure, error) = match replied {
+                Ok(reply) => {
+                    let decoded = reply.decode();
+                    call.usage = reply.usage;
+                    call.raw_text = reply.text;
+                    match decoded {
+                        Ok(value) => {
+                            return Ok(Generated { value, model: model.reference(), call, attempts });
+                        }
+                        Err((failure, why)) => {
+                            (failure, format!("the model gave no usable answer: {why}"))
+                        }
+                    }
                 }
-                Ok(None) => "the model gave no usable answer".to_string(),
-                Err(e) => e.to_string(),
+                Err(e) => (e.failure(), e.to_string()),
             };
             tracing::warn!(model = %model.reference(), %error, "model failed; trying the next one");
-            attempts.push(Attempt { model: model.reference(), error });
+            attempts.push(Attempt { model: model.reference(), failure, error, call });
         }
         Err(ChainError::AllFailed(attempts))
     }

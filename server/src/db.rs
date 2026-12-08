@@ -314,6 +314,39 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
     // `archived_at` (delete): a finished recipe stays listed with its eaten
     // bar and only leaves the meal picker. NULL = not marked.
     (20, Step::Guarded(add_food_finished_at)),
+    // Every model call made to read a receipt, usable or not, so models and
+    // prompts can be compared (`receipt_readings`). Server-only.
+    // `receipts.parsed_json` stays the current reading.
+    (
+        21,
+        Step::Sql(
+            "CREATE TABLE IF NOT EXISTS receipt_readings (
+                id TEXT PRIMARY KEY,
+                receipt_id TEXT NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
+                run_id TEXT NOT NULL,
+                position INTEGER NOT NULL,
+                cause TEXT NOT NULL,
+                model_id TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL,
+                outcome TEXT NOT NULL,
+                error TEXT,
+                raw_text TEXT,
+                parsed_json TEXT,
+                checks_json TEXT,
+                duration_ms INTEGER NOT NULL,
+                input_tokens INTEGER,
+                output_tokens INTEGER,
+                thought_tokens INTEGER,
+                prompt_hash TEXT NOT NULL,
+                schema_hash TEXT NOT NULL,
+                image_bytes INTEGER NOT NULL,
+                image_mime TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_receipt_readings_receipt ON receipt_readings(receipt_id, created_at);",
+        ),
+    ),
 ];
 
 /// v20: `foods.finished_at`, the manual "finished" mark on a recipe batch.
@@ -422,7 +455,7 @@ fn add_receipt_matching(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 20;
+pub const LATEST_VERSION: i64 = 21;
 
 /// The v1 schema, exactly as it shipped.
 ///

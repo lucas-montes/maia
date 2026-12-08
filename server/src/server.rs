@@ -206,6 +206,7 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route("/receipt-pictures/:id/parse", get(crate::handlers::receipt_ocr::get_receipt_parse).post(crate::handlers::receipt_ocr::reparse_receipt_picture))
         .route("/receipt-pictures/:id/picture", get(crate::handlers::receipt_ocr::get_receipt_picture))
+        .route("/receipt-pictures/:id/readings", get(crate::handlers::receipt_ocr::get_receipt_readings))
         .route("/receipt-pictures/:id/archive", post(crate::handlers::archive::archive_receipt))
         .route("/receipt-pictures/:id/restore", post(crate::handlers::archive::restore_receipt))
         .route("/receipt-pictures/match", post(crate::handlers::matching::match_all))

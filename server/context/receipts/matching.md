@@ -5,7 +5,8 @@ reader read off it, and what the server matched it to. Transactions come from
 statements only. A receipt is at most linked to one, and a receipt paid in
 cash (or whose statement isn't imported yet) simply stays unlinked.
 
-Planned in `context/plans/receipt-matching.md`.
+Planned in `context/plans/receipt-matching.md`. Which model reads a receipt, what is
+saved about it and the path to a transaction, step by step: [reading.md](reading.md).
 
 ## Who does what
 
@@ -151,13 +152,14 @@ opens a small form, then the match.
 
 | Route | Does |
 |---|---|
-| `GET /receipt-pictures/:id/matching` | the page: reading, store, `storeSource`, recommendations, `transactionId`, `linkSource`, candidates, lines, effects with target labels |
+| `GET /receipt-pictures/:id/matching` | the page: reading, `readBy`, checks, reading attempts, store, `storeSource`, recommendations, `transactionId`, `linkSource`, candidates, lines, effects with target labels |
 | `POST /receipt-pictures/:id/match`, `POST /receipt-pictures/match` | run the rules on one receipt, or on all |
 | `PUT /receipt-pictures/:id/store {storeId, source?}` / `POST … {name?, source?}` | choose a store, or create one from the reading |
 | `PUT`/`DELETE /receipt-pictures/:id/transaction` | link (`{transactionId, source?}`) or unlink |
 | `PUT`/`DELETE /receipt-pictures/:id/lines/:line` | match a line (`{ingredientId, packageGrams?, sourceUrl?, source?}`), or unmatch it and forget the name |
 | `POST /receipt-pictures/:id/effects/:effect/undo` | undo one effect; `409` when its target changed since |
 | `POST /receipt-pictures/:id/assist` | AI proposals |
+| `GET /receipt-pictures/:id/readings` | every attempt at reading it, with the model's raw text |
 | `PUT /stores/:id/name {name, receiptId?}`, `PUT /stores/:id/details` | rename a store (an effect when `receiptId` is given), or edit its identifiers |
 | `GET /receipt-effects?table=&id=` | the receipts that changed a row (back links) |
 

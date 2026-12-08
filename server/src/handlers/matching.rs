@@ -20,6 +20,7 @@ use crate::{
     error::ErrorBody,
     handlers::attempts_json,
     matching::{self, MANUAL, effects, products, stores, transactions},
+    receipt_checks, receipt_readings,
     server::AppState,
 };
 
@@ -177,6 +178,10 @@ pub async fn get_matching(
         // The model that read the image, `"<id> (<model>)"`; null for a
         // reading older than the column.
         "readBy": read_by,
+        // Run on the current reading, so one older than the checks has them too.
+        "checks": reading.as_ref().map(|r| receipt_checks::run(r, chrono::Utc::now().date_naive())).unwrap_or_default(),
+        // Every model call made to read it, without the texts.
+        "readings": receipt_readings::list(&conn, &id, false).map_err(internal)?,
         "store": store,
         "storeSource": store_source,
         "recommendations": recommendations,

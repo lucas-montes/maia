@@ -1,5 +1,7 @@
 //! Receipts.
 
+use std::path::{Component, Path, PathBuf};
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -85,8 +87,38 @@ pub fn get(conn: &Connection, id: &str) -> rusqlite::Result<Option<Receipt>> {
     conn.query_row(&sql, params![id], map_receipt).optional()
 }
 
-/// Where a live receipt's image is stored: `(remote_path, archived_path)`,
-/// both relative to the picture directory.
+/// Joins a stored relative path (`receipt_pictures/<id>.jpg`) onto the
+/// database's directory, refusing anything that would escape it: the value can
+/// come from a client.
+pub fn resolve_stored_path(db_dir: &Path, stored: &str) -> Option<PathBuf> {
+    let relative = Path::new(stored);
+    if stored.is_empty()
+        || relative.is_absolute()
+        || relative.components().any(|c| matches!(c, Component::ParentDir))
+    {
+        return None;
+    }
+    Some(db_dir.join(relative))
+}
+
+/// The file holding a receipt's image.
+///
+/// `remote_path` is relative to the *database's* directory, not to the picture
+/// directory inside it. `archived_path` is a folder, normally absolute and
+/// only ever written by the server's archive handler, which moved the image
+/// there as `receipt.<ext>` with the extension `remote_path` has.
+pub fn image_file(db_dir: &Path, remote_path: Option<&str>, archived_path: Option<&str>) -> Option<PathBuf> {
+    let Some(folder) = archived_path.filter(|p| !p.is_empty()) else {
+        return resolve_stored_path(db_dir, remote_path?);
+    };
+    let ext = remote_path
+        .and_then(|p| Path::new(p).extension())
+        .map_or_else(|| "jpg".into(), |e| e.to_string_lossy());
+    Some(db_dir.join(folder).join(format!("receipt.{ext}")))
+}
+
+/// What a live receipt's row says about where its image is:
+/// `(remote_path, archived_path)`. [`image_file`] turns them into a file.
 pub fn picture_paths(conn: &Connection, id: &str) -> rusqlite::Result<Option<(Option<String>, Option<String>)>> {
     conn.query_row(
         "SELECT remote_path, archived_path FROM receipts WHERE id = ?1 AND deleted_at IS NULL",
@@ -94,4 +126,34 @@ pub fn picture_paths(conn: &Connection, id: &str) -> rusqlite::Result<Option<(Op
         |r| Ok((r.get(0)?, r.get(1)?)),
     )
     .optional()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_live_image_is_beside_the_database() {
+        assert_eq!(
+            image_file(Path::new("/srv/data"), Some("receipt_pictures/r1.jpeg"), None),
+            Some(PathBuf::from("/srv/data/receipt_pictures/r1.jpeg"))
+        );
+        assert_eq!(image_file(Path::new("/srv/data"), None, None), None);
+    }
+
+    #[test]
+    fn an_archived_image_is_in_its_folder() {
+        assert_eq!(
+            image_file(Path::new("/srv/data"), Some("receipt_pictures/r1.png"), Some("/archive/r1")),
+            Some(PathBuf::from("/archive/r1/receipt.png"))
+        );
+    }
+
+    #[test]
+    fn a_stored_path_cannot_escape() {
+        let base = Path::new("/srv/data");
+        for bad in ["", "../escape.jpg", "a/../../escape.jpg", "/etc/passwd"] {
+            assert_eq!(resolve_stored_path(base, bad), None, "{bad}");
+        }
+    }
 }

@@ -6,7 +6,9 @@
 //! blocks, an optional `system_instruction`, and a JSON `response_format`. The
 //! answer is the text of the `model_output` step(s) in `steps`.
 
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
+
+use crate::reply::{Reply, Usage};
 
 #[derive(Debug, Serialize)]
 pub struct InteractionRequest {
@@ -97,21 +99,20 @@ impl Model {
         &self.name
     }
 
-    /// Asks for JSON matching [schema] and decodes it into `T`. `None` when
-    /// the interaction did not complete or its text is not a `T`.
-    pub async fn generate_json<T: DeserializeOwned>(
+    /// Asks for JSON matching [schema] and returns the answer as it came.
+    pub async fn ask(
         &self,
         system: Option<String>,
         input: Vec<Content>,
         schema: serde_json::Value,
-    ) -> Result<Option<T>, GeminiError> {
+    ) -> Result<Reply, GeminiError> {
         let request = InteractionRequest::new(
             self.name.clone(),
             system,
             input,
             Some(ResponseFormat::json(schema)),
         );
-        Ok(self.create_interaction(&request).await?.parse_output())
+        Ok(self.create_interaction(&request).await?.into_reply())
     }
 
     /// Sends [request] and decodes the response.
@@ -162,16 +163,16 @@ pub struct Interaction {
     #[serde(default)]
     steps: Vec<Step>,
     #[serde(default)]
-    usage: Option<Usage>,
+    usage: Option<InteractionUsage>,
 }
 
 impl Interaction {
-    /// The concatenated text of every `model_output` step, or `None` when the
-    /// interaction did not complete (`failed`, `incomplete`, …) or said nothing.
-    pub fn output_text(&self) -> Option<String> {
-        if let Some(status) = self.status.as_deref().filter(|s| *s != "completed") {
+    /// The concatenated text of every `model_output` step, with the status
+    /// when the interaction did not complete (`failed`, `incomplete`, …).
+    pub fn into_reply(self) -> Reply {
+        let unfinished = self.status.filter(|s| s != "completed");
+        if let Some(status) = &unfinished {
             tracing::warn!(id = ?self.id, status, "gemini interaction did not complete");
-            return None;
         }
         let text: String = self
             .steps
@@ -181,20 +182,13 @@ impl Interaction {
             .filter(|block| block.kind == "text")
             .filter_map(|block| block.text.as_deref())
             .collect();
-        if let Some(usage) = &self.usage {
-            tracing::debug!(
-                id = ?self.id,
-                input = usage.total_input_tokens,
-                output = usage.total_output_tokens,
-                thought = usage.total_thought_tokens,
-                "gemini usage"
-            );
-        }
-        (!text.trim().is_empty()).then_some(text)
-    }
-
-    pub fn parse_output<T: DeserializeOwned>(&self) -> Option<T> {
-        self.output_text().and_then(|text| serde_json::from_str(&text).ok())
+        // Gemini counts thinking apart from the output; `Usage` counts it in.
+        let usage = self.usage.map_or_else(Usage::default, |u| Usage {
+            input_tokens: u.total_input_tokens,
+            output_tokens: u.total_output_tokens.map(|n| n + u.total_thought_tokens.unwrap_or(0)),
+            thought_tokens: u.total_thought_tokens,
+        });
+        Reply { text: (!text.trim().is_empty()).then_some(text), unfinished, usage }
     }
 }
 
@@ -215,10 +209,10 @@ struct ContentBlock {
 }
 
 #[derive(Debug, Deserialize)]
-struct Usage {
-    total_input_tokens: Option<u32>,
-    total_output_tokens: Option<u32>,
-    total_thought_tokens: Option<u32>,
+struct InteractionUsage {
+    total_input_tokens: Option<u64>,
+    total_output_tokens: Option<u64>,
+    total_thought_tokens: Option<u64>,
 }
 
 /// Failure from a Gemini request.
@@ -307,17 +301,25 @@ mod tests {
             "steps": [
                 { "type": "thought", "signature": "s" },
                 { "type": "model_output", "content": [{ "type": "text", "text": "{\"a\":" }, { "type": "text", "text": "1}" }] }
-            ]
+            ],
+            "usage": { "total_input_tokens": 10, "total_output_tokens": 20, "total_thought_tokens": 5 }
         }));
-        assert_eq!(it.parse_output::<serde_json::Value>(), Some(json!({ "a": 1 })));
+        let reply = it.into_reply();
+        assert_eq!(reply.decode::<serde_json::Value>(), Ok(json!({ "a": 1 })));
+        assert_eq!(
+            reply.usage,
+            Usage { input_tokens: Some(10), output_tokens: Some(25), thought_tokens: Some(5) }
+        );
     }
 
     #[test]
-    fn an_unfinished_interaction_has_no_output() {
+    fn an_unfinished_interaction_is_refused_but_keeps_its_text() {
         let it = interaction(json!({
             "status": "incomplete",
             "steps": [{ "type": "model_output", "content": [{ "type": "text", "text": "{\"a\":" }] }]
         }));
-        assert_eq!(it.output_text(), None);
+        let reply = it.into_reply();
+        assert_eq!(reply.decode::<serde_json::Value>().unwrap_err().0, crate::Failure::Incomplete);
+        assert_eq!(reply.text.as_deref(), Some("{\"a\":"));
     }
 }

@@ -246,32 +246,13 @@ fn read_note(state: tauri::State<AppState>, id: String) -> CommandResult<Note> {
 
 // ---- Receipt commands ----
 
-/// Directory holding receipt pictures, relative to the database file.
-fn receipt_picture_dir() -> PathBuf {
+/// The database's directory, which stored receipt paths are relative to.
+fn database_dir() -> PathBuf {
     PathBuf::from(get_database_path())
         .parent()
         .map(|p| p.to_path_buf())
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("receipt_pictures")
-}
-
-/// Resolves a stored (relative) receipt path against the picture directory.
-///
-/// Stored paths come from the sync server and must not be able to escape it.
-fn resolve_receipt_file(base: &Path, stored: &str) -> Option<PathBuf> {
-    if stored.is_empty() {
-        return None;
-    }
-    let relative = Path::new(stored);
-    if relative.is_absolute()
-        || relative
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
-        return None;
-    }
-    Some(base.join(relative))
 }
 
 #[tauri::command]
@@ -302,12 +283,9 @@ fn read_receipt_picture(
             CommandResult { error, .. } => return CommandResult { success: false, data: None, error },
         };
 
-    // Archived folders win: archiving *moved* the file.
-    let base = receipt_picture_dir();
-    let path = archived_path
-        .or(remote_path)
-        .and_then(|p| resolve_receipt_file(&base, &p));
-    let Some(path) = path else {
+    let Some(path) =
+        receipts::image_file(&database_dir(), remote_path.as_deref(), archived_path.as_deref())
+    else {
         return CommandResult {
             success: false,
             data: None,
@@ -326,7 +304,7 @@ fn read_receipt_picture(
         Err(e) => CommandResult {
             success: false,
             data: None,
-            error: Some(format!("Cannot read receipt image: {e}")),
+            error: Some(format!("Cannot read receipt image {}: {e}", path.display())),
         },
     }
 }

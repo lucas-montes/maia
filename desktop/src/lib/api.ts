@@ -1212,11 +1212,39 @@ export interface ReceiptEffect {
   targetLive: boolean;
 }
 
+/** Whether a reading adds up (`maia::receipt_checks`). */
+export interface ReceiptCheck {
+  name: string;
+  status: "ok" | "failed" | "skipped";
+  detail: string;
+}
+
+/** One model call made to read a receipt (`maia::receipt_readings`). */
+export interface ReadingAttempt {
+  id: string;
+  runId: string;
+  position: number;
+  cause: string;
+  modelId: string;
+  model: string;
+  /** `ok`, or why the answer was not used. */
+  outcome: string;
+  error: string | null;
+  durationMs: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  createdAt: number;
+  checks: ReceiptCheck[] | null;
+}
+
 export interface MatchingPage {
   receiptId: string;
   read: boolean;
   /** Which saved model read the receipt image. */
   readBy: string | null;
+  /** Absent from a server older than the checks. */
+  checks?: ReceiptCheck[];
+  readings?: ReadingAttempt[];
   store: StoreDetails | null;
   storeSource: string | null;
   recommendations: StoreRecommendation[];

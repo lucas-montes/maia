@@ -18,7 +18,15 @@ use serde_json::json;
 use tokio::io::AsyncWriteExt;
 
 use super::media::{content_type_for_ext, is_safe_id, serve_file};
-use crate::{db, error::error_response, receipt_ocr::ParsedReceipt, server::AppState};
+use crate::{
+    db,
+    error::error_response,
+    receipt_ocr::ParsedReceipt,
+    receipt_readings::{self, Cause},
+    server::AppState,
+};
+pub(crate) use maia_read::receipts::resolve_stored_path;
+use maia_read::receipts::{image_file, picture_paths};
 
 /// Directory (relative to the DB) holding receipt pictures, mirroring how
 /// `seed.rs` stores `exercise_media/<stem>.jpg`.
@@ -190,7 +198,7 @@ pub async fn upload_receipt_picture(
     let db_pool = state.db.clone();
     let job_id = id.clone();
     tokio::spawn(async move {
-        run_ocr(db_pool, model, job_id, bytes, mime.to_string()).await;
+        run_ocr(db_pool, model, job_id, bytes, mime.to_string(), Cause::Upload).await;
     });
 
     (
@@ -226,20 +234,12 @@ pub async fn reparse_receipt_picture(
     let base = db_dir(&state);
     let stored = {
         let conn = state.db.get().unwrap();
-        conn.query_row(
-            "SELECT remote_path, archived_path FROM receipts WHERE id = ?1 AND deleted_at IS NULL",
-            rusqlite::params![id],
-            |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?)),
-        )
-        .ok()
+        picture_paths(&conn, &id).ok().flatten()
     };
     let Some((remote_path, archived_path)) = stored else {
         return error_response(StatusCode::NOT_FOUND, format!("receipt {id} not found")).into_response();
     };
-    let Some(path) = archived_path
-        .or(remote_path)
-        .and_then(|p| resolve_stored_path(&base, &p))
-    else {
+    let Some(path) = image_file(&base, remote_path.as_deref(), archived_path.as_deref()) else {
         return error_response(StatusCode::NOT_FOUND, "the receipt has no stored image").into_response();
     };
     let bytes = match tokio::fs::read(&path).await {
@@ -265,7 +265,7 @@ pub async fn reparse_receipt_picture(
     let db_pool = state.db.clone();
     let job_id = id.clone();
     tokio::spawn(async move {
-        run_ocr(db_pool, model, job_id, bytes, mime).await;
+        run_ocr(db_pool, model, job_id, bytes, mime, Cause::Reread).await;
     });
     (
         StatusCode::ACCEPTED,
@@ -284,11 +284,28 @@ async fn run_ocr(
     id: String,
     bytes: Vec<u8>,
     mime: String,
+    cause: Cause,
 ) {
     tracing::info!(id = %id, bytes = bytes.len(), mime = %mime, "starting receipt parse");
     let now = db::server_time_ms();
 
-    let outcome = match model.extract_image_bytes::<ParsedReceipt>(bytes, &mime).await {
+    let run = receipt_readings::Run {
+        receipt_id: id.clone(),
+        cause,
+        image_bytes: bytes.len(),
+        image_mime: mime.clone(),
+    };
+    let result = model.extract_image_bytes::<ParsedReceipt>(bytes, &mime).await;
+    {
+        // The log of attempts is for later study; losing it must not lose the
+        // reading.
+        let conn = db_pool.get().unwrap();
+        if let Err(e) = receipt_readings::record(&conn, &run, &result, db::server_time_ms()) {
+            tracing::warn!(id = %id, error = %e, "could not record the reading attempts");
+        }
+    }
+
+    let outcome = match result {
         Ok(generated) => {
             let json_text = serde_json::to_string(&generated.value).unwrap_or_default();
             let read_by = generated.model.to_string();
@@ -399,12 +416,7 @@ pub async fn get_receipt_picture(
     // not `Send`, and axum requires handler futures to be.
     let stored = {
         let conn = state.db.get().unwrap();
-        conn.query_row(
-            "SELECT remote_path, archived_path FROM receipts WHERE id = ?1 AND deleted_at IS NULL",
-            rusqlite::params![id],
-            |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?)),
-        )
-        .ok()
+        picture_paths(&conn, &id).ok().flatten()
     };
 
     let Some((remote_path, archived_path)) = stored else {
@@ -412,9 +424,7 @@ pub async fn get_receipt_picture(
     };
 
     // Archive location first: the original file has been moved out from under us.
-    let candidate = archived_path
-        .or(remote_path)
-        .and_then(|p| resolve_stored_path(&base, &p));
+    let candidate = image_file(&base, remote_path.as_deref(), archived_path.as_deref());
 
     let Some(path) = candidate else {
         return (StatusCode::NOT_FOUND, Json(json!({"message":"not found"}))).into_response();
@@ -426,19 +436,26 @@ pub async fn get_receipt_picture(
     serve_file(path, content_type_for_ext(&ext)).await
 }
 
-/// Joins a stored (relative) path onto the DB directory, refusing anything that
-/// would escape it.
-pub(crate) fn resolve_stored_path(base: &std::path::Path, stored: &str) -> Option<PathBuf> {
-    if stored.is_empty() {
-        return None;
+/// `GET /receipt-pictures/:id/readings`
+///
+/// Every model call made to read this receipt, with the model's own text: for
+/// finding out why a reading is wrong, or comparing models.
+pub async fn get_receipt_readings(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    let conn = state.db.get().unwrap();
+    match maia_read::receipts::get(&conn, &id) {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return error_response(StatusCode::NOT_FOUND, format!("receipt {id} not found")).into_response()
+        }
+        Err(e) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
-    let relative = std::path::Path::new(stored);
-    let joined = base.join(relative);
-    // Reject `..` traversal and absolute paths smuggled in via the DB.
-    if relative.is_absolute() || relative.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
-        return None;
+    match receipt_readings::list(&conn, &id, true) {
+        Ok(readings) => Json(json!({ "receiptId": id, "readings": readings })).into_response(),
+        Err(e) => error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
-    Some(joined)
 }
 
 /// Writes via a temp file + rename so a reader never observes a partial image.
@@ -473,18 +490,5 @@ mod tests {
         // A traversal attempt in the extension position must not escape.
         let (ext, _) = extension_for_mime("", Some("x../../evil"));
         assert!(is_safe_id(&ext), "unexpected extension {ext}");
-    }
-
-    #[test]
-    fn stored_path_resolution_blocks_traversal() {
-        let base = std::path::Path::new("/srv/data");
-        assert_eq!(
-            resolve_stored_path(base, "receipt_pictures/r1.jpg"),
-            Some(PathBuf::from("/srv/data/receipt_pictures/r1.jpg"))
-        );
-        assert_eq!(resolve_stored_path(base, ""), None);
-        assert_eq!(resolve_stored_path(base, "../escape.jpg"), None);
-        assert_eq!(resolve_stored_path(base, "a/../../escape.jpg"), None);
-        assert_eq!(resolve_stored_path(base, "/etc/passwd"), None);
     }
 }

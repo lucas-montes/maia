@@ -8,6 +8,8 @@
 
 use serde_json::{Value, json};
 
+use crate::reply::{Reply, Usage};
+
 pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 pub const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
 
@@ -75,14 +77,13 @@ impl Model {
     }
 
     /// Asks for JSON matching [schema] (JSON Schema, not Gemini's dialect —
-    /// see [`crate::schema::to_json_schema`]) and returns it parsed. `None`
-    /// when the model answers with no content or content that is not JSON.
-    pub async fn generate_json(
+    /// see [`crate::schema::to_json_schema`]) and returns the answer as it came.
+    pub async fn ask(
         &self,
         system: Option<String>,
         parts: Vec<UserPart>,
         schema: Value,
-    ) -> Result<Option<Value>, OpenAiError> {
+    ) -> Result<Reply, OpenAiError> {
         let content: Vec<Value> = parts
             .into_iter()
             .map(|part| match part {
@@ -128,7 +129,7 @@ impl Model {
         })
     }
 
-    async fn send(&self, body: &Value) -> Result<Option<Value>, OpenAiError> {
+    async fn send(&self, body: &Value) -> Result<Reply, OpenAiError> {
         let url = format!("{}/chat/completions", self.base_url);
         let mut request = self.client.post(&url).json(body);
         if !self.api_key.is_empty() {
@@ -153,10 +154,23 @@ impl Model {
         }
 
         let reply: Value = response.json().await?;
-        Ok(reply
-            .pointer("/choices/0/message/content")
-            .and_then(Value::as_str)
-            .and_then(parse_json_answer))
+        let count = |path: &str| reply.pointer(path).and_then(Value::as_u64);
+        Ok(Reply {
+            text: reply
+                .pointer("/choices/0/message/content")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            unfinished: reply
+                .pointer("/choices/0/finish_reason")
+                .and_then(Value::as_str)
+                .filter(|r| matches!(*r, "length" | "content_filter"))
+                .map(str::to_owned),
+            usage: Usage {
+                input_tokens: count("/usage/prompt_tokens"),
+                output_tokens: count("/usage/completion_tokens"),
+                thought_tokens: count("/usage/completion_tokens_details/reasoning_tokens"),
+            },
+        })
     }
 }
 
@@ -170,20 +184,6 @@ fn normalize_base_url(base_url: &str) -> String {
 
 fn schema_text(schema: &Value) -> String {
     serde_json::to_string(schema).unwrap_or_default()
-}
-
-/// The JSON in a model's answer. Local models in `json_object` mode sometimes
-/// wrap it in a Markdown fence despite being told not to, so a fence is
-/// tolerated rather than counted as a failure.
-fn parse_json_answer(text: &str) -> Option<Value> {
-    let trimmed = text.trim();
-    let unfenced = trimmed
-        .strip_prefix("```json")
-        .or_else(|| trimmed.strip_prefix("```"))
-        .and_then(|rest| rest.strip_suffix("```"))
-        .unwrap_or(trimmed)
-        .trim();
-    serde_json::from_str(unfenced).ok().filter(Value::is_object)
 }
 
 #[cfg(test)]
@@ -200,14 +200,5 @@ mod tests {
         ] {
             assert_eq!(normalize_base_url(url), "http://127.0.0.1:11434/v1");
         }
-    }
-
-    #[test]
-    fn answers_are_read_with_or_without_a_fence() {
-        assert_eq!(parse_json_answer(r#"{"a":1}"#), Some(json!({"a":1})));
-        assert_eq!(parse_json_answer("```json\n{\"a\":1}\n```"), Some(json!({"a":1})));
-        assert_eq!(parse_json_answer("```\n{\"a\":1}\n```"), Some(json!({"a":1})));
-        assert_eq!(parse_json_answer("sure! here it is"), None);
-        assert_eq!(parse_json_answer("[1,2]"), None, "the answer must be an object");
     }
 }

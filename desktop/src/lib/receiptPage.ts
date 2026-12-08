@@ -1,4 +1,33 @@
-import type { MatchingPage, ReceiptEffect, StoreRecommendation } from "./api";
+import type { MatchingPage, ReadingAttempt, ReceiptCheck, ReceiptEffect, StoreRecommendation } from "./api";
+
+const CHECK_LABELS: Record<string, string> = {
+  lines_total: "Total",
+  line_prices: "Line prices",
+  vat: "VAT",
+  date: "Date",
+  tax_id: "Tax number",
+};
+
+/** The checks that failed, as sentences: what does not add up in the reading. */
+export function failedChecks(checks: ReceiptCheck[] | null | undefined): string[] {
+  return (checks ?? [])
+    .filter((c) => c.status === "failed")
+    .map((c) => `${CHECK_LABELS[c.name] ?? c.name}: ${c.detail}`);
+}
+
+/** One attempt in short: how it went, how long it took, what it used. */
+export function attemptSummary(a: ReadingAttempt): string {
+  const failed = failedChecks(a.checks).length;
+  const result =
+    a.outcome === "ok"
+      ? failed
+        ? `read, ${failed} check${failed === 1 ? "" : "s"} failed`
+        : "read"
+      : a.outcome.replace(/_/g, " ");
+  const tokens =
+    a.inputTokens === null && a.outputTokens === null ? null : `${a.inputTokens ?? "?"} in / ${a.outputTokens ?? "?"} out tokens`;
+  return [result, `${(a.durationMs / 1000).toFixed(1)} s`, tokens].filter(Boolean).join(" · ");
+}
 
 /** Where "Open" goes for an effect: a view, and the row to show there. */
 export interface OpenTarget {

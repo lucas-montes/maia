@@ -15,8 +15,10 @@ pub mod notifier;
 pub mod openapi;
 pub mod openfoodfacts;
 pub use maia_read::pricing;
+pub mod receipt_checks;
 pub mod receipt_links;
 pub mod receipt_ocr;
+pub mod receipt_readings;
 pub mod seed;
 pub mod server;
 pub mod statements;
@@ -1013,6 +1015,14 @@ mod tests {
         assert!(folder.join("receipt.jpg").exists(), "the image should have moved into the archive");
         assert!(!dir.join("receipt_pictures/r1.jpg").exists(), "the image should no longer be live");
         assert!(folder.join("receipt.json").exists(), "a manifest should sit beside it");
+
+        // Archiving moved the image, it is still the receipt's image.
+        let resp = client
+            .get(format!("http://127.0.0.1:{port}/receipt-pictures/r1/picture"))
+            .header("Authorization", "Bearer test-key")
+            .send().await.unwrap();
+        assert_eq!(resp.status(), 200);
+        assert_eq!(resp.bytes().await.unwrap().as_ref(), b"pretend-pixels");
 
         // The manifest has to be readable without the database, since the folder
         // is meant to outlive it.
@@ -2130,6 +2140,84 @@ mod tests {
         assert!(image.starts_with("data:image/png;base64,"), "{image}");
         gemini.abort();
         openai.abort();
+    }
+
+    /// Every attempt of a read is kept: the model whose answer did not fit,
+    /// with its text and the reason, then the one that read it, with its cost
+    /// and checks. A second read adds to them.
+    #[tokio::test]
+    async fn reading_attempts_are_recorded() {
+        let receipt = serde_json::json!({
+            "merchant": "Lidl", "date": "2026-11-01 10:00:00", "total": 4.5, "currency": "EUR",
+            "items": [{"name": "Bread", "price": 3.5, "currency": "EUR"}]
+        });
+        let mut good = chat_reply(&receipt.to_string());
+        good["usage"] = serde_json::json!({"prompt_tokens": 900, "completion_tokens": 80});
+        let ok = axum::http::StatusCode::OK;
+        let (bad_url, _, bad) = stub_openai(vec![(ok, chat_reply(r#"{"merchant":"Lidl"}"#))]).await;
+        let (good_url, _, good) = stub_openai(vec![(ok, good)]).await;
+
+        let dir = std::env::temp_dir().join(format!("maia-test-readings-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut config = crate::config::Config::new(dir.join("maia.db"), "test-key".to_string())
+            .with_bind_addr("127.0.0.1:0");
+        config.models = vec![openai_spec("first", bad_url), openai_spec("second", good_url)];
+        config.tasks.receipt_ocr = vec!["first".into(), "second".into()];
+        let pool = crate::db::init_db(&config.db_path).unwrap();
+        let (port, server) = crate::server::start_test_server_with_config(config, pool.clone()).await;
+        let client = reqwest::Client::new();
+        let url = |path: &str| format!("http://127.0.0.1:{port}/receipt-pictures{path}");
+        let get = async |path: &str| -> serde_json::Value {
+            client.get(url(path)).header("Authorization", "Bearer test-key").send().await.unwrap().json().await.unwrap()
+        };
+        let wait_for = async |n: usize| -> serde_json::Value {
+            for _ in 0..100 {
+                let page = get("/r1/matching").await;
+                let idle: i64 = pool.get().unwrap()
+                    .query_row("SELECT upload_status FROM receipts WHERE id = 'r1'", [], |r| r.get(0)).unwrap();
+                if idle != 4 && page["readings"].as_array().unwrap().len() == n {
+                    return get("/r1/matching").await;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            panic!("never saw {n} attempts");
+        };
+
+        let resp = client.post(url("/upload")).header("Authorization", "Bearer test-key")
+            .multipart(ocr_form("r1", b"\xff\xd8\xff", "image/jpeg")).send().await.unwrap();
+        assert_eq!(resp.status(), 202);
+        let page = wait_for(2).await;
+        assert_eq!(page["readBy"], "second (qwen2.5vl:7b)");
+        assert_eq!(page["checks"][0]["name"], "lines_total");
+        assert_eq!(page["checks"][0]["status"], "failed", "3.50 of lines, 4.50 in total");
+        assert!(page["readings"][0].get("rawText").is_none(), "the page leaves the texts out");
+
+        let full = get("/r1/readings").await;
+        let (first, second) = (&full["readings"][0], &full["readings"][1]);
+        assert_eq!(first["modelId"], "first");
+        assert_eq!(first["outcome"], "schema_mismatch");
+        assert!(first["error"].as_str().unwrap().contains("date"), "names the missing field: {first}");
+        assert_eq!(first["rawText"], r#"{"merchant":"Lidl"}"#);
+        assert_eq!(second["outcome"], "ok");
+        assert_eq!(second["inputTokens"], 900);
+        assert_eq!(second["outputTokens"], 80);
+        assert_eq!(second["parsed"]["total"], 4.5);
+        assert_eq!(second["checks"][0]["status"], "failed");
+        assert_eq!(second["cause"], "upload");
+        assert_eq!(second["imageBytes"], 3);
+        assert_eq!(first["runId"], second["runId"]);
+
+        let resp = client.post(url("/r1/parse")).header("Authorization", "Bearer test-key").send().await.unwrap();
+        assert_eq!(resp.status(), 202);
+        let page = wait_for(4).await;
+        assert_eq!(page["readings"][0]["cause"], "reread", "latest run first");
+        assert_eq!(page["readings"][0]["position"], 0);
+        assert_ne!(page["readings"][0]["runId"], page["readings"][2]["runId"]);
+
+        server.abort();
+        bad.abort();
+        good.abort();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A server without `json_schema` support answers 400; the backend asks

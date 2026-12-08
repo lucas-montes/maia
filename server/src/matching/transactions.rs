@@ -62,9 +62,14 @@ struct Facts {
 
 /// The receipt's day from the reading's date text, or the day it was taken.
 pub fn receipt_day(reading: &ParsedReceipt, fallback_ms: i64) -> NaiveDate {
-    let raw = reading.date.trim();
+    parse_day(&reading.date).unwrap_or_else(|| day_of(fallback_ms).unwrap_or_default())
+}
+
+/// The day in a reading's date text, in any of the forms models write it.
+pub fn parse_day(raw: &str) -> Option<NaiveDate> {
+    let raw = raw.trim();
     if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(raw) {
-        return dt.date_naive();
+        return Some(dt.date_naive());
     }
     for format in [
         "%Y-%m-%d %H:%M:%S",
@@ -73,15 +78,15 @@ pub fn receipt_day(reading: &ParsedReceipt, fallback_ms: i64) -> NaiveDate {
         "%Y-%m-%dT%H:%M",
     ] {
         if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(raw, format) {
-            return dt.date();
+            return Some(dt.date());
         }
     }
     for format in ["%Y-%m-%d", "%d.%m.%Y", "%d/%m/%Y"] {
         if let Ok(d) = NaiveDate::parse_from_str(raw.get(..10).unwrap_or(raw), format) {
-            return d;
+            return Some(d);
         }
     }
-    day_of(fallback_ms).unwrap_or_default()
+    None
 }
 
 fn facts(

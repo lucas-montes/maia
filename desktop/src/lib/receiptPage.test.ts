@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
-import type { MatchingPage, ReceiptEffect } from "./api";
-import { effectSentence, openItems, openTarget, recommendationSentence, splitEffects } from "./receiptPage";
+import type { ReadingAttempt, MatchingPage, ReceiptEffect } from "./api";
+import { attemptSummary, failedChecks, effectSentence, openItems, openTarget, recommendationSentence, splitEffects } from "./receiptPage";
 
 function effect(over: Partial<ReceiptEffect>): ReceiptEffect {
   return {
@@ -91,5 +91,31 @@ describe("open items", () => {
         conflictsWith: { id: "lidl", name: "Lidl Hrvatska" } as never,
       }),
     ).toBe("This shop is not Lidl Hrvatska (FR, 343). Create “Lidl FR”?");
+  });
+});
+
+describe("reading attempts", () => {
+  const attempt: ReadingAttempt = {
+    id: "a1", runId: "run", position: 0, cause: "upload", modelId: "flash", model: "gemini", outcome: "ok", error: null,
+    durationMs: 4210, inputTokens: 900, outputTokens: 80, createdAt: 1, checks: [],
+  };
+
+  test("only failed checks are listed", () => {
+    expect(
+      failedChecks([
+        { name: "lines_total", status: "failed", detail: "lines make 3.50, but the total is 4.50" },
+        { name: "vat", status: "skipped", detail: "" },
+        { name: "date", status: "ok", detail: "" },
+      ]),
+    ).toEqual(["Total: lines make 3.50, but the total is 4.50"]);
+    expect(failedChecks(undefined)).toEqual([]);
+  });
+
+  test("an attempt says how it went and what it cost", () => {
+    expect(attemptSummary(attempt)).toBe("read · 4.2 s · 900 in / 80 out tokens");
+    expect(attemptSummary({ ...attempt, checks: [{ name: "vat", status: "failed", detail: "x" }], inputTokens: null, outputTokens: null })).toBe(
+      "read, 1 check failed · 4.2 s",
+    );
+    expect(attemptSummary({ ...attempt, outcome: "schema_mismatch", inputTokens: null, outputTokens: null })).toBe("schema mismatch · 4.2 s");
   });
 });

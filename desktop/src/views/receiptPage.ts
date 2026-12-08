@@ -15,7 +15,9 @@ import { refreshIcons } from "../lib/icons";
 import { toast } from "../lib/overlay";
 import { rankCandidates } from "../lib/receiptCandidates";
 import {
+  attemptSummary,
   effectSentence,
+  failedChecks,
   openItems,
   openTarget,
   recommendationSentence,
@@ -87,10 +89,12 @@ export function mountReceiptPage(slot: HTMLElement, receiptId: string, onChanged
       slot,
       `<div class="space-y-4">
         ${summaryHtml(page)}
+        ${checksHtml(page)}
         ${storeHtml(page)}
         ${transactionHtml(page)}
         ${linesHtml(page)}
         ${effectsHtml(page)}
+        ${attemptsHtml(page)}
       </div>`,
     );
     refreshIcons(slot);
@@ -113,6 +117,35 @@ export function mountReceiptPage(slot: HTMLElement, receiptId: string, onChanged
           ${p.read ? btn("assist", `<i data-lucide="sparkles" class="h-3 w-3"></i> Improve with AI`, {}, "btn-primary") : ""}
         </div>
       </div>`;
+  };
+
+  /** What does not add up in the reading; nothing when it all does. */
+  const checksHtml = (p: MatchingPage): string => {
+    const failed = failedChecks(p.checks);
+    if (failed.length === 0) return "";
+    return card(
+      "Check this reading",
+      `<ul class="space-y-1 text-sm text-warn-400">${failed.map((f) => `<li>${escapeHtml(f)}</li>`).join("")}</ul>`,
+    );
+  };
+
+  const attemptsHtml = (p: MatchingPage): string => {
+    const attempts = p.readings ?? [];
+    if (attempts.length === 0) return "";
+    const rows = attempts
+      .map(
+        (a) => `
+        <li class="text-xs">
+          <div class="flex flex-wrap items-baseline justify-between gap-x-3">
+            <span class="font-mono text-ink-200">${escapeHtml(`${a.modelId} (${a.model})`)}</span>
+            <span class="text-ink-500">${escapeHtml(new Date(a.createdAt).toLocaleString())}</span>
+          </div>
+          <div class="${a.outcome === "ok" ? "text-ink-500" : "text-warn-400"}">${escapeHtml(attemptSummary(a))}</div>
+          ${a.error ? `<div class="break-words text-ink-500">${escapeHtml(a.error)}</div>` : ""}
+        </li>`,
+      )
+      .join("");
+    return card("Reading attempts", `<ul class="space-y-2">${rows}</ul>`);
   };
 
   const storeHtml = (p: MatchingPage): string => {
