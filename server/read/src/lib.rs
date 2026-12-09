@@ -13,6 +13,7 @@ pub mod config;
 pub mod dashboard;
 pub mod finance;
 pub mod insights;
+pub mod mail;
 pub mod notes;
 pub mod nutrition;
 pub mod pricing;
@@ -61,6 +62,10 @@ mod tests {
         drop(maia::db::init_db(&path).unwrap());
         let conn = open_read_only(&path).unwrap();
 
+        mail::accounts(&conn).unwrap();
+        mail::labels(&conn).unwrap();
+        mail::messages(&conn, &mail::MessageFilter::default()).unwrap();
+        assert!(mail::message(&conn, "x").unwrap().is_none());
         notes::list(&conn).unwrap();
         assert!(notes::get(&conn, "x").unwrap().is_none());
         receipts::list(&conn).unwrap();
@@ -68,6 +73,7 @@ mod tests {
         assert!(receipts::picture_paths(&conn, "x").unwrap().is_none());
         tasks::in_range(&conn, 0, i64::MAX).unwrap();
         assert!(tasks::detail(&conn, "x").unwrap().is_none());
+        assert_eq!(tasks::next_sort_order(&conn, 0).unwrap(), 0);
         tasks::goals(&conn).unwrap();
         tasks::tags(&conn).unwrap();
         urls::list(&conn).unwrap();

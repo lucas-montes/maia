@@ -354,7 +354,90 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
     // What the model read, kept when the user corrects it (`matching::correct`).
     // NULL = the current reading is the model's own.
     (23, Step::Guarded(add_receipt_model_json)),
+    // Outlook and Gmail accounts, their mail, and which tasks are their events
+    // (`context/plans/mail-and-calendar-accounts.md`). Server-only: none of it
+    // is on the phone sync surface, so a row that goes is deleted rather than
+    // tombstoned, and an account's mail cascades with it. The tasks themselves do
+    // sync, like any task. Tokens are never stored here.
+    (24, Step::Sql(MAIL_AND_CALENDAR_SCHEMA)),
 ];
+
+/// v24. Times are epoch milliseconds.
+///
+/// `mail_labels` are the provider's own (Gmail labels, Outlook categories) and
+/// have nothing to do with `tags`.
+///
+/// `mail_cursors` is a table because Graph hands out one delta cursor per
+/// folder, where Gmail has one for the whole mailbox.
+///
+/// A calendar event is a task. `task_events` only says which provider event a
+/// task was synced from; an event made in maia is a plain task without a row
+/// here. An event over several days is one task per day, hence `day` in the key.
+/// Its account does not cascade: the tasks have to be tombstoned first, or a
+/// phone would keep them for good.
+const MAIL_AND_CALENDAR_SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS mail_accounts (
+        id TEXT PRIMARY KEY,
+        provider TEXT NOT NULL CHECK (provider IN ('google', 'microsoft')),
+        address TEXT NOT NULL COLLATE NOCASE,
+        status TEXT NOT NULL DEFAULT 'connected' CHECK (status IN ('connected', 'reconnect')),
+        last_sync_at INTEGER,
+        last_error TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE (provider, address)
+    );
+    CREATE TABLE IF NOT EXISTS mail_cursors (
+        account_id TEXT NOT NULL REFERENCES mail_accounts(id) ON DELETE CASCADE,
+        scope TEXT NOT NULL,
+        cursor TEXT NOT NULL,
+        PRIMARY KEY (account_id, scope)
+    );
+    CREATE TABLE IF NOT EXISTS mail_messages (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES mail_accounts(id) ON DELETE CASCADE,
+        external_id TEXT NOT NULL,
+        thread_id TEXT,
+        folder TEXT NOT NULL CHECK (folder IN ('inbox', 'archive', 'sent', 'drafts', 'spam', 'trash')),
+        from_name TEXT,
+        from_address TEXT,
+        to_json TEXT NOT NULL DEFAULT '[]',
+        cc_json TEXT NOT NULL DEFAULT '[]',
+        subject TEXT NOT NULL DEFAULT '',
+        snippet TEXT NOT NULL DEFAULT '',
+        received_at INTEGER NOT NULL,
+        is_read INTEGER NOT NULL DEFAULT 0,
+        has_attachments INTEGER NOT NULL DEFAULT 0,
+        body_text TEXT,
+        body_html TEXT,
+        body_fetched_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE (account_id, external_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_mail_messages_folder ON mail_messages(folder, received_at);
+    CREATE TABLE IF NOT EXISTS mail_labels (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES mail_accounts(id) ON DELETE CASCADE,
+        external_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        color TEXT,
+        UNIQUE (account_id, external_id)
+    );
+    CREATE TABLE IF NOT EXISTS mail_message_labels (
+        message_id TEXT NOT NULL REFERENCES mail_messages(id) ON DELETE CASCADE,
+        label_id TEXT NOT NULL REFERENCES mail_labels(id) ON DELETE CASCADE,
+        PRIMARY KEY (message_id, label_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_mail_message_labels_label ON mail_message_labels(label_id);
+    CREATE TABLE IF NOT EXISTS task_events (
+        task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+        account_id TEXT NOT NULL REFERENCES mail_accounts(id),
+        external_id TEXT NOT NULL,
+        day INTEGER NOT NULL,
+        UNIQUE (account_id, external_id, day)
+    );
+";
 
 /// v23: `receipts.model_json`.
 fn add_receipt_model_json(conn: &Connection) -> anyhow::Result<()> {
@@ -478,7 +561,7 @@ fn add_receipt_matching(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 23;
+pub const LATEST_VERSION: i64 = 24;
 
 /// The v1 schema, exactly as it shipped.
 ///
@@ -1553,6 +1636,44 @@ mod tests {
             count >= 30,
             "expected the v1 schema to be created, saw {count} tables"
         );
+    }
+
+    /// v24: an account's mail goes with it, the same message cannot be stored
+    /// twice, and an account whose events are still tasks cannot be removed.
+    #[test]
+    fn removing_a_mail_account_takes_its_mail_but_waits_for_its_events() {
+        let pool = init_memory().unwrap();
+        let conn = pool.get().unwrap();
+        conn.execute_batch(
+            "INSERT INTO mail_accounts (id, provider, address, created_at, updated_at)
+                VALUES ('a', 'google', 'me@example.com', 1, 1);
+             INSERT INTO mail_cursors VALUES ('a', 'mailbox', '42');
+             INSERT INTO mail_messages (id, account_id, external_id, folder, received_at, created_at, updated_at)
+                VALUES ('m', 'a', 'x', 'inbox', 1, 1, 1);
+             INSERT INTO mail_labels (id, account_id, external_id, name) VALUES ('l', 'a', 'L', 'Work');
+             INSERT INTO mail_message_labels VALUES ('m', 'l');
+             INSERT INTO tasks (id, date, title, done, carry_over, sort_order, created_at, updated_at)
+                VALUES ('t', 1, 'Standup', 0, 0, 0, 1, 1);
+             INSERT INTO task_events VALUES ('t', 'a', 'e', 1);",
+        )
+        .unwrap();
+        assert!(
+            conn.execute(
+                "INSERT INTO mail_messages (id, account_id, external_id, folder, received_at, created_at, updated_at)
+                 VALUES ('again', 'a', 'x', 'inbox', 1, 1, 1)",
+                [],
+            )
+            .is_err()
+        );
+
+        let remove = || conn.execute("DELETE FROM mail_accounts WHERE id = 'a'", []);
+        assert!(remove().is_err(), "its event is still a task");
+        conn.execute("DELETE FROM task_events WHERE account_id = 'a'", []).unwrap();
+        remove().unwrap();
+        for table in ["mail_cursors", "mail_messages", "mail_labels", "mail_message_labels"] {
+            let left: i64 = conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).unwrap();
+            assert_eq!(left, 0, "{table}");
+        }
     }
 
     /// v19 fills `met` for catalogue rows and bumps them so phones pull the

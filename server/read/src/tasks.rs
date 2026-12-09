@@ -39,6 +39,15 @@ pub fn in_range(conn: &Connection, start: i64, end: i64) -> rusqlite::Result<Vec
     Ok(rows)
 }
 
+/// Where a new task goes in its day: after every task already there.
+pub fn next_sort_order(conn: &Connection, date: i64) -> rusqlite::Result<i64> {
+    conn.query_row(
+        "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM tasks WHERE date = ?1 AND deleted_at IS NULL",
+        params![date],
+        |r| r.get(0),
+    )
+}
+
 /// One task, with everything the database knows about it.
 ///
 /// On top of the `tasks` row this returns the task's tags, the goals and
