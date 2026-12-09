@@ -344,25 +344,6 @@ pub fn meals(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
     Ok(out)
 }
 
-/// The latest body measurements.
-pub fn body_metrics(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
-    let mut stmt =
-        conn.prepare("SELECT id, date, weight_kg, height_cm, created_at FROM body_metrics ORDER BY date DESC LIMIT 500")?;
-    let rows = stmt
-        .query_map([], |r| {
-            Ok(json!({
-                "id": r.get::<_, String>(0)?,
-                "date": r.get::<_, i64>(1)?,
-                "weightKg": r.get::<_, Option<f64>>(2)?,
-                "heightCm": r.get::<_, Option<f64>>(3)?,
-                "createdAt": r.get::<_, i64>(4)?,
-            }))
-        })?
-        .filter_map(|r| r.ok())
-        .collect();
-    Ok(rows)
-}
-
 /// The live per-100g profile of a food, derived from its composition.
 ///
 /// `None` when the food cannot be resolved: no composition, no weight in it, or

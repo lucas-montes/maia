@@ -4,8 +4,8 @@ import { guardForm, mayLeave } from "../lib/leave";
 import { confirmDialog } from "../lib/overlay";
 import type { ViewId } from "../lib/stores";
 import { cellField, rawValues, readValues, showErrors, type Field, type Values } from "./form";
-import { listState, matches, PAGE } from "./listState";
-import { button, emptyList, errorText, phoneNote, problem, type ButtonSpec } from "./parts";
+import { listState, matches, PAGE, PAGE_SIZE, pageOf } from "./listState";
+import { button, emptyList, errorText, pagerHtml, phoneNote, problem, type ButtonSpec } from "./parts";
 
 export interface Column<T> {
   title: string;
@@ -71,6 +71,16 @@ export interface ListPage<T> {
   onRowAction?: (action: string, row: T) => Promise<unknown>;
   /** The filters' choices the first time the list is shown. */
   initialFilters?: Record<string, string>;
+  /** Between the title and the search, such as a chart of every row. Drawn each
+   *  time the rows load; `mount` gets it on screen and returns its cleanup. */
+  above?: { html: (rows: T[]) => string; mount?: (element: HTMLElement, rows: T[]) => void | (() => void) };
+  /** 20 rows at a time, with Previous and Next under the table, instead of
+   *  drawing more while scrolling. */
+  paged?: boolean;
+  /** False: no search field, for lists with nothing to search in. */
+  search?: boolean;
+  /** False: the rows open nothing. */
+  opens?: boolean;
 }
 
 /** The standard list: a title and the main button, search and filters, and a
@@ -81,6 +91,7 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
   const edit = page.inPlace;
   // In-place rows and rows with buttons of their own have a column for them.
   const tools = Boolean(edit || page.rowButtons);
+  const opens = !edit && page.opens !== false;
   const width = page.columns.length + (tools ? 1 : 0);
   let closed = false;
   let failure = "";
@@ -91,8 +102,9 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
         <h1>${escapeHtml(page.title)}</h1>
         ${page.create === null ? phoneNote : button({ label: page.create, kind: "main", action: "new" })}
       </header>
+      <div data-slot="above"></div>
       <div class="ui-filters">
-        <input class="ui-field" type="search" placeholder="Search" aria-label="Search ${escapeHtml(page.noun[1])}" data-slot="search" />
+        <input class="ui-field" type="search" placeholder="Search" aria-label="Search ${escapeHtml(page.noun[1])}" data-slot="search"${page.search === false ? " hidden" : ""} />
         ${(page.filters ?? []).map((f) => `<select class="ui-field" data-filter="${escapeHtml(f.name)}" aria-label="${escapeHtml(f.all)}"></select>`).join("")}
         <span class="ui-count" data-slot="count" aria-live="polite"></span>
       </div>
@@ -101,6 +113,7 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
         <thead><tr>${page.columns.map((c) => `<th scope="col" class="${cellClass(c)}">${escapeHtml(c.title)}</th>`).join("")}${tools ? `<th class="ui-row-actions"><span class="sr-only">Actions</span></th>` : ""}</tr></thead>
         <tbody></tbody>
       </table>
+      <div data-slot="pager"></div>
       <div data-slot="empty"></div>
     </div>`);
   root.replaceChildren(view);
@@ -123,7 +136,7 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
     const cells = page.columns.map((c, i) => {
       const html = c.cell(row);
       // The first cell is the link, so a row can be reached with the keyboard.
-      const link = i === 0 && !edit;
+      const link = i === 0 && opens;
       return `<td class="${cellClass(c)}">${link ? `<a href="${escapeHtml(formatAddress({ view: page.view, item: page.id(row) }))}">${html}</a>` : html}</td>`;
     });
     const buttons: ButtonSpec[] = [
@@ -132,7 +145,7 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
       ...(edit?.remove ? [{ label: "Delete", kind: "danger" as const, action: "remove" }] : []),
     ];
     if (tools) cells.push(`<td class="ui-row-actions">${buttons.length ? `<div>${buttons.map(button).join("")}</div>` : ""}</td>`);
-    return `<tr data-id="${id}"${edit ? "" : ` class="ui-opens"`}>${cells.join("")}</tr>`;
+    return `<tr data-id="${id}"${opens ? ` class="ui-opens"` : ""}>${cells.join("")}</tr>`;
   };
 
   const groupHtml = (g: Group): string =>
@@ -155,8 +168,9 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
     slot("count").textContent = !state.rows ? "" : rows.length === total ? [noun(total), total ? page.countNote?.(state.rows) : ""].filter(Boolean).join(", ") : `${rows.length.toLocaleString()} of ${noun(total)}`;
 
     let group: string | null = null;
-    body.innerHTML = rows
-      .slice(0, state.drawn)
+    const paging = page.paged ? pageOf(rows, state.page) : null;
+    if (paging) state.page = paging.page;
+    body.innerHTML = (paging ? paging.shown : rows.slice(0, state.drawn))
       .map((row) => {
         const g = page.group?.(row) ?? null;
         const heading = g && g.key !== group ? groupHtml(g) : "";
@@ -165,13 +179,23 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
       })
       .join("");
     if (editor) placeEditor(editor);
+    slot("pager").innerHTML = paging ? pagerHtml(paging.page, paging.pages, rows.length, PAGE_SIZE) : "";
     slot("problem").innerHTML = problem(failure);
     const blank = state.rows !== null && rows.length === 0 && !editor;
     (view.querySelector("table") as HTMLElement).hidden = blank;
     slot("empty").innerHTML = !blank ? "" : total === 0 ? emptyList(page.empty.title, page.empty.how) : emptyList("Nothing matches", "Change the search or the filters.");
     more.disconnect();
     const last = body.lastElementChild;
-    if (last && rows.length > state.drawn) more.observe(last);
+    if (last && !paging && rows.length > state.drawn) more.observe(last);
+  };
+
+  let disposeAbove: void | (() => void);
+  const showAbove = (): void => {
+    if (!page.above || !state.rows) return;
+    disposeAbove?.();
+    const holder = slot("above");
+    holder.innerHTML = page.above.html(state.rows);
+    disposeAbove = page.above.mount?.(holder, state.rows);
   };
 
   // Long lists are drawn as they are scrolled.
@@ -189,11 +213,14 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
     } catch (e) {
       failure = `Could not load the ${page.noun[1]}: ${errorText(e)}`;
     }
-    if (!closed) render();
+    if (closed) return;
+    showAbove();
+    render();
   };
 
   const look = (): void => {
     state.drawn = PAGE;
+    state.page = 0;
     render();
   };
   search.addEventListener("input", () => {
@@ -308,7 +335,15 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
     const action = target.closest<HTMLElement>("[data-action]")?.dataset.action;
     const line = target.closest<HTMLElement>("tr[data-id]");
     const row = line && state.rows?.find((r) => page.id(r) === line.dataset.id);
-    if (action === "new") {
+    if (action === "page") {
+      const turn = target.closest<HTMLButtonElement>("[data-action='page']")!;
+      state.page = Number(turn.dataset.page);
+      render();
+      view.querySelector("table")?.scrollIntoView({ block: "start" });
+      // The same button again, or the other one at the first and last page.
+      const again = [...slot("pager").querySelectorAll<HTMLButtonElement>("button")];
+      (again.find((b) => b.textContent === turn.textContent && !b.disabled) ?? again.find((b) => !b.disabled))?.focus({ preventScroll: true });
+    } else if (action === "new") {
       if (edit) void openEditor(null);
       else goTo(page.view, NEW_ITEM);
     } else if (action === "save") void saveEditor();
@@ -316,7 +351,7 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
     else if (action === "edit" && row) void openEditor(row);
     else if (action === "remove" && row) void removeRow(row);
     else if (action && row && page.onRowAction) void rowAction(action, row);
-    else if (row && !edit && !target.closest("a, button") && !window.getSelection()?.toString()) goTo(page.view, page.id(row));
+    else if (row && opens && !target.closest("a, button") && !window.getSelection()?.toString()) goTo(page.view, page.id(row));
   });
 
   view.addEventListener("keydown", (event) => {
@@ -340,10 +375,12 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
     (links[to] ?? (to < 0 ? search : links[at])).focus();
   });
 
+  showAbove();
   render();
   void load();
   return () => {
     closed = true;
+    disposeAbove?.();
     more.disconnect();
     closeEditor();
   };

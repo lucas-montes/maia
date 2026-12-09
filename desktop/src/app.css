@@ -5,6 +5,7 @@
 @import "./styles/exercises.css";
 @import "./styles/money.css";
 @import "./styles/library.css";
+@import "./styles/training.css";
 
 @plugin "daisyui" {
   themes: false;

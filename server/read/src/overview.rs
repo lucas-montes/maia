@@ -163,20 +163,22 @@ fn food<Tz: TimeZone>(conn: &Connection, now: &DateTime<Tz>) -> rusqlite::Result
 /// One exercise of a workout, from its completed sets. A set is completed once
 /// it has an actual count, time or distance, as on the phone; the planned
 /// numbers of one that was never done count for nothing.
-struct Block {
-    cardio: bool,
-    met: Option<f64>,
-    sets: u32,
-    minutes: f64,
+pub(crate) struct Block {
+    pub(crate) cardio: bool,
+    pub(crate) met: Option<f64>,
+    pub(crate) sets: u32,
+    pub(crate) minutes: f64,
 }
 
 #[derive(Default)]
-struct Workout {
-    date: i64,
+pub(crate) struct Workout {
+    pub(crate) date: i64,
     /// Start to finish; `None` for one logged after the fact.
-    elapsed_minutes: Option<f64>,
-    volume_kg: f64,
-    blocks: Vec<Block>,
+    pub(crate) elapsed_minutes: Option<f64>,
+    pub(crate) volume_kg: f64,
+    /// Of the completed cardio sets.
+    pub(crate) meters: f64,
+    pub(crate) blocks: Vec<Block>,
 }
 
 /// What a workout cost, and whether some of it could not be estimated.
@@ -184,7 +186,7 @@ struct Workout {
 /// The phone's `estimateWorkoutEnergy`: kcal = MET × body weight × hours, gross.
 /// Cardio sets carry their own time. Strength sets share what is left of the
 /// workout's elapsed time, rests included, by their number.
-fn energy(w: &Workout, weight_kg: Option<f64>) -> (f64, bool) {
+pub(crate) fn energy(w: &Workout, weight_kg: Option<f64>) -> (f64, bool) {
     let Some(kg) = weight_kg.filter(|kg| *kg > 0.0) else {
         return (0.0, true);
     };
@@ -213,44 +215,8 @@ fn training<Tz: TimeZone>(conn: &Connection, now: &DateTime<Tz>) -> rusqlite::Re
     let tz = now.timezone();
     let this_week = monday(now.date_naive());
     let first = this_week - Days::new(7 * (TRAINING_WEEKS - 1));
-    // The latest weight for every workout, as the phone does.
-    let weight_kg: Option<f64> = conn
-        .query_row(
-            "SELECT weight_kg FROM body_metrics WHERE deleted_at IS NULL AND weight_kg IS NOT NULL ORDER BY date DESC LIMIT 1",
-            [],
-            |r| r.get(0),
-        )
-        .ok();
-    let met = if column_exists(conn, "exercises", "met") { "e.met" } else { "NULL" };
-    let mut stmt = conn.prepare(&format!(
-        "SELECT w.id, w.date, w.started_at, w.completed_at, e.exercise_type, {met}, COUNT(*), \
-                COALESCE(SUM(s.actual_duration_minutes), 0), \
-                COALESCE(SUM(COALESCE(s.actual_reps, 0) * COALESCE(s.actual_weight_kg, 0)), 0) \
-         FROM exercise_sets s \
-         JOIN workout_exercises we ON we.id = s.workout_exercise_id \
-         JOIN workouts w ON w.id = we.workout_id \
-         LEFT JOIN exercises e ON e.id = we.exercise_id \
-         WHERE s.deleted_at IS NULL AND we.deleted_at IS NULL AND w.deleted_at IS NULL AND w.date >= ?1 \
-           AND (s.actual_reps IS NOT NULL OR s.actual_duration_minutes IS NOT NULL OR s.actual_distance_meters IS NOT NULL) \
-         GROUP BY w.id, we.id",
-    ))?;
-    let mut workouts: HashMap<String, Workout> = HashMap::new();
-    let mut rows = stmt.query([start_of(&tz, first)])?;
-    while let Some(r) = rows.next()? {
-        let w = workouts.entry(r.get(0)?).or_default();
-        w.date = r.get(1)?;
-        let (started, completed): (Option<i64>, Option<i64>) = (r.get(2)?, r.get(3)?);
-        w.elapsed_minutes = started.zip(completed).map(|(a, b)| (b - a) as f64 / 60_000.0);
-        let minutes: f64 = r.get(7)?;
-        w.volume_kg += r.get::<_, f64>(8)?;
-        let kind: Option<String> = r.get(4)?;
-        w.blocks.push(Block {
-            cardio: kind.map_or(minutes > 0.0, |k| k == "cardio"),
-            met: r.get(5)?,
-            sets: r.get(6)?,
-            minutes,
-        });
-    }
+    let weight_kg = latest_weight(conn);
+    let workouts = done_workouts(conn, start_of(&tz, first), None)?;
 
     let mut weeks: BTreeMap<NaiveDate, TrainingWeek> = (0..TRAINING_WEEKS)
         .map(|i| first + Days::new(7 * i))
@@ -266,6 +232,54 @@ fn training<Tz: TimeZone>(conn: &Connection, now: &DateTime<Tz>) -> rusqlite::Re
         week.not_estimated += u32::from(partial);
     }
     Ok(weeks.into_values().collect())
+}
+
+/// The latest weight, which the phone uses for every workout.
+pub(crate) fn latest_weight(conn: &Connection) -> Option<f64> {
+    conn.query_row(
+        "SELECT weight_kg FROM body_metrics WHERE deleted_at IS NULL AND weight_kg IS NOT NULL ORDER BY date DESC LIMIT 1",
+        [],
+        |r| r.get(0),
+    )
+    .ok()
+}
+
+/// The completed sets of every workout from `since` on, or of one, by workout.
+pub(crate) fn done_workouts(conn: &Connection, since: i64, only: Option<&str>) -> rusqlite::Result<HashMap<String, Workout>> {
+    let met = if column_exists(conn, "exercises", "met") { "e.met" } else { "NULL" };
+    let mut stmt = conn.prepare(&format!(
+        "SELECT w.id, w.date, w.started_at, w.completed_at, e.exercise_type, {met}, COUNT(*), \
+                COALESCE(SUM(s.actual_duration_minutes), 0), \
+                COALESCE(SUM(COALESCE(s.actual_reps, 0) * COALESCE(s.actual_weight_kg, 0)), 0), \
+                COALESCE(SUM(s.actual_distance_meters), 0) \
+         FROM exercise_sets s \
+         JOIN workout_exercises we ON we.id = s.workout_exercise_id \
+         JOIN workouts w ON w.id = we.workout_id \
+         LEFT JOIN exercises e ON e.id = we.exercise_id \
+         WHERE s.deleted_at IS NULL AND we.deleted_at IS NULL AND w.deleted_at IS NULL AND w.date >= ?1 \
+           AND (?2 IS NULL OR w.id = ?2) \
+           AND (s.actual_reps IS NOT NULL OR s.actual_duration_minutes IS NOT NULL OR s.actual_distance_meters IS NOT NULL) \
+         GROUP BY w.id, we.id",
+    ))?;
+    let mut workouts: HashMap<String, Workout> = HashMap::new();
+    let mut rows = stmt.query(params![since, only])?;
+    while let Some(r) = rows.next()? {
+        let w = workouts.entry(r.get(0)?).or_default();
+        w.date = r.get(1)?;
+        let (started, completed): (Option<i64>, Option<i64>) = (r.get(2)?, r.get(3)?);
+        w.elapsed_minutes = started.zip(completed).map(|(a, b)| (b - a) as f64 / 60_000.0);
+        let minutes: f64 = r.get(7)?;
+        w.volume_kg += r.get::<_, f64>(8)?;
+        w.meters += r.get::<_, f64>(9)?;
+        let kind: Option<String> = r.get(4)?;
+        w.blocks.push(Block {
+            cardio: kind.map_or(minutes > 0.0, |k| k == "cardio"),
+            met: r.get(5)?,
+            sets: r.get(6)?,
+            minutes,
+        });
+    }
+    Ok(workouts)
 }
 
 // ---- Spending ----

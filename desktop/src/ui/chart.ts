@@ -151,6 +151,8 @@ export interface DatedLine {
   dots?: boolean;
   /** A tint under the line. */
   fill?: boolean;
+  /** Quiet dots behind the line, such as the values it averages. */
+  around?: { date: number; value: number }[];
 }
 
 /** A line over real dates, so a break shows as one, with a dot per value and the
@@ -180,6 +182,19 @@ export function datedLine(canvas: HTMLCanvasElement, c: DatedLine): DrawnChart {
           pointHoverRadius: 5,
           clip: false,
         },
+        ...(c.around
+          ? [
+              {
+                data: c.around.map((p) => ({ x: p.date, y: p.value })),
+                showLine: false,
+                pointRadius: 2,
+                pointHoverRadius: 2,
+                pointBackgroundColor: chartMuted,
+                borderColor: chartMuted,
+                order: 1,
+              },
+            ]
+          : []),
       ],
     },
     options: {
@@ -189,6 +204,7 @@ export function datedLine(canvas: HTMLCanvasElement, c: DatedLine): DrawnChart {
         ...o.plugins,
         tooltip: {
           displayColors: false,
+          filter: (item) => item.datasetIndex === 0,
           callbacks: {
             title: (items) => (items[0] ? new Date(c.points[items[0].dataIndex].date).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : ""),
             label: (item) => c.points[item.dataIndex].words,

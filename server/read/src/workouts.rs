@@ -1,9 +1,8 @@
-//! Exercises, workouts and workout templates.
+//! The exercise catalogue, and one workout or template with its exercises and sets.
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
-use crate::rows::{field, sub_rows};
 
 /// The exercise catalogue, by name.
 pub fn exercises(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
@@ -36,29 +35,6 @@ pub fn exercises(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
     Ok(rows)
 }
 
-/// The live workout templates, most recently updated first.
-pub fn templates(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, name, notes, start_date, recurrence, created_at, updated_at FROM workout_templates \
-         WHERE deleted_at IS NULL ORDER BY updated_at DESC LIMIT 500",
-    )?;
-    let rows = stmt
-        .query_map([], |r| {
-            Ok(json!({
-                "id": r.get::<_, String>(0)?,
-                "name": r.get::<_, String>(1)?,
-                "notes": r.get::<_, Option<String>>(2)?,
-                "startDate": r.get::<_, i64>(3)?,
-                "recurrence": r.get::<_, Option<String>>(4)?,
-                "createdAt": r.get::<_, i64>(5)?,
-                "updatedAt": r.get::<_, i64>(6)?,
-            }))
-        })?
-        .filter_map(|r| r.ok())
-        .collect();
-    Ok(rows)
-}
-
 fn workout_json(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     Ok(json!({
         "id": r.get::<_, String>(0)?,
@@ -76,15 +52,6 @@ fn workout_json(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
 
 const WORKOUT_COLUMNS: &str =
     "id, name, date, started_at, completed_at, notes, routine_id, template_id, created_at, updated_at";
-
-/// The recorded workouts, newest first.
-pub fn workouts(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {WORKOUT_COLUMNS} FROM workouts WHERE deleted_at IS NULL ORDER BY date DESC LIMIT 500"
-    ))?;
-    let rows = stmt.query_map([], workout_json)?.filter_map(|r| r.ok()).collect();
-    Ok(rows)
-}
 
 /// One workout with its exercises and sets.
 pub fn workout(conn: &Connection, id: &str) -> rusqlite::Result<Option<Value>> {
@@ -204,111 +171,4 @@ pub fn template(conn: &Connection, id: &str) -> rusqlite::Result<Option<Value>> 
         }));
     }
     Ok(Some(json!({ "template": template, "exercises": exercises })))
-}
-
-/// A whole template tree in the shape `POST /templates` expects.
-///
-/// The endpoint upserts all three tables from a single payload, so every
-/// template edit has to start from the current state of the tree rather than
-/// sending only the changed row -- otherwise the parts left out of the payload
-/// would be recreated as-is and nothing would ever be removable.
-pub fn template_for_push(conn: &Connection, template_id: &str) -> rusqlite::Result<Option<Value>> {
-    let Some(template) = conn
-        .query_row(
-            "SELECT id, name, notes, start_date, recurrence, excluded_dates, source_routine_id, created_at, updated_at
-             FROM workout_templates WHERE id=?1 AND deleted_at IS NULL",
-            params![template_id],
-            |r| {
-                Ok(json!({
-                    "id": r.get::<_, String>(0)?,
-                    "name": r.get::<_, String>(1)?,
-                    "notes": r.get::<_, Option<String>>(2)?,
-                    "startDate": r.get::<_, i64>(3)?,
-                    "recurrence": r.get::<_, Option<String>>(4)?,
-                    "excludedDates": r.get::<_, Option<String>>(5)?,
-                    "sourceRoutineId": r.get::<_, Option<String>>(6)?,
-                    "createdAt": r.get::<_, i64>(7)?,
-                    "updatedAt": r.get::<_, i64>(8)?,
-                }))
-            },
-        )
-        .optional()?
-    else {
-        return Ok(None);
-    };
-
-    let exercises: Vec<Value> = sub_rows(
-        conn,
-        "workout_template_exercises",
-        "template_id",
-        template_id,
-        &["id", "exercise_id", "sort_order", "notes"],
-        "template_id",
-    )
-    .into_iter()
-    .map(|r| {
-        json!({
-            "id": field(&r, "id"),
-            "templateId": field(&r, "template_id"),
-            "exerciseId": field(&r, "exercise_id"),
-            "sortOrder": field(&r, "sort_order"),
-            "notes": field(&r, "notes"),
-        })
-    })
-    .collect();
-
-    // Sets are addressed by their exercise, so every exercise in the tree has
-    // to be walked, not just the one being edited.
-    let mut sets: Vec<Value> = Vec::new();
-    for ex in &exercises {
-        let Some(ex_id) = ex.get("id").and_then(Value::as_str) else {
-            continue;
-        };
-        for s in sub_rows(
-            conn,
-            "workout_template_sets",
-            "template_exercise_id",
-            ex_id,
-            &["id", "set_number", "reps", "weight_kg", "rest_seconds", "duration_minutes", "distance_meters"],
-            "template_exercise_id",
-        ) {
-            sets.push(json!({
-                "id": field(&s, "id"),
-                "templateExerciseId": field(&s, "template_exercise_id"),
-                "setNumber": field(&s, "set_number"),
-                "reps": field(&s, "reps"),
-                "weightKg": field(&s, "weight_kg"),
-                "restSeconds": field(&s, "rest_seconds"),
-                "durationMinutes": field(&s, "duration_minutes"),
-                "distanceMeters": field(&s, "distance_meters"),
-            }));
-        }
-    }
-
-    Ok(Some(json!({
-        "workoutTemplates": [template],
-        "workoutTemplateExercises": exercises,
-        "workoutTemplateSets": sets,
-        "deleted": [],
-    })))
-}
-
-/// The template a live template exercise belongs to.
-pub fn template_of_exercise(conn: &Connection, template_exercise_id: &str) -> rusqlite::Result<Option<String>> {
-    conn.query_row(
-        "SELECT template_id FROM workout_template_exercises WHERE id=?1 AND deleted_at IS NULL",
-        params![template_exercise_id],
-        |r| r.get(0),
-    )
-    .optional()
-}
-
-/// The template exercise a live template set belongs to.
-pub fn exercise_of_set(conn: &Connection, set_id: &str) -> rusqlite::Result<Option<String>> {
-    conn.query_row(
-        "SELECT template_exercise_id FROM workout_template_sets WHERE id=?1 AND deleted_at IS NULL",
-        params![set_id],
-        |r| r.get(0),
-    )
-    .optional()
 }

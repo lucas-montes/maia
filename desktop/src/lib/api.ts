@@ -578,17 +578,25 @@ export interface TaskDetail {
   series: TaskSeriesEntry[];
 }
 
-export interface Workout {
+/** One workout in the list (maia-read `training::WorkoutRow`). A set is done
+ *  once it has an actual count, time or distance. */
+export interface WorkoutRow {
   id: string;
   name: string;
   date: number;
+  templateId: string | null;
+  /** While the template is not deleted. */
+  templateName: string | null;
   startedAt: number | null;
   completedAt: number | null;
-  notes: string | null;
-  routineId: string | null;
-  templateId: string | null;
-  createdAt: number;
-  updatedAt: number;
+  exercises: number;
+  sets: number;
+  setsDone: number;
+  volumeKg: number;
+  meters: number;
+  cardioMinutes: number;
+  /** Null when some of it can't be estimated, or nothing was done. */
+  kcal: number | null;
 }
 
 export interface ExerciseSet {
@@ -629,6 +637,10 @@ export interface WorkoutDetail {
   createdAt: number;
   updatedAt: number;
   exercises: WorkoutExercise[];
+  /** What it burned, as in its list row. */
+  kcal: number | null;
+  /** While the template is not deleted. */
+  templateName: string | null;
 }
 
 export interface Goal {
@@ -773,6 +785,36 @@ export interface TemplateSet {
 export interface TemplateDetail {
   template: { id: string; name: string; notes?: string | null; recurrence?: string | null };
   exercises: TemplateExerciseBlock[];
+  /** By exercise id: its done sets in the newest workout that has any. */
+  lastTimes: Record<string, LastTime>;
+}
+
+export interface LastTime {
+  workoutId: string;
+  date: number;
+  sets: DoneSet[];
+}
+
+/** One template in the list (maia-read `training::TemplateRow`). */
+export interface TemplateRow {
+  id: string;
+  name: string;
+  notes: string | null;
+  /** JSON; read with `parseRecurrence`. */
+  recurrence: string | null;
+  /** Exercise names, in order. */
+  exercises: string[];
+  sets: number;
+  lastDone: number | null;
+  /** In the last 12 weeks. */
+  doneSince: number;
+}
+
+export interface BodyMetric {
+  id: string;
+  date: number;
+  weightKg: number | null;
+  heightCm: number | null;
 }
 
 // ---- Finance scenarios ----
@@ -947,48 +989,13 @@ export const api = {
 
   syncInfo: () => invoke<SyncInfo>("sync_info"),
 
-  listWorkouts: () => invoke<Envelope<Workout>>("list_workouts"),
+  listWorkouts: () => invoke<Envelope<WorkoutRow[]>>("list_workouts"),
 
   getWorkout: (id: string) => invoke<Envelope<WorkoutDetail>>("get_workout", { id }),
 
-  listTemplates: () => invoke<unknown>("list_templates"),
+  listTemplates: () => invoke<Envelope<TemplateRow[]>>("list_templates"),
 
-  getTemplate: (id: string) => invoke<unknown>("get_template", { id }),
-
-  createTemplate: (args: { id: string; name: string }) => invoke<unknown>("create_template", args),
-
-  updateTemplate: (args: { id: string; name: string; notes: string | null; recurrence: string | null }) =>
-    invoke<unknown>("update_template", args),
-
-  deleteTemplate: (id: string) => invoke<unknown>("delete_template", { id }),
-
-  addTemplateExercise: (args: { templateId: string; exerciseId: string }) =>
-    invoke<unknown>("add_template_exercise", args),
-
-  updateTemplateExercise: (args: { id: string; notes: string | null }) =>
-    invoke<unknown>("update_template_exercise", args),
-
-  deleteTemplateExercise: (id: string) => invoke<unknown>("delete_template_exercise", { id }),
-
-  addTemplateSet: (args: {
-    templateExerciseId: string;
-    reps: number | null;
-    weightKg: number | null;
-    restSeconds: number | null;
-    durationMinutes: number | null;
-    distanceMeters: number | null;
-  }) => invoke<unknown>("add_template_set", args),
-
-  updateTemplateSet: (args: {
-    id: string;
-    reps: number | null;
-    weightKg: number | null;
-    restSeconds: number | null;
-    durationMinutes: number | null;
-    distanceMeters: number | null;
-  }) => invoke<unknown>("update_template_set", args),
-
-  deleteTemplateSet: (id: string) => invoke<unknown>("delete_template_set", { id }),
+  getTemplate: (id: string) => invoke<Envelope<TemplateDetail>>("get_template", { id }),
 
   listExercises: () => invoke<unknown>("list_exercises"),
 
@@ -1081,7 +1088,7 @@ export const api = {
 
   listMeals: () => invoke<unknown>("list_meals"),
 
-  listBodyMetrics: () => invoke<unknown>("list_body_metrics"),
+  listBodyMetrics: () => invoke<Envelope<BodyMetric[]>>("list_body_metrics"),
 
 
   listTags: () => invoke<Envelope<Tag[]>>("list_tags"),

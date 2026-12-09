@@ -40,6 +40,7 @@ details pane on Ingredients (D5) and the choice of Overview charts (D6).
 | D12 | Settings layout | **decided**: round 4. The sections in a column on the left, each with its state, and the open one beside them. A key is entered in its own row, without an Edit mode. This is the one place with a second column of navigation |
 | D13 | Sync | **decided**: a section of Settings, not a page. The Overview has it on top, with the pairing code always visible; the user knows the code holds the API key |
 | D14 | Money pages | **decided** (round 8): Transactions = periods on the left (all time, years, months); each shows spent, came in, the difference, month-by-month bars (several months), where it went; filters narrow the period's summary too; a row opens in place. Accounts = by what the money holds (cash with where it came from and went, savings as a line, securities as blocks of holdings), then institutions in place. A cash account's page has a flow chart (12 months, 3 months, this month); a securities account's, blocks of its holdings. Missing categories are replaced by the payee named in the bank's wording |
+| D15 | Body pages | **decided** (round 10, 2026-12-09): Workouts = round 10 A with B's calendar on top (26 weeks of days shaded by volume, cardio apart) instead of the 12-week charts, then one list grouped by week with each week's volume and calories; a workout's page shows planned against done per set. Weight = round 10 A: latest 7-day average, 30-day change, height once, a chart of weigh-ins and the 7-day average (3 months, 1 year, all), then a **paginated** table (20 per page, newest first), never an endless scroll. Templates are made and changed **on the phone only** for now: the desktop shows the list and a read-only template page |
 | D16 | Library pages | **decided** (round 9, 2026-12-09): Notes = A, a table; a note opens as its own page with Read / Write / Both (Markdown beside how it reads), its tags and voice clips, saved through the server, which rewrites its Markdown file. Links: in place; opening a link never marks it read, a Mark read / Mark unread button does; the list starts on "Not read". A link's tags stay loose words, apart from Tags. Tags: in place, renamed and colored, never deleted from the desktop |
 
 | Group | Pages (current view id) |
@@ -137,10 +138,10 @@ place" means a list page whose rows are edited there.
 | Notes | "Edit Note" page that cannot edit | Standard (D16): a table, and a note's own page that writes it |
 | Links | Form always on the page | In place (D16): added, edited and deleted in the row; Mark read is a button, opening is not reading |
 | Tags | `tasks:0 goals:0 notes:0` text | In place (D16): a column per count, renamed and colored, not deleted |
-| Workouts | Detail replaces the list | Standard; weekly volume and calories burned on top |
-| Templates | Create field on top, inline edit, a Save per exercise | Standard; one Save for the whole template |
+| Workouts | Detail replaces the list | Standard (D15); the 26-week calendar on top, the list by week |
+| Templates | Create field on top, inline edit, a Save per exercise | Read-only (D15): list and template page, "Edit on the phone"; creating, editing and deleting are removed from the desktop |
 | Exercises | Four filters and an Apply button, first 100 shown | Standard; live filters, all results reachable; media, instructions and progress on the item page |
-| Weight | Chart and rows | Chart above the list |
+| Weight | Chart and rows | Figures and chart above a paginated table (D15) |
 | Meals | 50 cards under a chart | List by day with kcal, macros and cost; foods on the item page; spend chart on top |
 | Recipes | Rows with a pop-up editor | Standard |
 | Ingredients | List, detail page, pop-up for New; Edit offers five fields, New ten | Standard; price chart on the item page, prices added there in place |
@@ -349,9 +350,28 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
   - Evidence: `maia-read`, `maia-ui` and frontend tests; headless run on the real catalogue (3,800 rows):
     search, filters, drawing while scrolling, back, missing and untrained exercises, a failed read; no
     overflow at 1440, 1060 and 800 px, or at 125%.
-  - Workouts: todo. A workout already opens by its address, which the exercise page links to.
-- [ ] T15: `Convert Templates and Weight` (status:todo). Check first what happens if
-  one of a template's several requests fails. Dependencies: T09
+  - Workouts: built 2026-12-09, waiting for the user's review. Layout D15 (canvas Round 10): the 26-week
+    calendar with three figures above the list grouped by week (each week's workouts, volume and kcal); a
+    workout's page has time, volume, kcal and sets done, the template it came from, and each exercise's sets
+    planned against done. `maia-read`'s `training.rs` (`workouts`, `workout_kcal`, `template_name`) shares
+    `done_workouts`, `energy` and `latest_weight` with `overview.rs`; `lib/training.ts`, `views/workouts.ts`,
+    `views/workout.ts`, `styles/training.css`. The list page gained `above`, `paged`, `search: false` and
+    `opens: false`; `datedLine` gained `around` (quiet dots behind the line).
+  - Evidence: `maia-read` tests (done sets, kcal with and without a MET, deleted rows); 12 `lib/training`
+    tests; a headless run with sample data: calendar links, template filter with "No template", a missing
+    workout, a failed read, no overflow at 1440 and 800 px. On the real database the list read takes 18 ms.
+- [ ] T15: `Convert Templates and Weight` (status:in progress, built 2026-12-09, waiting for the user's review).
+  Layout D15 (canvas Round 10). Dependencies: T09
+  - Templates are read-only, an agreed exception to AC6: the nine template write commands are gone from
+    `src-tauri/src/lib.rs` and `api.ts`, with `template_for_push`, `template_of_exercise` and `exercise_of_set`
+    in `maia-read`. The list has exercises, sets, repeats (`describeRecurrence`), last done and times done in 12
+    weeks (`training::templates`); a template's page shows each set with what was done last time
+    (`training::last_times`).
+  - Weight: figures (7-day average, 30 days, since the top, height), the chart of weigh-ins and the 7-day
+    average over 3 months, 1 year or all, then the weigh-ins 20 per page. `training::body_metrics` leaves out
+    deleted rows and has no 500-row limit (`nutrition::body_metrics` is gone).
+  - Evidence: as T14's, plus paging (Previous disabled on page 1, Next keeps focus), the range switch, and the
+    real database (9 templates, 22 weigh-ins). Not yet tried in the real window.
 - [ ] T16: `Convert Meals and Recipes` (status:todo). Dependencies: T09
 - [ ] T17: `Convert Ingredients, Prices and Stores` (status:todo). An ingredient edit
   must keep its pictures and prices. Dependencies: T09

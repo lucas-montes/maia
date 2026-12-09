@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use maia_read::Config as SyncConfig;
 use maia_read::notes::{self, Note};
 use maia_read::receipts::{self, Receipt};
-use maia_read::{dashboard, exercises, finance, insights, nutrition, overview, tasks, urls, workouts};
+use maia_read::{dashboard, exercises, finance, insights, nutrition, overview, tasks, training, urls, workouts};
 
 /// Shared application state managed by Tauri.
 struct AppState {
@@ -545,22 +545,33 @@ async fn reparse_receipt(
     Ok(reload_receipt(&state, &id, result))
 }
 
-/// Lists workout templates, newest first.
+/// Every template, by name, with how often it was done in the last 12 weeks.
 #[tauri::command]
-fn list_templates(state: tauri::State<AppState>) -> CommandResult<Vec<serde_json::Value>> {
-    read(&state, workouts::templates)
+fn list_templates(state: tauri::State<AppState>) -> CommandResult<Vec<training::TemplateRow>> {
+    let since = chrono::Local::now().timestamp_millis() - 84 * 86_400_000;
+    read(&state, |conn| training::templates(conn, since))
 }
 
-/// Lists recorded workouts, newest first.
+/// Every workout, newest first, with what was done in it.
 #[tauri::command]
-fn list_workouts(state: tauri::State<AppState>) -> CommandResult<Vec<serde_json::Value>> {
-    read(&state, workouts::workouts)
+fn list_workouts(state: tauri::State<AppState>) -> CommandResult<Vec<training::WorkoutRow>> {
+    read(&state, training::workouts)
 }
 
-/// Loads one workout with its exercises and sets (read-only detail view).
+/// One workout with its exercises and sets, what it burned (`kcal`) and its
+/// template's name.
 #[tauri::command]
 fn get_workout(state: tauri::State<AppState>, id: String) -> CommandResult<serde_json::Value> {
-    read_one(&state, "Workout", |conn| workouts::workout(conn, &id))
+    read_one(&state, "Workout", |conn| {
+        let Some(mut workout) = workouts::workout(conn, &id)? else { return Ok(None) };
+        workout["kcal"] = serde_json::json!(training::workout_kcal(conn, &id)?);
+        let template = workout["templateId"].as_str().map(String::from);
+        workout["templateName"] = serde_json::json!(match template {
+            Some(t) => training::template_name(conn, &t)?,
+            None => None,
+        });
+        Ok(Some(workout))
+    })
 }
 
 /// Lists tasks for the desktop calendar (see [`tasks::in_range`]); recurring
@@ -887,8 +898,8 @@ fn list_meals(state: tauri::State<AppState>) -> CommandResult<Vec<serde_json::Va
 }
 
 #[tauri::command]
-fn list_body_metrics(state: tauri::State<AppState>) -> CommandResult<Vec<serde_json::Value>> {
-    read(&state, nutrition::body_metrics)
+fn list_body_metrics(state: tauri::State<AppState>) -> CommandResult<Vec<training::BodyMetric>> {
+    read(&state, training::body_metrics)
 }
 
 #[tauri::command]
@@ -2261,226 +2272,6 @@ fn read_food_for_push(state: &tauri::State<'_, AppState>, id: &str) -> Option<se
     lookup(state, |conn| nutrition::food_for_push(conn, id))
 }
 
-/// A whole template tree in the shape `POST /templates` expects; every
-/// template edit starts from it (see [`workouts::template_for_push`]).
-fn template_payload(state: &tauri::State<'_, AppState>, template_id: &str) -> Option<serde_json::Value> {
-    lookup(state, |conn| workouts::template_for_push(conn, template_id))
-}
-
-#[tauri::command]
-async fn create_template(id: String, name: String) -> CommandResult<serde_json::Value> {
-    let now = now_ms();
-    push_ok("/templates", &serde_json::json!({
-        "workoutTemplates": [{
-            "id": id, "name": name, "notes": serde_json::Value::Null,
-            "startDate": now, "recurrence": serde_json::Value::Null,
-            "excludedDates": serde_json::Value::Null, "sourceRoutineId": serde_json::Value::Null,
-            "createdAt": now, "updatedAt": now,
-        }],
-        "workoutTemplateExercises": [],
-        "workoutTemplateSets": [],
-        "deleted": [],
-    }), serde_json::json!({ "id": id }))
-    .await
-}
-
-#[tauri::command]
-async fn update_template(
-    state: tauri::State<'_, AppState>,
-    id: String,
-    name: String,
-    notes: Option<String>,
-    recurrence: Option<String>,
-) -> Result<CommandResult<serde_json::Value>, String> {
-    let Some(mut payload) = template_payload(&state, &id) else {
-        return Ok(CommandResult {
-            success: false,
-            data: None,
-            error: Some("Template not found".into()),
-        });
-    };
-    if let Some(list) = payload
-        .get_mut("workoutTemplates")
-        .and_then(|v| v.as_array_mut())
-    {
-        if let Some(first) = list.first_mut().and_then(|v| v.as_object_mut()) {
-            first.insert("name".into(), serde_json::json!(name));
-            first.insert("notes".into(), serde_json::json!(notes));
-            first.insert("recurrence".into(), serde_json::json!(recurrence));
-        }
-    }
-    Ok(push_ok("/templates", &payload, serde_json::json!({ "id": id })).await)
-}
-
-/// Deletes a template by tombstoning it.
-///
-/// The server has no DELETE; a tombstone is what every pull filters on, and the
-/// exercises and sets have to be named too or they would be orphaned pointing at
-/// a template nothing can see.
-#[tauri::command]
-async fn delete_template(
-    state: tauri::State<'_, AppState>,
-    id: String,
-) -> Result<CommandResult<serde_json::Value>, String> {
-    let Some(mut payload) = template_payload(&state, &id) else {
-        return Ok(CommandResult {
-            success: false,
-            data: None,
-            error: Some("Template not found".into()),
-        });
-    };
-    let mut deleted: Vec<String> = vec![id.clone()];
-    if let Some(list) = payload
-        .get("workoutTemplateSets")
-        .and_then(|v| v.as_array())
-    {
-        deleted.extend(
-            list.iter()
-                .filter_map(|s| s.get("id").and_then(|v| v.as_str()).map(String::from)),
-        );
-    }
-    if let Some(list) = payload
-        .get("workoutTemplateExercises")
-        .and_then(|v| v.as_array())
-    {
-        deleted.extend(
-            list.iter()
-                .filter_map(|e| e.get("id").and_then(|v| v.as_str()).map(String::from)),
-        );
-    }
-    if let Some(obj) = payload.as_object_mut() {
-        obj.insert("deleted".into(), serde_json::json!(deleted));
-    }
-    Ok(push_ok("/templates", &payload, serde_json::json!({ "id": id })).await)
-}
-
-#[tauri::command]
-async fn add_template_exercise(
-    state: tauri::State<'_, AppState>,
-    templateId: String,
-    exerciseId: String,
-) -> Result<CommandResult<serde_json::Value>, String> {
-    let Some(mut payload) = template_payload(&state, &templateId) else {
-        return Ok(CommandResult {
-            success: false,
-            data: None,
-            error: Some("Template not found".into()),
-        });
-    };
-    let next_sort = payload
-        .get("workoutTemplateExercises")
-        .and_then(|v| v.as_array())
-        .and_then(|list| {
-            list.iter()
-                .filter_map(|e| e.get("sortOrder").and_then(|v| v.as_i64()))
-                .max()
-        })
-        .map(|m| m + 1)
-        .unwrap_or(0);
-    let id = uuid::Uuid::now_v7().to_string();
-    if let Some(list) = payload
-        .get_mut("workoutTemplateExercises")
-        .and_then(|v| v.as_array_mut())
-    {
-        list.push(serde_json::json!({
-            "id": id, "templateId": templateId, "exerciseId": exerciseId,
-            "sortOrder": next_sort, "notes": serde_json::Value::Null,
-        }));
-    }
-    Ok(push_ok("/templates", &payload, serde_json::json!({ "id": id })).await)
-}
-
-#[tauri::command]
-async fn update_template_exercise(
-    state: tauri::State<'_, AppState>,
-    id: String,
-    notes: Option<String>,
-) -> Result<CommandResult<serde_json::Value>, String> {
-    let Some((template_id, payload)) = find_template_of_exercise(&state, &id) else {
-        return Ok(CommandResult {
-            success: false,
-            data: None,
-            error: Some("Template exercise not found".into()),
-        });
-    };
-    let mut payload = payload;
-    if let Some(list) = payload
-        .get_mut("workoutTemplateExercises")
-        .and_then(|v| v.as_array_mut())
-    {
-        for e in list.iter_mut() {
-            if e.get("id").and_then(|v| v.as_str()) == Some(id.as_str()) {
-                e.as_object_mut()
-                    .map(|o| o.insert("notes".into(), serde_json::json!(notes)));
-            }
-        }
-    }
-    Ok(push_ok(
-        "/templates",
-        &payload,
-        serde_json::json!({ "id": id, "templateId": template_id }),
-    )
-    .await)
-}
-
-#[tauri::command]
-async fn delete_template_exercise(
-    state: tauri::State<'_, AppState>,
-    id: String,
-) -> Result<CommandResult<serde_json::Value>, String> {
-    let Some((template_id, mut payload)) = find_template_of_exercise(&state, &id) else {
-        return Ok(CommandResult {
-            success: false,
-            data: None,
-            error: Some("Template exercise not found".into()),
-        });
-    };
-    // Its sets go too, or they would be left pointing at a tombstoned exercise.
-    let mut deleted = vec![id.clone()];
-    if let Some(list) = payload
-        .get("workoutTemplateSets")
-        .and_then(|v| v.as_array())
-    {
-        deleted.extend(
-            list.iter()
-                .filter(|s| {
-                    s.get("templateExerciseId").and_then(|v| v.as_str()) == Some(id.as_str())
-                })
-                .filter_map(|s| s.get("id").and_then(|v| v.as_str()).map(String::from)),
-        );
-    }
-    if let Some(list) = payload
-        .get_mut("workoutTemplateExercises")
-        .and_then(|v| v.as_array_mut())
-    {
-        list.retain(|e| e.get("id").and_then(|v| v.as_str()) != Some(id.as_str()));
-    }
-    if let Some(list) = payload
-        .get_mut("workoutTemplateSets")
-        .and_then(|v| v.as_array_mut())
-    {
-        list.retain(|s| s.get("templateExerciseId").and_then(|v| v.as_str()) != Some(id.as_str()));
-    }
-    if let Some(obj) = payload.as_object_mut() {
-        obj.insert("deleted".into(), serde_json::json!(deleted));
-    }
-    Ok(push_ok(
-        "/templates",
-        &payload,
-        serde_json::json!({ "id": id, "templateId": template_id }),
-    )
-    .await)
-}
-
-/// The template an exercise belongs to, with that template's whole payload.
-fn find_template_of_exercise(
-    state: &tauri::State<'_, AppState>,
-    exercise_id: &str,
-) -> Option<(String, serde_json::Value)> {
-    let template_id = lookup(state, |conn| workouts::template_of_exercise(conn, exercise_id))?;
-    template_payload(state, &template_id).map(|p| (template_id, p))
-}
-
 /// Reads an exercise image or video as a data URL.
 ///
 /// The webview cannot be relied on to fetch `GET /media/*` from the server, so
@@ -2540,142 +2331,22 @@ fn exercise_media(
         },
     }
 }
+
 /// Reads a whole template with its exercises and sets, for the detail pane.
 #[tauri::command]
 fn get_template(state: tauri::State<AppState>, id: String) -> CommandResult<serde_json::Value> {
-    read_one(&state, "Template", |conn| workouts::template(conn, &id))
+    read_one(&state, "Template", |conn| {
+        let Some(mut template) = workouts::template(conn, &id)? else { return Ok(None) };
+        let ids: Vec<String> = template["exercises"]
+            .as_array()
+            .map(|list| list.iter().filter_map(|e| e["exerciseId"].as_str().map(String::from)).collect())
+            .unwrap_or_default();
+        // What was done the last time, for each exercise.
+        template["lastTimes"] = serde_json::to_value(training::last_times(conn, &ids)?).unwrap_or_default();
+        Ok(Some(template))
+    })
 }
 
-/// The template a set belongs to, with that template's whole payload.
-fn find_template_of_set(
-    state: &tauri::State<'_, AppState>,
-    set_id: &str,
-) -> Option<(String, serde_json::Value)> {
-    let exercise_id = lookup(state, |conn| workouts::exercise_of_set(conn, set_id))?;
-    find_template_of_exercise(state, &exercise_id)
-}
-
-#[tauri::command]
-async fn add_template_set(
-    state: tauri::State<'_, AppState>,
-    templateExerciseId: String,
-    reps: Option<i64>,
-    weightKg: Option<f64>,
-    restSeconds: Option<i64>,
-    durationMinutes: Option<i64>,
-    distanceMeters: Option<f64>,
-) -> Result<CommandResult<serde_json::Value>, String> {
-    let Some((template_id, mut payload)) = find_template_of_exercise(&state, &templateExerciseId)
-    else {
-        return Ok(CommandResult {
-            success: false,
-            data: None,
-            error: Some("Template exercise not found".into()),
-        });
-    };
-    let next_number = payload
-        .get("workoutTemplateSets")
-        .and_then(|v| v.as_array())
-        .map(|list| {
-            list.iter()
-                .filter(|s| {
-                    s.get("templateExerciseId").and_then(|v| v.as_str())
-                        == Some(templateExerciseId.as_str())
-                })
-                .filter_map(|s| s.get("setNumber").and_then(|v| v.as_i64()))
-                .max()
-                .map(|m| m + 1)
-                .unwrap_or(1)
-        })
-        .unwrap_or(1);
-    let id = uuid::Uuid::now_v7().to_string();
-    if let Some(list) = payload
-        .get_mut("workoutTemplateSets")
-        .and_then(|v| v.as_array_mut())
-    {
-        list.push(serde_json::json!({
-            "id": id, "templateExerciseId": templateExerciseId, "setNumber": next_number,
-            "reps": reps, "weightKg": weightKg, "restSeconds": restSeconds,
-            "durationMinutes": durationMinutes, "distanceMeters": distanceMeters,
-        }));
-    }
-    Ok(push_ok(
-        "/templates",
-        &payload,
-        serde_json::json!({ "id": id, "templateId": template_id }),
-    )
-    .await)
-}
-
-#[tauri::command]
-async fn update_template_set(
-    state: tauri::State<'_, AppState>,
-    id: String,
-    reps: Option<i64>,
-    weightKg: Option<f64>,
-    restSeconds: Option<i64>,
-    durationMinutes: Option<i64>,
-    distanceMeters: Option<f64>,
-) -> Result<CommandResult<serde_json::Value>, String> {
-    let Some((template_id, mut payload)) = find_template_of_set(&state, &id) else {
-        return Ok(CommandResult {
-            success: false,
-            data: None,
-            error: Some("Set not found".into()),
-        });
-    };
-    if let Some(list) = payload
-        .get_mut("workoutTemplateSets")
-        .and_then(|v| v.as_array_mut())
-    {
-        for s in list.iter_mut() {
-            if s.get("id").and_then(|v| v.as_str()) == Some(id.as_str()) {
-                if let Some(obj) = s.as_object_mut() {
-                    obj.insert("reps".into(), serde_json::json!(reps));
-                    obj.insert("weightKg".into(), serde_json::json!(weightKg));
-                    obj.insert("restSeconds".into(), serde_json::json!(restSeconds));
-                    obj.insert("durationMinutes".into(), serde_json::json!(durationMinutes));
-                    obj.insert("distanceMeters".into(), serde_json::json!(distanceMeters));
-                }
-            }
-        }
-    }
-    Ok(push_ok(
-        "/templates",
-        &payload,
-        serde_json::json!({ "id": id, "templateId": template_id }),
-    )
-    .await)
-}
-
-#[tauri::command]
-async fn delete_template_set(
-    state: tauri::State<'_, AppState>,
-    id: String,
-) -> Result<CommandResult<serde_json::Value>, String> {
-    let Some((template_id, mut payload)) = find_template_of_set(&state, &id) else {
-        return Ok(CommandResult {
-            success: false,
-            data: None,
-            error: Some("Set not found".into()),
-        });
-    };
-    if let Some(list) = payload
-        .get_mut("workoutTemplateSets")
-        .and_then(|v| v.as_array_mut())
-    {
-        list.retain(|s| s.get("id").and_then(|v| v.as_str()) != Some(id.as_str()));
-    }
-    if let Some(obj) = payload.as_object_mut() {
-        obj.insert("deleted".into(), serde_json::json!([id]));
-    }
-    Ok(push_ok(
-        "/templates",
-        &payload,
-        serde_json::json!({ "id": id, "templateId": template_id }),
-    )
-    .await)
-}
 // Settings commands live in `settings.rs`.
 
 // ---- App entry point ----
@@ -2805,17 +2476,8 @@ pub fn run() {
             update_food,
             archive_food,
             restore_food,
-            create_template,
-            update_template,
-            delete_template,
             get_template,
             exercise_media,
-            add_template_exercise,
-            update_template_exercise,
-            delete_template_exercise,
-            add_template_set,
-            update_template_set,
-            delete_template_set,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -9,8 +9,6 @@ import type {
   Goal,
   Receipt,
   SyncInfo,
-  TemplateDetail,
-  WorkoutDetail,
 } from "./api";
 
 export type Status = "idle" | "loading" | "saving" | "saved" | "error";
@@ -95,24 +93,6 @@ export const syncAtom = atom<
   }
 >({ items: [], status: "idle", message: "", info: null });
 
-export const workoutsAtom = atom<{
-  items: any[];
-  status: Status;
-  message: string;
-  detailId: string | null;
-  detail: WorkoutDetail | null;
-  detailStatus: Status;
-  detailMessage: string;
-}>({
-  items: [],
-  status: "idle",
-  message: "",
-  detailId: null,
-  detail: null,
-  detailStatus: "idle",
-  detailMessage: "",
-});
-
 export const exercisesAtom = atom<
   ListState<Exercise> & {
     filtered: Exercise[];
@@ -172,8 +152,6 @@ export const storesAtom = atom<ListState<any>>(emptyList<any>());
 
 export const mealsAtom = atom<ListState<any>>(emptyList<any>());
 
-export const bodyMetricsAtom = atom<ListState<any>>(emptyList<any>());
-
 export const accountsAtom = atom<ListState<any>>(emptyList<any>());
 
 export const transactionsAtom = atom<ListState<any> & { search: string }>({
@@ -223,26 +201,6 @@ export const simulationsAtom = atom<
  *  The rows themselves are paged and live in the view. */
 export const fxRatesAtom = atom<{ filters: Required<Pick<FxRateFilter, "code" | "from" | "to" | "source">> }>({
   filters: { code: "", from: "", to: "", source: "" },
-});
-
-export const templatesAtom = atom<{
-  items: any[];
-  status: Status;
-  message: string;
-  editingId: string | null;
-  selectedId: string | null;
-  detail: TemplateDetail | null;
-  detailLoading: boolean;
-  exSearch: string;
-}>({
-  items: [],
-  status: "idle",
-  message: "",
-  editingId: null,
-  selectedId: null,
-  detail: null,
-  detailLoading: false,
-  exSearch: "",
 });
 
 /** Media data URLs for exercise images/videos, filled lazily. */
