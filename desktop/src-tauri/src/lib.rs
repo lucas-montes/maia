@@ -1444,6 +1444,15 @@ async fn get_receipt_matching(id: String) -> Result<CommandResult<serde_json::Va
     })
 }
 
+/// The reading queue, and what is open on each receipt to review.
+#[tauri::command]
+async fn get_receipt_progress() -> Result<CommandResult<serde_json::Value>, String> {
+    Ok(match api::get::<serde_json::Value>("/receipt-pictures/progress").await {
+        Ok(data) => CommandResult { success: true, data: Some(data), error: None },
+        Err(e) => CommandResult { success: false, data: None, error: Some(e.to_message()) },
+    })
+}
+
 /// One action from the receipt's page or the Stores view, sent to the
 /// server. Only the matching routes are reachable through it.
 #[tauri::command]
@@ -2483,6 +2492,7 @@ pub fn run() {
             receipt_folder::scan_receipt_folder,
             receipt_folder::upload_receipt_path,
             get_receipt_matching,
+            get_receipt_progress,
             matching_request,
             save_account,
             set_account_identity,

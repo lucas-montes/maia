@@ -221,6 +221,7 @@ opens a small form, then the match.
 | Route | Does |
 |---|---|
 | `GET /receipt-pictures/:id/matching` | the page: reading, `readBy`, checks, reading attempts, store, `storeSource`, recommendations, `transactionId`, `linkSource`, candidates, lines, effects with target labels |
+| `GET /receipt-pictures/progress` | for the desktop's list: who is being read (`reading`, with `elapsedMs`), who waits, in order (`waiting`), and for each receipt to review its failed checks and unmatched product lines (`review`) |
 | `POST /receipt-pictures/:id/match`, `POST /receipt-pictures/match` | run the rules on one receipt, or on all |
 | `PUT /receipt-pictures/:id/store {storeId, source?}` / `POST … {name?, source?}` | choose a store, or create one from the reading |
 | `PUT`/`DELETE /receipt-pictures/:id/transaction` | link (`{transactionId, source?}`) or unlink |
@@ -236,6 +237,14 @@ opens a small form, then the match.
 
 ## The desktop
 
+- **Receipt list** (`views/receiptTable.ts`, `lib/receiptProgress.ts`): one
+  numbered table, 25 to a page, filtered by stage (failed, waiting, to review,
+  confirmed). Each row shows its steps (uploaded, read, matched, confirmed) and
+  what is missing. What needs the user comes first. The rows come from the
+  database and the rest from `GET /receipt-pictures/progress`; without the
+  server no row is called ready to confirm. It refreshes every 3 seconds while
+  a receipt is being read, otherwise every 15. A store that could be renamed is
+  not counted here, only asked about when confirming.
 - **Receipt detail:** the reading with Read again, then the matching page
   (`views/receiptPage.ts`): what is still open, the store, the transaction,
   the lines, and "What this receipt did" with Open, Edit and Undo, plus

@@ -204,6 +204,38 @@ pub async fn get_matching(
     })))
 }
 
+/// `GET /receipt-pictures/progress`: what the desktop's list needs beyond the
+/// receipt rows. Who is being read and who waits, and for each receipt to review
+/// the checks that failed and how many product lines have no ingredient.
+pub async fn get_progress(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let conn = state.db.get().map_err(internal)?;
+    let today = chrono::Utc::now().date_naive();
+    let rows: Vec<(String, String)> = conn
+        .prepare(
+            "SELECT id, parsed_json FROM receipts
+              WHERE deleted_at IS NULL AND confirmed_at IS NULL AND parsed = 1 AND parsed_json IS NOT NULL",
+        )
+        .and_then(|mut stmt| stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+        .map_err(internal)?;
+    let mut review = serde_json::Map::new();
+    for (id, text) in rows {
+        let Ok(reading) = serde_json::from_str::<ParsedReceipt>(&text) else { continue };
+        let failed: Vec<_> = receipt_checks::run(&reading, today)
+            .into_iter()
+            .filter(|c| c.status == receipt_checks::Status::Failed)
+            .collect();
+        let unmatched = products::unmatched(&conn, &id, &reading).map_err(internal)?;
+        review.insert(id, json!({ "failedChecks": failed, "unmatchedLines": unmatched }));
+    }
+    let reading: Vec<Value> = state
+        .ocr_queue
+        .reading()
+        .into_iter()
+        .map(|(id, ms)| json!({ "id": id, "elapsedMs": ms }))
+        .collect();
+    Ok(Json(json!({ "reading": reading, "waiting": state.ocr_queue.waiting(), "review": review })))
+}
+
 /// What a change to a confirmed receipt is answered with.
 pub(super) const LOCKED: &str = "the receipt is confirmed; reopen it to change it";
 

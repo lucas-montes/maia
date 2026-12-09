@@ -1,12 +1,14 @@
-import { api, type Receipt } from "../lib/api";
+import { api, type Receipt, type ReceiptProgress } from "../lib/api";
 import { escapeHtml, formatEpoch, setHtml } from "../lib/dom";
 import { refreshIcons } from "../lib/icons";
 import { checklistDialog, confirmDialog, toast } from "../lib/overlay";
 import { beforeConfirming, deletionChoices, folderLeftovers } from "../lib/receiptPage";
+import { readingFor, receiptRows } from "../lib/receiptProgress";
 import { addressLine, isOldReading, readReading } from "../lib/receiptReading";
 import { receiptsAtom } from "../lib/stores";
 import { openReceiptEditor } from "./receiptEditor";
 import { mountReceiptPage } from "./receiptPage";
+import { stagesHtml, tableHtml, type StageFilter } from "./receiptTable";
 import { backToDashboard, panelClose, panelOpen, statusBanner } from "./shared";
 
 /** The shared banner, plus the progress and notes an import or a re-read leaves,
@@ -29,15 +31,6 @@ function receiptStatus(r: Receipt): string {
   }
 }
 
-function badgeClass(r: Receipt): string {
-  switch (receiptStatus(r)) {
-    case "confirmed": return "badge-ok";
-    case "parsed": return "badge-warn";
-    case "error": return "badge-err";
-    default: return "badge-muted";
-  }
-}
-
 /** The OCR payload, or null when unparsed/unparseable. `parsedJson` is a text blob. */
 function parsed(r: Receipt): Record<string, unknown> | null {
   if (!r.parsedJson) return null;
@@ -53,33 +46,6 @@ function parsedText(r: Receipt, key: string): string | null {
   const v = parsed(r)?.[key];
   if (v === null || v === undefined) return null;
   return typeof v === "object" ? JSON.stringify(v) : String(v);
-}
-
-function listHtml(items: Receipt[], selectedId: string | null, empty: string): string {
-  const rows = items
-    .map((r) => {
-      const merchant = parsedText(r, "merchant");
-      const total = parsedText(r, "total");
-      const date = parsedText(r, "date");
-      const title = merchant || `Receipt ${r.id.slice(0, 8)}`;
-      const image = r.archivedPath || r.remotePath;
-      return `
-        <button class="list-row w-full text-left ${selectedId === r.id ? "active" : ""}" type="button" data-receipt-id="${escapeHtml(r.id)}">
-          <div class="min-w-0 flex-1">
-            <div class="truncate text-sm font-medium text-ink-100">${escapeHtml(title)}</div>
-            <div class="mt-1 flex items-center gap-2 text-xs text-ink-500">
-              ${date ? `<span>${escapeHtml(date)}</span>` : ""}
-              ${total ? `<span class="font-mono text-accent-400">${escapeHtml(total)}</span>` : ""}
-              <span class="badge ${badgeClass(r)}">${escapeHtml(receiptStatus(r))}</span>
-            </div>
-            ${image ? `<div class="mt-1 truncate text-xs text-accent-400/70">${escapeHtml(image)}</div>` : ""}
-          </div>
-        </button>`;
-    })
-    .join("");
-  return rows
-    ? `<div class="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">${rows}</div>`
-    : `<div class="p-4 text-center text-sm text-ink-500">${escapeHtml(empty)}</div>`;
 }
 
 function detailHtml(r: Receipt): string {
@@ -189,13 +155,23 @@ function readingHtml(r: Receipt): string {
     </div>`;
 }
 
-/** Receipts — to review and confirmed, detail pane with lazily loaded image.
+/** How often the list looks for changes: often while a receipt is being read,
+ *  otherwise only for what a phone may have sent. */
+const BUSY_MS = 3000;
+const QUIET_MS = 15_000;
+
+/** Receipts — every receipt and how far it got, detail pane with lazily loaded image.
  *  The header carries the import form: pick one or many receipt pictures,
  *  they upload to the server's OCR endpoint and are read and matched there. */
 export function mount(root: HTMLElement): () => void {
   let pageEl: HTMLElement | null = null;
   let pageFor: string | null = null;
-  let showConfirmed = false;
+  let filter: StageFilter = "all";
+  let page = 1;
+  // What only the server knows; null when it does not answer.
+  let progress: ReceiptProgress | null = null;
+  let progressAt = 0;
+  let stopped = false;
   root.innerHTML = `
     <div data-slot="content"></div>
     <input type="file" accept="image/*" multiple hidden data-import-input />
@@ -205,6 +181,9 @@ export function mount(root: HTMLElement): () => void {
 
   const render = (): void => {
     const s = receiptsAtom.get();
+    // The list fills the window and scrolls only its rows, so the filters and the
+    // page numbers stay in sight; a receipt scrolls with the page.
+    content.className = s.selectedId ? "" : "flex min-h-0 flex-1 flex-col";
     if (s.selectedId) {
       const r = s.items.find((x) => x.id === s.selectedId);
       setHtml(
@@ -229,35 +208,38 @@ export function mount(root: HTMLElement): () => void {
       }
       void loadImages();
     } else {
-      const confirmed = s.items.filter((r) => r.confirmedAt);
-      const toReview = s.items.filter((r) => !r.confirmedAt);
-      const tab = (label: string, n: number, on: boolean, action: string, hint: string): string =>
-        `<button class="btn btn-sm ${on ? "btn-primary" : "btn-ghost"}" type="button" aria-pressed="${on}" data-action="${action}" title="${hint}">${label} (${n})</button>`;
+      const rows = receiptRows(s.items, progress);
+      const imports = `<div class="flex flex-wrap gap-2">
+          <button class="btn btn-secondary btn-sm" type="button" data-action="import-receipts" title="Choose one or more pictures to send to the server, which reads and matches each one">
+            <i data-lucide="image-plus" class="h-4 w-4"></i>
+            Import receipts
+          </button>
+          <button class="btn btn-secondary btn-sm" type="button" data-action="import-receipt-folder" title="Send every picture in a folder and its subfolders. Skips the ones already imported, and asks before sending.">
+            <i data-lucide="folder-plus" class="h-4 w-4"></i>
+            Import folder
+          </button>
+        </div>`;
+      // The list refreshes by itself: keep the place and the focused button.
+      const top = content.querySelector("[data-receipt-scroll]")?.scrollTop ?? 0;
+      const focused = content.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset : null;
+      const focusKey = focused?.action ? { ...focused } : null;
       setHtml(
         content,
         `
         ${panelOpen("Receipts", "Track and manage your expenses", "panel-fit")}
           ${importBanner(s)}
-          <div class="flex items-center justify-between">
-            <div class="flex gap-2">
-              ${tab("To review", toReview.length, !showConfirmed, "show-to-review", "Receipts you have not confirmed yet")}
-              ${tab("Confirmed", confirmed.length, showConfirmed, "show-confirmed", "Receipts you checked and confirmed")}
-            </div>
-            <div class="flex flex-wrap gap-2">
-              <button class="btn btn-secondary btn-sm" type="button" data-action="import-receipts" title="Choose one or more pictures to send to the server, which reads and matches each one">
-                <i data-lucide="image-plus" class="h-4 w-4"></i>
-                Import receipts
-              </button>
-              <button class="btn btn-secondary btn-sm" type="button" data-action="import-receipt-folder" title="Send every picture in a folder and its subfolders. Skips the ones already imported, and asks before sending.">
-                <i data-lucide="folder-plus" class="h-4 w-4"></i>
-                Import folder
-              </button>
-            </div>
-          </div>
-          ${listHtml(showConfirmed ? confirmed : toReview, s.selectedId, showConfirmed ? "No confirmed receipts yet." : s.items.length ? "Nothing to review." : "No receipts captured yet.")}
+          ${stagesHtml(rows, filter, imports)}
+          ${tableHtml(rows, filter, page, progressAt)}
           <div>${backToDashboard()}</div>
         ${panelClose}`,
       );
+      const scroller = content.querySelector("[data-receipt-scroll]");
+      if (scroller) scroller.scrollTop = top;
+      if (focusKey) {
+        Array.from(content.querySelectorAll<HTMLElement>(`[data-action="${focusKey.action}"]`))
+          .find((b) => b.dataset.receiptId === focusKey.receiptId && b.dataset.stage === focusKey.stage && b.dataset.page === focusKey.page)
+          ?.focus({ preventScroll: true });
+      }
     }
     refreshIcons(content);
   };
@@ -294,9 +276,35 @@ export function mount(root: HTMLElement): () => void {
     );
   };
 
+  const loadProgress = async (): Promise<void> => {
+    const res = await api.receiptProgress().catch(() => null);
+    progress = res?.success ? (res.data ?? null) : null;
+    progressAt = Date.now();
+  };
+
+  /** Looks for changes without a banner, and draws only when there are some. */
+  const refresh = async (): Promise<void> => {
+    const before = receiptsAtom.get().items;
+    const key = (items: Receipt[]): string =>
+      JSON.stringify([items, progress?.reading.map((r) => r.id), progress?.waiting, progress?.review]);
+    const drawn = key(before);
+    const [res] = await Promise.all([api.listReceipts().catch(() => null), loadProgress()]);
+    if (stopped) return;
+    const s = receiptsAtom.get();
+    // Something else loaded the list meanwhile: that one is newer.
+    const items = res?.success && res.data && s.items === before ? res.data : s.items;
+    if (s.selectedId) return;
+    if (key(items) === drawn) return;
+    receiptsAtom.set({ ...s, items });
+  };
+
   const list = async (): Promise<void> => {
     receiptsAtom.set({ ...receiptsAtom.get(), status: "loading", message: "" });
     try {
+      // The rows are local: they do not wait for the server.
+      void loadProgress().then(() => {
+        if (!stopped && !receiptsAtom.get().selectedId) render();
+      });
       const res = await api.listReceipts();
       if (res.success && res.data) {
         const s = receiptsAtom.get();
@@ -417,10 +425,25 @@ export function mount(root: HTMLElement): () => void {
       void importFolder();
       return;
     }
-    const tabBtn = target.closest<HTMLElement>("[data-action='show-to-review'], [data-action='show-confirmed']");
-    if (tabBtn) {
-      showConfirmed = tabBtn.dataset.action === "show-confirmed";
+    const openBtn = target.closest<HTMLElement>("[data-action='open-receipt']");
+    if (openBtn?.dataset.receiptId) {
+      void select(openBtn.dataset.receiptId);
+      return;
+    }
+    const turnTo = (to: number): void => {
+      page = to;
       render();
+      content.querySelector("[data-receipt-scroll]")?.scrollTo({ top: 0 });
+    };
+    const filterBtn = target.closest<HTMLElement>("[data-action='filter-receipts']");
+    if (filterBtn) {
+      filter = filterBtn.dataset.stage as StageFilter;
+      turnTo(1);
+      return;
+    }
+    const pageBtn = target.closest<HTMLElement>("[data-action='receipts-page']");
+    if (pageBtn) {
+      turnTo(Number(pageBtn.dataset.page));
       return;
     }
     const confirmBtn = target.closest<HTMLElement>("[data-action='confirm-receipt']");
@@ -491,7 +514,27 @@ export function mount(root: HTMLElement): () => void {
 
   void list();
   const unsub = receiptsAtom.subscribe(render);
-  return unsub;
+
+  let refreshing = false;
+  let lastRefresh = Date.now();
+  const clock = setInterval(() => {
+    for (const cell of content.querySelectorAll<HTMLElement>("[data-reading-since]")) {
+      cell.textContent = readingFor(Date.now() - Number(cell.dataset.readingSince));
+    }
+    const s = receiptsAtom.get();
+    const every = s.items.some((r) => r.uploadStatus === 4) ? BUSY_MS : QUIET_MS;
+    if (refreshing || s.selectedId || s.status === "loading" || Date.now() - lastRefresh < every) return;
+    refreshing = true;
+    void refresh().finally(() => {
+      refreshing = false;
+      lastRefresh = Date.now();
+    });
+  }, 1000);
+  return () => {
+    stopped = true;
+    clearInterval(clock);
+    unsub();
+  };
 }
 
 /** Upload → OCR poll, narrated on the view's banner. Nothing is booked:

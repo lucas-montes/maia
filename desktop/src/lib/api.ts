@@ -740,6 +740,9 @@ export const api = {
 
   listReceipts: () => invoke<Envelope<Receipt[]>>("list_receipts"),
 
+  /** What the list needs beyond the rows: the reading queue and what is open. */
+  receiptProgress: () => invoke<Envelope<ReceiptProgress>>("get_receipt_progress"),
+
   readReceipt: (id: string) => invoke<Envelope<Receipt>>("read_receipt", { id }),
 
   readReceiptPicture: (id: string) =>
@@ -1244,6 +1247,15 @@ export interface ReceiptCheck {
   name: string;
   status: "ok" | "failed" | "skipped";
   detail: string;
+}
+
+/** `GET /receipt-pictures/progress`. */
+export interface ReceiptProgress {
+  reading: { id: string; elapsedMs: number }[];
+  /** Waiting for a turn, next one first. */
+  waiting: string[];
+  /** By receipt id, for each one that was read and is not confirmed. */
+  review: Record<string, { failedChecks: ReceiptCheck[]; unmatchedLines: number }>;
 }
 
 /** One model call made to read a receipt (`maia::receipt_readings`). */

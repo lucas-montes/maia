@@ -82,7 +82,7 @@ fn map_receipt(r: &rusqlite::Row<'_>) -> rusqlite::Result<Receipt> {
 /// The live receipts, most recently updated first.
 pub fn list(conn: &Connection) -> rusqlite::Result<Vec<Receipt>> {
     let sql = format!(
-        "SELECT {} FROM receipts WHERE deleted_at IS NULL ORDER BY updated_at DESC LIMIT 500",
+        "SELECT {} FROM receipts WHERE deleted_at IS NULL ORDER BY updated_at DESC",
         receipt_columns(conn)
     );
     let mut stmt = conn.prepare(&sql)?;

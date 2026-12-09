@@ -23,7 +23,8 @@ a time (`AppState::ocr_slots`); the others wait on `parsing`. A folder sent in
 one go would otherwise hit the first model's rate limit and fall through to
 the weaker ones. The picture is read from disk when its turn comes. At startup,
 receipts still on `parsing` are queued again (`resume_unfinished`), because
-their jobs died with the last process.
+their jobs died with the last process. `reading_queue.rs` keeps the order in
+memory, so the desktop can show who is being read and who is next.
 
 **Sending a folder.** The desktop's "Import folder"
 (`desktop/src-tauri/src/receipt_folder.rs`) takes every picture in a folder

@@ -43,6 +43,8 @@ pub struct AppState {
     /// one go would otherwise hit the first model's rate limit and fall through
     /// to the weaker ones.
     pub ocr_slots: Arc<tokio::sync::Semaphore>,
+    /// Who holds those slots and who waits for one, for the desktop to show.
+    pub ocr_queue: crate::reading_queue::ReadingQueue,
     /// Fallback chain for receipt-matching assists.
     pub matching: Option<Arc<ai::ModelChain>>,
     /// Fallback chain for reading statement activity out of PDFs.
@@ -73,6 +75,7 @@ impl AppState {
             logs: logs::new_buffer(200),
             ocr,
             ocr_slots: Arc::new(tokio::sync::Semaphore::new(OCR_AT_ONCE)),
+            ocr_queue: Default::default(),
             matching,
             statement_extraction,
             http,
@@ -219,6 +222,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/receipt-pictures/:id/confirm", post(crate::handlers::receipt_confirm::confirm_receipt))
         .route("/receipt-pictures/:id/delete", post(crate::handlers::receipt_delete::delete_receipt))
         .route("/receipt-pictures/:id/reopen", post(crate::handlers::receipt_confirm::reopen_receipt))
+        .route("/receipt-pictures/progress", get(crate::handlers::matching::get_progress))
         .route("/receipt-pictures/match", post(crate::handlers::matching::match_all))
         .route("/receipt-pictures/:id/match", post(crate::handlers::matching::match_one))
         .route("/receipt-pictures/:id/matching", get(crate::handlers::matching::get_matching))

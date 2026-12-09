@@ -19,6 +19,7 @@ pub mod receipt_checks;
 pub mod receipt_links;
 pub mod receipt_ocr;
 pub mod receipt_readings;
+pub mod reading_queue;
 pub mod seed;
 pub mod server;
 pub mod statements;
@@ -2489,6 +2490,20 @@ mod tests {
                 .send().await.unwrap();
             assert_eq!(resp.status(), 202, "an upload never waits for the queue");
         }
+        let progress = async || -> serde_json::Value {
+            client.get(format!("http://127.0.0.1:{port}/receipt-pictures/progress"))
+                .header("Authorization", "Bearer test-key").send().await.unwrap().json().await.unwrap()
+        };
+        let mut seen_both = false;
+        for _ in 0..40 {
+            let p = progress().await;
+            let (reading, waiting) = (p["reading"].as_array().unwrap(), p["waiting"].as_array().unwrap());
+            assert!(reading.len() <= 2, "{p}");
+            seen_both |= !reading.is_empty() && !waiting.is_empty();
+            if seen_both { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+        }
+        assert!(seen_both, "some are read while the others wait");
         let mut read = 0;
         for _ in 0..100 {
             read = pool.get().unwrap()
@@ -2497,6 +2512,13 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         assert_eq!(read, 6);
+        for _ in 0..40 {
+            if progress().await["reading"] == serde_json::json!([]) { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let p = progress().await;
+        assert_eq!((&p["reading"], &p["waiting"]), (&serde_json::json!([]), &serde_json::json!([])));
+        assert_eq!(p["review"].as_object().unwrap().len(), 6);
         assert!(MOST.load(SeqCst) <= 2, "{} at once", MOST.load(SeqCst));
         server.abort();
         stub.abort();
@@ -2552,6 +2574,10 @@ mod tests {
         assert_eq!(page["checks"][0]["name"], "lines_total");
         assert_eq!(page["checks"][0]["status"], "failed", "3.50 of lines, 4.50 in total");
         assert!(page["readings"][0].get("rawText").is_none(), "the page leaves the texts out");
+        let progress = get("/progress").await;
+        assert_eq!(progress["review"]["r1"]["failedChecks"][0]["name"], "lines_total");
+        assert_eq!(progress["review"]["r1"]["failedChecks"].as_array().unwrap().len(), 1);
+        assert_eq!(progress["review"]["r1"]["unmatchedLines"], 1);
 
         let full = get("/r1/readings").await;
         let (first, second) = (&full["readings"][0], &full["readings"][1]);

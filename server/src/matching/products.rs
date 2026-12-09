@@ -237,6 +237,18 @@ pub fn lines(
     Ok(out)
 }
 
+/// How many product lines have no ingredient yet: [`lines`] without the search
+/// for candidates, cheap enough to run over every receipt to review.
+pub fn unmatched(conn: &Connection, receipt_id: &str, reading: &ParsedReceipt) -> rusqlite::Result<usize> {
+    let mut count = 0;
+    for (i, item) in reading.items.iter().enumerate() {
+        if item.kind() == "product" && current_match(conn, receipt_id, i, item)?.is_none() {
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
 /// What a match records beyond the line.
 pub struct MatchInput<'a> {
     pub ingredient_id: &'a str,

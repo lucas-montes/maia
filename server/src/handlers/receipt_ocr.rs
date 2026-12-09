@@ -324,8 +324,10 @@ async fn run_ocr(
     cause: Cause,
 ) {
     let db_pool = state.db.clone();
+    let place = state.ocr_queue.join(&id);
     // Only a closed semaphore fails, and nothing closes this one.
     let _slot = state.ocr_slots.acquire().await;
+    place.start();
     let now = db::server_time_ms();
     let bytes = match tokio::fs::read(&path).await {
         Ok(bytes) => bytes,
