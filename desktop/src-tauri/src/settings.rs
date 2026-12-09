@@ -3,7 +3,7 @@
 //! - **Everything that is not a secret** is set in the host's NixOS
 //!   configuration (`services.maia`) and only shown here, read from the
 //!   rendered `/etc/maia/config.json`.
-//! - **Secrets** (the sync key, model keys, Trading 212 credentials) never go
+//! - **Secrets** (the sync key, model keys, Trading 212 and mail clients) never go
 //!   through Nix. They live in the per-user overlay, are written here, and are
 //!   only ever reported back as "set" or "not set".
 
@@ -119,6 +119,7 @@ fn secrets(overlay: &Object, deployment: &Object) -> Value {
         .get("statements")
         .and_then(|s| s.get("feeds"))
         .and_then(|f| f.get("trading212"));
+    let client = |provider: &str, key: &str| overlay.get("accounts")?.get(provider)?.get(key);
     let model_keys: Object = overlay
         .get("models")
         .and_then(Value::as_object)
@@ -137,6 +138,9 @@ fn secrets(overlay: &Object, deployment: &Object) -> Value {
         "models": model_keys,
         "trading212Key": is_set(feed.and_then(|f| f.get("api_key"))),
         "trading212Secret": is_set(feed.and_then(|f| f.get("api_secret"))),
+        "googleClientId": is_set(client("google", "client_id")),
+        "googleClientSecret": is_set(client("google", "client_secret")),
+        "microsoftClientId": is_set(client("microsoft", "client_id")),
     })
 }
 
@@ -171,6 +175,14 @@ pub struct SecretsPatch {
     pub trading212_key: Option<Option<String>>,
     #[serde(default, deserialize_with = "tri_state")]
     pub trading212_secret: Option<Option<String>>,
+    /// maia's registrations for mail accounts, which the server reads when it
+    /// needs them (`maia::mail_accounts::provider::Client`).
+    #[serde(default, deserialize_with = "tri_state")]
+    pub google_client_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "tri_state")]
+    pub google_client_secret: Option<Option<String>>,
+    #[serde(default, deserialize_with = "tri_state")]
+    pub microsoft_client_id: Option<Option<String>>,
 }
 
 fn tri_state<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
@@ -221,6 +233,15 @@ fn apply_secrets(root: &mut Object, patch: &SecretsPatch) {
         let feed = child(child(child(root, "statements"), "feeds"), "trading212");
         set_secret(feed, "api_key", &patch.trading212_key);
         set_secret(feed, "api_secret", &patch.trading212_secret);
+    }
+    for (provider, key, update) in [
+        ("google", "client_id", &patch.google_client_id),
+        ("google", "client_secret", &patch.google_client_secret),
+        ("microsoft", "client_id", &patch.microsoft_client_id),
+    ] {
+        if update.is_some() {
+            set_secret(child(child(root, "accounts"), provider), key, update);
+        }
     }
 }
 
@@ -335,6 +356,31 @@ mod tests {
         assert_eq!(flags["trading212Key"], true);
         assert_eq!(flags["trading212Secret"], false);
         assert!(!flags.to_string().contains("new-sync"), "values are never reported");
+    }
+
+    /// The server reads what is written here, under its own names.
+    #[test]
+    fn mail_clients_are_saved_where_the_server_looks() {
+        use maia::mail_accounts::provider::{Client, Provider};
+        let patch: SecretsPatch = serde_json::from_value(json!({
+            "googleClientId": "gid", "googleClientSecret": "gs", "microsoftClientId": " mid "
+        }))
+        .unwrap();
+        let mut root = Object::new();
+        apply_secrets(&mut root, &patch);
+        let path = std::env::temp_dir().join(format!("maia-clients-{}.json", uuid::Uuid::new_v4()));
+        std::fs::write(&path, Value::Object(root.clone()).to_string()).unwrap();
+        let google = Client::load(&path, Provider::Google).unwrap();
+        let microsoft = Client::load(&path, Provider::Microsoft).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!((google.id.as_str(), google.secret.as_deref()), ("gid", Some("gs")));
+        assert_eq!(microsoft.id, "mid");
+
+        let flags = secrets(&root, &Object::new());
+        assert_eq!(flags["googleClientSecret"], true);
+        apply_secrets(&mut root, &serde_json::from_value(json!({ "googleClientSecret": null })).unwrap());
+        assert_eq!(secrets(&root, &Object::new())["googleClientSecret"], false);
+        assert_eq!(root["accounts"]["google"]["client_id"], "gid");
     }
 
     #[test]

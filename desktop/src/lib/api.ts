@@ -415,6 +415,9 @@ export interface SecretFlags {
   models: Record<string, boolean>;
   trading212Key: boolean;
   trading212Secret: boolean;
+  googleClientId: boolean;
+  googleClientSecret: boolean;
+  microsoftClientId: boolean;
 }
 
 /** Absent keeps, `null` clears, a string replaces. */
@@ -423,6 +426,27 @@ export interface SecretsPatch {
   models?: Record<string, string | null>;
   trading212Key?: string | null;
   trading212Secret?: string | null;
+  googleClientId?: string | null;
+  googleClientSecret?: string | null;
+  microsoftClientId?: string | null;
+}
+
+export type MailProvider = "google" | "microsoft";
+
+export interface MailAccount {
+  id: string;
+  provider: MailProvider;
+  address: string;
+  /** `reconnect` once the provider refuses the saved sign-in. */
+  status: "connected" | "reconnect";
+  lastSyncAt: number | null;
+  lastError: string | null;
+}
+
+export interface MailAccounts {
+  accounts: MailAccount[];
+  /** Which providers have a client id, so can be connected to. */
+  ready: Record<MailProvider, boolean>;
 }
 
 export interface ModelProbe {
@@ -801,6 +825,13 @@ export const api = {
    *  goals and notes linked to it, and the occurrences of a repeating
    *  series. */
   getTask: (id: string) => invoke<Envelope<TaskDetail>>("get_task", { id }),
+
+  listMailAccounts: () => invoke<Envelope<MailAccounts>>("list_mail_accounts"),
+
+  /** Answers with the sign-in address to open in the browser. */
+  connectMailAccount: (provider: MailProvider) => invoke<Envelope<{ url: string }>>("connect_mail_account", { provider }),
+
+  disconnectMailAccount: (id: string) => invoke<Envelope<{ id: string }>>("disconnect_mail_account", { id }),
 
   /** Creates a calendar event: a task, which the phone gets on its next sync. */
   createEvent: (args: NewEvent) => invoke<Envelope<{ id: string }>>("create_event", { ...args }),

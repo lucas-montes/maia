@@ -37,7 +37,7 @@ The FitFat offline-first sync contract lives in the sibling repo, not here:
 | Plan | Status | Description |
 |---|---|---|
 | `desktop-ui-redesign` | T01–T09 done; next, the pages, after the Overview is reviewed | One page layout, form and button set for all 23 desktop views, a regrouped sidebar with every group open, a useful Overview, and palettes that follow XDG and the phone |
-| `mail-and-calendar-accounts` | T01, T08 and T09 of 11 done, T02 built but not tried with real accounts | Outlook and Gmail accounts owned by the server: OAuth, mail sync, reading, tagging, trashing, drafts (no sending), with a desktop Mail page. Calendar events are tasks: made on the desktop, or read in from Google and Outlook |
+| `mail-and-calendar-accounts` | T01, T08 and T09 of 11 done; T02 and T03 built but not tried with real accounts | Outlook and Gmail accounts owned by the server: OAuth, mail sync, reading, tagging, trashing, drafts (no sending), with a desktop Mail page. Calendar events are tasks: made on the desktop, or read in from Google and Outlook |
 
 ### Not started
 | Plan | Description |

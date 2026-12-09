@@ -505,6 +505,25 @@ async fn delete_event(id: String) -> CommandResult<serde_json::Value> {
     json_result(api::delete(&format!("/tasks/{id}")).await)
 }
 
+// ---- Mail account commands ----
+
+/// The connected accounts, and which providers can be connected to.
+#[tauri::command]
+async fn list_mail_accounts() -> CommandResult<serde_json::Value> {
+    json_result(api::get("/mail-accounts").await)
+}
+
+/// Answers with the sign-in address to open in the browser.
+#[tauri::command]
+async fn connect_mail_account(provider: String) -> CommandResult<serde_json::Value> {
+    json_result(api::post("/mail-accounts/connect", &serde_json::json!({ "provider": provider })).await)
+}
+
+#[tauri::command]
+async fn disconnect_mail_account(id: String) -> CommandResult<serde_json::Value> {
+    json_result(api::delete(&format!("/mail-accounts/{id}")).await)
+}
+
 // ---- Goal commands ----
 
 #[tauri::command]
@@ -2540,6 +2559,9 @@ pub fn run() {
             create_event,
             update_event,
             delete_event,
+            list_mail_accounts,
+            connect_mail_account,
+            disconnect_mail_account,
             list_templates,
             list_workouts,
             get_workout,

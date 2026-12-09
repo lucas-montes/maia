@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { customColors } from "../../lib/appearance";
 import { DEFAULT_BASE16 } from "../../lib/palettes";
 import { changedSlots } from "./appearance";
+import { checkClientId, mailSummary } from "./mailAccounts";
 import { providerLabel } from "./providers";
 
 describe("changedSlots", () => {
@@ -23,5 +24,24 @@ describe("providerLabel", () => {
     ["gemini", "https://proxy.example/v1", "Gemini (custom URL)"],
   ] as const)("%s at %s is %s", (provider, baseUrl, label) => {
     expect(providerLabel({ provider, baseUrl, model: "m" })).toBe(label);
+  });
+});
+
+describe("checkClientId", () => {
+  it.each([
+    ["google", "123-abc_d.apps.googleusercontent.com", true],
+    ["google", "GOCSPX-secret", false],
+    ["microsoft", "1A2b3c4d-1111-2222-3333-444455556666", true],
+    ["microsoft", "me@example.com", false],
+  ] as const)("%s %s", (provider, id, fine) => expect(checkClientId(provider, id) === null).toBe(fine));
+});
+
+describe("mailSummary", () => {
+  const account = (address: string, status: "connected" | "reconnect") => ({ id: address, provider: "google" as const, address, status, lastSyncAt: null, lastError: null });
+  const ready = { google: true, microsoft: true };
+  it("puts an account that needs the user first", () => {
+    expect(mailSummary({ accounts: [], ready })).toBe("None connected");
+    expect(mailSummary({ accounts: [account("a@x.com", "connected")], ready })).toBe("a@x.com");
+    expect(mailSummary({ accounts: [account("a@x.com", "connected"), account("b@x.com", "reconnect")], ready })).toBe("1 account has to be connected again");
   });
 });

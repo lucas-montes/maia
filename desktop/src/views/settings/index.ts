@@ -1,10 +1,11 @@
-import type { SettingsData } from "../../lib/api";
+import type { MailAccounts, SettingsData } from "../../lib/api";
 import { formatAddress } from "../../lib/address";
 import { appearanceAtom, chosenPalette } from "../../lib/appearance";
 import { el } from "../../lib/dom";
 import { syncAtom } from "../../lib/stores";
 import { errorText, linkList, problem } from "../../ui/parts";
 import { mountAppearance } from "./appearance";
+import { loadMailAccounts, mailSummary, mountMailAccounts } from "./mailAccounts";
 import { handleRestartCopy, models, mountSection, readSettings, restartNotice, SECTIONS } from "./sections";
 
 /**
@@ -17,6 +18,7 @@ import { handleRestartCopy, models, mountSection, readSettings, restartNotice, S
 export function mount(root: HTMLElement, item: string | null): () => void {
   handleRestartCopy(root);
   if (item === "appearance") return mountAppearance(root);
+  if (item === "mail") return mountMailAccounts(root);
   if (item !== null) return mountSection(root, item);
 
   const view = el(`
@@ -28,10 +30,12 @@ export function mount(root: HTMLElement, item: string | null): () => void {
     </div>`);
   root.replaceChildren(view);
   let data: SettingsData | null = null;
+  let mail: MailAccounts | null = null;
 
   const render = (): void => {
     const rows = [
       { id: "appearance", title: "Appearance", summary: appearanceSummary() },
+      { id: "mail", title: "Mail accounts", summary: mailSummary(mail) },
       ...Object.entries(SECTIONS).map(([id, s]) => ({ id, title: s.title, summary: data ? summaries[id](data) : "" })),
     ];
     view.querySelector("[data-slot='links']")!.innerHTML = linkList(rows.map((r) => ({ ...r, href: formatAddress({ view: "settings", item: r.id }) })));
@@ -46,6 +50,13 @@ export function mount(root: HTMLElement, item: string | null): () => void {
     .catch((e) => {
       view.querySelector("[data-slot='problem']")!.innerHTML = problem(`Could not read the settings: ${errorText(e)}`);
     });
+  // Without an answer the line stays empty: the Server line says why.
+  loadMailAccounts()
+    .then((m) => {
+      mail = m;
+      render();
+    })
+    .catch(() => {});
   const unsubs = [syncAtom.listen(render), appearanceAtom.listen(render)];
   return () => unsubs.forEach((unsub) => unsub());
 }

@@ -1,6 +1,6 @@
 # Plan: mail-and-calendar-accounts
 
-**Status:** in progress (approved 2026-12-09). T01, T08 and T09 are done. T02 is built and waits for a real sign-in; T03 is next.
+**Status:** in progress (approved 2026-12-09). T01, T08 and T09 are done. T02 and T03 are built and wait for a real sign-in (`docs/connect-mail-accounts.md`); try it before T04.
 Replaces `outlook-calendar-sync`, which was Outlook-only, calendar-only and read-only.
 
 ## Change summary
@@ -99,11 +99,16 @@ signs in through `/common`, which refuses a personal-only app.
     is easiest after T03. Google documents `http://127.0.0.1:port` but not a path on
     it; if it refuses `/accounts/callback`, answer at `/` for Google.
 
-- [ ] T03: Accounts in Settings (status:open)
-  - Goal: client ids and secret, Connect, Disconnect, Reconnect, last sync and
-    error. Disconnect removes the token and that account's local rows.
-  - Done when: both providers complete the browser round trip.
-  - Verify: stubbed `invoke` in headless chromium; manual round trip.
+- [ ] T03: Accounts in Settings (status:in_progress, only the real sign-ins are left)
+  - Built: Settings > Mail accounts (`desktop/src/views/settings/mailAccounts.ts`):
+    client ids and secret, Connect, Reconnect, Disconnect, state, last sync and
+    error. It looks for the new account every 2 s while a sign-in is under way, and
+    whenever the window gets the focus back. Saving a client asks for no restart.
+  - Evidence (2026-12-09): cargo, vitest and tsc pass, including one test that the
+    server reads the clients where the desktop writes them; the page driven in
+    headless chromium (wrong id, save, connect, arrival, reconnect, disconnect,
+    server down, leaving while waiting).
+  - Left: the browser round trip with both providers, together with T02.
 
 - [ ] T04: Mail sync (status:open)
   - Goal: a loop shaped like `src/fx.rs`, every 5 minutes, plus a refresh route.
