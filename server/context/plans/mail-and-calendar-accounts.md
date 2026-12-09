@@ -1,6 +1,6 @@
 # Plan: mail-and-calendar-accounts
 
-**Status:** in progress (approved 2026-12-09). T01, T08 and T09 are done; T02 is next.
+**Status:** in progress (approved 2026-12-09). T01, T08 and T09 are done. T02 is built and waits for a real sign-in; T03 is next.
 Replaces `outlook-calendar-sync`, which was Outlook-only, calendar-only and read-only.
 
 ## Change summary
@@ -68,12 +68,9 @@ importing receipts or statements from attachments (a good follow-up plan).
 
 ## One-time setup by the user
 
-- **Microsoft:** an Entra app inside a directory, allowing personal accounts,
-  platform "Mobile and desktop", redirect `http://localhost/accounts/callback`.
-  The port is ignored for `localhost`. No client secret.
-- **Google:** a Cloud project with the Gmail and Calendar APIs enabled and a
-  "Desktop app" client. Publish it "In production": in "Testing", refresh tokens
-  expire after 7 days. Its client secret is a secret like any other.
+Written for the user in `docs/connect-mail-accounts.md`; keep it in step with the
+Settings page. Microsoft's app must allow work and personal accounts, because maia
+signs in through `/common`, which refuses a personal-only app.
 
 ## Task stack
 
@@ -86,14 +83,21 @@ importing receipts or statements from attachments (a good follow-up plan).
   - Evidence (2026-12-09): migration v24, `maia_read::mail`. `cargo test --workspace`
     passes. A copy of the real database went v23 to v24 with row counts unchanged and integrity ok.
 
-- [ ] T02: Sign-in and tokens (status:open)
-  - Goal: a `Provider` enum over both services; `POST /accounts/connect`,
-    `GET /accounts/callback`, `GET /accounts`, `DELETE /accounts/:id`; the token
-    file; one refresh at a time per account; rotated refresh tokens are saved.
-  - Done when: against a fake token endpoint, tests cover a reused, expired and
-    unknown `state`, a non-loopback peer, token rotation, and `invalid_grant`
-    setting the account to `reconnect`.
-  - Verify: `cargo test -p maia`, then one real connection per provider.
+- [ ] T02: Sign-in and tokens (status:in_progress, only the real sign-ins are left)
+  - Built: `server/src/mail_accounts/` (sign-in, refresh, disconnect; `access_token`
+    is how T04 onward reach an account) and `server/src/handlers/mail_accounts.rs`:
+    `GET /mail-accounts`, `POST /mail-accounts/connect` (answers with the address to
+    open), `DELETE /mail-accounts/:id`, and the callback, `GET /accounts/callback`.
+    Every later mail route goes in that file's `routes()`, which is loopback only.
+  - Client ids come from the overlay, read on each use, so no restart:
+    `accounts.google.{client_id, client_secret}`, `accounts.microsoft.client_id`.
+  - Evidence (2026-12-09): 14 tests against a fake provider (reused, expired and
+    unknown `state`, a LAN peer, a missing permission, token rotation, two callers
+    at once, `invalid_grant`, disconnect, file mode); the real binary gives the right
+    addresses, refuses the LAN and logs no code.
+  - Left: one real connection per provider, which needs the user's registrations and
+    is easiest after T03. Google documents `http://127.0.0.1:port` but not a path on
+    it; if it refuses `/accounts/callback`, answer at `/` for Google.
 
 - [ ] T03: Accounts in Settings (status:open)
   - Goal: client ids and secret, Connect, Disconnect, Reconnect, last sync and

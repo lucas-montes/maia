@@ -129,7 +129,7 @@ pub async fn put_task(
         }
     }
     if after != before {
-        remember(&tx, &id, &before)?;
+        remember(&tx, &id, &before).map_err(internal)?;
         tx.execute(
             "UPDATE tasks SET title = ?2, notes = ?3, date = ?4, due_date = ?5, start_time_minutes = ?6, \
                     end_time_minutes = ?7, task_status = ?8, updated_at = ?9, \
@@ -159,13 +159,7 @@ pub async fn delete_task(State(state): State<AppState>, Path(id): Path<String>) 
     let conn = state.db.get().map_err(internal)?;
     let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate).map_err(internal)?;
     let before = changeable(&tx, &id)?;
-    remember(&tx, &id, &before)?;
-    tx.execute(
-        "UPDATE tasks SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1",
-        params![id, db::server_time_ms()],
-    )
-    .map_err(internal)?;
-    tx.execute("DELETE FROM task_tags WHERE task_id = ?1", params![id]).map_err(internal)?;
+    bury(&tx, &id, &before).map_err(internal)?;
     tx.commit().map_err(internal)?;
     Ok(Json(json!({ "id": id })))
 }
@@ -196,10 +190,32 @@ fn changeable(conn: &Connection, id: &str) -> Result<TaskRow, ApiError> {
 }
 
 /// Keeps `row` as what the phone has, unless an earlier change already did.
-fn remember(conn: &Connection, id: &str, row: &TaskRow) -> Result<(), ApiError> {
-    let row = serde_json::to_string(row).map_err(internal)?;
-    conn.execute("INSERT OR IGNORE INTO task_phone_rows (task_id, row_json) VALUES (?1, ?2)", params![id, row])
-        .map_err(internal)?;
+fn remember(conn: &Connection, id: &str, row: &TaskRow) -> anyhow::Result<()> {
+    let row = serde_json::to_string(row)?;
+    conn.execute("INSERT OR IGNORE INTO task_phone_rows (task_id, row_json) VALUES (?1, ?2)", params![id, row])?;
+    Ok(())
+}
+
+/// Deletes a task for good, on the phone too.
+fn bury(conn: &Connection, id: &str, row: &TaskRow) -> anyhow::Result<()> {
+    remember(conn, id, row)?;
+    conn.execute("UPDATE tasks SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1", params![id, db::server_time_ms()])?;
+    conn.execute("DELETE FROM task_tags WHERE task_id = ?1", params![id])?;
+    Ok(())
+}
+
+/// Deletes the tasks that are events of a mail account, and lets go of it.
+pub(crate) fn delete_events_of(conn: &Connection, account: &str) -> anyhow::Result<()> {
+    let ids: Vec<String> = conn
+        .prepare("SELECT task_id FROM task_events WHERE account_id = ?1")?
+        .query_map(params![account], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    for id in ids {
+        if let Some((row, false)) = TaskRow::load(conn, &id)? {
+            bury(conn, &id, &row)?;
+        }
+    }
+    conn.execute("DELETE FROM task_events WHERE account_id = ?1", params![account])?;
     Ok(())
 }
 

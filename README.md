@@ -186,6 +186,9 @@ Non-secret settings are declared in Nix and shown read-only in the desktop
 Settings view. Secrets never go into Nix or the store; they are saved to the
 user overlay.
 
+To read Outlook or Gmail in maia, register it with the provider first:
+[Connecting Outlook and Gmail](docs/connect-mail-accounts.md).
+
 ## Repository layout
 
 ```

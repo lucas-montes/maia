@@ -168,6 +168,9 @@ pub struct Config {
     /// The `pdftotext` (poppler) binary Firstrade PDF statements are read
     /// with. `None` means whatever `pdftotext` is on `PATH`.
     pub pdftotext_bin: Option<String>,
+    /// The secrets overlay this configuration was read with. The server keeps
+    /// the mail accounts' tokens beside it.
+    pub overlay_file: Option<PathBuf>,
 }
 
 impl Config {
@@ -193,6 +196,7 @@ impl Config {
             t212: T212FeedConfig::default(),
             fx: FxConfig::enabled(),
             pdftotext_bin: None,
+            overlay_file: None,
         }
     }
 
@@ -592,6 +596,7 @@ impl Config {
             }
         }
         cfg.pdftotext_bin = get(&deployment, "pdftotext_bin");
+        cfg.overlay_file = Some(overlay_path_from(&deployment));
         cfg
     }
 
@@ -787,6 +792,7 @@ impl Default for Config {
             // test turns it on against a local stub.
             fx: FxConfig { enabled: false, ..FxConfig::enabled() },
             pdftotext_bin: None,
+            overlay_file: None,
         }
     }
 }

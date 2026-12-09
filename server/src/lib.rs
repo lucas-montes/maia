@@ -8,6 +8,7 @@ pub mod finance_scenarios;
 pub mod fx;
 pub mod handlers;
 pub mod logs;
+pub mod mail_accounts;
 pub mod matching;
 pub mod met;
 pub mod notes_mirror;

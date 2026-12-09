@@ -56,6 +56,8 @@ pub struct AppState {
     /// the startup reconcile scan and the live watcher so neither mistakes
     /// the other's write for an external edit.
     pub notes_signatures: crate::notes_mirror::SignatureMap,
+    /// Signing in to mail accounts, and their tokens.
+    pub accounts: Arc<crate::mail_accounts::Accounts>,
 }
 
 impl AppState {
@@ -69,6 +71,7 @@ impl AppState {
             .user_agent("maia")
             .build()
             .unwrap_or_default();
+        let accounts = Arc::new(crate::mail_accounts::Accounts::new(config.overlay_file.clone()));
         Self {
             config: Arc::new(config),
             db,
@@ -80,6 +83,7 @@ impl AppState {
             statement_extraction,
             http,
             notes_signatures: crate::notes_mirror::new_signature_map(),
+            accounts,
         }
     }
 }
@@ -262,6 +266,7 @@ pub fn create_router(state: AppState) -> Router {
             // the auth token in front of it.
             .layer(DefaultBodyLimit::max(MAX_BACKUP_BYTES)))
         .route("/backup/latest", get(crate::handlers::backup::get_backup))
+        .merge(crate::handlers::mail_accounts::routes())
         .route("/media/:id", get(crate::handlers::media::get_media))
         .route("/exercises/:id", get(crate::handlers::media::get_media))
         .layer(middleware::from_fn_with_state(state.clone(), log_requests))

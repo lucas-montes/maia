@@ -5,6 +5,7 @@ pub mod backup;
 pub mod finance_scenarios;
 pub mod health;
 pub mod lookup;
+pub mod mail_accounts;
 pub mod matching;
 pub mod media;
 pub mod pull;
