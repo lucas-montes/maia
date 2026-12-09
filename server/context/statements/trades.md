@@ -121,7 +121,7 @@ currency (see the plan's T18 deviation).
 | recording trades, positions, opening positions | `src/trades.rs` |
 | the opening-position endpoints | `src/handlers/positions.rs` |
 | desktop commands (`list_transactions` join, `list_positions`, opening writes) | `maia-ui/src-tauri/src/lib.rs` |
-| review labels | `maia-ui/src/lib/statementReview.ts`, `maia-ui/src/views/statements.ts` |
+| review labels | `desktop/src/lib/statementReview.ts`, `desktop/src/views/statements/` |
 | ledger labels | `maia-ui/src/lib/transactionLabel.ts`, `maia-ui/src/views/transactions.ts` |
 | positions card | `maia-ui/src/lib/positions.ts`, `maia-ui/src/views/accounts.ts` |
 

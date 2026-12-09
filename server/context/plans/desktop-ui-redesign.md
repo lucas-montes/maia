@@ -300,7 +300,7 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
 
 - [ ] T10: `Convert Receipts` (status:todo). Read `receipts/matching.md` first;
   confirming, correcting, matching and undo keep their rules. Dependencies: T04
-- [ ] T11: `Split statements.ts into files` (status:todo). 1,900 lines; no change in
+- [x] T11: `Split statements.ts into files` (status:done, 2026-12-09: `views/statements/`, every line compared). 1,900 lines; no change in
   behavior. Dependencies: none
 - [ ] T12: `Convert Statements` (status:todo). Read `statements/entry-lifecycle.md`
   first. Dependencies: T10, T11
