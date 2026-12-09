@@ -1,9 +1,11 @@
 import { formatAddress } from "../lib/address";
-import { api, type DashboardCounts, type Envelope, type Nutrients, type Overview } from "../lib/api";
+import { api, type DashboardCounts, type Envelope, type Nutrients, type Overview, type SyncInfo } from "../lib/api";
 import { el, escapeHtml } from "../lib/dom";
 import { dayDate, inOrder, notEstimated, spendingComparison, taskTime, usualWeek } from "../lib/overviewText";
 import { addDaysMs, buildOccurrences, startOfDayMs, type CalendarOccurrence } from "../lib/recurrence";
-import { countsAtom, type ViewId } from "../lib/stores";
+import { pairingCode, pairingProblem } from "../lib/pairing";
+import { countsAtom, syncAtom, type ViewId } from "../lib/stores";
+import { sources } from "../lib/syncText";
 import { hoursShown, place } from "../lib/timeline";
 import { glanceBars, glanceLine, type DrawnChart } from "../ui/chart";
 import { errorText, problem } from "../ui/parts";
@@ -44,14 +46,16 @@ async function load(): Promise<Data> {
 /** Kept between visits, so the page is there at once. */
 let last: Data | null = null;
 
-/** Overview: the day as a timeline; beside it what is waiting for the user, and
- *  how food, training and spending are going. */
+/** Overview: the day as a timeline; beside it how syncing goes and the code to
+ *  pair a phone, what is waiting for the user, and how food, training and
+ *  spending are going. */
 export function mount(root: HTMLElement): () => void {
   const view = el(`
     <div class="day-page">
       <section class="day" aria-label="Today" data-slot="day"></section>
       <div class="day-rest">
         <div data-slot="problem"></div>
+        <section class="day-row day-sync" aria-label="Sync" data-slot="sync"></section>
         <section class="day-waiting" data-slot="waiting"></section>
         <section class="day-row" data-slot="foodRow"></section>
         <section class="day-row" data-slot="trainingRow"></section>
@@ -98,13 +102,26 @@ export function mount(root: HTMLElement): () => void {
     if (last && last.today !== startOfDayMs(Date.now())) void refresh();
     else if (last) slot("day").innerHTML = dayHtml(last.tasks, last.overview.overdue);
   }, 60_000);
-  const unsub = countsAtom.subscribe((counts) => {
-    slot("waiting").innerHTML = waitingHtml(counts?.waiting ?? null);
-  });
+  let syncDrawn = "";
+  const drawSync = (): void => {
+    const { info } = syncAtom.get();
+    if (closed) return;
+    const html = syncHtml(info, info && info.isListening && !pairingProblem(info) ? pairingCode(info, drawSync) : "");
+    // Read every half minute: left alone while nothing changed, so a link keeps its focus.
+    if (html === syncDrawn) return;
+    syncDrawn = html;
+    slot("sync").innerHTML = html;
+  };
+  const unsubs = [
+    countsAtom.subscribe((counts) => {
+      slot("waiting").innerHTML = waitingHtml(counts?.waiting ?? null);
+    }),
+    syncAtom.subscribe(drawSync),
+  ];
   return () => {
     closed = true;
     window.clearInterval(tick);
-    unsub();
+    unsubs.forEach((unsub) => unsub());
     charts.forEach((c) => c.destroy());
   };
 }
@@ -133,6 +150,24 @@ function dayHtml(tasks: CalendarOccurrence[], overdue: Overview["overdue"]): str
     <header><h1>${date.toLocaleDateString(undefined, { weekday: "long" })}</h1><span class="day-quiet">${date.toLocaleDateString(undefined, { day: "numeric", month: "short" })}</span><a class="ui-link" href="${link("calendar")}">Calendar</a></header>
     ${late.length + loose.length ? `<div class="day-loose">${[...late, ...loose].join("")}</div>` : ""}
     <div class="day-hours" style="--hours:${to - from}">${hours.join("")}${events.join("")}<span class="day-now" style="--at:${at(now)}" role="img" aria-label="Now"></span></div>`;
+}
+
+// ---- Sync ----
+
+/** `code` is the pairing code's image, empty while there is none. */
+function syncHtml(info: SyncInfo | null, code: string): string {
+  const heading = `<h2><a href="${link("settings", "sync")}">Sync</a></h2>`;
+  if (!info) return `<div class="day-figure">${heading}</div>`;
+  const list = sources(info).map(
+    (s) => `<a href="${link("settings", s.section)}"><span class="day-quiet">${escapeHtml(s.name)}</span><span${s.state ? ` class="ui-state-${s.state}"` : ""}>${escapeHtml(s.words)}</span></a>`,
+  );
+  const open = `<a class="ui-button ui-button-main" href="${link("settings", "sync")}">Open Sync</a>`;
+  const stuck = pairingProblem(info);
+  const pair = !info.isListening ? open : stuck ? `<small>${escapeHtml(stuck)}</small>` : code ? `<img src="${code}" alt="Pairing code to scan with the phone" /><small>Scan with maia on the phone to pair it</small>` : "";
+  return `
+    <div class="day-figure">${heading}<p class="ui-state-${info.isListening ? "done" : "failed"}">${info.isListening ? "Server running" : "Server is down"}</p><small>${info.isListening ? "Everything you change is saved." : "You can look at everything, but nothing can be saved."}</small></div>
+    <div class="day-sources">${list.join("")}</div>
+    <div class="day-pair">${pair}</div>`;
 }
 
 // ---- Waiting ----

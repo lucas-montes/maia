@@ -1,0 +1,335 @@
+/* Settings: the sections on the left, the open one beside them. */
+
+@layer components {
+  .app-main-scroll:has(> div > .set-page) {
+    padding: 0;
+  }
+  .set-page {
+    display: flex;
+    flex: 1 0 auto;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .set-page h1,
+  .set-page h2,
+  .set-page h3,
+  .set-page p {
+    margin: 0;
+  }
+  .set-page h1,
+  .set-page h2 {
+    font-size: 1.375rem;
+    line-height: 1.75rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .set-page small {
+    display: block;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    overflow-wrap: anywhere;
+  }
+  .set-page small:empty {
+    display: none;
+  }
+  .set-page small:not([class]) {
+    color: var(--p-muted);
+  }
+
+  .set-nav {
+    flex: 0 0 17rem;
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    padding: 1.25rem 0.875rem;
+    border-right: 1px solid var(--p-hairline);
+    overflow-y: auto;
+  }
+  .set-nav h1 {
+    padding: 0 0.625rem 0.875rem;
+  }
+  .set-nav > div {
+    display: grid;
+    gap: 0.125rem;
+  }
+  .set-nav a {
+    min-width: 0;
+    padding: 0.5rem 0.625rem;
+    border-radius: 0.5rem;
+  }
+  .set-nav a span {
+    font-weight: 500;
+  }
+  .set-nav small {
+    min-height: 1rem;
+  }
+  .set-nav small:empty {
+    display: block;
+  }
+  .set-nav a:hover {
+    background: var(--p-surface);
+  }
+  .set-nav a[aria-current] {
+    background: var(--p-surface2);
+  }
+
+  .set-main {
+    flex: 1;
+    min-width: 0;
+    max-width: 64rem;
+    padding: 1.25rem 1.75rem;
+  }
+  .set-main > header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.75rem;
+    padding-bottom: 1.25rem;
+  }
+  .set-main .ui-notice,
+  .set-main .ui-problem {
+    margin-bottom: 1.25rem;
+  }
+
+  .set-strip {
+    display: grid;
+    grid-template-columns: 12rem minmax(0, 1fr);
+    gap: 0.75rem 2rem;
+    padding: 1.25rem 0;
+    border-top: 1px solid var(--p-hairline);
+  }
+  .set-strip h3 {
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+  .set-strip header p,
+  .set-foot {
+    color: var(--p-muted);
+    font-size: 0.75rem;
+    line-height: 1.0625rem;
+  }
+  .set-strip header p {
+    margin-top: 0.25rem;
+    overflow-wrap: anywhere;
+  }
+  .set-foot {
+    padding-top: 1rem;
+    border-top: 1px solid var(--p-hairline);
+    overflow-wrap: anywhere;
+  }
+
+  .set-row {
+    display: grid;
+    grid-template-columns: 9.5rem minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.25rem 1rem;
+    min-height: 2.75rem;
+    padding: 0.25rem 0;
+  }
+  /* The first row's text stands level with the strip's title. */
+  .set-strip > div > .set-row:first-child {
+    margin-top: -0.75rem;
+  }
+  .set-row > * {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .set-row > .ui-actions {
+    justify-content: flex-end;
+  }
+  .set-more {
+    padding: 0.375rem 0;
+  }
+  .set-option {
+    color: var(--p-muted);
+    font-family: ui-monospace, monospace;
+    font-size: 0.75rem;
+    cursor: pointer;
+  }
+  .set-option:hover {
+    color: var(--p-fg);
+    text-decoration: underline;
+  }
+  .set-code {
+    display: block;
+    width: 10.25rem;
+    height: 10.25rem;
+  }
+  .set-code img {
+    width: 100%;
+    height: 100%;
+    border-radius: 0.5rem;
+  }
+  .set-chain {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .set-chain li {
+    padding: 0.125rem 0.625rem;
+    border-radius: 0.375rem;
+    background: var(--p-surface2);
+    font-weight: 500;
+  }
+  .set-chain li + li {
+    position: relative;
+    margin-left: 1.125rem;
+  }
+  .set-chain li + li::before {
+    content: "→";
+    position: absolute;
+    left: -1.25rem;
+    color: var(--p-muted);
+  }
+
+  /* ---- Appearance ---- */
+
+  .set-fieldset {
+    display: contents;
+  }
+  .set-choice[aria-pressed="true"],
+  .set-tile[aria-pressed="true"] .set-picture,
+  .set-swatches [aria-pressed="true"] {
+    outline: 2px solid var(--p-accent);
+    outline-offset: 2px;
+  }
+  .set-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(8.25rem, 1fr));
+    gap: 0.75rem 0.625rem;
+  }
+  .set-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    text-align: left;
+    cursor: pointer;
+  }
+  .set-picture {
+    display: flex;
+    width: 100%;
+    height: 2.875rem;
+    border-radius: 0.5rem;
+    background: var(--t-bg);
+    box-shadow: inset 0 0 0 1px var(--p-hairline);
+    overflow: hidden;
+  }
+  .set-picture > i {
+    width: 26%;
+    background: var(--t-surface);
+  }
+  .set-picture > span {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.375rem;
+    padding: 0 0.625rem;
+  }
+  .set-picture > span > i {
+    width: 70%;
+    height: 0.3125rem;
+    border-radius: 0.1875rem;
+    background: var(--t-fg);
+  }
+  .set-picture span span {
+    display: flex;
+    gap: 0.25rem;
+  }
+  .set-picture span span i {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 0.25rem;
+  }
+  .set-picture span span i:first-child {
+    flex: 1;
+  }
+  .set-swatches {
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+  .set-swatches button {
+    height: 1.875rem;
+    border: 1px solid var(--p-line);
+    border-radius: 0.375rem;
+    cursor: pointer;
+  }
+  .set-slot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin-top: 0.75rem;
+  }
+  .set-slot > span {
+    min-width: 10rem;
+  }
+  .set-slot .ui-field {
+    width: 6rem;
+  }
+  .set-slot input[type="color"] {
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
+    border: 1px solid var(--p-fg);
+    border-radius: 0.25rem;
+    cursor: pointer;
+  }
+  .set-slot .ui-actions {
+    margin-left: auto;
+  }
+  .set-slot + .ui-labelled {
+    margin-top: 0.75rem;
+  }
+
+  /* Beside the drawer: what a strip is, above its rows. */
+  @container main (max-width: 60rem) {
+    .set-nav {
+      flex-basis: 14rem;
+      padding-inline: 0.625rem;
+    }
+    .set-main {
+      padding-inline: 1.25rem;
+    }
+    .set-strip {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .set-strip > div > .set-row:first-child {
+      margin-top: 0;
+    }
+  }
+  @container main (max-width: 46rem) {
+    .set-page {
+      flex-direction: column;
+    }
+    .set-nav {
+      flex-basis: auto;
+      position: static;
+      height: auto;
+      border-right: 0;
+      border-bottom: 1px solid var(--p-hairline);
+    }
+    .set-nav > div {
+      grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+    }
+    .set-main {
+      flex: none;
+      width: 100%;
+    }
+  }
+  @container main (max-width: 34rem) {
+    .set-row {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .set-row > .ui-actions {
+      justify-content: flex-start;
+    }
+  }
+}

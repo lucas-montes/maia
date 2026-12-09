@@ -4,6 +4,8 @@ import { DEFAULT_BASE16 } from "../../lib/palettes";
 import { changedSlots } from "./appearance";
 import { checkClientId, mailSummary } from "./mailAccounts";
 import { providerLabel } from "./providers";
+import type { Data } from "./rows";
+import { brokenModels } from "./sections";
 
 describe("changedSlots", () => {
   it("keeps only what differs from the default, and reads back the same", () => {
@@ -38,10 +40,33 @@ describe("checkClientId", () => {
 
 describe("mailSummary", () => {
   const account = (address: string, status: "connected" | "reconnect") => ({ id: address, provider: "google" as const, address, status, lastSyncAt: null, lastError: null });
-  const ready = { google: true, microsoft: true };
   it("puts an account that needs the user first", () => {
-    expect(mailSummary({ accounts: [], ready })).toBe("None connected");
-    expect(mailSummary({ accounts: [account("a@x.com", "connected")], ready })).toBe("a@x.com");
-    expect(mailSummary({ accounts: [account("a@x.com", "connected"), account("b@x.com", "reconnect")], ready })).toBe("1 account has to be connected again");
+    expect(mailSummary([])).toBe("None connected");
+    expect(mailSummary([account("a@x.com", "connected")])).toBe("a@x.com");
+    expect(mailSummary([account("a@x.com", "connected"), account("b@x.com", "reconnect")])).toBe("1 account has to be connected again");
   });
+});
+
+describe("brokenModels", () => {
+  const data = (keys: Record<string, boolean>, receiptOcr: string[]): Data =>
+    ({
+      settings: {
+        effective: {
+          models: {
+            flash: { provider: "gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta", model: "m" },
+            local: { provider: "openai", baseUrl: "http://localhost:11434/v1", model: "m" },
+          },
+          tasks: { receiptOcr },
+        },
+        secrets: { models: keys },
+      },
+      sync: null,
+      mail: null,
+    }) as unknown as Data;
+  it("needs a key only where one is used and the service asks for it", () => {
+    expect(brokenModels(data({}, []))).toEqual([]);
+    expect(brokenModels(data({}, ["flash", "local"]))).toEqual(["flash"]);
+    expect(brokenModels(data({ flash: true }, ["flash", "local"]))).toEqual([]);
+  });
+  it("finds one that is not declared", () => expect(brokenModels(data({}, ["gone"]))).toEqual(["gone"]));
 });

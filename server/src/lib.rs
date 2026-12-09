@@ -1437,6 +1437,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_finished_phone_sync_is_noted() {
+        let pool = crate::db::init_memory().unwrap();
+        let (port, handle) = crate::server::start_test_server_with_db(pool.clone()).await;
+        let client = reqwest::Client::new();
+        let noted = || maia_read::sync::times(&pool.get().unwrap()).unwrap().phone;
+        let get = |path: &str, key: &str| client.get(format!("http://127.0.0.1:{port}{path}")).header("Authorization", format!("Bearer {key}")).send();
+
+        // Neither an earlier step nor a stranger is a finished sync.
+        assert_eq!(get("/tags?since=0", "test-key").await.unwrap().status(), 200);
+        assert_eq!(get("/transactions?since=0", "wrong").await.unwrap().status(), 401);
+        assert_eq!(noted(), None);
+
+        assert_eq!(get("/transactions?since=0", "test-key").await.unwrap().status(), 200);
+        let first = noted().unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        assert_eq!(get("/transactions?since=0", "test-key").await.unwrap().status(), 200);
+        assert!(noted().unwrap() > first);
+        handle.abort();
+    }
+
+    #[tokio::test]
     async fn phone_logs_are_accepted() {
         let (port, handle) = crate::server::start_test_server().await;
         let client = reqwest::Client::new();

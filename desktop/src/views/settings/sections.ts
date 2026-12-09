@@ -1,301 +1,222 @@
-import { api, type ModelSettings, type SecretsPatch, type SettingsData, type TaskName } from "../../lib/api";
+import type { SecretFlags, TaskName } from "../../lib/api";
 import { escapeHtml } from "../../lib/dom";
-import { syncAtom } from "../../lib/stores";
-import type { Field, Values } from "../../ui/form";
-import { mountItemPage, type ItemPage } from "../../ui/itemPage";
-import { button, emptyList, errorText, notice, section, stateLabel } from "../../ui/parts";
+import { pairingProblem, serverUrl } from "../../lib/pairing";
+import { when } from "../../lib/syncText";
+import { button, emptyList, notice } from "../../ui/parts";
+import { mail } from "./mailAccounts";
 import { providerLabel } from "./providers";
+import { nixNote, nixRow, option, row, secretRow, strip, type Data, type Secret, type Section, type Ui } from "./rows";
 
-const RESTART = "sudo systemctl restart maia";
+// ---- Sync ----
 
-/** A secret was saved, which the running server has not read yet. */
-let restartNeeded = false;
-
-export function restartNotice(): string {
-  return restartNeeded
-    ? notice(`<span>Secrets saved. They take effect after <code>${RESTART}</code> and reopening this app.</span>${button({ label: "Copy the command", action: "copy-restart" })}`)
-    : "";
-}
-
-/** Makes the notice's button work anywhere under `root`. */
-export function handleRestartCopy(root: HTMLElement): void {
-  root.addEventListener("click", (event) => {
-    const target = (event.target as HTMLElement).closest<HTMLElement>("[data-action='copy-restart']");
-    if (!target) return;
-    void navigator.clipboard.writeText(RESTART).then(() => {
-      target.textContent = "Copied";
-    });
-  });
-}
-
-export async function readSettings(): Promise<SettingsData> {
-  const res = await api.readSettings();
-  if (!res.success || !res.data) throw new Error(res.error ?? "no answer");
-  return res.data;
-}
-
-async function saveSecrets(patch: SecretsPatch): Promise<void> {
-  if (Object.keys(patch).length === 0) return;
-  const res = await api.saveSecrets(patch);
-  if (!res.success) throw new Error(res.error ?? "the file could not be written");
-  restartNeeded = true;
-}
-
-export function models(d: SettingsData): Record<string, ModelSettings> {
-  return (d.effective.models ?? {}) as Record<string, ModelSettings>;
-}
-
-// ---- Pieces ----
-
-type NixRow = [label: string, value: unknown, option: string, hint?: string];
-
-/** Running values, each with the option that sets it. */
-function nixFacts(rows: NixRow[], missing = "Module default"): string {
-  return `<dl class="ui-facts">${rows
-    .map(([label, value, option, hint]) => {
-      const shown = value === null || value === undefined || value === "" ? missing : String(value);
-      return `<dt>${escapeHtml(label)}<small>${escapeHtml(option)}</small></dt><dd>${escapeHtml(shown)}${hint ? `<small>${escapeHtml(hint)}</small>` : ""}</dd>`;
-    })
-    .join("")}</dl>`;
-}
-
-const NIX = "Set in Nix, under services.maia";
-
-function secretFacts(rows: [label: string, isSet: boolean, none?: string][]): string {
-  return `<dl class="ui-facts">${rows
-    .map(([label, isSet, none]) => `<dt>${escapeHtml(label)}</dt><dd>${isSet ? stateLabel("done", "Set") : stateLabel("busy", none ?? "Not set")}</dd>`)
-    .join("")}</dl>`;
-}
-
-function secretField(name: string, label: string, isSet: boolean, more: Partial<Field> = {}): Field {
-  return { name, label, type: "password", placeholder: isSet ? "Leave empty to keep it" : "Not set", ...more };
-}
-
-const text = (v: Values, name: string): string | undefined => (v[name] as string | null) ?? undefined;
-
-function randomKey(): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-/** Sends one tiny request to a model, with a key typed but not saved yet if
- *  there is one, and says beside the button how it went. */
-async function testModel(d: SettingsData, target: HTMLButtonElement, apiKey?: string): Promise<void> {
-  const id = target.dataset.model!;
-  const m = models(d)[id];
-  const result = target.closest("form, .ui-details")!.querySelector<HTMLElement>(`[data-result='${CSS.escape(id)}']`);
-  const say = (state: "done" | "failed" | "busy", words: string): void => {
-    if (result) result.innerHTML = stateLabel(state, words);
+const syncKey = (d: Data, ui?: Ui): Secret => {
+  const { secrets } = d.settings;
+  const key = d.sync?.apiKey ?? "";
+  return {
+    id: "syncApiKey",
+    label: "API key",
+    isSet: secrets.syncApiKey || secrets.syncApiKeyFromNix,
+    value: key ? (ui?.keyShown ? key : "••••••••••••") : undefined,
+    buttons: key
+      ? [
+          { label: ui?.keyShown ? "Hide" : "Show", action: "show-key" },
+          { label: "Copy", action: "copy", data: { copy: "key" } },
+        ]
+      : [],
+    editButtons: [{ label: "Generate", action: "generate" }],
+    patch: (syncApiKey) => ({ syncApiKey }),
   };
-  target.disabled = true;
-  say("busy", "Testing");
-  try {
-    const res = await api.testModel({ id, provider: m.provider, baseUrl: m.baseUrl, model: m.model, apiKey });
-    if (!res.success || !res.data) throw new Error(res.error ?? "the test failed");
-    if (res.data.ok) say("done", `Answered in ${res.data.latencyMs} ms`);
-    else say("failed", res.data.error ?? "No usable answer");
-  } catch (e) {
-    say("failed", errorText(e));
-  } finally {
-    target.disabled = false;
-  }
-}
+};
 
-const TASKS: { id: TaskName; label: string; hint: string }[] = [
-  { id: "receiptOcr", label: "Read receipts", hint: "From their pictures, so only models that read images." },
-  { id: "receiptMatching", label: "Match receipts", hint: "Proposes the store, transaction and products of a receipt." },
-  { id: "statementExtraction", label: "Read statements", hint: "Takes the activity table out of Firstrade PDFs." },
-];
-
-// ---- Sections ----
-
-interface Section extends Pick<ItemPage<SettingsData>, "details" | "onDetails" | "form"> {
-  title: string;
-}
-
-export const SECTIONS: Record<string, Section> = {
-  server: {
-    title: "Server",
-    details: (d) => {
-      const { info } = syncAtom.get();
-      const { secrets, effective: e } = d;
-      const firewall = e.openFirewall === null || e.openFirewall === undefined ? null : e.openFirewall ? "Open on the LAN" : "Closed";
-      return (
-        section("Secrets", secretFacts([["Sync API key", secrets.syncApiKey || secrets.syncApiKeyFromNix]])) +
-        section(NIX, nixFacts([["Port", e.port ?? info?.port, "port"], ["Firewall", firewall, "openFirewall"]])) +
-        (secrets.syncApiKeyFromNix
-          ? notice("The running key still comes from an older Nix configuration, and the next rebuild drops it. Save it here first, or a new one, then update the phone.")
-          : "")
-      );
-    },
-    form: {
-      fields: (d) => [
-        secretField("syncApiKey", "Sync API key", d!.secrets.syncApiKey || d!.secrets.syncApiKeyFromNix, {
-          hint: "Changing it unpairs the phone until you enter the new key there.",
-          button: { label: "Generate", action: "generate" },
-        }),
-      ],
-      onForm: (form) => {
-        form.querySelector("[data-action='generate']")?.addEventListener("click", () => {
-          const input = form.querySelector<HTMLInputElement>("[name='syncApiKey']")!;
-          input.value = randomKey();
-          // Shown, so it can be copied to the phone.
-          input.type = "text";
-          input.select();
-        });
-      },
-      save: async (v) => {
-        const syncApiKey = text(v, "syncApiKey");
-        await saveSecrets(syncApiKey ? { syncApiKey } : {});
-        return "server";
-      },
-    },
+const sync: Section = {
+  title: "Sync",
+  lead: "This computer and your phone",
+  status: ({ sync: info, settings: { secrets } }) => {
+    if (!info) return { words: "" };
+    if (!info.isListening) return { words: "Server is down", state: "failed" };
+    if (!secrets.syncApiKey && !secrets.syncApiKeyFromNix) return { words: "No API key", state: "waiting" };
+    return { words: info.times?.phone ? `Phone: ${when(info.times.phone)}` : `Running on port ${info.port}` };
   },
-
-  models: {
-    title: "Models",
-    details: (d) => {
-      const all = Object.entries(models(d));
-      if (!all.length) return emptyList("No models", "Declare them in Nix, under services.maia.models. Their keys are saved here.");
-      return all
-        .map(([id, m]) => {
-          const provider = providerLabel(m);
-          const keySet = d.secrets.models[id] ?? false;
-          return section(
-            id,
-            `<dl class="ui-facts">
-              <dt>Provider</dt><dd>${escapeHtml(provider)}${m.baseUrl ? `<small>${escapeHtml(m.baseUrl)}</small>` : ""}</dd>
-              <dt>Model</dt><dd>${escapeHtml(m.model)}</dd>
-              <dt>Reads images</dt><dd>${m.vision ? "Yes" : "No"}</dd>
-              <dt>API key</dt><dd>${keySet ? stateLabel("done", "Set") : stateLabel("busy", provider === "Ollama (local)" ? "None needed" : "Not set")}</dd>
-            </dl><span data-result="${escapeHtml(id)}" aria-live="polite"></span>`,
-            button({ label: "Test", action: "test", data: { model: id } }),
-          );
-        })
-        .join("");
-    },
-    onDetails: (element, d) => {
-      element.addEventListener("click", (event) => {
-        const target = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-action='test']");
-        if (target) void testModel(d, target);
-      });
-    },
-    form: {
-      fields: (d) =>
-        Object.keys(d ? models(d) : {}).map((id) =>
-          secretField(`key:${id}`, `API key of ${id}`, d!.secrets.models[id] ?? false, { button: { label: "Test", action: "test", data: { model: id } } }),
-        ),
-      onForm: (form, d) => {
-        form.querySelectorAll<HTMLButtonElement>("[data-action='test']").forEach((target) => {
-          const id = target.dataset.model!;
-          const result = document.createElement("span");
-          result.dataset.result = id;
-          result.setAttribute("aria-live", "polite");
-          target.closest(".ui-labelled")!.append(result);
-          target.addEventListener("click", () => {
-            const typed = form.querySelector<HTMLInputElement>(`[name='${CSS.escape(`key:${id}`)}']`)!.value.trim();
-            void testModel(d!, target, typed || undefined);
-          });
-        });
-      },
-      save: async (v) => {
-        const keys = Object.entries(v).filter((entry): entry is [string, string] => typeof entry[1] === "string");
-        await saveSecrets(keys.length ? { models: Object.fromEntries(keys.map(([name, key]) => [name.slice("key:".length), key])) } : {});
-        return "models";
-      },
-    },
-  },
-
-  tasks: {
-    title: "Model use",
-    details: (d) =>
-      TASKS.map((task) => {
-        const ids = d.effective.tasks?.[task.id] ?? [];
-        const rows = ids.map((id, i) => `<dt>${i + 1}. ${escapeHtml(id)}</dt><dd>${models(d)[id] ? "" : stateLabel("failed", "Not declared")}</dd>`);
-        return section(
-          task.label,
-          `<span class="ui-note">${escapeHtml(task.hint)} ${ids.length > 1 ? "Tried in this order until one answers." : ""}</span>
-          <dl class="ui-facts">${rows.join("") || `<dt>Off</dt><dd>No model assigned</dd>`}</dl>
-          <span class="ui-note">services.maia.tasks.${task.id}</span>`,
-        );
-      }).join(""),
-    form: null,
-  },
-
-  statements: {
-    title: "Statements",
-    details: ({ effective: e }) =>
-      section(
-        NIX,
-        nixFacts([
-          ["Statements folder", e.statementsRoot, "statementsRoot", "Holds the dump, staged, parsed, discarded and failed folders."],
-          ["Intake folder", e.statementsIntakeDir ?? "Off", "statementsIntakeDir", "Exports named for their source, such as firstrade-2026-11.csv, are picked up from here. Other files are left alone, so it can be your downloads folder."],
-          ["Base currency", e.baseCurrency, "baseCurrency"],
-        ]),
-      ),
-    form: null,
-  },
-
-  trading212: {
-    title: "Trading 212",
-    details: ({ effective: e, secrets }) =>
-      section("Secrets", secretFacts([["API key", secrets.trading212Key], ["API secret", secrets.trading212Secret]])) +
-      section(
-        NIX,
-        nixFacts([
-          ["Read the account", e.trading212?.enable ? "Yes" : "No", "trading212.enable"],
-          ["Environment", e.trading212?.environment, "trading212.environment"],
-          ["Days to look back", e.trading212?.lookbackDays, "trading212.lookbackDays"],
-        ]),
-      ),
-    form: {
-      fields: (d) => [
-        secretField("key", "API key", d!.secrets.trading212Key),
-        secretField("secret", "API secret", d!.secrets.trading212Secret),
-      ],
-      save: async (v) => {
-        const [trading212Key, trading212Secret] = [text(v, "key"), text(v, "secret")];
-        await saveSecrets({ ...(trading212Key ? { trading212Key } : {}), ...(trading212Secret ? { trading212Secret } : {}) });
-        return "trading212";
-      },
-      remove: {
-        label: "Clear the credentials",
-        when: (d) => d.secrets.trading212Key || d.secrets.trading212Secret,
-        consequence: () => "The account is not read again until you save new ones. What was imported stays.",
-        run: () => saveSecrets({ trading212Key: null, trading212Secret: null }),
-      },
-    },
-  },
-
-  storage: {
-    title: "Storage",
-    details: ({ effective: e, overlayFile }) =>
-      section(
-        NIX,
-        nixFacts([
-          ["Data folder", e.dataDir, "dataDir"],
-          ["Database", e.database, "dataDir"],
-          ["Exercise media", e.mediaDir, "mediaDir"],
-          ["Notes", e.notesDir, "notesDir", "Notes are also written here as Markdown."],
-          ["Receipt archive", e.archiveDir, "archiveDir", "Pictures of confirmed receipts are moved here."],
-          ["First exercises", e.seedDir ?? "Off", "seedDir", "Only read when there are no exercises yet."],
-        ]),
-      ) + section("Saved from this app", `<dl class="ui-facts"><dt>Secrets</dt><dd>${escapeHtml(overlayFile)}</dd></dl>`),
-    form: null,
+  secrets: (d) => [syncKey(d)],
+  html: (d, ui) => {
+    const { sync: info, settings } = d;
+    const e = settings.effective;
+    const copy = (name: string) => [{ label: "Copy", action: "copy", data: { copy: name } }];
+    const firewall = e.openFirewall === null || e.openFirewall === undefined ? null : e.openFirewall ? "Open on the LAN" : "Closed";
+    const phone = info?.times?.phone;
+    const stuck = info && pairingProblem(info);
+    return (
+      (settings.secrets.syncApiKeyFromNix
+        ? notice("The running key still comes from an older Nix configuration, and the next rebuild drops it. Save it here first, or a new one, then pair the phone again.")
+        : "") +
+      strip(
+        "Pair a phone",
+        "In maia on the phone, open Sync and scan this. It holds the address and the key.",
+        stuck ? `<p>${escapeHtml(stuck)}</p>` : `<span class="set-code">${ui.code ? `<img src="${ui.code}" alt="Pairing code to scan with the phone" />` : ""}</span>`,
+      ) +
+      strip(
+        "Or enter it by hand",
+        "After replacing the key, pair the phone again.",
+        row({ label: "Address", value: info ? serverUrl(info) : "", buttons: info ? copy("address") : [] }) +
+          secretRow(syncKey(d, ui), ui) +
+          (info?.apiKey ? row({ label: "Both, as JSON", value: "", buttons: copy("payload") }) : ""),
+      ) +
+      strip(
+        "Server",
+        "Without it you can look at everything, but save nothing.",
+        row({
+          label: "Status",
+          value: !info ? "Checking" : info.isListening ? "Running" : "Does not answer",
+          state: !info ? "busy" : info.isListening ? "done" : "failed",
+          hint: phone ? `Phone last synced: ${when(phone)}` : undefined,
+          buttons: [{ label: "Check again", action: "check" }],
+        }) +
+          nixRow("Port", e.port ?? info?.port, "port") +
+          nixRow("Firewall", firewall, "openFirewall"),
+      ) +
+      nixNote
+    );
   },
 };
 
-export function mountSection(root: HTMLElement, id: string): () => void {
-  const s: Section | undefined = Object.keys(SECTIONS).includes(id) ? SECTIONS[id] : undefined;
-  return mountItemPage<SettingsData>(root, id, {
-    view: "settings",
-    list: "Settings",
-    noun: "section",
-    note: "Set in Nix",
-    load: async () => (s ? readSettings() : null),
-    title: () => s?.title ?? "",
-    details: (d) => s!.details(d),
-    above: restartNotice,
-    onDetails: s?.onDetails,
-    form: s?.form ?? null,
+// ---- Models ----
+
+const TASKS: { id: TaskName; label: string }[] = [
+  { id: "receiptOcr", label: "Read receipts" },
+  { id: "receiptMatching", label: "Match receipts" },
+  { id: "statementExtraction", label: "Read statements" },
+];
+
+/** Only these are known to need one: a server of one's own may not. */
+const needsKey = (provider: string): boolean => !["Ollama (local)", "OpenAI-compatible"].includes(provider);
+
+const modelSecrets = ({ settings }: Data): Secret[] =>
+  Object.entries(settings.effective.models ?? {}).map(([id, m]) => {
+    const provider = providerLabel(m);
+    const test = { label: "Test", action: "test", data: { model: id } };
+    const isSet = settings.secrets.models[id] ?? false;
+    return {
+      id: `model:${id}`,
+      label: id,
+      sub: provider,
+      isSet,
+      optional: !needsKey(provider),
+      hint: [m.model, m.vision ? "reads images" : "text only", m.baseUrl && /custom|compatible/.test(provider) ? m.baseUrl : ""].filter(Boolean).join(", "),
+      model: id,
+      buttons: isSet || !needsKey(provider) ? [test] : [],
+      editButtons: [test],
+      patch: (key) => ({ models: { [id]: key } }),
+    };
+  });
+
+/** Assigned to a task, and cannot work: not declared, or without its key. */
+export function brokenModels(d: Data): string[] {
+  const secrets = new Map(modelSecrets(d).map((s) => [s.label, s]));
+  const used = new Set(TASKS.flatMap((t) => d.settings.effective.tasks?.[t.id] ?? []));
+  return [...used].filter((id) => {
+    const s = secrets.get(id);
+    return !s || (!s.isSet && !s.optional);
   });
 }
+
+const modelsSection: Section = {
+  title: "Models",
+  lead: "They read receipts and statements",
+  status: (d) => {
+    const n = modelSecrets(d).length;
+    const broken = brokenModels(d);
+    if (broken.length) return { words: broken.length === 1 ? `${broken[0]} cannot be used yet` : `${broken.length} cannot be used yet`, state: "waiting" };
+    return { words: n === 0 ? "None" : n === 1 ? "1 model" : `${n} models` };
+  },
+  secrets: modelSecrets,
+  html: (d, ui) => {
+    const all = modelSecrets(d);
+    if (!all.length) return emptyList("No models", "Declare them in Nix, under services.maia.models. Their keys are saved here.");
+    const declared = new Set(all.map((s) => s.label));
+    const broken = brokenModels(d);
+    const jobs = TASKS.map(({ id, label }) => {
+      const chain = (d.settings.effective.tasks?.[id] ?? []).map(
+        (m) => `<li${broken.includes(m) ? ` class="ui-state-${declared.has(m) ? "waiting" : "failed"}" title="${declared.has(m) ? "Has no key" : "Not declared"}"` : ""}>${escapeHtml(m)}${declared.has(m) ? "" : " (not declared)"}</li>`,
+      );
+      return `<div class="set-row"><span>${label}</span>${chain.length ? `<ol class="set-chain">${chain.join("")}</ol>` : `<span class="ui-state-busy">Off: no model</span>`}<span class="ui-actions">${option(`tasks.${id}`)}</span></div>`;
+    });
+    return (
+      strip("What they do", "Tried from left to right until one answers. Reading receipts needs models that read images.", jobs.join("")) +
+      strip("Models", "Declared in Nix. Only their keys are saved here.", all.map((s) => secretRow(s, ui)).join("")) +
+      nixNote
+    );
+  },
+};
+
+// ---- Money imports ----
+
+const t212Secrets = ({ settings: { secrets } }: Data): Secret[] => [
+  { id: "trading212Key", label: "API key", isSet: secrets.trading212Key, patch: (trading212Key) => ({ trading212Key }) },
+  { id: "trading212Secret", label: "API secret", isSet: secrets.trading212Secret, patch: (trading212Secret) => ({ trading212Secret }) },
+];
+
+const hasAny = (s: SecretFlags): boolean => s.trading212Key || s.trading212Secret;
+
+const money: Section = {
+  title: "Money imports",
+  lead: "Where transactions come from",
+  status: ({ settings: { effective, secrets }, sync: info }) => {
+    if (!effective.trading212?.enable) return { words: "Trading 212 is off" };
+    if (!secrets.trading212Key || !secrets.trading212Secret) return { words: "Trading 212 has no key", state: "waiting" };
+    if (info?.times?.trading212.error) return { words: "Trading 212 failed", state: "failed" };
+    return { words: "Trading 212 is on" };
+  },
+  secrets: t212Secrets,
+  html: (d, ui) => {
+    const { effective: e, secrets } = d.settings;
+    const on = e.trading212?.enable ?? false;
+    const feed = d.sync?.times?.trading212;
+    // Off, a missing key is nothing to act on.
+    const keys = t212Secrets(d).map((s) => secretRow({ ...s, optional: !on }, ui));
+    const last = on && feed ? row({ label: "Last sync", value: feed.error ? "Failed" : feed.lastAt ? when(feed.lastAt) : "Not yet", state: feed.error ? "failed" : undefined, hint: feed.error ?? undefined }) : "";
+    const { environment, lookbackDays } = e.trading212 ?? {};
+    return (
+      strip(
+        "Trading 212",
+        "Read from your account.",
+        keys.join("") +
+          last +
+          nixRow("Read the account", on ? "Yes" : "No", "trading212.enable") +
+          nixRow("Environment", environment && environment[0].toUpperCase() + environment.slice(1), "trading212.environment") +
+          nixRow("Look back", lookbackDays && `${lookbackDays} days`, "trading212.lookbackDays") +
+          (hasAny(secrets) ? `<div class="ui-actions set-more">${button({ label: "Clear the credentials", kind: "danger", action: "clear-trading212" })}</div>` : ""),
+      ) +
+      strip(
+        "Statements",
+        "Files named for their source, such as firstrade-2026-11.csv, are picked up from the intake folder. Others are left alone, so it can be your downloads.",
+        nixRow("Intake folder", e.statementsIntakeDir ?? "Off", "statementsIntakeDir") +
+          nixRow("Statements folder", e.statementsRoot, "statementsRoot", "Holds the dump, staged, parsed, discarded and failed folders") +
+          nixRow("Base currency", e.baseCurrency, "baseCurrency"),
+      ) +
+      nixNote
+    );
+  },
+};
+
+// ---- Storage ----
+
+/** `appearanceFile` is known to the page, not to the server. */
+export const storage = (appearanceFile: () => string): Section => ({
+  title: "Storage",
+  lead: "Where everything is kept",
+  status: ({ settings }) => ({ words: settings.effective.dataDir ?? "Module default" }),
+  html: ({ settings: { effective: e, overlayFile } }) =>
+    strip("Data", "", nixRow("Data folder", e.dataDir, "dataDir") + nixRow("Database", e.database, "dataDir")) +
+    strip(
+      "Files",
+      "",
+      nixRow("Receipt archive", e.archiveDir, "archiveDir", "Pictures of confirmed receipts") +
+        nixRow("Notes", e.notesDir, "notesDir", "A Markdown copy of each note") +
+        nixRow("Exercise media", e.mediaDir, "mediaDir") +
+        nixRow("First exercises", e.seedDir ?? "Off", "seedDir", "Only read when there are no exercises yet"),
+    ) +
+    strip("Saved from this app", "", (appearanceFile() ? row({ label: "Colors", value: appearanceFile() }) : "") + row({ label: "Keys", value: overlayFile })) +
+    nixNote,
+});
+
+export { sync, mail, modelsSection as models, money };

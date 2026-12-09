@@ -372,6 +372,17 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
             );",
         ),
     ),
+    // When a phone last finished a sync, for the desktop to show. One row.
+    // Server-only.
+    (
+        26,
+        Step::Sql(
+            "CREATE TABLE IF NOT EXISTS phone_sync (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                last_at INTEGER NOT NULL
+            );",
+        ),
+    ),
 ];
 
 /// v24. Times are epoch milliseconds.
@@ -573,7 +584,7 @@ fn add_receipt_matching(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 25;
+pub const LATEST_VERSION: i64 = 26;
 
 /// The v1 schema, exactly as it shipped.
 ///

@@ -46,7 +46,6 @@ export type ViewId =
   | "settings"
   | "goals"
   | "urls"
-  | "sync"
   | "tags"
   | "accounts"
   | "transactions"

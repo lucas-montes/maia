@@ -54,8 +54,8 @@ export function mountSidebar(container: HTMLElement): () => void {
     }),
     syncAtom.subscribe(({ info }) => {
       if (!info) return;
-      if (info.isListening) side("sync", "Online", "ui-state-done", "The server is running");
-      else side("sync", "Offline", "ui-state-failed", "The server does not answer, so nothing can be saved");
+      if (info.isListening) side("settings", "", "");
+      else side("settings", "Offline", "ui-state-failed", "The server does not answer, so nothing can be saved");
     }),
   ];
   return () => unsubs.forEach((unsub) => unsub());

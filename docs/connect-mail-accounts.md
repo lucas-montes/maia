@@ -70,8 +70,8 @@ asks for them when you sign in.
 
 On the computer the maia server runs on:
 
-1. In the desktop app, open **Settings > Mail accounts > Edit**, paste the values and
-   save. No restart is needed.
+1. In the desktop app, open **Settings > Mail accounts**. Under "maia's registration",
+   press **Add** beside each value you have, paste it and save. No restart is needed.
 2. Press **Connect Google** or **Connect Outlook**. Your browser opens.
 3. Sign in and accept **every** permission. Google lets you untick them one by one, and
    maia cannot work with only some.
@@ -91,7 +91,7 @@ mail permission also covers sending, but maia has no code that sends.
 | Microsoft: "userAudience" or "not enabled for consumers" | The account type is wrong (step 3.2) |
 | Microsoft: "Need admin approval" | A work or school account: its administrator has to allow maia |
 | The sign-in has expired | You have 10 minutes. Press Connect again |
-| An account says "Connect again" | Google or Microsoft ended the access, for example after a password change. Press Reconnect |
+| An account says "Signed out" | Google or Microsoft ended the access, for example after a password change. Press Reconnect |
 
 To take access away, press **Disconnect** in maia. You can also remove it at
 <https://myaccount.google.com/connections> or <https://account.live.com/consent/Manage>.

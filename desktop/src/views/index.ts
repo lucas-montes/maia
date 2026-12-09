@@ -22,7 +22,6 @@ import * as accounts from "./accounts";
 import * as transactions from "./transactions";
 import * as statements from "./statements";
 import * as fxRates from "./fxRates";
-import * as sync from "./sync";
 import * as simulations from "./simulations";
 
 export const routes: Record<ViewId, ViewModule> = {
@@ -47,6 +46,5 @@ export const routes: Record<ViewId, ViewModule> = {
   transactions,
   statements,
   fxRates,
-  sync,
   simulations,
 };

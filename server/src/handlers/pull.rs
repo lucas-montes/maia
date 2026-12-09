@@ -596,11 +596,17 @@ pub async fn pull_goals(State(state): State<AppState>, Query(q): Query<SinceQuer
     deleted.extend(gdel);
     Json(PullGoalsResponse{server_time, items, progress_entries, goal_tags, deleted})
 }
+/// The last thing a phone fetches in a full sync, and nothing else asks for it,
+/// so this is also where a finished sync is noted.
 pub async fn pull_transactions(State(state): State<AppState>, Query(q): Query<SinceQuery>) -> impl IntoResponse {
     let since = q.since.unwrap_or(0); let server_time = db::server_time_ms(); let conn = state.db.get().unwrap();
     let mut stmt = conn.prepare("SELECT id, type, amount, currency_code, amount_base, rate_used, account_id, to_account_id, category, date, note, receipt_id, is_draft, created_at, updated_at FROM transactions WHERE deleted_at IS NULL AND (?1 <= 0 OR updated_at > ?1) ORDER BY updated_at").unwrap();
     let items: Vec<serde_json::Value> = stmt.query_map([since], |r| Ok(serde_json::json!({"id":r.get::<_,String>(0)?,"type":r.get::<_,String>(1)?,"amount":r.get::<_,f64>(2)?,"currencyCode":r.get::<_,String>(3)?,"amountBase":r.get::<_,f64>(4)?,"rateUsed":r.get::<_,f64>(5)?,"accountId":r.get::<_,Option<String>>(6)?,"toAccountId":r.get::<_,Option<String>>(7)?,"category":r.get::<_,Option<String>>(8)?,"date":r.get::<_,i64>(9)?,"note":r.get::<_,Option<String>>(10)?,"receiptId":r.get::<_,Option<String>>(11)?,"isDraft":r.get::<_,i64>(12)?!=0,"createdAt":r.get::<_,i64>(13)?,"updatedAt":r.get::<_,i64>(14)?}))).unwrap().filter_map(|r|r.ok()).collect();
     let deleted: Vec<String> = conn.prepare("SELECT id FROM transactions WHERE deleted_at IS NOT NULL AND deleted_at > ?1").unwrap().query_map([since], |r| r.get(0)).unwrap().filter_map(|r|r.ok()).collect();
+    // Only shown on the desktop, so it never fails the sync itself.
+    if let Err(e) = conn.execute("INSERT INTO phone_sync (id, last_at) VALUES (1, ?1) ON CONFLICT(id) DO UPDATE SET last_at = excluded.last_at", [server_time]) {
+        tracing::warn!(error = %e, "could not note the phone's sync");
+    }
     Json(PullTransactionsResponse{server_time, items, deleted})
 }
 pub async fn pull_accounts(State(state): State<AppState>, Query(q): Query<SinceQuery>) -> impl IntoResponse {

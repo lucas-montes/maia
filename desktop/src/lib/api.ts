@@ -663,6 +663,9 @@ export interface SyncInfo {
   lanIp: string;
   apiKey: string;
   isListening: boolean;
+  trading212On: boolean;
+  /** When each source last synced; null when the database could not be read. */
+  times: { phone: number | null; trading212: { lastAt: number | null; error: string | null }; mail: MailAccount[] } | null;
 }
 
 export interface ConfigResult extends Envelope<string> {}

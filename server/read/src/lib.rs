@@ -22,6 +22,7 @@ pub mod receipts;
 mod rows;
 pub mod sources;
 pub mod tasks;
+pub mod sync;
 pub mod trades;
 pub mod urls;
 pub mod workouts;
@@ -64,6 +65,7 @@ mod tests {
         let conn = open_read_only(&path).unwrap();
 
         mail::accounts(&conn).unwrap();
+        assert!(sync::times(&conn).unwrap().phone.is_none());
         mail::labels(&conn).unwrap();
         mail::messages(&conn, &mail::MessageFilter::default()).unwrap();
         assert!(mail::message(&conn, "x").unwrap().is_none());

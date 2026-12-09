@@ -205,11 +205,13 @@ fn get_server_diagnostics() -> serde_json::Value {
 /// The URL and key are read here rather than in the webview so the pairing
 /// details never depend on the webview being able to reach the server.
 #[tauri::command]
-async fn sync_info() -> serde_json::Value {
+async fn sync_info(state: tauri::State<'_, AppState>) -> Result<serde_json::Value, String> {
+    // From the database, so they are there while the server is not.
+    let times = read(&state, maia_read::sync::times).data;
     let cfg = sync_config();
     let port = cfg.port();
     let lan_ip = get_lan_ip_value();
-    serde_json::json!({
+    Ok(serde_json::json!({
         "port": port,
         // Always loopback for this machine. The configured address is a *bind*
         // address, and a bind address is not somewhere to connect to -- the
@@ -219,7 +221,9 @@ async fn sync_info() -> serde_json::Value {
         "lanIp": lan_ip,
         "apiKey": cfg.api_key,
         "isListening": api::is_reachable().await,
-    })
+        "trading212On": cfg.t212.enabled,
+        "times": times,
+    }))
 }
 
 /// Shows only the first and last few characters of a secret, mirroring how the

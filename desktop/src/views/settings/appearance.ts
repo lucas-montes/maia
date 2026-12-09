@@ -1,10 +1,10 @@
 import { api } from "../../lib/api";
-import { formatAddress } from "../../lib/address";
 import { appearanceAtom, chosenPalette, customColors, slotName, type Appearance, type Mode } from "../../lib/appearance";
 import { el, escapeHtml } from "../../lib/dom";
 import { confirmDialog } from "../../lib/overlay";
 import { CUSTOM_ID, DARK_PALETTES, DEFAULT_BASE16, LIGHT_PALETTES, paletteFromBase16, parseBase16, parseHex, type Brightness, type Palette } from "../../lib/palettes";
-import { button, errorText, notice, path, problem, section } from "../../ui/parts";
+import { button, errorText, notice, problem } from "../../ui/parts";
+import { strip } from "./rows";
 
 const MODES: [Mode, string][] = [["system", "Follow the system"], ["dark", "Dark"], ["light", "Light"]];
 
@@ -23,63 +23,66 @@ export function changedSlots(colors: readonly string[]): Record<string, string> 
 
 /** Settings › Appearance. A choice shows at once and is saved as it is made. */
 export function mountAppearance(root: HTMLElement): () => void {
-  const view = el(`<div class="ui-page"></div>`);
+  const view = el(`<div></div>`);
   root.replaceChildren(view);
   let failure = "";
   /** The custom palette a scheme is being pasted into. */
   let pasting: Brightness | null = null;
+  /** The custom color being changed; the accent to begin with. */
+  const picked: Record<Brightness, number> = { dark: 9, light: 9 };
 
   const tile = (b: Brightness, p: Palette, chosen: boolean): string =>
-    `<button type="button" class="ui-tile" aria-pressed="${chosen}" data-palette="${escapeHtml(p.id)}" data-brightness="${b}" style="--t-bg:${p.bg};--t-fg:${p.fg};--t-surface:${p.surface}">
+    `<button type="button" class="set-tile" aria-pressed="${chosen}" data-palette="${escapeHtml(p.id)}" data-brightness="${b}" style="--t-bg:${p.bg};--t-fg:${p.fg};--t-surface:${p.surface}">
+      <span class="set-picture" aria-hidden="true"><i></i><span><i></i><span>${[p.accent, p.success, p.danger].map((c) => `<i style="background:${c}"></i>`).join("")}</span></span></span>
       <span>${escapeHtml(p.name)}</span>
-      <span aria-hidden="true">${[p.accent, p.success, p.danger].map((c) => `<i style="background:${c}"></i>`).join("")}</span>
     </button>`;
 
   const palettes = (a: Appearance, b: Brightness): string => {
     const custom = paletteFromBase16(customColors(a, b), b);
-    const chosen = chosenPalette(a, b).id;
-    return section(
+    const chosen = chosenPalette(a, b);
+    return strip(
       b === "dark" ? "Dark colors" : "Light colors",
-      `<div class="ui-tiles">${[custom, ...(b === "dark" ? DARK_PALETTES : LIGHT_PALETTES)].map((p) => tile(b, p, p.id === chosen)).join("")}</div>`,
+      chosen.name,
+      `<div class="set-tiles">${[custom, ...(b === "dark" ? DARK_PALETTES : LIGHT_PALETTES)].map((p) => tile(b, p, p.id === chosen.id)).join("")}</div>`,
     );
   };
 
   const editor = (a: Appearance, b: Brightness): string => {
     if (chosenPalette(a, b).id !== CUSTOM_ID) return "";
-    const slots = customColors(a, b).map(
-      (c, i) => `<div class="ui-slot">
-        <input type="color" value="${c}" data-slot-color="${i}" data-brightness="${b}" aria-label="Pick ${slotName(i)}" />
-        <span>${slotName(i)}<small>${USES[b][i] ?? "Not used yet"}</small></span>
-        <input class="ui-field" value="${c.slice(1)}" data-slot-hex="${i}" data-brightness="${b}" aria-label="${slotName(i)} as hex" maxlength="7" spellcheck="false" />
-      </div>`,
+    const colors = customColors(a, b);
+    const use = (i: number): string => USES[b][i] ?? "Not used yet";
+    const swatches = colors.map(
+      (c, i) => `<button type="button" aria-pressed="${i === picked[b]}" aria-label="${slotName(i)}, ${use(i)}" title="${slotName(i)}: ${use(i)}" data-pick="${i}" data-brightness="${b}" style="background:${c}"></button>`,
     );
+    const at = picked[b];
+    const slot = `<div class="set-slot">
+        <input type="color" value="${colors[at]}" data-slot-color="${at}" data-brightness="${b}" aria-label="Pick ${slotName(at)}" />
+        <span>${slotName(at)}<small>${use(at)}</small></span>
+        <input class="ui-field" value="${colors[at].slice(1)}" data-slot-hex="${at}" data-brightness="${b}" aria-label="${slotName(at)} as hex" maxlength="7" spellcheck="false" />
+        <div class="ui-actions">${button({ label: "Paste base16", action: "paste", data: { brightness: b } })}${button({ label: "Reset", action: "reset", data: { brightness: b }, disabled: Object.keys(changedSlots(colors)).length === 0 })}</div>
+      </div>`;
     const paste = `<div class="ui-labelled">
         <label for="paste-scheme">A base16 scheme, as Nix or YAML</label>
         <textarea class="ui-field" id="paste-scheme" rows="6" spellcheck="false" placeholder="base00 = &quot;282a36&quot;;"></textarea>
         <span class="ui-error" data-slot="paste-error"></span>
         <div class="ui-actions">${button({ label: "Cancel", action: "paste-cancel" })}${button({ label: "Use these colors", kind: "main", action: "paste-apply" })}</div>
       </div>`;
-    return section(
-      `Custom ${b} colors`,
-      `${pasting === b ? paste : ""}<div class="ui-slots">${slots.join("")}</div>`,
-      `<div class="ui-actions">${button({ label: "Paste base16", action: "paste", data: { brightness: b } })}${button({ label: "Reset", action: "reset", data: { brightness: b }, disabled: Object.keys(changedSlots(customColors(a, b))).length === 0 })}</div>`,
-    );
+    return strip(`Custom ${b} colors`, "Pick a color to change it.", `<div class="set-swatches">${swatches.join("")}</div>${slot}${pasting === b ? paste : ""}`);
   };
 
   const render = (): void => {
     const { appearance: a, path: file, readOnly, error } = appearanceAtom.get();
     const focused = document.activeElement instanceof HTMLElement && view.contains(document.activeElement) ? focusKey(document.activeElement) : null;
     view.innerHTML = `
-      <header class="ui-head">${path("Settings", formatAddress({ view: "settings", item: null }), "Appearance")}</header>
       ${readOnly ? notice(`<span>These colors are managed outside the app, in <code>${escapeHtml(file)}</code>. Change them there, then reopen Maia.</span>`) : ""}
       ${error ? problem(`The file could not be read, so the default colors are shown. Fix or delete it, then reopen Maia. ${error}`) : ""}
       ${problem(failure)}
-      <fieldset class="ui-fieldset" ${readOnly || error ? "disabled" : ""}>
-        ${section("Light or dark", `<div class="ui-actions">${MODES.map(([m, words]) => `<button type="button" class="ui-button ui-choice" aria-pressed="${m === a.mode}" data-mode="${m}">${words}</button>`).join("")}</div>`)}
+      <fieldset class="set-fieldset" ${readOnly || error ? "disabled" : ""}>
+        ${strip("Light or dark", "", `<div class="ui-actions">${MODES.map(([m, words]) => `<button type="button" class="ui-button set-choice" aria-pressed="${m === a.mode}" data-mode="${m}">${words}</button>`).join("")}</div>`)}
         ${palettes(a, "dark")}${editor(a, "dark")}
         ${palettes(a, "light")}${editor(a, "light")}
       </fieldset>
-      ${file ? `<span class="ui-note">Saved in ${escapeHtml(file)}</span>` : ""}`;
+      ${file ? `<p class="set-foot">Saved in ${escapeHtml(file)}</p>` : ""}`;
     if (focused) view.querySelector<HTMLElement>(focused)?.focus();
   };
 
@@ -118,11 +121,14 @@ export function mountAppearance(root: HTMLElement): () => void {
   view.addEventListener("click", async (event) => {
     const target = (event.target as HTMLElement).closest<HTMLElement>("button");
     if (!target) return;
-    const { mode, palette, action } = target.dataset;
+    const { mode, palette, action, pick } = target.dataset;
     const b = target.dataset.brightness as Brightness;
     if (mode) change({ mode: mode as Mode });
     else if (palette) change({ [b]: palette });
-    else if (action === "paste") {
+    else if (pick) {
+      picked[b] = Number(pick);
+      render();
+    } else if (action === "paste") {
       pasting = b;
       render();
       view.querySelector<HTMLElement>("#paste-scheme")?.focus();
@@ -160,7 +166,7 @@ export function mountAppearance(root: HTMLElement): () => void {
 
 /** Finds the same control again after a redraw. */
 function focusKey(e: HTMLElement): string | null {
-  const keys = ["mode", "palette", "action", "slotColor", "slotHex", "brightness"];
+  const keys = ["mode", "palette", "action", "pick", "slotColor", "slotHex", "brightness"];
   const parts = keys.filter((k) => e.dataset[k]).map((k) => `[data-${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}='${CSS.escape(e.dataset[k]!)}']`);
   return parts.length ? parts.join("") : null;
 }

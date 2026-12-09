@@ -51,4 +51,4 @@ export const NAV: NavGroup[] = [
 ];
 
 /** At the bottom, apart from the groups. */
-export const NAV_BOTTOM: NavPage[] = [page("sync", "Sync", "smartphone"), page("settings", "Settings", "settings")];
+export const NAV_BOTTOM: NavPage[] = [page("settings", "Settings", "settings")];

@@ -37,6 +37,8 @@ details pane on Ingredients (D5) and the choice of Overview charts (D6).
 | D9 | Archiving ingredients from the desktop | **decided**: no |
 | D10 | Overview layout | **decided**: round 3 B. The day as a timeline on the left; beside it what is waiting, then food, training and spending as rows, without cards. The first version, six equal cards, was rejected |
 | D11 | How the palette is used | **decided**: calm, in the whole app. Panels, controls and secondary text are stepped down from the palette (`uiColors` in `lib/theme.ts`); its bright colors are for data and for what needs the user |
+| D12 | Settings layout | **decided**: round 4. The sections in a column on the left, each with its state, and the open one beside them. A key is entered in its own row, without an Edit mode. This is the one place with a second column of navigation |
+| D13 | Sync | **decided**: a section of Settings, not a page. The Overview has it on top, with the pairing code always visible; the user knows the code holds the API key |
 
 | Group | Pages (current view id) |
 |---|---|
@@ -47,7 +49,7 @@ details pane on Ingredients (D5) and the choice of Overview charts (D6).
 | Food | Meals, Recipes (`foods`), Ingredients, Prices (`priceComparison`), Stores |
 | Body | Workouts, Templates, Exercises, Weight (`bodyMetrics`) |
 | Library | Notes, Links (`urls`), Tags |
-| (bottom) | Sync with the server status, Settings |
+| (bottom) | Settings, which says "Offline" when the server does not answer |
 
 ## The standard
 
@@ -125,8 +127,8 @@ place" means a list page whose rows are edited there.
 
 | Page | Now | Target |
 |---|---|---|
-| Settings | One long page with its own styles | One page per section; Appearance added |
-| Sync | Own styles | Shared fields and buttons |
+| Settings | One long page with its own styles | The sections on the left, the open one beside them (D12): Sync, Appearance, Mail accounts, Models, Money imports, Storage |
+| Sync | Own styles | A section of Settings, and the first row of the Overview |
 | Overview | Counts, six charts, a list of links | The table above |
 | Receipts | Paged table; a receipt replaces the list; correcting is a pop-up | Same table and steps; item page with picture and reading side by side, corrected in place; "Confirm and next" |
 | Statements | Filters, feed card, hidden add form; two review screens | Standard, with "Add statement" as the main button; both reviews share one layout |
@@ -270,6 +272,14 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
   - Verify: headless check; save, replace and clear a secret against a temporary config.
   - Completed: 2026-12-09. `views/settings/` has one page per section; `views/sync.ts`. Committed together with T06, whose pages they share.
   - Evidence: Headless run: generating, saving, testing and clearing secrets send only what changed; unknown sections; Sync with its code and copy buttons. No overflow beside the drawer, at 800 px or at 125% zoom.
+
+- [x] T23: `Give Settings its sections column, and merge Sync into it` (status:done)
+  - Scope: In: D12 and D13; the server notes when a phone finishes a sync. Out: which settings exist; syncing mail.
+  - Dependencies: T07, T09
+  - Done when: everything the old Settings and Sync pages could do is in Settings, and the Overview shows each source's last sync.
+  - Verify: headless check; a test that only a finished sync is noted.
+  - Completed: 2026-12-09. `views/settings/` (`rows.ts` draws, `sections.ts` says what is in each section, `index.ts` runs the page), `lib/pairing.ts`, `lib/syncText.ts`, `styles/settings.css`. Schema v26 `phone_sync`, written by `GET /transactions`, the last thing a phone fetches. `maia-read`'s `sync.rs` reads the times, so they are there while the server is down. Mail shows "Connected" until mail sync writes `last_sync_at`.
+  - Evidence: Rust tests of `maia` and `maia-read`; frontend tests; 54 checks in a live browser with a stubbed backend, among them every square of the pairing code; no overflow at 1440, 1060, 800 and 520 px, or at 125%. Not yet tried: scanning the code with the phone, and the real window.
 
 ### 3. Overview
 
