@@ -1,0 +1,323 @@
+# Plan: desktop-ui-redesign
+
+**Status:** in progress (approved 2026-12-09).
+
+## Change summary
+
+Give the desktop app (`desktop/`, crate `maia-ui`) one way to show information,
+one form and one set of buttons, with a regrouped sidebar, a useful Overview,
+better chart defaults, and colors the user can change. Today each of the 23
+views builds its own layout: forms open as pop-ups, inline or as a separate
+page, and buttons and fields come in several sizes.
+
+Every view is restyled and keeps what it can do today. The stack stays plain
+TypeScript, Tailwind, daisyUI and Chart.js. Views are converted one at a time,
+and the app stays usable after every task.
+
+The right side of the window is kept free for a drawer where the user will talk
+to an agent. The chat itself is a separate plan.
+
+Mockups (sample data): https://claude.ai/artifact/Sr6fZcjkjhVG1AHHv41A26, page
+Round 2. Still valid: sidebar, shared parts, color settings. **Out of date:** the
+details pane on Ingredients (D5) and the choice of Overview charts (D6).
+
+## Decisions
+
+| # | Question | Status |
+|---|---|---|
+| D1 | Sidebar | **decided**: keep groups, all always open |
+| D2 | Groups | **decided**: the table below |
+| D3 | Colors | **decided**: customizable; the default is the phone's custom Dracula (`defaultBase16` in `mobile/lib/src/ui/palettes.dart`) |
+| D4 | System integration | **decided**: follow XDG. Details proposed in T02 |
+| D5a | Right side | **decided**: reserved for the agent chat drawer; no details or forms there |
+| D5b | Where an item opens | **decided**: large items as their own page in the main area, with a path back to the list; small ones are created and edited in place |
+| D6 | Overview | **decided**: work waiting for the user (receipts, statements), tasks, calories and macros, training volume and calories burned, spending |
+| D7 | Light mode | **decided**: follow the system, with Alucard as the light palette |
+| D8 | Order | **decided**: Settings, Overview, To process, Library, Body, Food, Money, Plan |
+| D9 | Archiving ingredients from the desktop | **decided**: no |
+
+| Group | Pages (current view id) |
+|---|---|
+| (top) | Overview (`dashboard`) |
+| To process | Receipts, Statements |
+| Plan | Calendar, Goals |
+| Money | Transactions, Accounts, Simulations, Exchange rates (`fxRates`) |
+| Food | Meals, Recipes (`foods`), Ingredients, Prices (`priceComparison`), Stores |
+| Body | Workouts, Templates, Exercises, Weight (`bodyMetrics`) |
+| Library | Notes, Links (`urls`), Tags |
+| (bottom) | Sync with the server status, Settings |
+
+## The standard
+
+**Window.** Sidebar, main area, and room for a drawer on the right. Pages adapt
+to the width of the main area, not of the window, so opening the drawer later
+(about 380 px) needs no change to any page. No empty drawer is shown before the
+chat exists.
+
+**List page.** One title, with the main button at the top right. Below it, one
+row with search, filters and the count. Then a table with aligned columns,
+numbers on the right, one line per row. Filters apply as they change, with no
+Apply button. No "Back to Dashboard", no second title and no subtitle that
+describes the implementation ("From maia.db").
+
+**Large or small.** An item is small when its row can show all of it: up to about
+four short fields and nothing nested inside. Everything else is large. Each kind
+of item is always one or the other.
+
+**Item page (large).** Clicking a row opens the item in the main area. The title is a
+path, "Ingredients / Chicken breast", and its first part goes back to the list
+with the same search, filters and scroll position. Previous and Next move
+through that list without going back. Edit is at the top right.
+
+**In place (small).** New adds an editable row at the top of the list, and Edit
+turns the row itself into fields, under the column names. Save and Cancel are at
+the end of the row; Enter saves and Escape cancels. One row is edited at a time,
+and errors show under it. Small items inside a large one, such as an ingredient's
+prices, work the same way on its page.
+
+**Form (large).** Edit turns the item page into the form, and New opens the same form
+empty. Label above the field, with its unit. Errors under their field. Save and
+Cancel at the top right; Delete or Archive last, where the page has one today,
+saying what else goes. Leaving a changed form asks first. New and Edit offer the
+same fields.
+
+**Buttons.** Main, normal, danger; one size. Pop-ups are only for confirming a
+delete and for picking something (a store, a transaction, an ingredient).
+
+**States.** Done, waiting for you, failed and in progress each have one color,
+always with a word. Empty lists say how to fill them. Pages managed on the
+phone say "Edit on the phone" where the main button would be.
+
+## Overview
+
+| Part | Shows | Opens |
+|---|---|---|
+| To process | Receipts to check, receipts no model could read, statements to import, each with its count; one line when nothing is waiting | The list, already filtered |
+| Tasks | Today's tasks by time, then those without a time, then overdue ones | The task |
+| Calories and macros | Last 14 full days as bars; 7-day average of kcal, protein, carbs and fat as numbers; days with nothing logged stay visible as gaps | Meals |
+| Training | Two charts with the same 12 weeks: volume, and calories burned; empty weeks shown | Workouts |
+| Spending | This month added up by day against last month; this month's largest categories | Transactions |
+
+Volume and calories burned are two charts because they have different units.
+
+**Calories burned** use the phone's estimate (`estimateWorkoutEnergy` in
+`mobile/lib/src/exercise/services/workout_energy.dart`): exercise MET × body
+weight × time, completed sets only. The server database already has
+`exercises.met`, workout times and `body_metrics`. Workouts that cannot be
+estimated are counted in a note under the chart, never drawn as zero.
+
+## Other charts
+
+| Chart | Now | Target |
+|---|---|---|
+| Exercise progress | On the Dashboard; opens on the first exercise alphabetically; one point per set, planned sets included | On each exercise's page: heaviest completed set per workout, last 6 months |
+| Account balance | On the Dashboard; opens on the first account | On Accounts: all accounts, last 12 months. On an account's page: that account |
+| Food spend, ingredient price, weight, simulations | Own colors and settings | Same data, shared chart style |
+
+## Pages: now and target
+
+In the order of the work. "Standard" means a list page and an item page; "in
+place" means a list page whose rows are edited there.
+
+| Page | Now | Target |
+|---|---|---|
+| Settings | One long page with its own styles | One page per section; Appearance added |
+| Sync | Own styles | Shared fields and buttons |
+| Overview | Counts, six charts, a list of links | The table above |
+| Receipts | Paged table; a receipt replaces the list; correcting is a pop-up | Same table and steps; item page with picture and reading side by side, corrected in place; "Confirm and next" |
+| Statements | Filters, feed card, hidden add form; two review screens | Standard, with "Add statement" as the main button; both reviews share one layout |
+| Notes | "Edit Note" page that cannot edit | Standard, with search |
+| Links | Form always on the page | In place: added there, marked read and deleted from the row, as today |
+| Tags | `tasks:0 goals:0 notes:0` text | List with a column per count |
+| Workouts | Detail replaces the list | Standard; weekly volume and calories burned on top |
+| Templates | Create field on top, inline edit, a Save per exercise | Standard; one Save for the whole template |
+| Exercises | Four filters and an Apply button, first 100 shown | Standard; live filters, all results reachable; media, instructions and progress on the item page |
+| Weight | Chart and rows | Chart above the list |
+| Meals | 50 cards under a chart | List by day with kcal, macros and cost; foods on the item page; spend chart on top |
+| Recipes | Rows with a pop-up editor | Standard |
+| Ingredients | List, detail page, pop-up for New; Edit offers five fields, New ten | Standard; price chart on the item page, prices added there in place |
+| Prices | Ranked two-line rows | List; a row opens the ingredient |
+| Stores | List beside an always-open form; name field on top to create | Standard |
+| Transactions | Two or three lines each, up to 200 | One line each, grouped by day with the net, all reachable; receipt link on the item page |
+| Accounts | Accounts nested in "root" boxes; inline forms | List grouped by institution with totals; holdings, transactions and balance on the item page; institutions created and renamed in place; "root" becomes "institution" on screen |
+| Simulations | List, chart and table stacked; pop-up editor | Scenarios and comparison chart on the list page; editor as the item page |
+| Exchange rates | Table with an add form | In place: added there, as today |
+| Calendar | The task replaces the calendar | Same calendar, shared parts; the task is an item page that returns to the same day |
+| Goals | Cards | Standard, with progress in the list |
+
+## Constraints and non-goals
+
+- **In scope:** `desktop/`, new reads in `server/read/`, the desktop entry in
+  `nix/`, and context files.
+- **Out of scope:** the agent chat (its drawer, model, tools and permissions need
+  their own plan), the phone app, the database schema, the HTTP API. Pages
+  read-only today stay read-only. The only additions are the Overview parts, the
+  charts and the color settings listed here.
+- **Constraints:** the server is the only writer, and new desktop reads go in
+  `maia-read` (see Decisions in `context-map.md`). No UI framework.
+- **Days:** count them from local midnight, like the phone (`39b1852`). New
+  queries use the same helpers.
+- **Other plans:** `mail-and-calendar-accounts` (draft) adds a Mail page, accounts
+  in Settings and events in the Calendar, following "The standard". Its Mail page
+  mentions a reading pane, which has to fit D5a. Whichever plan reaches the Calendar
+  second builds on the other.
+
+## Acceptance criteria
+
+- [ ] AC1: every page is reachable in one click, in the groups of D2.
+  - Validate: headless run over every route, comparing sidebar, title and route.
+- [ ] AC2: every view uses the shared parts; no view has its own button or field
+  sizes or a fixed color.
+  - Validate: `grep` over `desktop/src/views` finds no `btn-xs`, `input-xs`,
+    `#rrggbb` or old color names (`ink-`, `surface-`).
+- [ ] AC3: changing the palette recolors every page and chart without a restart,
+  and it survives a restart.
+  - Validate: headless screenshots in two palettes; restart the real app.
+- [ ] AC4: the app follows a light/dark change on the system while it is open.
+  - Validate: change the portal's `color-scheme` with the app running.
+- [ ] AC5: the Overview shows the five parts of D6, and its numbers match the phone.
+  - Validate: `maia-read` tests for each query; compare one week of calories,
+    volume and calories burned with the phone.
+- [ ] AC6: everything a view could do before, it still can.
+  - Validate: each view's command list, recorded before its task, is still called.
+- [ ] AC7: every page works with a 380 px drawer open in a 1440 px window.
+  - Validate: headless run with a stand-in drawer; nothing is cut off or overlaps.
+
+**Full validation:** `pnpm test` and `pnpm build` in `desktop/`;
+`cargo test --workspace`; `nix build .#maia-desktop`.
+
+## Task stack
+
+Each task is one commit unless it says otherwise. "Headless check" means driving
+the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
+1440 px window with and without the stand-in drawer, and in an 800 px window.
+
+### 1. Foundation
+
+- [ ] T01: `Colors come from one palette` (status:todo)
+  - Scope: In: the phone's 13 color roles as CSS variables, the palettes and the
+    base16 mapping ported from `palettes.dart`, daisyUI and the old color names
+    pointed at the roles so unconverted views follow along. Out: choosing a palette.
+  - Dependencies: none
+  - Done when: the whole app shows the custom Dracula by default.
+  - Verify: unit tests for the base16 mapping and for 4.5:1 text contrast in each
+    built-in palette; screenshots of every view.
+- [ ] T02: `Read and save the appearance the XDG way` (status:todo)
+  - Scope: In: `$XDG_CONFIG_HOME/maia/appearance.json` (mode, dark and light
+    palette, custom colors), kept apart from the secrets in `config.json`;
+    light/dark, contrast and reduced motion from the desktop portal, with live
+    changes; dark when there is no portal. A file managed by Nix (a link or
+    read-only) is never replaced. Out: the settings page.
+  - Dependencies: T01
+  - Done when: editing the file and restarting changes the colors, and a system
+    change applies at once.
+  - Verify: Rust tests for the path, a missing or broken file and a linked file;
+    AC4 by hand.
+- [ ] T03: `Open an item by its address` (status:todo)
+  - Scope: In: `#/ingredients/<id>` routes, replacing `lib/focus.ts`; a list keeps
+    its search, filters and scroll position; a fresh element per view, so click
+    handlers stop piling up on each visit.
+  - Dependencies: none
+  - Done when: links between views open the right item, and going back restores the list.
+  - Verify: headless: visit a view five times, one click fires one action.
+- [ ] T04: `Build the shared parts` (status:todo)
+  - Scope: In: list page, item page, form, in-place row, field, buttons, state label, empty list,
+    "Edit on the phone"; keyboard, narrow-width and unsaved-change behavior; room for
+    the drawer. Out: converting views, the drawer itself.
+  - Dependencies: T01, T03
+  - Done when: a test page shows every part, with one large and one small item, and the
+    user has tried it. **Stop here for review.**
+  - Verify: unit tests for previous/next and unsaved changes; headless check.
+- [ ] T05: `Regroup the sidebar` (status:todo)
+  - Scope: In: one list of pages that gives groups, names and titles (Statements
+    and Simulations are titled "Maia" today); open groups; counts of work waiting
+    on Receipts and Statements; server status on Sync; the top bar removed.
+  - Dependencies: T01
+  - Done when: AC1 holds.
+  - Verify: AC1's check; at 800×600 the sidebar scrolls and the current page is visible.
+
+### 2. Settings
+
+- [ ] T06: `Add Settings › Appearance` (status:todo)
+  - Scope: In: mode, palette tiles, custom colors, paste base16, reset; read-only
+    with a note when Nix manages the file.
+  - Dependencies: T02, T04
+  - Done when: a palette change recolors the app at once and survives a restart.
+  - Verify: headless check; restart the real app.
+- [ ] T07: `Convert the rest of Settings, and Sync` (status:todo)
+  - Scope: In: their rows in "Pages". Out: which settings exist.
+  - Dependencies: T06
+  - Done when: both follow "The standard" and AC6 holds for them.
+  - Verify: headless check; save, replace and clear a secret against a temporary config.
+
+### 3. Overview
+
+- [ ] T08: `Give the Overview its data` (status:todo)
+  - Scope: In: `maia-read` queries for 14 days of calories and macros with gaps,
+    weekly volume from completed sets, weekly calories burned with the phone's formula
+    and the count of workouts left out, this month against last month, work waiting.
+    First confirm what the phone counts as a completed set and which body weight it
+    uses for an old workout. Out: the page.
+  - Dependencies: none
+  - Done when: each query has a test with planned, completed and missing data.
+  - Verify: `cargo test -p maia-read`, with the phone's own energy test cases ported.
+- [ ] T09: `Rebuild the Overview` (status:todo)
+  - Scope: In: the five parts; one chart style using the palette. The exercise and
+    account charts leave the Overview here and stay reachable on their current pages
+    until T14 and T18 (Accounts has its own chart already; the exercise chart moves to
+    Exercises unchanged).
+  - Dependencies: T04, T05, T08
+  - Done when: AC5 holds. **Stop here for review.**
+  - Verify: headless check with full, little and no data.
+
+### 4. Pages
+
+- [ ] T10: `Convert Receipts` (status:todo). Read `receipts/matching.md` first;
+  confirming, correcting, matching and undo keep their rules. Dependencies: T04
+- [ ] T11: `Split statements.ts into files` (status:todo). 1,900 lines; no change in
+  behavior. Dependencies: none
+- [ ] T12: `Convert Statements` (status:todo). Read `statements/entry-lifecycle.md`
+  first. Dependencies: T10, T11
+- [ ] T13: `Convert Notes, Links and Tags` (status:todo). Dependencies: T04
+- [ ] T14: `Convert Workouts and Exercises` (status:todo), with the exercise progress
+  query and chart. Dependencies: T09
+- [ ] T15: `Convert Templates and Weight` (status:todo). Check first what happens if
+  one of a template's several requests fails. Dependencies: T09
+- [ ] T16: `Convert Meals and Recipes` (status:todo). Dependencies: T09
+- [ ] T17: `Convert Ingredients, Prices and Stores` (status:todo). An ingredient edit
+  must keep its pictures and prices. Dependencies: T09
+- [ ] T18: `Convert Transactions and Accounts` (status:todo), with the all-accounts
+  query and chart. Read `statements/account-tree.md` first. Dependencies: T09
+- [ ] T19: `Convert Simulations and Exchange rates` (status:todo). Dependencies: T09
+- [ ] T20: `Convert Calendar and Goals` (status:todo). Dependencies: T04
+
+For each of T10 and T12–T20:
+  - Scope: In: the page's row in "Pages" and its charts. Out: new abilities. One
+    commit per page.
+  - Done when: the page follows "The standard" and AC6 and AC7 hold for it.
+  - Verify: headless check; every create, edit and delete tried on a test server.
+
+T11 is done when the tests and a headless pass over both reviews give the same
+result before and after.
+
+### 5. Finish
+
+- [ ] T21: `Fix the desktop entry and window` (status:todo)
+  - Scope: In: a real description and category in `Maia.desktop` (now "A Tauri App"
+    and empty), a larger first window than 800×600.
+  - Dependencies: none
+  - Done when: the entry is valid and the app opens at a size that fits a list page.
+  - Verify: `desktop-file-validate`; `nix build .#maia-desktop`.
+- [ ] T22: `Validate and clean up` (status:todo)
+  - Scope: In: remove the old color names, unused styles and helpers; run every
+    acceptance check; replace `ui-rebuild/shell-and-screens.md` with a current
+    description of the shell, the standard and the palettes; rewrite
+    `desktop/README.md`, which still describes browser storage; update `context-map.md`.
+  - Dependencies: all
+  - Done when: AC1–AC7 and the full validation pass.
+  - Verify: the checks above, with their output recorded here.
+
+## Open questions
+
+The agent chat needs its own plan: which model, what it may read, and whether it
+may change anything. Nothing here depends on the answers.

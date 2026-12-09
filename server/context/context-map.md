@@ -36,7 +36,7 @@ The FitFat offline-first sync contract lives in the sibling repo, not here:
 ### In progress
 | Plan | Status | Description |
 |---|---|---|
-| — | | Nothing in progress |
+| `desktop-ui-redesign` | foundation | One page layout, form and button set for all 23 desktop views, a regrouped sidebar with every group open, a useful Overview, and palettes that follow XDG and the phone |
 
 ### Not started
 | Plan | Description |
