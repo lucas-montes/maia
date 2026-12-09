@@ -23,7 +23,7 @@ describe("palettes", () => {
     (_, p) => {
       const v = paletteVariables(p);
       for (const name of ["fg", "muted", "accent-text", "success-text", "warning-text", "danger-text"]) {
-        for (const surface of [p.bg, p.surface]) expect(contrast(v[`--p-${name}`], surface), name).toBeGreaterThanOrEqual(4.5);
+        for (const surface of [p.bg, v["--p-surface"], v["--p-surface2"]]) expect(contrast(v[`--p-${name}`], surface), name).toBeGreaterThanOrEqual(4.5);
       }
       expect(contrast(p.onAccent, p.accent)).toBeGreaterThanOrEqual(3);
     },
@@ -31,6 +31,20 @@ describe("palettes", () => {
 
   it("turns a base16 scheme around for light mode", () => {
     expect(paletteFromBase16(DEFAULT_BASE16, "light")).toMatchObject({ bg: "#f1f2f8", surface: "#f8f8f2", fg: "#000000" });
+  });
+});
+
+describe("calm colors", () => {
+  it("keep the bright second color of the custom Dracula for data", () => {
+    const v = paletteVariables(custom);
+    expect(v["--p-data-2"]).toBe("#62d6e8");
+    expect(v["--p-muted"]).toBe("#a9aaae");
+    expect(contrast(v["--p-surface"], "#000000")).toBeLessThan(1.25);
+  });
+  it.each([...DARK_PALETTES, ...LIGHT_PALETTES].map((p) => [`${p.name} ${p.brightness}`, p] as const))("%s: panels, controls and lines can be told apart", (_, p) => {
+    const v = paletteVariables(p);
+    const steps = [v["--p-bg"], v["--p-surface"], v["--p-surface2"], v["--p-hairline"]];
+    expect(new Set(steps).size).toBe(4);
   });
 });
 

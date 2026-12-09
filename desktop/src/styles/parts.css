@@ -453,55 +453,322 @@
   }
 }
 
-/* ---- Overview ---- */
+/* ---- Overview: the day on the left, the rest in rows beside it ---- */
 
 @layer components {
-  /* Wide: now, food and spending, then training under them. Less wide: two
-     columns under what is due now. Narrow: one column. */
-  .ui-cards {
-    display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 1rem 1.25rem;
+  .app-main-scroll:has(> div > .day-page) {
+    padding: 0;
   }
-  .ui-cards > * {
-    grid-column: span 2;
-    min-width: 0;
+  .day-page {
+    display: flex;
+    flex: 1 0 auto;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-variant-numeric: tabular-nums;
   }
-  .ui-cards > :nth-child(n + 4) {
-    grid-column: span 3;
+  .day-page h1,
+  .day-page h2,
+  .day-page p {
+    margin: 0;
   }
-  .ui-cards-now {
+  .day-page h1 {
+    font-size: 1.375rem;
+    line-height: 1.75rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .day-page h2 {
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+  .day-page small,
+  .day-quiet {
+    color: var(--p-muted);
+  }
+  .day-page small {
+    font-size: 0.75rem;
+  }
+  .day-figure strong {
+    margin-right: 0.25rem;
+    font-size: 2rem;
+    line-height: 2.25rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+
+  .day {
+    display: flex;
+    flex: 0 0 23rem;
+    flex-direction: column;
+    gap: 1rem;
+    /* The whole day stays in view while the rows beside it scroll. */
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    padding: 1.25rem 1.5rem;
+    border-right: 1px solid var(--p-hairline);
+    overflow-y: auto;
+  }
+  .day > header .day-quiet {
+    white-space: nowrap;
+  }
+  .day > header {
+    display: flex;
+    align-items: baseline;
+    gap: 0.625rem;
+  }
+  .day > header a {
+    margin-left: auto;
+  }
+  .day-loose {
     display: flex;
     flex-direction: column;
-    gap: 1rem 1.25rem;
+    gap: 0.5rem;
+    padding-bottom: 0.875rem;
+    border-bottom: 1px solid var(--p-hairline);
   }
-  .ui-cards > [data-slot] > .ui-section {
-    height: 100%;
+  .day-loose a {
+    display: flex;
+    align-items: baseline;
+    gap: 0.625rem;
   }
-  .ui-cards > [data-slot] .ui-card {
+  .day-loose a::before {
+    content: "";
+    flex: none;
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: var(--p-accent);
+  }
+  .day-loose .is-late::before {
+    background: var(--p-warning);
+  }
+  .day-loose .is-done::before {
+    background: var(--p-hairline);
+  }
+  .day-loose span:last-child:not(:first-child) {
+    margin-left: auto;
+    white-space: nowrap;
+  }
+  .is-done {
+    color: var(--p-muted);
+  }
+
+  .day-hours {
+    position: relative;
+    flex: 1 0 auto;
+    min-height: calc(var(--hours) * 2.25rem);
+    margin-top: 0.375rem;
+  }
+  .day-hour,
+  .day-event,
+  .day-now {
+    position: absolute;
+    top: calc(var(--at) * 100%);
+  }
+  .day-hour {
+    inset-inline: 0;
+    border-top: 1px solid var(--p-surface);
+    color: var(--p-muted);
+    font-size: 0.75rem;
+    line-height: 1rem;
+  }
+  .day-event {
+    left: calc(2.5rem + (100% - 2.5rem) * var(--lane));
+    display: flex;
+    flex-wrap: wrap;
+    align-content: safe center;
+    align-items: baseline;
+    gap: 0 0.625rem;
+    width: calc((100% - 2.5rem) * var(--width) - 2px);
+    height: calc(var(--long) * 100% - 2px);
+    padding: 0 0.625rem;
+    border-radius: 0.375rem;
+    background: var(--p-accent-soft);
+    /* So the title fits in half an hour. */
+    line-height: 1rem;
+    overflow: hidden;
+  }
+  .day-event span {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .day-event.is-done {
+    background: var(--p-surface);
+  }
+  .day-event.is-done span {
+    font-weight: 400;
+    text-decoration: line-through;
+  }
+  .day-event.is-next {
+    background: var(--p-accent);
+    color: var(--p-on-accent);
+  }
+  .day-event.is-next small {
+    color: inherit;
+  }
+  .day-now {
+    left: 2.125rem;
+    right: 0;
+    border-top: 2px solid var(--p-fg);
+    pointer-events: none;
+  }
+
+  .day-rest {
+    display: flex;
     flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    padding: 1.25rem 1.75rem;
   }
-  @container main (max-width: 68rem) {
-    .ui-cards > :nth-child(n) {
-      grid-column: span 3;
+  .day-waiting {
+    padding-bottom: 1.25rem;
+  }
+  .day-waiting h2 {
+    margin-bottom: 0.375rem;
+  }
+  .day-waiting > div {
+    display: flex;
+    align-items: center;
+    gap: 0.875rem;
+    min-height: 2.5rem;
+  }
+  .day-waiting strong {
+    min-width: 1.375rem;
+    color: var(--p-warning-text);
+    font-size: 1.25rem;
+    text-align: right;
+  }
+  .day-waiting .ui-button {
+    display: inline-flex;
+    align-items: center;
+    margin-left: auto;
+  }
+  .day-row {
+    display: grid;
+    flex: 1;
+    grid-template-columns: 13.5rem minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 1rem 2rem;
+    padding: 1.25rem 0;
+    border-top: 1px solid var(--p-hairline);
+  }
+  .day-figure {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .day-wide {
+    grid-column: span 2;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .day-chart {
+    position: relative;
+    height: 6.5rem;
+  }
+  .day-caption {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-top: 0.375rem;
+  }
+  .day-macros {
+    display: grid;
+    grid-template-columns: auto minmax(2rem, 1fr) auto;
+    align-items: center;
+    gap: 0.75rem;
+  }
+  .day-macros i {
+    height: 0.5rem;
+    border-radius: 0.25rem;
+    background: var(--p-surface2);
+    overflow: hidden;
+  }
+  .day-macros i::before {
+    content: "";
+    display: block;
+    width: calc(var(--part) * 100%);
+    height: 100%;
+    border-radius: 0.25rem;
+    background: var(--color);
+  }
+  .day-macros span:nth-child(3n) {
+    font-weight: 500;
+    text-align: right;
+  }
+  .day-split {
+    display: flex;
+    gap: 2px;
+    height: 0.875rem;
+    border-radius: 0.4375rem;
+    overflow: hidden;
+  }
+  .day-split i {
+    flex: var(--part) 1 0.375rem;
+    background: var(--color);
+  }
+  .day-key {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.875rem;
+    color: var(--p-muted);
+  }
+  .day-key span {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+  }
+  .day-key i {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 2px;
+    background: var(--color);
+  }
+  .day-key strong {
+    color: var(--p-fg);
+    font-weight: 500;
+  }
+
+  /* Beside the drawer: a slimmer day, and each row's figures above its charts. */
+  @container main (max-width: 66rem) {
+    .day {
+      flex-basis: 17rem;
+      padding-inline: 1.125rem;
     }
-    .ui-cards > .ui-cards-now {
+    .day-rest {
+      padding-inline: 1.25rem;
+    }
+    .day-row {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      align-content: center;
+      gap: 0.875rem 1.5rem;
+    }
+    .day-row > .day-figure {
       grid-column: 1 / -1;
-      flex-direction: row;
-    }
-    .ui-cards-now > * {
-      flex: 1;
-      min-width: 0;
     }
   }
-  @container main (max-width: 44rem) {
-    .ui-cards > :nth-child(n) {
-      grid-column: 1 / -1;
-    }
-    .ui-cards > .ui-cards-now {
+  @container main (max-width: 46rem) {
+    .day-page {
       flex-direction: column;
     }
+    .day {
+      flex-basis: auto;
+      position: static;
+      height: auto;
+      border-right: 0;
+      border-bottom: 1px solid var(--p-hairline);
+    }
   }
+  @container main (max-width: 34rem) {
+    .day-row > * {
+      grid-column: 1 / -1;
+    }
+  }
+
+  /* ---- A chart on a page of its own ---- */
+
   .ui-card {
     display: flex;
     flex-direction: column;
@@ -510,73 +777,13 @@
     border-radius: 0.75rem;
     background: var(--p-surface);
   }
-  .ui-link {
-    text-decoration: underline;
-    text-underline-offset: 0.2em;
-  }
-  .ui-headline {
-    margin: 0;
-  }
-  .ui-headline strong {
-    margin-right: 0.5rem;
-    font-size: 1.375rem;
-    line-height: 1.75rem;
-    font-weight: 600;
-  }
-  .ui-figures {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(4.75rem, 1fr));
-    gap: 0.5rem;
-    margin: 0;
-  }
-  .ui-figures dt {
-    color: var(--p-muted);
-    font-size: 0.8125rem;
-    overflow-wrap: anywhere;
-  }
-  .ui-figures dd {
-    margin: 0;
-    font-weight: 500;
-  }
   .ui-chart {
     position: relative;
     flex: 1 0 10rem;
     min-height: 10rem;
   }
-  .ui-key {
-    display: flex;
-    gap: 1rem;
-    font-size: 0.8125rem;
-  }
-  .ui-key span {
-    display: flex;
-    align-items: center;
-    gap: 0.375rem;
-  }
-  .ui-key i {
-    width: 0.875rem;
-    height: 0.1875rem;
-    border-radius: 0.125rem;
-  }
-  .ui-rows {
-    padding: 0.375rem 0;
-    border-radius: 0.75rem;
-    background: var(--p-surface);
-  }
-  .ui-rows a {
-    display: grid;
-    grid-template-columns: 2rem minmax(0, 1fr) auto;
-    gap: 0.75rem;
-    padding: 0.375rem 1rem;
-  }
-  .ui-rows-timed a {
-    grid-template-columns: 5.75rem minmax(0, 1fr) auto;
-  }
-  .ui-rows a:hover,
-  .ui-rows a:focus-visible {
-    background: var(--p-surface2);
-  }
-  .ui-rows strong {
-    text-align: right;
+  .ui-link {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
   }
 }

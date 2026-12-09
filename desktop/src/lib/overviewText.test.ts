@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inOrder, notEstimated, spendingComparison, taskTime } from "./overviewText";
+import { inOrder, notEstimated, spendingComparison, taskTime, usualWeek } from "./overviewText";
 import type { CalendarOccurrence } from "./recurrence";
 
 describe("spendingComparison", () => {
@@ -23,6 +23,12 @@ it("names the workouts an estimate leaves out", () => {
   expect(notEstimated([{ ...week, notEstimated: 0 }])).toBe("");
   expect(notEstimated([week])).toMatch(/^1 workout is /);
   expect(notEstimated([week, week])).toMatch(/^2 workouts are /);
+});
+
+it("takes the usual week from past weeks with training", () => {
+  const week = (workouts: number, volumeKg: number) => ({ week: "", workouts, volumeKg, kcal: 0, notEstimated: 0 });
+  expect(usualWeek([week(2, 100), week(0, 0), week(3, 200), week(1, 999)], (w) => w.volumeKg)).toBe(150);
+  expect(usualWeek([week(0, 0), week(1, 50)], (w) => w.volumeKg)).toBeNull();
 });
 
 describe("tasks", () => {

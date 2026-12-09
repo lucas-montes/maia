@@ -10,8 +10,8 @@ const MODES: [Mode, string][] = [["system", "Follow the system"], ["dark", "Dark
 
 /** What each base16 color is used for; the others are kept but not used yet. */
 const USES: Record<Brightness, Record<number, string>> = {
-  dark: { 0: "Background, text on color", 1: "Cards and fields", 2: "Buttons, selection, lines", 3: "Outlines", 4: "Secondary text", 5: "Text", 8: "Danger", 9: "Accent", 11: "Waiting for you", 15: "Done" },
-  light: { 0: "Text, text on color", 3: "Secondary text, lines", 5: "Cards and fields", 6: "Background", 8: "Danger", 9: "Accent", 11: "Waiting for you", 15: "Done" },
+  dark: { 0: "Background, text on color", 1: "Cards and fields", 2: "Buttons, selection, lines", 3: "Outlines", 4: "Second chart color", 5: "Text", 8: "Danger", 9: "Accent", 11: "Waiting for you", 15: "Done" },
+  light: { 0: "Text, text on color", 3: "Lines", 5: "Cards and fields", 6: "Background", 8: "Danger", 9: "Accent", 11: "Waiting for you", 15: "Done" },
 };
 
 const customKey = (b: Brightness): "customDark" | "customLight" => (b === "dark" ? "customDark" : "customLight");

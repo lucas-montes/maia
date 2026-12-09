@@ -35,6 +35,8 @@ details pane on Ingredients (D5) and the choice of Overview charts (D6).
 | D7 | Light mode | **decided**: follow the system, with Alucard as the light palette |
 | D8 | Order | **decided**: Settings, Overview, To process, Library, Body, Food, Money, Plan |
 | D9 | Archiving ingredients from the desktop | **decided**: no |
+| D10 | Overview layout | **decided**: round 3 B. The day as a timeline on the left; beside it what is waiting, then food, training and spending as rows, without cards. The first version, six equal cards, was rejected |
+| D11 | How the palette is used | **decided**: calm, in the whole app. Panels, controls and secondary text are stepped down from the palette (`uiColors` in `lib/theme.ts`); its bright colors are for data and for what needs the user |
 
 | Group | Pages (current view id) |
 |---|---|
@@ -93,12 +95,14 @@ phone say "Edit on the phone" where the main button would be.
 | Part | Shows | Opens |
 |---|---|---|
 | To process | Receipts to check, receipts no model could read, statements to import, each with its count; one line when nothing is waiting | The list, already filtered |
-| Tasks | Today's tasks by time, then those without a time, then overdue ones | The task |
-| Calories and macros | Last 14 full days as bars; 7-day average of kcal, protein, carbs and fat as numbers; days with nothing logged stay visible as gaps | Meals |
+| The day | Timed tasks on a timeline with the current time, the next one highlighted; overdue tasks and those without a time above it | The task |
+| Food | Today's kcal and macros against the 7-day average (the calorie target is only on the phone); the last 14 days and today as bars; days with nothing logged are gaps | Meals |
 | Training | Two charts with the same 12 weeks: volume, and calories burned; empty weeks shown | Workouts |
 | Spending | The latest month that has spending, added up by day, against the month before; its largest categories | Transactions |
 
-Volume and calories burned are two charts because they have different units.
+In every chart the past is dimmed, the current day or week is in full color, and a
+dashed line marks the usual level. Volume and calories burned are two charts because
+they have different units.
 
 **Calories burned** use the phone's estimate (`estimateWorkoutEnergy` in
 `mobile/lib/src/exercise/services/workout_energy.dart`): exercise MET × body
@@ -290,6 +294,7 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
   - Verify: headless check with full, little and no data.
   - Completed: 2026-12-09. `views/dashboard.ts`, `ui/chart.ts` (the one chart style), `lib/overviewText.ts`. Exercise progress moved to the Exercises page; the account chart was already on Accounts. The receipt and statement links open the whole list; filtering them belongs to T10 and T12.
   - Evidence: 6 wording tests; headless run with full, little and no data, and with a failing read; no overflow at 1440 px, beside the drawer, or at 800 px and 125%; the real app draws it from the real database.
+  - Redesigned the same day (D10, D11): `lib/timeline.ts` places the tasks, `glanceBars` and `glanceLine` in `ui/chart.ts` draw the charts. 27 new tests (overlaps, the day's edges, text contrast on panels and controls in every palette) and 16 browser checks.
 
 ### 4. Pages
 

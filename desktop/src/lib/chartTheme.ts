@@ -1,15 +1,19 @@
 import Chart from "chart.js/auto";
-import { SERIES_COLORS, withAlpha } from "./palettes";
+import { mix, SERIES_COLORS, withAlpha } from "./palettes";
 import { appearanceAtom } from "./appearance";
-import { paletteAtom } from "./theme";
+import { paletteAtom, uiColors } from "./theme";
 
 /* Chart colors as functions: Chart.js calls them each time it draws, so a chart
    takes a new palette on its next update instead of being rebuilt. */
 
 export const chartAccent = (): string => paletteAtom.get().accent;
 export const chartFill = (): string => withAlpha(paletteAtom.get().accent, 0.15);
-export const chartMuted = (): string => paletteAtom.get().muted;
-const chartGrid = (): string => paletteAtom.get().surface2;
+export const chartMuted = (): string => uiColors(paletteAtom.get()).quiet;
+const chartGrid = (): string => uiColors(paletteAtom.get()).hairline;
+
+/** Data color `index`, and the same one dimmed for what is past. */
+export const dataColor = (index: number) => (): string => uiColors(paletteAtom.get()).data[index];
+export const pastColor = (index: number) => (): string => mix(paletteAtom.get().bg, uiColors(paletteAtom.get()).data[index], 0.42);
 
 export const axisColors = { ticks: { color: chartMuted }, grid: { color: chartGrid } };
 

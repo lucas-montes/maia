@@ -1,5 +1,5 @@
-import Chart, { type ChartOptions } from "chart.js/auto";
-import { axisColors, chartAccent, chartMuted } from "../lib/chartTheme";
+import Chart, { type ChartOptions, type Plugin } from "chart.js/auto";
+import { axisColors, chartAccent, chartFill, chartMuted, dataColor, pastColor } from "../lib/chartTheme";
 
 /* The one chart style: thin marks, a few quiet horizontal lines, straight
    segments, and the exact numbers on hover. Put the canvas in a `.ui-chart`,
@@ -83,4 +83,60 @@ export function lineChart(canvas: HTMLCanvasElement, c: Lines): DrawnChart {
     }),
   );
   return new Chart(canvas, { type: "line", data: { labels: c.labels, datasets }, options: options(c, c.series.length > 1, !c.fromLowest) });
+}
+
+/** What `glanceBars` and `glanceLine` leave out: the axes. The page says in words
+ *  what the chart spans, and the numbers are on hover. */
+function bare(o: ChartOptions): ChartOptions {
+  return { ...o, layout: { padding: { top: 4 } }, scales: { x: { display: false }, y: { display: false, beginAtZero: true } } };
+}
+
+/** A dashed line across the whole chart at `value`: the usual level. */
+function usualLine(value: number | null): Plugin {
+  return {
+    id: "usual",
+    afterDatasetsDraw({ ctx, chartArea, scales }) {
+      if (value === null) return;
+      const y = Math.round(scales.y.getPixelForValue(value)) + 0.5;
+      ctx.save();
+      ctx.strokeStyle = chartMuted();
+      ctx.setLineDash([3, 4]);
+      ctx.beginPath();
+      ctx.moveTo(chartArea.left, y);
+      ctx.lineTo(chartArea.right, y);
+      ctx.stroke();
+      ctx.restore();
+    },
+  };
+}
+
+/** Bars to take in at a glance: the last one is now, in full color, the rest is
+ *  past. `color` is the data color. */
+export function glanceBars(canvas: HTMLCanvasElement, c: Bars & { color: number; usual: number | null }): DrawnChart {
+  const now = c.values.length - 1;
+  return new Chart(canvas, {
+    type: "bar",
+    data: {
+      labels: c.labels,
+      datasets: [{ data: c.values, backgroundColor: (x: { dataIndex: number }) => (x.dataIndex === now ? dataColor(c.color)() : pastColor(c.color)()), borderRadius: 3, categoryPercentage: 1, barPercentage: 0.82, minBarLength: 2 }],
+    },
+    options: bare(options(c, false, true)),
+    plugins: [usualLine(c.usual)],
+  });
+}
+
+/** A line to take in at a glance, over the quiet one it is compared with. */
+export function glanceLine(canvas: HTMLCanvasElement, c: Lines): DrawnChart {
+  const datasets = c.series.map((s, i) => ({
+    label: s.name,
+    data: s.values,
+    borderColor: i ? chartMuted : chartAccent,
+    backgroundColor: i ? chartMuted : chartFill,
+    borderWidth: i ? 1.25 : 2.5,
+    fill: i === 0,
+    pointRadius: 0,
+    pointHoverRadius: 4,
+    order: i,
+  }));
+  return new Chart(canvas, { type: "line", data: { labels: c.labels, datasets }, options: bare(options(c, true, true)) });
 }

@@ -361,6 +361,16 @@ export function readable(color: string, fg: string, surfaces: string[], ratio = 
   return fg;
 }
 
+/** `from` moved towards `to` only as far as it takes to stand out from
+ *  `against` by `ratio`; all the way when that is not enough. */
+export function stepTowards(from: string, to: string, against: string, ratio: number): string {
+  for (let t = 0; t < 1; t += 0.05) {
+    const candidate = mix(from, to, t);
+    if (contrast(candidate, against) >= ratio) return candidate;
+  }
+  return to;
+}
+
 /** The 13 roles from 16 base16 colors. Dark reads the scheme as written
  *  (base00 darkest); light turns it around (base06 canvas, base00 text). */
 export function paletteFromBase16(c: readonly string[], brightness: Brightness): Palette {

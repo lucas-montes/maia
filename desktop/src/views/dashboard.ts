@@ -1,19 +1,24 @@
 import { formatAddress } from "../lib/address";
-import { api, type DashboardCounts, type Envelope, type Overview } from "../lib/api";
+import { api, type DashboardCounts, type Envelope, type Nutrients, type Overview } from "../lib/api";
 import { el, escapeHtml } from "../lib/dom";
-import { dayDate, inOrder, notEstimated, spendingComparison, taskTime } from "../lib/overviewText";
+import { dayDate, inOrder, notEstimated, spendingComparison, taskTime, usualWeek } from "../lib/overviewText";
 import { addDaysMs, buildOccurrences, startOfDayMs, type CalendarOccurrence } from "../lib/recurrence";
 import { countsAtom, type ViewId } from "../lib/stores";
-import { barChart, lineChart, type DrawnChart } from "../ui/chart";
-import { errorText, problem, section } from "../ui/parts";
+import { hoursShown, place } from "../lib/timeline";
+import { glanceBars, glanceLine, type DrawnChart } from "../ui/chart";
+import { errorText, problem } from "../ui/parts";
 
 const CANCELLED = 2;
+const CHARTED = ["food", "volume", "energy", "spending"] as const;
 
 const whole = (n: number): string => Math.round(n).toLocaleString();
 const shortDay = (day: string): string => dayDate(day).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 const longDay = (day: string): string => dayDate(day).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+const link = (view: ViewId, item: string | null = null): string => escapeHtml(formatAddress({ view, item }));
 
 interface Data {
+  /** The day it was read on, so a page left open overnight starts afresh. */
+  today: number;
   overview: Overview;
   tasks: CalendarOccurrence[];
   currency: string;
@@ -33,23 +38,24 @@ async function load(): Promise<Data> {
     unwrap(api.getBaseCurrency()),
   ]);
   const current = tasks.filter((t) => t.taskStatus !== CANCELLED);
-  return { overview, tasks: inOrder(buildOccurrences(current, today, today)), currency };
+  return { today, overview, tasks: inOrder(buildOccurrences(current, today, today)), currency };
 }
 
 /** Kept between visits, so the page is there at once. */
 let last: Data | null = null;
 
-/** Overview: what is waiting for the user, today, and how food, training and
- *  spending are going. */
+/** Overview: the day as a timeline; beside it what is waiting for the user, and
+ *  how food, training and spending are going. */
 export function mount(root: HTMLElement): () => void {
   const view = el(`
-    <div class="ui-page">
-      <header class="ui-head"><h1>Overview</h1><span class="ui-note">${new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</span></header>
-      <div data-slot="problem"></div>
-      <div class="ui-cards">
-        <div class="ui-cards-now"><div data-slot="process"></div><div data-slot="tasks"></div></div>
-        <div data-slot="food"></div><div data-slot="spending"></div>
-        <div data-slot="volume"></div><div data-slot="energy"></div>
+    <div class="day-page">
+      <section class="day" aria-label="Today" data-slot="day"></section>
+      <div class="day-rest">
+        <div data-slot="problem"></div>
+        <section class="day-waiting" data-slot="waiting"></section>
+        <section class="day-row" data-slot="foodRow"></section>
+        <section class="day-row" data-slot="trainingRow"></section>
+        <section class="day-row" data-slot="spendingRow"></section>
       </div>
     </div>`);
   root.replaceChildren(view);
@@ -63,115 +69,125 @@ export function mount(root: HTMLElement): () => void {
     if (key === drawn) return;
     drawn = key;
     charts.forEach((c) => c.destroy());
-    charts = [];
-    const { food, training, spending, overdue } = data.overview;
-    slot("tasks").innerHTML = tasksCard(data.tasks, overdue);
-
-    slot("food").innerHTML = foodCard(food);
-    slot("spending").innerHTML = spendingCard(spending, data.currency);
-    const trained = training.some((w) => w.workouts > 0);
-    const week = training[training.length - 1];
-    slot("volume").innerHTML = card("Training volume", "workouts", trained ? `${whole(week.volumeKg)} kg this week` : "", "", trained ? chartHtml("Kilos lifted per week, last 12 weeks") : empty("No workouts in the last 12 weeks."));
-    slot("energy").innerHTML = card("Calories burned training", "workouts", trained ? `${whole(week.kcal)} kcal this week` : "", "", trained ? `${chartHtml("Calories burned per week, last 12 weeks")}${note(notEstimated(training))}` : empty("No workouts in the last 12 weeks."));
-
-    const canvas = (name: string): HTMLCanvasElement | null => slot(name).querySelector("canvas");
-    const foodCanvas = canvas("food");
-    if (foodCanvas) {
-      charts.push(
-        barChart(foodCanvas, {
-          labels: food.days.map((d) => String(dayDate(d.day).getDate())),
-          values: food.days.map((d) => d.total?.calories ?? null),
-          format: (v) => `${whole(v)} kcal`,
-          heading: (i) => longDay(food.days[i].day),
-        }),
-      );
-    }
-    const spendingCanvas = canvas("spending");
-    if (spendingCanvas) {
-      const days = Math.max(spending.current.length, spending.previous.length);
-      const [name, before] = monthNames(spending.month);
-      charts.push(
-        lineChart(spendingCanvas, {
-          labels: Array.from({ length: days }, (_, i) => String(i + 1)),
-          series: [{ name, values: spending.current }, { name: before, values: spending.previous }],
-          format: whole,
-          heading: (i) => `Up to day ${i + 1}`,
-        }),
-      );
-    }
-    const weeks = { labels: training.map((w) => shortDay(w.week)), heading: (i: number) => `Week of ${shortDay(training[i].week)}, ${training[i].workouts} workout${training[i].workouts === 1 ? "" : "s"}` };
-    const volumeCanvas = canvas("volume");
-    if (volumeCanvas) charts.push(barChart(volumeCanvas, { ...weeks, values: training.map((w) => w.volumeKg), format: (v) => `${whole(v)} kg` }));
-    const energyCanvas = canvas("energy");
-    if (energyCanvas) charts.push(barChart(energyCanvas, { ...weeks, values: training.map((w) => w.kcal), format: (v) => `${whole(v)} kcal` }));
+    slot("day").innerHTML = dayHtml(data.tasks, data.overview.overdue);
+    slot("foodRow").innerHTML = foodHtml(data.overview.food);
+    slot("trainingRow").innerHTML = trainingHtml(data.overview.training);
+    slot("spendingRow").innerHTML = spendingHtml(data.overview.spending, data.currency);
+    charts = CHARTED.flatMap((name) => {
+      const canvas = view.querySelector<HTMLCanvasElement>(`canvas[data-chart='${name}']`);
+      return canvas ? [drawChart[name](canvas, data.overview)] : [];
+    });
   };
 
-  if (last) draw(last);
-  load()
-    .then((data) => {
-      last = data;
-      if (!closed) draw(data);
-    })
-    .catch((e) => {
+  const refresh = async (): Promise<void> => {
+    try {
+      last = await load();
+      if (closed) return;
+      slot("problem").innerHTML = "";
+      draw(last);
+    } catch (e) {
       if (!closed) slot("problem").innerHTML = problem(`Could not load the overview: ${errorText(e)}`);
-    });
+    }
+  };
+
+  if (last && last.today === startOfDayMs(Date.now())) draw(last);
+  else slot("day").innerHTML = dayHtml([], []);
+  void refresh();
+  // Every minute the clock moves on, and with it what comes next.
+  const tick = window.setInterval(() => {
+    if (last && last.today !== startOfDayMs(Date.now())) void refresh();
+    else if (last) slot("day").innerHTML = dayHtml(last.tasks, last.overview.overdue);
+  }, 60_000);
   const unsub = countsAtom.subscribe((counts) => {
-    slot("process").innerHTML = processCard(counts?.waiting ?? null);
+    slot("waiting").innerHTML = waitingHtml(counts?.waiting ?? null);
   });
   return () => {
     closed = true;
+    window.clearInterval(tick);
     unsub();
     charts.forEach((c) => c.destroy());
   };
 }
 
-// ---- Cards ----
+// ---- The day ----
 
-function card(title: string, opens: ViewId, value: string, detail: string, body: string): string {
-  const names: Partial<Record<ViewId, string>> = { workouts: "Workouts", meals: "Meals", transactions: "Transactions", calendar: "Calendar" };
-  const link = names[opens] ? `<a class="ui-link" href="${formatAddress({ view: opens, item: null })}">${names[opens]}</a>` : "";
-  const headline = value ? `<p class="ui-headline"><strong>${escapeHtml(value)}</strong>${detail ? ` <span>${escapeHtml(detail)}</span>` : ""}</p>` : "";
-  return section(title, `<div class="ui-card">${headline}${body}</div>`, link);
+function dayHtml(tasks: CalendarOccurrence[], overdue: Overview["overdue"]): string {
+  const date = new Date();
+  const now = date.getHours() * 60 + date.getMinutes();
+  const placed = place(tasks);
+  const { from, to } = hoursShown(placed, now);
+  const at = (minutes: number): number => (minutes - from * 60) / ((to - from) * 60);
+  // What is on now, else the first one still to come.
+  const next = placed.find((p) => !p.task.done && p.end > now);
+
+  const hours = Array.from({ length: to - from }, (_, i) => `<span class="day-hour" style="--at:${i / (to - from)}" aria-hidden="true">${String(from + i).padStart(2, "0")}</span>`);
+  const events = placed.map(
+    (p) => `<a class="day-event${p.task.done ? " is-done" : p === next ? " is-next" : ""}" href="${link("calendar", p.task.taskId)}"
+      style="--at:${at(p.start)};--long:${(p.end - p.start) / ((to - from) * 60)};--lane:${p.lane / p.lanes};--width:${1 / p.lanes}"><span>${escapeHtml(p.task.title)}</span><small>${taskTime(p.task)}</small></a>`,
+  );
+  const late = overdue.map((t) => `<a class="is-late" href="${link("calendar", t.id)}"><span>${escapeHtml(t.title)}</span><span class="ui-state-waiting">since ${shortDay(t.day)}</span></a>`);
+  const loose = tasks
+    .filter((t) => t.startTimeMinutes === null)
+    .map((t) => `<a${t.done ? ` class="is-done"` : ""} href="${link("calendar", t.taskId)}"><span>${escapeHtml(t.title)}</span>${t.done ? "<span>Done</span>" : ""}</a>`);
+  return `
+    <header><h1>${date.toLocaleDateString(undefined, { weekday: "long" })}</h1><span class="day-quiet">${date.toLocaleDateString(undefined, { day: "numeric", month: "short" })}</span><a class="ui-link" href="${link("calendar")}">Calendar</a></header>
+    ${late.length + loose.length ? `<div class="day-loose">${[...late, ...loose].join("")}</div>` : ""}
+    <div class="day-hours" style="--hours:${to - from}">${hours.join("")}${events.join("")}<span class="day-now" style="--at:${at(now)}" role="img" aria-label="Now"></span></div>`;
 }
 
-const chartHtml = (says: string): string => `<div class="ui-chart"><canvas role="img" aria-label="${escapeHtml(says)}"></canvas></div>`;
-const empty = (words: string): string => `<span>${escapeHtml(words)}</span>`;
-const note = (words: string): string => (words ? `<span class="ui-note">${escapeHtml(words)}</span>` : "");
+// ---- Waiting ----
 
-function processCard(waiting: DashboardCounts["waiting"] | null): string {
-  if (!waiting) return section("To process", `<div class="ui-card"></div>`);
-  const rows: [number, string, string, ViewId][] = [
-    [waiting.receiptsToCheck, "receipt to check", "receipts to check", "receipts"],
-    [waiting.receiptsFailed, "receipt that could not be read", "receipts that could not be read", "receipts"],
-    [waiting.statements, "statement to import", "statements to import", "statements"],
+function waitingHtml(waiting: DashboardCounts["waiting"] | null): string {
+  if (!waiting) return "<h2>Waiting for you</h2>";
+  const rows: [n: number, one: string, many: string, action: string, view: ViewId][] = [
+    [waiting.receiptsToCheck, "receipt to check", "receipts to check", "Check", "receipts"],
+    [waiting.receiptsFailed, "receipt no model could read", "receipts no model could read", "Open", "receipts"],
+    [waiting.statements, "statement to import", "statements to import", "Import", "statements"],
   ];
   const open = rows.filter(([n]) => n > 0);
-  if (!open.length) return section("To process", `<div class="ui-card">${empty("Nothing is waiting for you.")}</div>`);
-  return section(
-    "To process",
-    `<div class="ui-rows">${open
-      .map(([n, one, many, view]) => `<a href="${formatAddress({ view, item: null })}"><strong class="ui-state-waiting">${n.toLocaleString()}</strong><span>${n === 1 ? one : many}</span></a>`)
-      .join("")}</div>`,
+  // Only the first is the main one: it is where to start.
+  const html = open.map(
+    ([n, one, many, action, view], i) =>
+      `<div><strong>${n.toLocaleString()}</strong><span>${n === 1 ? one : many}</span><a class="ui-button${i ? "" : " ui-button-main"}" href="${link(view)}" aria-label="${action} ${n === 1 ? one : many}">${action}</a></div>`,
+  );
+  return `<h2>Waiting for you</h2>${html.join("") || `<p class="day-quiet">Nothing. Receipts and statements are all dealt with.</p>`}`;
+}
+
+// ---- Rows ----
+
+function figure(title: string, view: ViewId, value: string, unit: string, detail: string): string {
+  return `<div class="day-figure"><h2><a href="${link(view)}">${escapeHtml(title)}</a></h2>${value ? `<p><strong>${escapeHtml(value)}</strong><span class="day-quiet">${escapeHtml(unit)}</span></p>` : ""}${detail ? `<small>${escapeHtml(detail)}</small>` : ""}</div>`;
+}
+
+function chart(name: (typeof CHARTED)[number], says: string, left: string, right: string): string {
+  return `<div><div class="day-chart"><canvas data-chart="${name}" role="img" aria-label="${escapeHtml(says)}"></canvas></div><div class="day-caption"><small>${escapeHtml(left)}</small><small>${escapeHtml(right)}</small></div></div>`;
+}
+
+function foodHtml({ days, today, average, averageDays }: Overview["food"]): string {
+  if (!today && !days.some((d) => d.total)) return figure("Food", "meals", "", "", "No meals logged in the last two weeks.");
+  const usual = average ? `You average ${whole(average.calories)} a day${averageDays < 7 ? `, from the ${averageDays} logged of the last 7` : ""}` : "";
+  const macro = (name: string, pick: (n: Nutrients) => number, color: number): string => {
+    const [eaten, goal] = [today ? pick(today) : 0, average ? pick(average) : 0];
+    return `<span>${name}</span><i style="--part:${goal ? Math.min(1, eaten / goal) : 0};--color:var(--p-data-${color})"></i><span>${whole(eaten)} <small>${goal ? `/ ${whole(goal)} g` : "g"}</small></span>`;
+  };
+  return (
+    figure("Food", "meals", today ? whole(today.calories) : "0", "kcal so far", usual) +
+    `<div class="day-macros">${macro("Protein", (n) => n.protein, 1)}${macro("Carbs", (n) => n.carbs, 2)}${macro("Fat", (n) => n.fat, 3)}</div>` +
+    chart("food", "Calories per day, the last 14 days and today", shortDay(days[0].day), "Today")
   );
 }
 
-function tasksCard(tasks: CalendarOccurrence[], overdue: Overview["overdue"]): string {
-  const row = (id: string, time: string, title: string, side = ""): string =>
-    `<a href="${escapeHtml(formatAddress({ view: "calendar", item: id }))}"><span class="ui-note">${escapeHtml(time)}</span><span>${escapeHtml(title)}</span>${side}</a>`;
-  const late = overdue.map((t) => row(t.id, shortDay(t.day), t.title, `<span class="ui-state-waiting">Overdue</span>`));
-  const today = tasks.map((t) => row(t.taskId, taskTime(t), t.title, t.done ? `<span class="ui-state-done">Done</span>` : ""));
-  const link = `<a class="ui-link" href="${formatAddress({ view: "calendar", item: null })}">Calendar</a>`;
-  const body = late.length + today.length ? `<div class="ui-rows ui-rows-timed">${[...late, ...today].join("")}</div>` : `<div class="ui-card">${empty("Nothing planned for today.")}</div>`;
-  return section("Tasks", body, link);
-}
-
-function foodCard({ average, averageDays, days, today }: Overview["food"]): string {
-  if (!days.some((d) => d.total)) return card("Calories and macros", "meals", "", "", empty("No meals logged in the last 14 days."));
-  const macros = average
-    ? `<dl class="ui-figures">${([["Protein", average.protein], ["Carbs", average.carbs], ["Fat", average.fat]] as const).map(([name, g]) => `<div><dt>${name}</dt><dd>${whole(g)} g</dd></div>`).join("")}<div><dt>Today so far</dt><dd>${today ? `${whole(today.calories)} kcal` : "Nothing yet"}</dd></div></dl>`
-    : "";
-  const over = averageDays === 7 ? "a day, last 7 days" : `a day, over the ${averageDays} logged of the last 7`;
-  return card("Calories and macros", "meals", average ? `${whole(average.calories)} kcal` : "", over, `${macros}${chartHtml("Calories per day, last 14 full days")}`);
+function trainingHtml(weeks: Overview["training"]): string {
+  if (!weeks.some((w) => w.workouts > 0)) return figure("Training", "workouts", "", "", "No workouts in the last 12 weeks.");
+  const week = weeks[weeks.length - 1];
+  const detail = week.workouts ? `${week.workouts} workout${week.workouts === 1 ? "" : "s"}, ${whole(week.kcal)} kcal burned` : "No workout yet this week";
+  const missing = notEstimated(weeks);
+  return (
+    figure("Training", "workouts", whole(week.volumeKg), "kg this week", detail) +
+    chart("volume", "Kilos lifted per week, the last 12 weeks", "Volume", "12 weeks") +
+    chart("energy", "Calories burned per week, the last 12 weeks", "Calories burned", "12 weeks") +
+    (missing ? `<small style="grid-column: 1 / -1">${escapeHtml(missing)}</small>` : "")
+  );
 }
 
 function monthNames(month: string): [current: string, previous: string] {
@@ -180,12 +196,51 @@ function monthNames(month: string): [current: string, previous: string] {
   return [name(d), name(new Date(d.getFullYear(), d.getMonth() - 1, 1))];
 }
 
-function spendingCard(s: Overview["spending"], currency: string): string {
-  const [name, before] = monthNames(s.month);
+function spendingHtml(s: Overview["spending"], currency: string): string {
   const total = s.current[s.current.length - 1] ?? 0;
-  const title = `Spending in ${name}`;
-  if (total === 0 && !s.previous.some((v) => v > 0)) return card("Spending", "transactions", "", "", empty("No spending yet. It comes in with your statements."));
-  const key = `<div class="ui-key"><span><i style="background: var(--p-accent)"></i>${escapeHtml(name)}</span><span><i style="background: var(--p-muted)"></i>${escapeHtml(before)}</span></div>`;
-  const categories = `<dl class="ui-figures">${s.categories.slice(0, 4).map((c) => `<div><dt>${escapeHtml(c.category)}</dt><dd>${whole(c.total)}</dd></div>`).join("")}</dl>`;
-  return card(title, "transactions", `${whole(total)} ${currency}`, spendingComparison(s), `${categories}${chartHtml(`Spending added up by day, ${name} against ${before}`)}${key}`);
+  if (total === 0 && !s.previous.some((v) => v > 0)) return figure("Spending", "transactions", "", "", "None yet. It comes in with your statements.");
+  const [name, before] = monthNames(s.month);
+  const other = total - s.categories.reduce((sum, c) => sum + c.total, 0);
+  const parts = s.categories.map((c, i) => ({ name: c.category, total: c.total, color: `var(--p-data-${i + 1})` }));
+  if (Math.round(other) > 0) parts.push({ name: "Other", total: other, color: "var(--p-muted)" });
+  return (
+    figure(`Spending in ${name}`, "transactions", whole(total), currency, spendingComparison(s)) +
+    `<div class="day-wide">
+      ${chart("spending", `Spending added up by day, ${name} against ${before}`, `${name}, over ${before} in grey`, "")}
+      <div class="day-split" aria-hidden="true">${parts.map((p) => `<i style="--part:${Math.max(0, p.total)};--color:${p.color}"></i>`).join("")}</div>
+      <div class="day-key">${parts.map((p) => `<span style="--color:${p.color}"><i></i>${escapeHtml(p.name)} <strong>${whole(p.total)}</strong></span>`).join("")}</div>
+    </div>`
+  );
 }
+
+// ---- Charts ----
+
+const weekHeading =
+  (weeks: Overview["training"]) =>
+  (i: number): string =>
+    `Week of ${shortDay(weeks[i].week)}, ${weeks[i].workouts} workout${weeks[i].workouts === 1 ? "" : "s"}`;
+
+const drawChart: Record<(typeof CHARTED)[number], (canvas: HTMLCanvasElement, o: Overview) => DrawnChart> = {
+  food: (canvas, { food }) =>
+    glanceBars(canvas, {
+      labels: [...food.days.map((d) => d.day), "today"],
+      values: [...food.days.map((d) => d.total?.calories ?? null), food.today?.calories ?? 0],
+      format: (v) => `${whole(v)} kcal`,
+      heading: (i) => (i < food.days.length ? longDay(food.days[i].day) : "Today so far"),
+      color: 0,
+      usual: food.average?.calories ?? null,
+    }),
+  volume: (canvas, { training }) =>
+    glanceBars(canvas, { labels: training.map((w) => w.week), values: training.map((w) => w.volumeKg), format: (v) => `${whole(v)} kg`, heading: weekHeading(training), color: 0, usual: usualWeek(training, (w) => w.volumeKg) }),
+  energy: (canvas, { training }) =>
+    glanceBars(canvas, { labels: training.map((w) => w.week), values: training.map((w) => w.kcal), format: (v) => `${whole(v)} kcal`, heading: weekHeading(training), color: 1, usual: usualWeek(training, (w) => w.kcal) }),
+  spending: (canvas, { spending }) => {
+    const [name, before] = monthNames(spending.month);
+    return glanceLine(canvas, {
+      labels: Array.from({ length: Math.max(spending.current.length, spending.previous.length) }, (_, i) => String(i + 1)),
+      series: [{ name, values: spending.current }, { name: before, values: spending.previous }],
+      format: whole,
+      heading: (i) => `Up to day ${i + 1}`,
+    });
+  },
+};

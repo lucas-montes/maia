@@ -48,3 +48,9 @@ export function inOrder(tasks: CalendarOccurrence[]): CalendarOccurrence[] {
   const at = (t: CalendarOccurrence): number => t.startTimeMinutes ?? 24 * 60;
   return [...tasks].sort((a, b) => Number(a.done) - Number(b.done) || at(a) - at(b) || a.title.localeCompare(b.title));
 }
+
+/** The usual week: the average of the past ones with a workout in them. */
+export function usualWeek(weeks: Overview["training"], pick: (w: Overview["training"][number]) => number): number | null {
+  const past = weeks.slice(0, -1).filter((w) => w.workouts > 0);
+  return past.length ? past.reduce((sum, w) => sum + pick(w), 0) / past.length : null;
+}
