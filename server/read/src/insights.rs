@@ -17,11 +17,20 @@ use crate::finance::{opening_balance, signed_effect};
 /// another would make two independently-correct charts visually disagree
 /// about what "this week" means. "day" (and anything else unrecognized)
 /// passes through as a plain calendar day.
+///
+/// Days are local, as on the phone: in UTC a meal eaten just after midnight
+/// lands on the day before, and the two apps show different daily totals.
 pub fn bucket_key(epoch_ms: i64, period: &str) -> String {
+    bucket_key_in(&chrono::Local, epoch_ms, period)
+}
+
+/// [`bucket_key`] in an explicit time zone, so its test does not depend on the
+/// machine's.
+fn bucket_key_in<Tz: chrono::TimeZone>(tz: &Tz, epoch_ms: i64, period: &str) -> String {
     let date = chrono::DateTime::from_timestamp_millis(epoch_ms)
         .unwrap_or_default()
-        .naive_utc()
-        .date();
+        .with_timezone(tz)
+        .date_naive();
     match period {
         "month" => date.format("%Y-%m-01").to_string(),
         "week" => {
@@ -313,6 +322,20 @@ mod tests {
         assert_eq!(bucket_key(ms(2024, 1, 8), "week"), "2024-01-08");
         // A Sunday belongs to the week that started the preceding Monday.
         assert_eq!(bucket_key(ms(2024, 1, 14), "week"), "2024-01-08");
+    }
+
+    /// 00:30 on Monday 2024-04-01 in UTC+2 is still Sunday 31 March in UTC:
+    /// the day, the week and the month all differ.
+    #[test]
+    fn bucket_key_uses_the_local_day_after_midnight() {
+        let tz = chrono::FixedOffset::east_opt(2 * 3600).unwrap();
+        let at = chrono::DateTime::parse_from_rfc3339("2024-04-01T00:30:00+02:00")
+            .unwrap()
+            .timestamp_millis();
+        assert_eq!(bucket_key_in(&tz, at, "day"), "2024-04-01");
+        assert_eq!(bucket_key_in(&tz, at, "week"), "2024-04-01");
+        assert_eq!(bucket_key_in(&tz, at, "month"), "2024-04-01");
+        assert_eq!(bucket_key_in(&chrono::Utc, at, "day"), "2024-03-31");
     }
 
     /// The one piece of real accounting logic in this plan: a transfer's

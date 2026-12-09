@@ -28,12 +28,19 @@ pub enum Period {
 }
 
 impl Period {
-    /// The `[start, end)` epoch-millisecond window, in UTC, containing `at_ms`.
+    /// The `[start, end)` epoch-millisecond window containing `at_ms`, from
+    /// local midnight to local midnight: the same days as the phone and
+    /// [`crate::insights::bucket_key`].
     pub fn bounds(self, at_ms: i64) -> (i64, i64) {
-        use chrono::{DateTime, Datelike, Duration, TimeZone, Utc};
+        self.bounds_in(&chrono::Local, at_ms)
+    }
 
-        let dt = DateTime::<Utc>::from_timestamp_millis(at_ms).unwrap_or_else(|| Utc.timestamp_millis_opt(0).unwrap());
-        let date = dt.date_naive();
+    /// [`Period::bounds`] in an explicit time zone, so its tests do not depend
+    /// on the machine's.
+    fn bounds_in<Tz: chrono::TimeZone>(self, tz: &Tz, at_ms: i64) -> (i64, i64) {
+        use chrono::{DateTime, Datelike, Duration};
+
+        let date = DateTime::from_timestamp_millis(at_ms).unwrap_or_default().with_timezone(tz).date_naive();
         let (start_date, end_date) = match self {
             Period::Day => (date, date + Duration::days(1)),
             Period::Week => {
@@ -57,7 +64,14 @@ impl Period {
                 (start, end)
             }
         };
-        let to_ms = |d: chrono::NaiveDate| d.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp_millis();
+        // Where the clocks change at midnight, 00:00 can be missing; the day
+        // then starts at 01:00.
+        let to_ms = |d: chrono::NaiveDate| {
+            (0..2)
+                .find_map(|hour| d.and_hms_opt(hour, 0, 0)?.and_local_timezone(tz.clone()).earliest())
+                .map(|dt| dt.timestamp_millis())
+                .unwrap_or_else(|| d.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp_millis())
+        };
         (to_ms(start_date), to_ms(end_date))
     }
 
@@ -489,7 +503,7 @@ mod tests {
 
     #[test]
     fn day_bounds_are_midnight_to_midnight_utc() {
-        let (start, end) = Period::Day.bounds(ms(2026, 3, 15));
+        let (start, end) = Period::Day.bounds_in(&chrono::Utc, ms(2026, 3, 15));
         assert_eq!(start, ms(2026, 3, 15) - 12 * 3600 * 1000);
         assert_eq!(end - start, 24 * 3600 * 1000);
     }
@@ -497,7 +511,7 @@ mod tests {
     #[test]
     fn week_bounds_start_on_monday() {
         // 2026-03-15 is a Sunday.
-        let (start, end) = Period::Week.bounds(ms(2026, 3, 15));
+        let (start, end) = Period::Week.bounds_in(&chrono::Utc, ms(2026, 3, 15));
         let start_date = chrono::DateTime::from_timestamp_millis(start).unwrap().date_naive();
         assert_eq!(start_date.weekday(), chrono::Weekday::Mon);
         assert_eq!(end - start, 7 * 24 * 3600 * 1000);
@@ -506,20 +520,36 @@ mod tests {
 
     #[test]
     fn month_bounds_span_the_calendar_month_including_december() {
-        let (start, end) = Period::Month.bounds(ms(2026, 2, 10));
+        let (start, end) = Period::Month.bounds_in(&chrono::Utc, ms(2026, 2, 10));
         assert_eq!(start, ms(2026, 2, 1) - 12 * 3600 * 1000);
         assert_eq!(end, ms(2026, 3, 1) - 12 * 3600 * 1000);
 
-        let (dec_start, dec_end) = Period::Month.bounds(ms(2026, 12, 25));
+        let (dec_start, dec_end) = Period::Month.bounds_in(&chrono::Utc, ms(2026, 12, 25));
         assert_eq!(dec_start, ms(2026, 12, 1) - 12 * 3600 * 1000);
         assert_eq!(dec_end, ms(2027, 1, 1) - 12 * 3600 * 1000);
     }
 
     #[test]
     fn year_bounds_span_the_calendar_year() {
-        let (start, end) = Period::Year.bounds(ms(2026, 7, 4));
+        let (start, end) = Period::Year.bounds_in(&chrono::Utc, ms(2026, 7, 4));
         assert_eq!(start, ms(2026, 1, 1) - 12 * 3600 * 1000);
         assert_eq!(end, ms(2027, 1, 1) - 12 * 3600 * 1000);
+    }
+
+    /// 00:30 on 1 April in UTC+2 is still 31 March in UTC.
+    #[test]
+    fn bounds_follow_the_local_day_after_midnight() {
+        let tz = chrono::FixedOffset::east_opt(2 * 3600).unwrap();
+        let at = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap().timestamp_millis();
+        let eaten = at("2026-04-01T00:30:00+02:00");
+        assert_eq!(
+            Period::Day.bounds_in(&tz, eaten),
+            (at("2026-04-01T00:00:00+02:00"), at("2026-04-02T00:00:00+02:00"))
+        );
+        assert_eq!(
+            Period::Month.bounds_in(&tz, eaten),
+            (at("2026-04-01T00:00:00+02:00"), at("2026-05-01T00:00:00+02:00"))
+        );
     }
 
     #[test]

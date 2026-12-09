@@ -307,9 +307,9 @@ pub fn stores(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
     Ok(rows)
 }
 
-/// The latest meals with what was logged in each.
+/// The latest live meals with what was logged in each.
 pub fn meals(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
-    let mut stmt = conn.prepare("SELECT id, name, eaten_at, created_at FROM meals ORDER BY eaten_at DESC LIMIT 200")?;
+    let mut stmt = conn.prepare("SELECT id, name, eaten_at, created_at FROM meals WHERE deleted_at IS NULL ORDER BY eaten_at DESC LIMIT 200")?;
     let meals: Vec<(String, String, i64, i64)> = stmt
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
         .filter_map(|r| r.ok())
@@ -508,4 +508,23 @@ pub fn food_for_push(conn: &Connection, id: &str) -> rusqlite::Result<Option<Val
         obj.insert("components".into(), Value::Array(components));
     }
     Ok(Some(food))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn meals_leaves_out_deleted_ones() {
+        let pool = maia::db::init_memory().unwrap();
+        let conn = pool.get().unwrap();
+        conn.execute_batch(
+            "INSERT INTO meals (id, name, eaten_at, created_at, updated_at, deleted_at) VALUES
+             ('live', '', 1, 1, 1, NULL), ('gone', '', 2, 1, 2, 2);",
+        )
+        .unwrap();
+        let listed = meals(&conn).unwrap();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0]["id"], "live");
+    }
 }
