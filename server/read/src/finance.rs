@@ -83,7 +83,7 @@ pub fn account_roots(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
     Ok(rows)
 }
 
-/// The latest live transactions, both sides named and any trade attached.
+/// Every live transaction, newest first, both sides named and any trade attached.
 pub fn transactions(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
     // Both sides are named straight from the join: a transfer without its
     // account names ("transfer 500") told the reader nothing about where the
@@ -104,7 +104,7 @@ pub fn transactions(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
          LEFT JOIN accounts b ON t.to_account_id = b.id
          {trade_join}
          WHERE t.deleted_at IS NULL
-         ORDER BY t.date DESC LIMIT 500"
+         ORDER BY t.date DESC"
     ))?;
     let rows = stmt
         .query_map([], |r| {

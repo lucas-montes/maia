@@ -39,6 +39,7 @@ details pane on Ingredients (D5) and the choice of Overview charts (D6).
 | D11 | How the palette is used | **decided**: calm, in the whole app. Panels, controls and secondary text are stepped down from the palette (`uiColors` in `lib/theme.ts`); its bright colors are for data and for what needs the user |
 | D12 | Settings layout | **decided**: round 4. The sections in a column on the left, each with its state, and the open one beside them. A key is entered in its own row, without an Edit mode. This is the one place with a second column of navigation |
 | D13 | Sync | **decided**: a section of Settings, not a page. The Overview has it on top, with the pairing code always visible; the user knows the code holds the API key |
+| D14 | Money pages | **decided** (round 8): Transactions = periods on the left (all time, years, months); each shows spent, came in, the difference, month-by-month bars (several months), where it went; filters narrow the period's summary too; a row opens in place. Accounts = by what the money holds (cash with where it came from and went, savings as a line, securities as blocks of holdings), then institutions in place. A cash account's page has a flow chart (12 months, 3 months, this month); a securities account's, blocks of its holdings. Missing categories are replaced by the payee named in the bank's wording |
 
 | Group | Pages (current view id) |
 |---|---|
@@ -327,15 +328,36 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
     sample export, and choosing an account, importing, skipping, ignoring and deleting all worked; no overflow at
     1440 px, beside the drawer at 125%, or at 800 px; light mode.
 - [ ] T13: `Convert Notes, Links and Tags` (status:todo). Dependencies: T04
-- [ ] T14: `Convert Workouts and Exercises` (status:todo), with the exercise progress
+- [ ] T14: `Convert Workouts and Exercises` (status:in progress), with the exercise progress
   query and chart. Dependencies: T09
+  - Exercises: built 2026-12-09, waiting for the user's review. Layout = round 4 A on the canvas: one list, trained
+    exercises first, then "Not trained yet"; the item page has the instructions beside the progress.
+    `maia-read`'s `exercises.rs`, `lib/exerciseHistory.ts`, `views/exercises.ts`, `views/exercise.ts`.
+    The image filter is gone. New shared parts: `group` and `countNote` on the list page, `datedLine` in `ui/chart.ts`.
+  - Evidence: `maia-read`, `maia-ui` and frontend tests; headless run on the real catalogue (3,800 rows):
+    search, filters, drawing while scrolling, back, missing and untrained exercises, a failed read; no
+    overflow at 1440, 1060 and 800 px, or at 125%.
+  - Workouts: todo. A workout already opens by its address, which the exercise page links to.
 - [ ] T15: `Convert Templates and Weight` (status:todo). Check first what happens if
   one of a template's several requests fails. Dependencies: T09
 - [ ] T16: `Convert Meals and Recipes` (status:todo). Dependencies: T09
 - [ ] T17: `Convert Ingredients, Prices and Stores` (status:todo). An ingredient edit
   must keep its pictures and prices. Dependencies: T09
-- [ ] T18: `Convert Transactions and Accounts` (status:todo), with the all-accounts
+- [ ] T18: `Convert Transactions and Accounts` (status:in progress, built 2026-12-09, waiting for the user's review), with the all-accounts
   query and chart. Read `statements/account-tree.md` first. Dependencies: T09
+  - Built: layout D14 (canvas Round 8). `lib/money.ts` (balances worked back from today's, flows,
+    payee names from the bank's wording), `ui/breakdown.ts` (split bar, blocks, flow chart),
+    `styles/money.css`. `finance::transactions` returns every transaction (it stopped at 500).
+    Kept from before: institutions created and renamed, an account edited with its number and
+    institution, opening holdings set and cleared, statements per account, the receipt link,
+    `#/transactions/<id>` (now opens the row in its month). The balance chart's day/week/month
+    switch became 12 months.
+  - Evidence: 11 new tests; a headless run on the real data (925 transactions, 7 accounts):
+    periods, filters, search, opening a row by its address, the receipt link, renaming and
+    making an institution, editing an account, stating an opening; no overflow at 1440, 1060
+    and 800 px or at 125%.
+  - Left for T22: `transactionsAtom`, `accountsAtom`, `financeAccountBalance` and
+    `finance_account_balance` are unused now.
 - [ ] T19: `Convert Simulations and Exchange rates` (status:todo). Dependencies: T09
 - [ ] T20: `Convert Calendar and Goals` (status:todo). Dependencies: T04
 

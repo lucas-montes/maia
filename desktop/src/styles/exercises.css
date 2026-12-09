@@ -1,0 +1,165 @@
+/* Exercises: the small lines in the list, and the page of one exercise. */
+
+@layer components {
+  .exercise-trend {
+    display: block;
+    margin-left: auto;
+  }
+  .exercise-trend polyline {
+    fill: none;
+    stroke: color-mix(in oklab, var(--p-accent) 65%, var(--p-bg));
+    stroke-width: 1.75;
+    stroke-linejoin: round;
+  }
+  .exercise-trend circle {
+    fill: var(--p-accent);
+  }
+
+  .exercise {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: 20rem minmax(0, 1fr);
+    gap: 1.5rem;
+  }
+  .exercise.is-bare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .exercise h2,
+  .exercise h3,
+  .exercise p {
+    margin: 0;
+  }
+  .exercise h2,
+  .exercise summary {
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+  .exercise small {
+    color: var(--p-muted);
+    font-size: 0.75rem;
+  }
+  .exercise-how,
+  .exercise-progress {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    min-width: 0;
+  }
+  .exercise-how {
+    padding-right: 1.5rem;
+    border-right: 1px solid var(--p-hairline);
+  }
+  .exercise-how .ui-facts {
+    padding: 0;
+    background: none;
+  }
+  .exercise-how .ui-facts dt {
+    color: var(--p-muted);
+  }
+  .exercise-how .ui-facts dd {
+    text-align: left;
+  }
+  .exercise-media {
+    aspect-ratio: 16 / 10;
+    border-radius: 0.75rem;
+    background: var(--p-surface);
+    overflow: hidden;
+  }
+  .exercise-media > * {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  .exercise-how :is(ol, ul) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+    margin: 0.5rem 0 0;
+    padding-left: 1.25rem;
+  }
+  .exercise-how ol {
+    list-style: decimal;
+  }
+  .exercise-how ul {
+    list-style: disc;
+  }
+  .exercise-how li::marker {
+    color: var(--p-muted);
+  }
+  .exercise-how details {
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--p-hairline);
+  }
+  .exercise-how summary {
+    cursor: pointer;
+  }
+  .exercise-how h3 {
+    margin-top: 0.75rem;
+    font-weight: 500;
+  }
+  .exercise-how details p {
+    margin-top: 0.25rem;
+    color: var(--p-muted);
+  }
+
+  .exercise-figures {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.75rem 3rem;
+  }
+  .exercise-figures > div {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+  }
+  .exercise-figures strong {
+    margin-right: 0.25rem;
+    font-size: 2rem;
+    line-height: 2.25rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  .exercise-figures b {
+    font-size: 1.375rem;
+    line-height: 2rem;
+    font-weight: 600;
+  }
+  .exercise-chart {
+    height: 15rem;
+    margin-top: 0.5rem;
+  }
+  .exercise-progress td:first-child {
+    white-space: nowrap;
+  }
+  .exercise-sets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.125rem 1.25rem;
+    padding: 0.375rem 0;
+    color: var(--p-muted);
+  }
+  .exercise-sets span {
+    white-space: nowrap;
+  }
+  .exercise-sets .is-top {
+    color: var(--p-fg);
+  }
+
+  @container main (max-width: 56rem) {
+    .exercise {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    /* The progress first: the rest is there to look up. */
+    .exercise-progress {
+      order: -1;
+    }
+    .exercise-how {
+      padding-right: 0;
+      border-right: 0;
+    }
+    .exercise-media {
+      max-width: 24rem;
+    }
+  }
+}

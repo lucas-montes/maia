@@ -1,239 +1,311 @@
-import { api, isEnvelopeFailure, unwrapList, type FinanceAccount, type FinanceTransaction } from "../lib/api";
-import { escapeHtml, setHtml } from "../lib/dom";
-import { refreshIcons } from "../lib/icons";
-import { goTo } from "../lib/address";
-import { transactionsAtom } from "../lib/stores";
+import { formatAddress } from "../lib/address";
+import { api, isEnvelopeFailure, unwrapList, type FinanceTransaction } from "../lib/api";
+import { el, escapeHtml } from "../lib/dom";
+import { cents, inOut, median, monthName, monthOf, netEffect, parts, purposeOf, signed, whole } from "../lib/money";
 import { transactionKind, transactionLabel } from "../lib/transactionLabel";
-import { backToDashboard, panelClose, panelOpen, statusBanner } from "./shared";
+import { emptyList, errorText, problem } from "../ui/parts";
 
-function money(value: number): string {
-  return value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/* Transactions: the period on the left (all of it, a year or a month), and for
+   it what came in, what went out and on what, then every transaction, each
+   opening in place. */
+
+/** "all", "y2026" or "m24323" (a month, see `monthOf`). */
+type Period = string;
+
+const KINDS: [string, string][] = [
+  ["expense", "Expenses"],
+  ["income", "Income"],
+  ["transfer", "Transfers"],
+  ["trade", "Trades"],
+];
+const NO_CATEGORY = "-";
+const DRAWN = 300;
+
+/** Kept between visits, like a list's search and filters. */
+const kept = { period: "all" as Period, search: "", kind: "", account: "", category: "", open: null as string | null, drawn: DRAWN };
+
+function inPeriod(t: FinanceTransaction, period: Period): boolean {
+  if (period === "all") return true;
+  if (period[0] === "y") return new Date(t.date).getFullYear() === Number(period.slice(1));
+  return monthOf(t.date) === Number(period.slice(1));
 }
 
-const TYPE_CLASS: Record<string, string> = {
-  expense: "text-err-400",
-  income: "text-ok-400",
-  transfer: "text-ink-100",
-  trade: "text-ink-100",
-};
+function periodTitle(period: Period): string {
+  if (period === "all") return "all time";
+  if (period[0] === "y") return period.slice(1);
+  return monthName(Number(period.slice(1)), "long", true);
+}
 
-const TYPE_BADGE: Record<string, string> = {
-  expense: "badge-err",
-  income: "badge-ok",
-  transfer: "badge-ghost",
-  trade: "badge-info",
-};
+const plain = (s: string): string => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
-/** Transactions — a real ledger view: type and account filters, rows labelled
- *  by what they did (a trade, a transfer, a dividend), transfers
- *  named with both sides, and amounts that stop announcing `→ X base
- *  (rate 1)` for entries already in the base currency. */
+/** Every word of the search somewhere in what the row shows. */
+function matches(t: FinanceTransaction, words: string[]): boolean {
+  if (!words.length) return true;
+  const text = plain([transactionLabel(t), t.note, t.category, purposeOf(t), t.accountName, t.toAccountName, cents(t.amountBase), transactionKind(t)].filter(Boolean).join(" "));
+  return words.every((w) => text.includes(w));
+}
+
+function amountCell(t: FinanceTransaction, base: string): string {
+  const n = netEffect(t);
+  const foreign = t.currencyCode !== base ? `<small>${escapeHtml(cents(t.amount))} ${escapeHtml(t.currencyCode)}</small>` : "";
+  const shown = t.type === "transfer" && n === 0 ? cents(t.amountBase) : signed(n, cents);
+  return `<span class="money-amount money-${n > 0 ? "in" : n < 0 ? "out" : "move"}">${shown}${foreign}</span>`;
+}
+
+function accountsText(t: FinanceTransaction): string {
+  if (t.type === "transfer" && t.toAccountName) return `${t.accountName ?? "?"} → ${t.toAccountName}`;
+  return t.accountName ?? "";
+}
+
+/** What a row shows once opened: the bank's whole wording and the rest. */
+function more(t: FinanceTransaction, base: string): string {
+  const day = new Date(t.date).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const facts = [
+    day,
+    accountsText(t),
+    t.currencyCode !== base ? `${cents(t.amount)} ${t.currencyCode} at ${t.rateUsed} = ${cents(t.amountBase)} ${base}` : "",
+    t.isDraft ? "A draft: not confirmed yet" : "",
+  ].filter(Boolean);
+  return `<tr class="money-more"><td colspan="6"><div>
+    <span><span>${escapeHtml(t.note || transactionLabel(t))}</span><small>${facts.map(escapeHtml).join(" · ")}</small></span>
+    ${t.receiptId ? `<a class="ui-button" href="${escapeHtml(formatAddress({ view: "receipts", item: t.receiptId }))}">Open receipt</a>` : ""}
+  </div></td></tr>`;
+}
+
 export function mount(root: HTMLElement, item: string | null): () => void {
-  let accounts: FinanceAccount[] = [];
-  let baseCurrency = "EUR";
-  let typeFilter = "";
-  let accountFilter = "";
-  // A row another view asked to show ("Open" on a receipt's page).
-  let focusId = item;
+  let all: FinanceTransaction[] | null = null;
+  let failure = "";
+  let base = "EUR";
+  let closed = false;
+  // Opened by its address: the row is shown open, in its month.
+  let reveal = item;
 
-  root.innerHTML = `
-    ${panelOpen("Transactions", "Expenses, income and transfers")}
-      <div data-slot="status"></div>
-      <div class="flex flex-wrap gap-2">
-        <input placeholder="Search description / category" class="input input-bordered w-64" data-filter="search" />
-        <select class="select select-sm select-bordered" data-filter="type">
-          <option value="">All types</option>
-          <option value="expense">Expenses</option>
-          <option value="income">Income</option>
-          <option value="transfer">Transfers</option>
-          <option value="trade">Trades</option>
-        </select>
-        <select class="select select-sm select-bordered" data-filter="account">
-          <option value="">All accounts</option>
-        </select>
+  const view = el(`
+    <div class="money-page">
+      <nav class="money-periods" aria-label="Period"><h1>Transactions</h1><div data-slot="periods"></div></nav>
+      <div class="money-main ui-page">
+        <div class="ui-filters">
+          <input class="ui-field" type="search" placeholder="Search" aria-label="Search transactions" data-slot="search" />
+          <select class="ui-field" data-filter="kind" aria-label="All types"></select>
+          <select class="ui-field" data-filter="account" aria-label="All accounts"></select>
+          <select class="ui-field" data-filter="category" aria-label="All categories"></select>
+          <span class="ui-count" data-slot="count" aria-live="polite"></span>
+        </div>
+        <div data-slot="problem"></div>
+        <div data-slot="summary"></div>
+        <table class="ui-table money-table">
+          <thead><tr><th scope="col">Date</th><th scope="col">Description</th><th scope="col" class="ui-hide-medium">Category</th><th scope="col" class="ui-hide-narrow">Account</th><th scope="col"><span class="sr-only">Receipt</span></th><th scope="col" class="ui-number" data-slot="currency">EUR</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <div data-slot="empty"></div>
+        <div data-slot="more"></div>
       </div>
-      <div data-slot="counts" class="text-xs text-ink-500"></div>
-      <div class="list-divided min-h-0 flex-1 overflow-auto" data-slot="list"></div>
-      <div>${backToDashboard()}</div>
-    ${panelClose}
-  `;
-  const statusEl = root.querySelector("[data-slot='status']") as HTMLElement;
-  const listEl = root.querySelector("[data-slot='list']") as HTMLElement;
-  const countsEl = root.querySelector("[data-slot='counts']") as HTMLElement;
-  const searchInput = root.querySelector<HTMLInputElement>("[data-filter='search']") as HTMLInputElement;
-  const accountSelect = root.querySelector<HTMLSelectElement>("[data-filter='account']") as HTMLSelectElement;
+    </div>`);
+  root.replaceChildren(view);
+  const slot = (name: string): HTMLElement => view.querySelector(`[data-slot='${name}']`) as HTMLElement;
+  const body = view.querySelector("tbody") as HTMLElement;
+  const search = slot("search") as HTMLInputElement;
+  search.value = kept.search;
+  const select = (name: string): HTMLSelectElement => view.querySelector(`[data-filter='${name}']`) as HTMLSelectElement;
 
-  /** The conversion line only earns its place when the entry is not already
-   *  in base currency (and the rate is not a pointless 1). */
-  function conversionLine(t: FinanceTransaction): string {
-    if (t.currencyCode === baseCurrency || t.rateUsed === 0) return "";
-    return `<div class="text-xs text-ink-500">≈ ${money(t.amountBase)} ${escapeHtml(baseCurrency)} @ ${t.rateUsed}</div>`;
-  }
+  const options = (name: string, all: string, list: [string, string][], value: string): void => {
+    const s = select(name);
+    s.innerHTML = [["", all], ...list].map(([v, w]) => `<option value="${escapeHtml(v)}">${escapeHtml(w)}</option>`).join("");
+    s.value = list.some(([v]) => v === value) ? value : "";
+  };
 
-  function accountLeg(t: FinanceTransaction): string {
-    const own = bothNames(t.accountName, t.accountId);
-    const other = bothNames(t.toAccountName, t.toAccountId);
-    if (t.type === "transfer") {
-      return `${own} <i data-lucide="arrow-right" class="inline h-3 w-3 opacity-60"></i> ${other}`;
+  const filtered = (): FinanceTransaction[] => {
+    const words = plain(kept.search).split(/\s+/).filter(Boolean);
+    return (all ?? []).filter(
+      (t) =>
+        (!kept.kind || transactionKind(t) === kept.kind) &&
+        (!kept.account || t.accountId === kept.account || t.toAccountId === kept.account) &&
+        (!kept.category || (kept.category === NO_CATEGORY ? !t.category?.trim() : t.category === kept.category)) &&
+        matches(t, words),
+    );
+  };
+
+  const periodsHtml = (found: FinanceTransaction[]): string => {
+    const months = [...new Set((all ?? []).map((t) => monthOf(t.date)))].sort((a, b) => b - a);
+    const net = (period: Period): string => signed(found.filter((t) => inPeriod(t, period)).reduce((s, t) => s + netEffect(t), 0));
+    const entry = (period: Period, name: string, month: boolean): string =>
+      `<button type="button" class="money-period${month ? " is-month" : ""}" data-period="${period}" aria-pressed="${period === kept.period}"><span>${escapeHtml(name)}</span><span>${net(period)}</span></button>`;
+    let html = entry("all", "All time", false);
+    let year = 0;
+    for (const m of months) {
+      const y = Math.floor(m / 12);
+      if (y !== year) html += entry(`y${(year = y)}`, String(y), false);
+      html += entry(`m${m}`, monthName(m), true);
     }
-    return own;
-  }
+    return html;
+  };
 
-  function bothNames(name: string | null, id: string | null): string {
-    if (name) return name;
-    if (id) return "unknown account";
-    return "no account";
-  }
-
-  function rowHtml(t: FinanceTransaction): string {
-    const kind = transactionKind(t);
-    const label = transactionLabel(t);
-    // The statement's own wording, when the label replaced it: a dividend's
-    // label is "Dividend", and the note says which fund paid it.
-    const detail = t.note && t.note !== label ? t.note : "";
-    const colored = TYPE_CLASS[kind] ?? "text-ink-100";
+  const summaryHtml = (rows: FinanceTransaction[]): string => {
+    const { in: came, out: went } = inOut(rows);
+    const months = [...new Set(rows.map((t) => monthOf(t.date)))].sort((a, b) => a - b);
+    const many = kept.period[0] !== "m" && months.length > 1;
+    // The current month is not over, so it is left out of the usual one.
+    const done = months.filter((m) => m !== monthOf(Date.now())).map((m) => inOut(rows.filter((t) => monthOf(t.date) === m)).out);
+    const usual = many ? median(done) : null;
+    const byMonth = months.map((m) => ({ m, ...inOut(rows.filter((t) => monthOf(t.date) === m)) }));
+    const top = Math.max(1, ...byMonth.map((b) => Math.max(b.in, b.out)));
+    const spent = parts(
+      rows.filter((t) => netEffect(t) < 0).map((t) => [purposeOf(t), -netEffect(t)]),
+      8,
+    );
+    const firstYear = byMonth.length ? Math.floor(byMonth[0].m / 12) : 0;
+    const lastYear = byMonth.length ? Math.floor(byMonth[byMonth.length - 1].m / 12) : 0;
     return `
-      <div class="flex items-start justify-between gap-3 py-1.5">
-        <div class="min-w-0 flex-1">
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="badge badge-xs ${TYPE_BADGE[kind] ?? "badge-ghost"}">${escapeHtml(kind)}</span>
-            ${t.isDraft ? `<span class="badge badge-xs badge-warn">draft</span>` : ""}
-            ${t.receiptId ? `<button type="button" class="badge badge-xs badge-info" data-action="open-receipt" data-receipt="${escapeHtml(t.receiptId)}">receipt</button>` : ""}
-            <span class="truncate text-sm text-ink-200">${escapeHtml(label)}</span>
-          </div>
-          <div class="mt-0.5 text-xs text-ink-500">${accountLeg(t)}${t.category ? ` • ${escapeHtml(t.category)}` : ""}</div>
-          ${detail ? `<div class="truncate text-xs text-ink-500">${escapeHtml(detail)}</div>` : ""}
-        </div>
-        <div class="shrink-0 text-right">
-          <div class="font-mono text-sm ${colored}">
-            ${t.type === "expense" ? "−" : t.type === "income" ? "+" : ""}${money(t.amount)} ${escapeHtml(t.currencyCode)}
-          </div>
-          <div class="text-xs text-ink-500">${new Date(t.date).toLocaleDateString()}</div>
-          ${conversionLine(t)}
-        </div>
-      </div>`;
-  }
+      <div class="money-figures">
+        <div><small>Spent, ${escapeHtml(periodTitle(kept.period))}</small><p><strong>${whole(went)}</strong> <span class="ui-note">${escapeHtml(base)}</span></p></div>
+        <div><small>Came in</small><b>${whole(came)}</b></div>
+        <div><small>Difference</small><b>${signed(came - went)}</b></div>
+        ${usual !== null ? `<div><small>Spent in a usual month</small><b>${whole(usual)}</b></div>` : ""}
+      </div>
+      ${
+        many
+          ? `<section class="money-section"><header><h2>Month by month</h2><div class="ui-key"><span><i style="background: var(--p-success)"></i>In</span><span><i style="background: var(--p-accent)"></i>Out</span></div></header>
+              <div class="money-bars">${byMonth
+                .map(
+                  (b) =>
+                    `<button type="button" data-period="m${b.m}" aria-label="${escapeHtml(`${monthName(b.m, "long", true)}: in ${whole(b.in)}, out ${whole(b.out)}`)}"><span><i style="height: ${((b.in / top) * 100).toFixed(1)}%" class="is-in"></i><i style="height: ${((b.out / top) * 100).toFixed(1)}%" class="is-out"></i></span>${escapeHtml(monthName(b.m, "short"))}${firstYear !== lastYear && b.m % 12 === 0 ? ` ${Math.floor(b.m / 12)}` : ""}</button>`,
+                )
+                .join("")}</div></section>`
+          : ""
+      }
+      ${
+        spent.length
+          ? `<section class="money-section"><header><h2>Where it went</h2></header><div class="money-went">${spent
+              .map(
+                (p) =>
+                  `<div><span>${escapeHtml(p.name)}</span><i style="width: ${Math.max(1, (p.value / spent[0].value) * 100).toFixed(1)}%"${p.others ? ` class="is-others"` : ""}></i><span class="ui-number">${whole(p.value)}</span><span class="ui-note ui-number">${Math.round((p.value / went) * 100)}%</span></div>`,
+              )
+              .join("")}</div></section>`
+          : ""
+      }`;
+  };
+
+  const rowHtml = (t: FinanceTransaction, date: string): string => {
+    const open = kept.open === t.id;
+    const label = transactionLabel(t);
+    return `<tr data-id="${escapeHtml(t.id)}" class="ui-opens${open ? " is-open" : ""}">
+      <td class="ui-note">${escapeHtml(date)}</td>
+      <td><div class="money-cut"><button type="button" class="money-row" aria-expanded="${open}" title="${escapeHtml(t.note ?? label)}">${escapeHtml(label)}</button>${t.isDraft ? `<span class="ui-state-waiting">Draft</span>` : ""}</div></td>
+      <td class="ui-note ui-hide-medium"><div class="money-cut">${escapeHtml(t.category ?? "")}</div></td>
+      <td class="ui-note ui-hide-narrow"><div class="money-cut" title="${escapeHtml(accountsText(t))}">${escapeHtml(accountsText(t))}</div></td>
+      <td class="ui-note">${t.receiptId ? "Receipt" : ""}</td>
+      <td class="ui-number">${amountCell(t, base)}</td>
+    </tr>${open ? more(t, base) : ""}`;
+  };
 
   const render = (): void => {
-    const tr = transactionsAtom.get();
-    setHtml(statusEl, statusBanner(tr));
-    const q = tr.search.toLowerCase();
-    let filtered = tr.items as FinanceTransaction[];
-    if (q) {
-      filtered = filtered.filter((t) =>
-        `${transactionLabel(t)} ${t.note || ""} ${t.category || ""} ${transactionKind(t)} ${t.accountName || ""} ${t.toAccountName || ""}`
-          .toLowerCase()
-          .includes(q),
-      );
+    slot("problem").innerHTML = problem(failure);
+    if (!all) return;
+    const accounts = new Map<string, string>();
+    for (const t of all) {
+      if (t.accountId) accounts.set(t.accountId, t.accountName ?? "?");
+      if (t.toAccountId) accounts.set(t.toAccountId, t.toAccountName ?? "?");
     }
-    if (focusId) filtered = filtered.filter((t) => t.id === focusId);
-    if (typeFilter) filtered = filtered.filter((t) => transactionKind(t) === typeFilter);
-    if (accountFilter) {
-      filtered = filtered.filter(
-        (t) => t.accountId === accountFilter || t.toAccountId === accountFilter,
-      );
-    }
-    const shown = filtered.slice(0, 200);
-    setHtml(
-      countsEl,
-      `${filtered.length} transaction${filtered.length !== 1 ? "s" : ""}${filtered.length > shown.length ? ` (showing ${shown.length})` : ""}${focusId ? ` · <button type="button" class="link link-accent" data-action="show-all">show all</button>` : ""}`,
-    );
-    setHtml(
-      listEl,
-      shown
-        .map(rowHtml)
-        .join("") || `<div class="p-3 text-sm text-ink-500">No transactions match.</div>`,
-    );
-    refreshIcons(listEl);
+    const categories = [...new Set(all.map((t) => t.category?.trim()).filter((c): c is string => !!c))].sort((a, b) => a.localeCompare(b));
+    options("kind", "All types", KINDS, kept.kind);
+    options("account", "All accounts", [...accounts].sort((a, b) => a[1].localeCompare(b[1])), kept.account);
+    options("category", "All categories", [...categories.map((c): [string, string] => [c, c]), [NO_CATEGORY, "No category"]], kept.category);
+    if (kept.period !== "all" && !all.some((t) => inPeriod(t, kept.period))) kept.period = "all";
+
+    const found = filtered();
+    const rows = found.filter((t) => inPeriod(t, kept.period));
+    const inAll = all.filter((t) => inPeriod(t, kept.period)).length;
+    slot("periods").innerHTML = periodsHtml(found);
+    slot("count").textContent = rows.length === inAll ? `${rows.length.toLocaleString()} transactions` : `${rows.length.toLocaleString()} of ${inAll.toLocaleString()}`;
+    slot("currency").textContent = base;
+    slot("summary").innerHTML = rows.length ? summaryHtml(rows) : "";
+
+    const byMonth = kept.period[0] === "m";
+    let before = "";
+    body.innerHTML = rows
+      .slice(0, kept.drawn)
+      .map((t) => {
+        const d = new Date(t.date);
+        const day = byMonth ? d.toLocaleDateString(undefined, { weekday: "short", day: "numeric" }) : d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+        const shown = day === before ? "" : day;
+        before = day;
+        return rowHtml(t, shown);
+      })
+      .join("");
+    (view.querySelector("table") as HTMLElement).hidden = rows.length === 0;
+    slot("empty").innerHTML = rows.length
+      ? ""
+      : all.length
+        ? emptyList("Nothing matches", "Change the search or the filters, or choose another period.")
+        : emptyList("No transactions yet", "They come from the statements you import on the Statements page.");
+    const left = rows.length - kept.drawn;
+    slot("more").innerHTML = left > 0 ? `<button type="button" class="ui-button" data-action="more">Show ${Math.min(left, DRAWN).toLocaleString()} more</button>` : "";
   };
 
-  const rebuildAccountOptions = (): void => {
-    const current = accountFilter;
-    accountSelect.innerHTML = `
-      <option value="">All accounts</option>
-      ${accounts
-        .map(
-          (a) =>
-            `<option value="${escapeHtml(a.id)}" ${a.id === current ? "selected" : ""}>${escapeHtml(a.name)}</option>`,
-        )
-        .join("")}`;
+  const look = (): void => {
+    kept.drawn = DRAWN;
+    render();
   };
-
-  root.addEventListener("click", (event) => {
-    const t = event.target as HTMLElement;
-    if (t.closest("[data-action='show-all']")) {
-      focusId = null;
+  search.addEventListener("input", () => {
+    kept.search = search.value;
+    look();
+  });
+  view.addEventListener("change", (event) => {
+    const s = (event.target as HTMLElement).closest<HTMLSelectElement>("[data-filter]");
+    if (!s) return;
+    kept[s.dataset.filter as "kind" | "account" | "category"] = s.value;
+    look();
+  });
+  view.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    if (target.closest("a")) return;
+    const period = target.closest<HTMLElement>("[data-period]")?.dataset.period;
+    if (period) {
+      kept.period = period;
+      kept.open = null;
+      look();
+      view.querySelector(".money-main")?.scrollIntoView({ block: "start" });
+      return;
+    }
+    if (target.closest("[data-action='more']")) {
+      kept.drawn += DRAWN;
       render();
       return;
     }
-    const open = t.closest<HTMLElement>("[data-action='open-receipt']");
-    if (open?.dataset.receipt) {
-      goTo("receipts", open.dataset.receipt);
-    }
-  });
-
-  // Live filter on keystrokes — updates the list container only.
-  root.addEventListener("input", (event) => {
-    if ((event.target as HTMLElement) === searchInput) {
-      transactionsAtom.set({ ...transactionsAtom.get(), search: searchInput.value });
-    }
-  });
-  root.addEventListener("change", (event) => {
-    const target = event.target as HTMLSelectElement;
-    if (target.dataset.filter === "type") {
-      typeFilter = target.value;
+    const row = target.closest<HTMLElement>("tr.ui-opens");
+    if (row && !window.getSelection()?.toString()) {
+      kept.open = kept.open === row.dataset.id ? null : (row.dataset.id ?? null);
       render();
-      return;
-    }
-    if (target.dataset.filter === "account") {
-      accountFilter = target.value;
-      render();
+      body.querySelector<HTMLElement>(`tr[data-id='${CSS.escape(row.dataset.id ?? "")}'] .money-row`)?.focus();
     }
   });
 
   const load = async (): Promise<void> => {
-    transactionsAtom.set({ ...transactionsAtom.get(), status: "loading", message: "" });
     try {
-      const res = await api.listTransactions();
-      const failure = isEnvelopeFailure(res);
-      if (failure) {
-        transactionsAtom.set({ ...transactionsAtom.get(), status: "error", message: failure });
-        render();
-        return;
-      }
-      transactionsAtom.set({ ...transactionsAtom.get(), items: unwrapList(res), status: "idle", message: "" });
+      const [res, currency] = await Promise.all([api.listTransactions(), api.getBaseCurrency().catch(() => null)]);
+      const fail = isEnvelopeFailure(res);
+      if (fail) throw new Error(fail);
+      all = (unwrapList(res) as FinanceTransaction[]).sort((a, b) => b.date - a.date);
+      if (currency?.success && currency.data) base = currency.data;
+      failure = "";
     } catch (e) {
-      transactionsAtom.set({ ...transactionsAtom.get(), status: "error", message: String(e) });
+      failure = `Could not load the transactions: ${errorText(e)}`;
+    }
+    if (closed) return;
+    const shown = reveal && all?.find((t) => t.id === reveal);
+    if (shown) {
+      // Its month, with nothing filtering it out.
+      Object.assign(kept, { period: `m${monthOf(shown.date)}`, search: "", kind: "", account: "", category: "", open: shown.id, drawn: Number.MAX_SAFE_INTEGER });
+      search.value = "";
     }
     render();
+    if (shown) body.querySelector(`tr[data-id='${CSS.escape(shown.id)}']`)?.scrollIntoView({ block: "center" });
+    reveal = null;
   };
 
-  const loadAccounts = async (): Promise<void> => {
-    try {
-      const res = await api.listAccounts();
-      if (isEnvelopeFailure(res)) return;
-      accounts = ((res as { data?: unknown }).data ?? []) as FinanceAccount[];
-      rebuildAccountOptions();
-    } catch {
-      // Filters degrade to type-only when accounts cannot load.
-    }
-  };
-
-  const loadBaseCurrency = async (): Promise<void> => {
-    try {
-      const res = await api.getBaseCurrency();
-      if (res.success && res.data) {
-        baseCurrency = res.data;
-        if (transactionsAtom.get().status === "idle") render();
-      }
-    } catch {
-      // The command's own default (EUR) is what rows already assume.
-    }
-  };
-
+  render();
   void load();
-  void loadAccounts();
-  void loadBaseCurrency();
-  const unsub = transactionsAtom.subscribe(render);
-  return unsub;
+  return () => {
+    closed = true;
+  };
 }

@@ -41,41 +41,6 @@ fn bucket_key_in<Tz: chrono::TimeZone>(tz: &Tz, epoch_ms: i64, period: &str) -> 
     }
 }
 
-/// Weight/reps progression for one exercise, chronological.
-///
-/// Prefers `actual_*` (what was actually done) over the planned `weight_kg`/
-/// `reps`, matching how the rest of the app treats planned-vs-actual. A set
-/// with neither -- bodyweight or cardio work, where weight does not apply --
-/// is skipped rather than plotted as a false zero.
-pub fn exercise_progression(
-    conn: &Connection,
-    exercise_id: &str,
-) -> rusqlite::Result<Vec<Value>> {
-    let mut stmt = conn.prepare(
-        "SELECT w.date, es.weight_kg, es.reps, es.actual_weight_kg, es.actual_reps \
-         FROM exercise_sets es \
-         JOIN workout_exercises we ON we.id = es.workout_exercise_id \
-         JOIN workouts w ON w.id = we.workout_id \
-         WHERE we.exercise_id = ?1 AND es.deleted_at IS NULL AND we.deleted_at IS NULL \
-           AND w.deleted_at IS NULL \
-         ORDER BY w.date ASC",
-    )?;
-    let rows: Vec<(i64, Option<f64>, Option<i64>, Option<f64>, Option<i64>)> = stmt
-        .query_map(params![exercise_id], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-        })?
-        .filter_map(|r| r.ok())
-        .collect();
-    Ok(rows
-        .into_iter()
-        .filter_map(|(date, weight, reps, aweight, areps)| {
-            let weight = aweight.or(weight)?;
-            let reps = areps.or(reps);
-            Some(serde_json::json!({"date": date, "weightKg": weight, "reps": reps}))
-        })
-        .collect())
-}
-
 /// Training volume (Σ weight_kg * reps, actual preferred over planned) per
 /// workout, summed into day/week/month buckets.
 pub fn exercise_volume(conn: &Connection, period: &str) -> rusqlite::Result<Vec<Value>> {
@@ -442,27 +407,6 @@ mod tests {
             totals.iter().all(|r| r["category"] != "Salary"),
             "income leaked into spending-by-category: {totals:?}"
         );
-    }
-
-    #[test]
-    fn exercise_progression_skips_sets_without_weight() {
-        let pool = maia::db::init_memory().unwrap();
-        let conn = pool.get().unwrap();
-        conn.execute("INSERT INTO exercises (id, name, exercise_type, created_at, updated_at) VALUES ('e1','Bench','weightlifting',1000,1000)", []).unwrap();
-        conn.execute("INSERT INTO exercises (id, name, exercise_type, created_at, updated_at) VALUES ('e2','Plank','bodyweight',1000,1000)", []).unwrap();
-        conn.execute("INSERT INTO workouts (id, name, date, created_at, updated_at) VALUES ('w1','Push',1000,1000,1000)", []).unwrap();
-        conn.execute("INSERT INTO workout_exercises (id, workout_id, exercise_id, sort_order, updated_at) VALUES ('we1','w1','e1',0,1000)", []).unwrap();
-        conn.execute("INSERT INTO workout_exercises (id, workout_id, exercise_id, sort_order, updated_at) VALUES ('we2','w1','e2',1,1000)", []).unwrap();
-        // Planned 80kg/8, but actually did 85kg/6 -- actual must win.
-        conn.execute("INSERT INTO exercise_sets (id, workout_exercise_id, set_number, reps, weight_kg, actual_reps, actual_weight_kg, updated_at) VALUES ('s1','we1',1,8,80,6,85,1000)", []).unwrap();
-        // A plank set: no weight planned or done -- must be skipped, not zeroed.
-        conn.execute("INSERT INTO exercise_sets (id, workout_exercise_id, set_number, updated_at) VALUES ('s2','we2',1,1000)", []).unwrap();
-        let bench = exercise_progression(&conn, "e1").unwrap();
-        assert_eq!(bench.len(), 1);
-        assert_eq!(bench[0]["weightKg"], 85.0);
-        assert_eq!(bench[0]["reps"], 6);
-        let plank = exercise_progression(&conn, "e2").unwrap();
-        assert!(plank.is_empty(), "bodyweight set should be skipped: {plank:?}");
     }
 
     #[test]

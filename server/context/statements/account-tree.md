@@ -156,8 +156,10 @@ account is cash, and so is a bank without branches.
 
 ## The desktop's view
 
-The accounts screen shows the tree: a root with its leaves under it and the
-root's total beside it, then the accounts that belong to no root.
+On screen a root is an **institution**. The Accounts page groups the accounts
+by what they hold (cash, savings, securities), with each one's institution
+beside it, and lists the institutions under them, created and renamed in place.
+An account's own page edits its institution, with the picker below.
 
 - **Read** — the desktop's `list_account_roots` command reads the roots from
   the database, and `list_accounts` carries each account's `rootId`. The roots
@@ -170,10 +172,9 @@ root's total beside it, then the accounts that belong to no root.
   source, and a leaf with a provider number cannot be unfiled. The server
   enforces the same rule, so the picker never offers a move that would be
   refused.
-- **The tree is a view, not a second set of numbers** — a root's total is the
-  sum of its leaves' balances. A leaf whose root has gone is kept aside rather
-  than dropped: an account that vanishes from the view is worse than one that
-  looks unfiled.
+- **The tree is a view, not a second set of numbers** — an institution's
+  total is the sum of its leaves' balances. A leaf whose root has gone still
+  shows, as "No institution", and the page names the accounts under none.
 
 ## Where the code lives
 
@@ -185,7 +186,7 @@ root's total beside it, then the accounts that belong to no root.
 | resolving and creating roots on import | `src/statements/store.rs` |
 | the identity endpoint | `src/handlers/accounts.rs` |
 | the roots: create, rename, move a leaf | `src/handlers/accounts.rs` |
-| the desktop's view of the tree | `maia-ui/src/views/accounts.ts`, `maia-ui/src/lib/accountTree.ts` |
+| the desktop's view of the tree | `desktop/src/views/accounts.ts`; the picker's rule in `desktop/src/lib/accountTree.ts` |
 | the phone's read and write | `src/handlers/pull.rs`, `src/handlers/push.rs` |
 
 See also: [entry-lifecycle.md](entry-lifecycle.md), [overview.md](../overview.md),

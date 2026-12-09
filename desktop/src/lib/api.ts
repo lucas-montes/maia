@@ -689,6 +689,42 @@ export interface Exercise {
   met?: number | null;
 }
 
+/** A completed set, as it was done. */
+export interface DoneSet {
+  reps: number | null;
+  weightKg: number | null;
+  minutes: number | null;
+  meters: number | null;
+}
+
+/** The completed sets of one exercise in one workout. */
+export interface TrainedWorkout {
+  id: string;
+  name: string;
+  date: number;
+  sets: DoneSet[];
+}
+
+export interface ExerciseRow {
+  id: string;
+  name: string;
+  bodyPart: string | null;
+  equipment: string | null;
+  primaryMuscle: string | null;
+  secondaryMuscle: string | null;
+  /** Newest first; empty when it was never trained. */
+  workouts: TrainedWorkout[];
+}
+
+export interface ExerciseDetail extends ExerciseRow {
+  /** JSON lists of strings. */
+  instructions: string | null;
+  tips: string | null;
+  faqs: string | null;
+  hasImage: boolean;
+  hasVideo: boolean;
+}
+
 export interface TemplateExerciseBlock {
   id: string;
   exerciseId: string;
@@ -913,6 +949,11 @@ export const api = {
 
   listExercises: () => invoke<unknown>("list_exercises"),
 
+  /** The catalogue by name, each exercise with the sets done in it. */
+  listTrainedExercises: () => invoke<Envelope<ExerciseRow[]>>("list_trained_exercises"),
+
+  getExercise: (id: string) => invoke<Envelope<ExerciseDetail | null>>("get_exercise", { id }),
+
   exerciseMedia: (args: { id: string; video: boolean }) =>
     invoke<unknown>("exercise_media", args),
 
@@ -1024,8 +1065,6 @@ export const api = {
     invoke<unknown>("create_fx_rate", args),
 
   // ---- Insights charts ----
-
-  exerciseProgression: (exerciseId: string) => invoke<unknown>("exercise_progression", { exerciseId }),
 
   exerciseVolume: (period: string) => invoke<unknown>("exercise_volume", { period }),
 

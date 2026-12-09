@@ -140,3 +140,75 @@ export function glanceLine(canvas: HTMLCanvasElement, c: Lines): DrawnChart {
   }));
   return new Chart(canvas, { type: "line", data: { labels: c.labels, datasets }, options: bare(options(c, true, true)) });
 }
+
+export interface DatedLine {
+  /** Oldest first; `words` is the value on hover. */
+  points: { date: number; value: number; words: string }[];
+  from: number;
+  to: number;
+  format: (value: number) => string;
+  /** False: a dot on the latest point only. */
+  dots?: boolean;
+  /** A tint under the line. */
+  fill?: boolean;
+}
+
+/** A line over real dates, so a break shows as one, with a dot per value and the
+ *  latest one larger. The axis names the months. */
+export function datedLine(canvas: HTMLCanvasElement, c: DatedLine): DrawnChart {
+  const months: { value: number }[] = [];
+  const first = new Date(c.from);
+  for (let i = 1; ; i++) {
+    const start = new Date(first.getFullYear(), first.getMonth() + i, 1).getTime();
+    if (start > c.to) break;
+    months.push({ value: start });
+  }
+  const latest = c.points.length - 1;
+  const o = options({ labels: [], format: c.format }, false, false);
+  return new Chart(canvas, {
+    type: "line",
+    data: {
+      datasets: [
+        {
+          data: c.points.map((p) => ({ x: p.date, y: p.value })),
+          borderColor: chartAccent,
+          backgroundColor: c.fill ? chartFill : chartAccent,
+          pointBackgroundColor: chartAccent,
+          borderWidth: 2.5,
+          pointRadius: (x: { dataIndex: number }) => (x.dataIndex === latest ? 5 : c.dots === false ? 0 : 2.5),
+          fill: c.fill ?? false,
+          pointHoverRadius: 5,
+          clip: false,
+        },
+      ],
+    },
+    options: {
+      ...o,
+      interaction: { mode: "nearest", axis: "x", intersect: false },
+      plugins: {
+        ...o.plugins,
+        tooltip: {
+          displayColors: false,
+          callbacks: {
+            title: (items) => (items[0] ? new Date(c.points[items[0].dataIndex].date).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : ""),
+            label: (item) => c.points[item.dataIndex].words,
+          },
+        },
+      },
+      scales: {
+        x: {
+          type: "linear",
+          min: c.from,
+          max: c.to,
+          grid: { display: false },
+          border: { display: false },
+          afterBuildTicks: (axis) => {
+            axis.ticks = months;
+          },
+          ticks: { ...axisColors.ticks, maxRotation: 0, callback: (value) => new Date(Number(value)).toLocaleDateString(undefined, { month: "short" }) },
+        },
+        y: { ...o.scales?.y, grace: "10%" },
+      },
+    },
+  });
+}

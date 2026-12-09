@@ -1,202 +1,84 @@
-import { api, type Exercise } from "../lib/api";
-import { escapeHtml, setHtml } from "../lib/dom";
-import { refreshIcons } from "../lib/icons";
-import { exercisesAtom } from "../lib/stores";
-import { mountExerciseProgress } from "./exerciseProgress";
-import { emptyState, panelClose, panelOpen } from "./shared";
+import { api, type ExerciseRow } from "../lib/api";
+import { escapeHtml } from "../lib/dom";
+import { bestEver, measureOf, progress, setText, sixMonthsBefore } from "../lib/exerciseHistory";
+import { mountListPage } from "../ui/listPage";
+import { mountExercise } from "./exercise";
 
-const mediaCache = new Map<string, string | null>();
-
-async function loadExerciseMedia(id: string, video: boolean): Promise<string | null> {
-  const key = `${video ? "v" : "i"}:${id}`;
-  if (mediaCache.has(key)) return mediaCache.get(key) ?? null;
-  try {
-    const res = await api.exerciseMedia({ id, video });
-    const data = (res as { data?: { dataUrl?: string } })?.data ?? (res as { dataUrl?: string });
-    const url = data?.dataUrl ?? null;
-    mediaCache.set(key, url);
-    return url;
-  } catch {
-    mediaCache.set(key, null);
-    return null;
-  }
+/** The trained ones first, latest first; then the rest of the catalogue by name. */
+async function load(): Promise<ExerciseRow[]> {
+  const res = await api.listTrainedExercises();
+  if (!res.success || !res.data) throw new Error(res.error ?? "no answer");
+  const trained = res.data.filter((e) => e.workouts.length);
+  trained.sort((a, b) => b.workouts[0].date - a.workouts[0].date);
+  return [...trained, ...res.data.filter((e) => !e.workouts.length)];
 }
 
-// Media arrives after the list paints, so a slow image never holds up the list.
-const exerciseImages: Record<string, string> = {};
-const exerciseVideos: Record<string, string> = {};
+/** "Biceps, Upper Arms" is two body parts. */
+const parts = (text: string | null): string[] => (text ?? "").split(",").map((p) => p.trim()).filter(Boolean);
 
-async function prefetchExerciseMedia(ids: string[]): Promise<void> {
-  for (const id of ids) {
-    if (exerciseImages[id] !== undefined) continue;
-    exerciseImages[id] = (await loadExerciseMedia(id, false)) ?? "";
-    if (id === exercisesAtom.get().selectedId) {
-      const video = await loadExerciseMedia(id, true);
-      exerciseVideos[id] = video ?? "";
-      exercisesAtom.set({ ...exercisesAtom.get() });
-    } else {
-      exercisesAtom.set({ ...exercisesAtom.get() });
-    }
-  }
+function choices(values: string[]): [string, string][] {
+  return [...new Set(values)].sort((a, b) => a.localeCompare(b)).map((v) => [v, v]);
 }
 
-function applyFilter(s: ReturnType<typeof exercisesAtom.get>): void {
-  const q = s.search.toLowerCase();
-  s.filtered = s.items.filter((e) => {
-    if (q && !`${e.name} ${e.body_part || e.bodyPart || ""} ${e.equipment || ""} ${e.primary_muscle || e.primaryMuscle || ""}`.toLowerCase().includes(q)) return false;
-    if (s.bodyPart && (e.body_part || e.bodyPart) !== s.bodyPart) return false;
-    if (s.equipment && e.equipment !== s.equipment) return false;
-    if (s.hasImage === "yes" && !e.image_path && !e.hasImage) return false;
-    if (s.hasImage === "no" && (e.image_path || e.hasImage)) return false;
-    return true;
+function lastTrained(e: ExerciseRow): string {
+  if (!e.workouts.length) return "";
+  const date = new Date(e.workouts[0].date);
+  const thisYear = date.getFullYear() === new Date().getFullYear();
+  return date.toLocaleDateString(undefined, thisYear ? { weekday: "short", day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" });
+}
+
+function best(e: ExerciseRow): string {
+  const found = bestEver(e.workouts, measureOf(e.workouts));
+  return found ? escapeHtml(setText(found.set)) : "";
+}
+
+const WIDTH = 132;
+const HEIGHT = 26;
+const EDGE = 4;
+
+/** The best set of each workout as a small line, placed by date. */
+function trend(e: ExerciseRow): string {
+  if (!e.workouts.length) return "";
+  const now = new Date();
+  const from = sixMonthsBefore(now);
+  const points = progress(e.workouts, measureOf(e.workouts), from, now.getTime());
+  if (!points.length) return "";
+  const values = points.map((p) => p.value);
+  const low = Math.min(...values);
+  const range = Math.max(...values) - low;
+  const at = points.map((p) => [
+    EDGE + ((p.date - from) / (now.getTime() - from)) * (WIDTH - 2 * EDGE),
+    range ? HEIGHT - EDGE - ((p.value - low) / range) * (HEIGHT - 2 * EDGE) : HEIGHT / 2,
+  ]);
+  const [x, y] = at[at.length - 1];
+  return `<svg class="exercise-trend" width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}" aria-hidden="true"><polyline points="${at.map((p) => p.map((n) => n.toFixed(1)).join(",")).join(" ")}" /><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3" /></svg>`;
+}
+
+/** Exercises: what was trained, then the rest of the catalogue. */
+export function mount(root: HTMLElement, item: string | null): () => void {
+  if (item !== null) return mountExercise(root, item);
+  return mountListPage<ExerciseRow>(root, {
+    view: "exercises",
+    title: "Exercises",
+    noun: ["exercise", "exercises"],
+    id: (e) => e.id,
+    load,
+    text: (e) => [e.name, e.bodyPart, e.equipment, e.primaryMuscle, e.secondaryMuscle].filter(Boolean).join(" "),
+    columns: [
+      { title: "Exercise", cell: (e) => escapeHtml(e.name) },
+      { title: "Body part", cell: (e) => `<span class="ui-note">${escapeHtml(e.bodyPart ?? "")}</span>`, hide: "narrow" },
+      { title: "Equipment", cell: (e) => `<span class="ui-note">${escapeHtml(e.equipment ?? "")}</span>`, hide: "medium" },
+      { title: "Best set", cell: best, number: true },
+      { title: "Last 6 months", cell: trend, number: true, hide: "narrow" },
+      { title: "Last trained", cell: (e) => `<span class="ui-note">${escapeHtml(lastTrained(e))}</span>`, number: true },
+    ],
+    filters: [
+      { name: "bodyPart", all: "All body parts", options: (rows) => choices(rows.flatMap((e) => parts(e.bodyPart))), match: (e, value) => parts(e.bodyPart).includes(value) },
+      { name: "equipment", all: "All equipment", options: (rows) => choices(rows.flatMap((e) => parts(e.equipment))), match: (e, value) => parts(e.equipment).includes(value) },
+    ],
+    group: (e) => (e.workouts.length ? null : { key: "untrained", title: "Not trained yet" }),
+    countNote: (rows) => `${rows.filter((e) => e.workouts.length).length.toLocaleString()} trained`,
+    empty: { title: "No exercises yet", how: "The server adds its catalogue when it first starts, and the phone sends the ones you make." },
+    create: null,
   });
-}
-
-function instructionsList(sel: Exercise): string {
-  try {
-    const a = JSON.parse(sel.instructions ?? "null");
-    if (Array.isArray(a)) {
-      return `<ol class="ml-4 list-decimal space-y-1 text-xs text-ink-400">${a.map((s: string) => `<li>${escapeHtml(s)}</li>`).join("")}</ol>`;
-    }
-  } catch {
-    // fall through to plain text
-  }
-  return sel.instructions ? `<p class="text-xs text-ink-400">${escapeHtml(String(sel.instructions))}</p>` : "";
-}
-
-function tipsList(sel: Exercise): string {
-  try {
-    const a = JSON.parse(sel.tips ?? "null");
-    if (Array.isArray(a)) {
-      return `<ul class="ml-4 list-disc text-xs text-ink-400">${a.map((s: string) => `<li>${escapeHtml(s)}</li>`).join("")}</ul>`;
-    }
-  } catch {
-    // no tips
-  }
-  return "";
-}
-
-/** Exercises — searchable catalog with lazy per-item media and a detail pane. */
-export function mount(root: HTMLElement): () => void {
-  root.innerHTML = `<div data-slot="content"></div><div data-slot="progress"></div>`;
-  const progress = mountExerciseProgress(root.querySelector("[data-slot='progress']") as HTMLElement);
-  const content = root.querySelector("[data-slot='content']") as HTMLElement;
-
-  const render = (): void => {
-    const s = exercisesAtom.get();
-    if (s.status === "loading") {
-      setHtml(content, `${panelOpen("Exercises")}<div class="p-6 text-sm text-ink-400">Loading exercises...</div>${panelClose}`);
-      return;
-    }
-    const bodyParts = [...new Set(s.items.map((e) => e.body_part || e.bodyPart).filter(Boolean))] as string[];
-    const equipments = [...new Set(s.items.map((e) => e.equipment).filter(Boolean))] as string[];
-    const list = (s.filtered.length ? s.filtered : s.items).slice(0, 100);
-    const sel = s.selectedId ? s.items.find((e) => e.id === s.selectedId) : null;
-
-    setHtml(
-      content,
-      `
-      ${panelOpen(`Exercises — ${s.items.length}`, "Catalog from data/ parsed • editable • lazy media", "panel-fit")}
-        <div class="flex flex-wrap gap-2">
-          <input id="ex-search" placeholder="Search name/body/equipment" value="${escapeHtml(s.search)}" class="input input-bordered min-w-[200px] flex-1" />
-          <select id="ex-bodypart" class="select select-bordered">
-            <option value="">All body parts</option>
-            ${bodyParts.map((b) => `<option ${s.bodyPart === b ? "selected" : ""}>${escapeHtml(b)}</option>`).join("")}
-          </select>
-          <select id="ex-equip" class="select select-bordered">
-            <option value="">All equipment</option>
-            ${equipments.map((b) => `<option ${s.equipment === b ? "selected" : ""}>${escapeHtml(b)}</option>`).join("")}
-          </select>
-          <select id="ex-hasimg" class="select select-bordered">
-            <option value="">All</option>
-            <option value="yes" ${s.hasImage === "yes" ? "selected" : ""}>Has image</option>
-            <option value="no" ${s.hasImage === "no" ? "selected" : ""}>No image</option>
-          </select>
-          <button class="btn btn-secondary btn-sm" data-action="ex-apply">Apply</button>
-        </div>
-        <div class="text-xs text-ink-500">maia.db • ${s.items.length} total • ${s.filtered.length || s.items.length} filtered • lazy media</div>
-        <div class="grid grid-cols-1 gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-2 lg:grid-rows-[minmax(0,1fr)]">
-          <div class="min-h-0 flex-1 divide-y divide-surface-800 overflow-auto rounded border border-surface-800">
-            ${list.map((e) => `
-              <button class="flex w-full gap-3 p-3 text-left hover:bg-surface-800 ${s.selectedId === e.id ? "bg-surface-700/50" : ""}" data-action="ex-select" data-id="${escapeHtml(e.id)}">
-                <img src="${exerciseImages[e.id] ?? ""}" loading="lazy" class="h-12 w-12 rounded bg-surface-700 object-cover" onerror="this.style.display='none'" />
-                <div class="min-w-0">
-                  <div class="truncate text-sm text-ink-100">${escapeHtml(e.name)}</div>
-                  <div class="truncate text-xs text-ink-400">${escapeHtml((e.body_part || e.bodyPart || "") as string)} • ${escapeHtml((e.equipment || "") as string)} • ${escapeHtml((e.primary_muscle || e.primaryMuscle || "") as string)}</div>
-                </div>
-              </button>`).join("") || emptyState("No exercises yet.")}
-          </div>
-          <div class="rounded border border-surface-800 bg-base-100 p-4">
-            ${sel ? `
-              <div class="space-y-3">
-                <div class="flex gap-3">
-                  <img src="${exerciseImages[sel.id] ?? ""}" loading="lazy" class="h-24 w-24 rounded bg-surface-800" onerror="this.style.display='none'" />
-                  <video src="${exerciseVideos[sel.id] ?? ""}" controls class="h-24 w-40 rounded bg-surface-800" onerror="this.style.display='none'"></video>
-                  <div>
-                    <h3 class="font-medium text-ink-100">${escapeHtml(sel.name)}</h3>
-                    <p class="text-xs text-ink-400">${escapeHtml((sel.body_part || sel.bodyPart || "") as string)} • ${escapeHtml((sel.equipment || "") as string)}</p>
-                    <p class="text-xs text-ink-400">Primary: ${escapeHtml((sel.primary_muscle || sel.primaryMuscle || "") as string)}</p>
-                    <p class="text-xs text-ink-400">Secondary: ${escapeHtml((sel.secondary_muscle || sel.secondaryMuscle || "") as string)}</p>
-                  </div>
-                </div>
-                ${instructionsList(sel)}
-                ${tipsList(sel)}
-                ${sel.faqs ? `<p class="whitespace-pre-wrap text-xs text-ink-400">${escapeHtml(sel.faqs)}</p>` : ""}
-              </div>` : `<div class="text-sm text-ink-400">Select an exercise</div>`}
-          </div>
-        </div>
-      ${panelClose}`,
-    );
-    refreshIcons(content);
-  };
-
-  const load = async (): Promise<void> => {
-    exercisesAtom.set({ ...exercisesAtom.get(), status: "loading", message: "" });
-    try {
-      const res = await api.listExercises();
-      const items = Array.isArray(res) ? res : ((res as { data?: unknown })?.data as Exercise[]) ?? ((res as { items?: unknown })?.items as Exercise[]) ?? [];
-      const s = exercisesAtom.get();
-      exercisesAtom.set({ ...s, items, status: "idle", message: "" });
-      applyFilter(exercisesAtom.get());
-      exercisesAtom.set({ ...exercisesAtom.get() });
-      void prefetchExerciseMedia(exercisesAtom.get().filtered.slice(0, 60).map((e) => e.id));
-    } catch (e) {
-      exercisesAtom.set({ ...exercisesAtom.get(), status: "error", message: String(e) });
-    }
-  };
-
-  root.addEventListener("click", (event) => {
-    const target = event.target as HTMLElement;
-    const select = target.closest<HTMLElement>("[data-action='ex-select']");
-    if (select?.dataset.id) {
-      const id = select.dataset.id;
-      exercisesAtom.set({ ...exercisesAtom.get(), selectedId: id });
-      if (exerciseVideos[id] === undefined) {
-        void loadExerciseMedia(id, true).then((url) => {
-          exerciseVideos[id] = url ?? "";
-          exercisesAtom.set({ ...exercisesAtom.get() });
-        });
-      }
-      return;
-    }
-    if (target.closest("[data-action='ex-apply']")) {
-      const s = exercisesAtom.get();
-      exercisesAtom.set({
-        ...s,
-        search: root.querySelector<HTMLInputElement>("#ex-search")?.value ?? "",
-        bodyPart: root.querySelector<HTMLSelectElement>("#ex-bodypart")?.value ?? "",
-        equipment: root.querySelector<HTMLSelectElement>("#ex-equip")?.value ?? "",
-        hasImage: root.querySelector<HTMLSelectElement>("#ex-hasimg")?.value ?? "",
-      });
-      applyFilter(exercisesAtom.get());
-      exercisesAtom.set({ ...exercisesAtom.get() });
-    }
-  });
-
-  void load();
-  const unsubs = [exercisesAtom.subscribe(render), exercisesAtom.subscribe((s) => progress.show(s.selectedId))];
-  return () => {
-    unsubs.forEach((unsub) => unsub());
-    progress.dispose();
-  };
 }

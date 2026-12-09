@@ -37,6 +37,13 @@ export interface InPlace<T> {
   remove?: { consequence: (row: T) => string; run: (row: T) => Promise<unknown> };
 }
 
+export interface Group {
+  key: string;
+  title: string;
+  /** On the right, such as a day's total. */
+  detail?: string;
+}
+
 export interface ListPage<T> {
   view: ViewId;
   title: string;
@@ -45,6 +52,11 @@ export interface ListPage<T> {
   columns: Column<T>[];
   id: (row: T) => string;
   load: () => Promise<T[]>;
+  /** The group a row is in, null for none. Its heading is drawn where the key
+   *  changes, so `load` returns the rows of a group together. */
+  group?: (row: T) => Group | null;
+  /** Words after the count while nothing is filtered: "13 trained". */
+  countNote?: (rows: T[]) => string;
   /** What the search looks in. */
   text: (row: T) => string;
   filters?: Filter<T>[];
@@ -114,6 +126,9 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
     return `<tr data-id="${id}"${edit ? "" : ` class="ui-opens"`}>${cells.join("")}</tr>`;
   };
 
+  const groupHtml = (g: Group): string =>
+    `<tr class="ui-group"><th scope="rowgroup" colspan="${width}"><div><span>${escapeHtml(g.title)}</span>${g.detail ? `<span>${escapeHtml(g.detail)}</span>` : ""}</div></th></tr>`;
+
   const render = (): void => {
     for (const f of page.filters ?? []) {
       const select = view.querySelector<HTMLSelectElement>(`[data-filter='${CSS.escape(f.name)}']`)!;
@@ -128,9 +143,18 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
     state.order = rows.map(page.id);
     const total = state.rows?.length ?? 0;
     const noun = (n: number): string => `${n.toLocaleString()} ${page.noun[n === 1 ? 0 : 1]}`;
-    slot("count").textContent = !state.rows ? "" : rows.length === total ? noun(total) : `${rows.length.toLocaleString()} of ${noun(total)}`;
+    slot("count").textContent = !state.rows ? "" : rows.length === total ? [noun(total), total ? page.countNote?.(state.rows) : ""].filter(Boolean).join(", ") : `${rows.length.toLocaleString()} of ${noun(total)}`;
 
-    body.innerHTML = rows.slice(0, state.drawn).map(rowHtml).join("");
+    let group: string | null = null;
+    body.innerHTML = rows
+      .slice(0, state.drawn)
+      .map((row) => {
+        const g = page.group?.(row) ?? null;
+        const heading = g && g.key !== group ? groupHtml(g) : "";
+        group = g?.key ?? null;
+        return heading + rowHtml(row);
+      })
+      .join("");
     if (editor) placeEditor(editor);
     slot("problem").innerHTML = problem(failure);
     const blank = state.rows !== null && rows.length === 0 && !editor;

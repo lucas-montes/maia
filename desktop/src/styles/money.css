@@ -1,0 +1,570 @@
+/* Money: Transactions, Accounts and one account, and the drawings of
+   ui/breakdown.ts (split bars, blocks, flows). */
+
+@layer components {
+  /* ---- Breakdowns ---- */
+
+  .ui-split {
+    display: flex;
+    gap: 2px;
+    height: 0.75rem;
+    border-radius: 0.375rem;
+    overflow: hidden;
+  }
+  .ui-key {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1.125rem;
+    margin-top: 0.5rem;
+    color: var(--p-muted);
+  }
+  .ui-key span {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+  }
+  .ui-key i {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 2px;
+  }
+  .ui-key strong {
+    color: var(--p-fg);
+    font-weight: 500;
+  }
+
+  .ui-blocks {
+    display: flex;
+    height: 100%;
+  }
+  .ui-blocks-row,
+  .ui-blocks-column {
+    display: flex;
+    gap: 3px;
+    min-width: 0;
+    min-height: 0;
+  }
+  .ui-blocks-column {
+    flex-direction: column;
+  }
+  .ui-blocks > div {
+    width: 100%;
+  }
+  .ui-block {
+    min-width: 0;
+    min-height: 0;
+    padding: 0.125rem 0.5rem;
+    border-radius: 0.375rem;
+    color: var(--p-fg);
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .ui-block strong {
+    font-weight: 600;
+  }
+  .ui-block small {
+    display: block;
+    font-size: 0.75rem;
+    opacity: 0.85;
+  }
+  .money-blocks {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .money-blocks > .ui-blocks {
+    height: 10.5rem;
+  }
+  .money-blocks.is-big > .ui-blocks {
+    height: 15rem;
+  }
+  .money-blocks.is-big .ui-block {
+    padding: 0.5rem 0.75rem;
+  }
+
+  .ui-flow {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .ui-flow text {
+    fill: var(--p-muted);
+    font-size: 0.8125rem;
+  }
+  .ui-flow .ui-flow-name {
+    fill: var(--p-fg);
+  }
+  .ui-flow-account {
+    fill: var(--p-fg);
+  }
+
+  /* ---- Shared ---- */
+
+  .money-figures {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.75rem 3rem;
+  }
+  .money-figures > div {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+  }
+  .money-figures p {
+    margin: 0;
+  }
+  .money-figures strong {
+    font-size: 2rem;
+    line-height: 2.375rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  .money-figures b {
+    font-size: 1.375rem;
+    line-height: 2rem;
+    font-weight: 600;
+  }
+  .money-figures small,
+  .money-strip small,
+  .money-came small {
+    color: var(--p-muted);
+    font-size: 0.75rem;
+  }
+  .money-aside {
+    margin-left: auto;
+  }
+  .money-section > header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin-bottom: 0.5rem;
+  }
+  .money-section h2,
+  .money-strip h2,
+  .money-about h2 {
+    margin: 0;
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+  .money-amount small {
+    display: block;
+    color: var(--p-muted);
+    font-size: 0.75rem;
+  }
+  .money-in {
+    color: var(--p-success-text);
+  }
+  .money-move {
+    color: var(--p-muted);
+  }
+  .money-line {
+    flex: none;
+    height: 10rem;
+  }
+
+  /* ---- Transactions ---- */
+
+  .app-main-scroll:has(> div > .money-page) {
+    padding: 0;
+  }
+  .money-page {
+    display: flex;
+    flex: 1 0 auto;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .money-periods {
+    position: sticky;
+    top: 0;
+    display: flex;
+    flex: 0 0 14.5rem;
+    flex-direction: column;
+    gap: 2px;
+    height: 100vh;
+    padding: 1rem 0.75rem;
+    border-right: 1px solid var(--p-hairline);
+    overflow-y: auto;
+  }
+  .money-periods h1 {
+    margin: 0 0 0.5rem;
+    padding: 0.25rem 0.75rem;
+    font-size: 1.125rem;
+    line-height: 1.5rem;
+    font-weight: 600;
+  }
+  .money-periods > div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .money-period {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    height: 2.25rem;
+    padding: 0 0.75rem;
+    border-radius: 0.5rem;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+  }
+  .money-period.is-month {
+    padding-left: 1.5rem;
+    font-weight: 400;
+  }
+  .money-period span:last-child {
+    color: var(--p-muted);
+    font-weight: 400;
+  }
+  .money-period:hover {
+    background: var(--p-surface);
+  }
+  .money-period[aria-pressed="true"] {
+    background: var(--p-surface2);
+  }
+  .money-main {
+    flex: 1;
+    min-width: 0;
+    gap: 1.25rem;
+    padding: 1rem 1.5rem 1.5rem;
+  }
+  .money-main > [data-slot="summary"] {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+  .money-bars {
+    display: flex;
+    gap: 0.375rem;
+    overflow-x: auto;
+  }
+  .money-bars button {
+    flex: 1 0 2.25rem;
+    padding: 0.375rem 0 0.25rem;
+    border-radius: 0.5rem;
+    color: var(--p-muted);
+    font-size: 0.75rem;
+    cursor: pointer;
+  }
+  .money-bars button:hover {
+    background: var(--p-surface);
+  }
+  .money-bars button > span {
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    gap: 3px;
+    height: 7.5rem;
+    margin-bottom: 0.375rem;
+  }
+  .money-bars i {
+    width: 32%;
+    max-width: 1.5rem;
+    min-height: 1px;
+    border-radius: 3px 3px 0 0;
+  }
+  .money-bars .is-in {
+    background: var(--p-success);
+  }
+  .money-bars .is-out {
+    background: var(--p-accent);
+  }
+  .money-went {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+    gap: 0.125rem 2.5rem;
+  }
+  .money-went > div {
+    display: grid;
+    grid-template-columns: minmax(0, 9rem) minmax(2rem, 1fr) 4rem 2.75rem;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 1.75rem;
+  }
+  .money-went span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .money-went i {
+    height: 0.5rem;
+    border-radius: 0.25rem;
+    background: var(--p-accent);
+  }
+  .money-went i.is-others {
+    background: var(--p-muted);
+  }
+  /* One line a row: the bank's long wording is cut, and shown whole when the row opens. */
+  .money-table {
+    table-layout: fixed;
+  }
+  .money-table th:nth-child(1) {
+    width: 8rem;
+  }
+  .money-table th:nth-child(3) {
+    width: 9rem;
+  }
+  .money-table th:nth-child(4) {
+    width: 12rem;
+  }
+  .money-table th:nth-child(5) {
+    width: 4.5rem;
+  }
+  .money-table th:nth-child(6) {
+    width: 7.5rem;
+  }
+  .money-table td:first-child {
+    font-weight: 400;
+    white-space: nowrap;
+  }
+  .money-cut {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .money-cut > :first-child,
+  div.money-cut {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .money-row {
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+  }
+  .money-table tr.is-open {
+    background: var(--p-surface);
+  }
+  .money-table tbody .money-more:hover {
+    background: none;
+  }
+  .money-more td {
+    padding: 0 0 0.375rem;
+  }
+  .money-more td > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.5rem;
+    padding: 0.75rem 1rem;
+    border-radius: 0 0 0.5rem 0.5rem;
+    background: var(--p-surface);
+  }
+  .money-more td > div > span {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    min-width: 0;
+  }
+  .money-more small {
+    color: var(--p-muted);
+    font-size: 0.75rem;
+  }
+  .money-more .ui-button {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  /* ---- Accounts ---- */
+
+  .money-accounts {
+    gap: 1rem;
+  }
+  .money-strip {
+    display: grid;
+    grid-template-columns: 12rem minmax(0, 1.7fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 1rem 2.5rem;
+    padding: 1.25rem 0;
+    border-top: 1px solid var(--p-hairline);
+  }
+  .money-strip-figure {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .money-strip h2 {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .money-strip h2 i {
+    width: 0.625rem;
+    height: 0.625rem;
+    border-radius: 3px;
+  }
+  .money-strip-figure strong {
+    font-size: 2rem;
+    line-height: 2.375rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  .money-strip-visual {
+    display: flex;
+    flex-direction: column;
+    gap: 1.125rem;
+    min-width: 0;
+  }
+  .money-came p {
+    margin: 0 0 0.5rem;
+  }
+  .money-came strong {
+    font-weight: 500;
+  }
+  .money-strip-accounts,
+  .money-links {
+    display: flex;
+    flex-direction: column;
+  }
+  .money-strip-accounts a,
+  .money-links a {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    min-height: 3rem;
+    padding: 0 0.75rem;
+    border-radius: 0.375rem;
+  }
+  .money-links a {
+    min-height: 2.25rem;
+    padding: 0;
+  }
+  .money-strip-accounts a > span:first-child {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .money-strip-accounts a:hover {
+    background: var(--p-surface);
+  }
+  .money-links a:hover span:first-child {
+    text-decoration: underline;
+  }
+
+  .money-account {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: 20rem minmax(0, 1fr);
+    gap: 1.5rem;
+  }
+  .money-about {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    padding-right: 1.5rem;
+    border-right: 1px solid var(--p-hairline);
+  }
+  .money-about .ui-facts {
+    padding: 0;
+    background: none;
+  }
+  .money-about .ui-facts dt {
+    color: var(--p-muted);
+  }
+  .money-about .ui-facts dd {
+    text-align: left;
+  }
+  .money-about h2 {
+    margin-bottom: 0.25rem;
+  }
+  .money-rest {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+    min-width: 0;
+  }
+  .money-switch {
+    display: flex;
+    padding: 2px;
+    border-radius: 0.5625rem;
+    background: var(--p-surface);
+  }
+  .money-switch button {
+    height: 1.75rem;
+    padding: 0 0.75rem;
+    border-radius: 0.4375rem;
+    font-size: 0.8125rem;
+    cursor: pointer;
+  }
+  .money-switch [aria-pressed="true"] {
+    background: var(--p-surface2);
+  }
+  .money-scroll {
+    overflow-x: auto;
+  }
+  .money-scroll > .ui-table {
+    min-width: 34rem;
+  }
+  .money-scroll th {
+    position: static;
+  }
+  .money-opening {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+    align-items: end;
+    gap: 0.75rem;
+    padding: 1rem;
+    border-radius: 0.75rem;
+    background: var(--p-surface);
+  }
+  .money-opening .ui-field {
+    background-color: var(--p-bg);
+  }
+  .money-opening > p {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+
+  @container main (max-width: 66rem) {
+    .money-strip {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+    .money-strip-figure {
+      grid-column: 1 / -1;
+    }
+  }
+  @container main (max-width: 56rem) {
+    .money-account {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .money-rest {
+      order: -1;
+    }
+    .money-about {
+      padding-right: 0;
+      border-right: 0;
+    }
+    .money-periods {
+      flex-basis: 11rem;
+    }
+  }
+  @container main (max-width: 44rem) {
+    .money-page {
+      flex-direction: column;
+    }
+    .money-periods {
+      position: static;
+      flex-direction: row;
+      height: auto;
+      border-right: 0;
+      border-bottom: 1px solid var(--p-hairline);
+      overflow-x: auto;
+    }
+    .money-periods h1 {
+      display: none;
+    }
+    .money-strip {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+}

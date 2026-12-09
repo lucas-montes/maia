@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use maia_read::Config as SyncConfig;
 use maia_read::notes::{self, Note};
 use maia_read::receipts::{self, Receipt};
-use maia_read::{dashboard, finance, insights, nutrition, overview, tasks, urls, workouts};
+use maia_read::{dashboard, exercises, finance, insights, nutrition, overview, tasks, urls, workouts};
 
 /// Shared application state managed by Tauri.
 struct AppState {
@@ -704,6 +704,18 @@ fn list_exercises(state: tauri::State<AppState>) -> CommandResult<Vec<serde_json
     read(&state, workouts::exercises)
 }
 
+/// The catalogue without its long texts, each exercise with its completed sets.
+#[tauri::command]
+fn list_trained_exercises(state: tauri::State<AppState>) -> CommandResult<Vec<exercises::ExerciseRow>> {
+    read(&state, exercises::list)
+}
+
+/// Null when there is no such exercise.
+#[tauri::command]
+fn get_exercise(state: tauri::State<AppState>, id: String) -> CommandResult<Option<exercises::ExerciseDetail>> {
+    read(&state, |conn| exercises::detail(conn, &id))
+}
+
 #[tauri::command]
 fn list_ingredients(state: tauri::State<AppState>) -> CommandResult<Vec<serde_json::Value>> {
     read(&state, nutrition::ingredients)
@@ -769,17 +781,6 @@ fn list_fx_rate_codes(state: tauri::State<AppState>) -> CommandResult<serde_json
 // ---- Insights commands ----
 //
 // Every chart on the Insights screen reads from `maia_read::insights`.
-
-#[tauri::command]
-fn exercise_progression(
-    state: tauri::State<AppState>,
-    // camelCase to match the JS invoke arg literally, per house style (see
-    // `add_template_set`'s `templateExerciseId` etc.) -- this binding is not
-    // auto-converted from the frontend's argument key.
-    exerciseId: String,
-) -> CommandResult<Vec<serde_json::Value>> {
-    read(&state, |conn| insights::exercise_progression(conn, &exerciseId))
-}
 
 #[tauri::command]
 fn exercise_volume(state: tauri::State<AppState>, period: String) -> CommandResult<Vec<serde_json::Value>> {
@@ -2577,6 +2578,8 @@ pub fn run() {
             delete_url,
             mark_url_read,
             list_exercises,
+            list_trained_exercises,
+            get_exercise,
             list_ingredients,
             list_stores,
             list_meals,
@@ -2602,7 +2605,6 @@ pub fn run() {
             set_account_identity,
             list_fx_rates,
             list_fx_rate_codes,
-            exercise_progression,
             exercise_volume,
             nutrition_calories,
             nutrition_macros,

@@ -11,6 +11,7 @@
 
 pub mod config;
 pub mod dashboard;
+pub mod exercises;
 pub mod finance;
 pub mod insights;
 pub mod mail;
@@ -21,8 +22,8 @@ pub mod pricing;
 pub mod receipts;
 mod rows;
 pub mod sources;
-pub mod tasks;
 pub mod sync;
+pub mod tasks;
 pub mod trades;
 pub mod urls;
 pub mod workouts;
@@ -64,8 +65,8 @@ mod tests {
         drop(maia::db::init_db(&path).unwrap());
         let conn = open_read_only(&path).unwrap();
 
-        mail::accounts(&conn).unwrap();
         assert!(sync::times(&conn).unwrap().phone.is_none());
+        mail::accounts(&conn).unwrap();
         mail::labels(&conn).unwrap();
         mail::messages(&conn, &mail::MessageFilter::default()).unwrap();
         assert!(mail::message(&conn, "x").unwrap().is_none());
@@ -84,6 +85,8 @@ mod tests {
         dashboard::counts(&conn);
         overview::overview(&conn, &chrono::Local::now()).unwrap();
         workouts::exercises(&conn).unwrap();
+        exercises::list(&conn).unwrap();
+        assert!(exercises::detail(&conn, "x").unwrap().is_none());
         workouts::templates(&conn).unwrap();
         workouts::workouts(&conn).unwrap();
         assert!(workouts::workout(&conn, "x").unwrap().is_none());
@@ -108,7 +111,6 @@ mod tests {
         finance::positions(&conn).unwrap();
         finance::fx_rates(&conn, "EUR", &finance::FxRateFilter::default()).unwrap();
         finance::fx_rate_codes(&conn, "EUR").unwrap();
-        insights::exercise_progression(&conn, "x").unwrap();
         insights::exercise_volume(&conn, "week").unwrap();
         insights::nutrition_calories(&conn, "week").unwrap();
         insights::nutrition_macros(&conn, "week").unwrap();

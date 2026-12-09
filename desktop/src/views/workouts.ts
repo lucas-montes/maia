@@ -1,4 +1,5 @@
 import { api, type WorkoutDetail } from "../lib/api";
+import { goTo } from "../lib/address";
 import { escapeHtml, setHtml } from "../lib/dom";
 import { refreshIcons } from "../lib/icons";
 import { workoutsAtom } from "../lib/stores";
@@ -63,7 +64,7 @@ function workoutDetail(d: WorkoutDetail): string {
 }
 
 /** Workouts — read-only list plus a per-workout detail (managed on mobile). */
-export function mount(root: HTMLElement): () => void {
+export function mount(root: HTMLElement, item: string | null): () => void {
   root.innerHTML = `
     <div data-slot="content"></div>
   `;
@@ -129,11 +130,15 @@ export function mount(root: HTMLElement): () => void {
     const target = event.target as HTMLElement;
     if (target.closest<HTMLElement>("[data-action='workout-back']")) {
       workoutsAtom.set({ ...workoutsAtom.get(), detailId: null, detail: null, detailStatus: "idle", detailMessage: "" });
+      if (item !== null) goTo("workouts");
       return;
     }
     const row = target.closest<HTMLElement>("[data-workout-id]");
     if (row?.dataset.workoutId) void openDetail(row.dataset.workoutId);
   });
+
+  // Opened by its address, as from an exercise.
+  if (item !== null) void openDetail(item);
 
   const load = async (): Promise<void> => {
     try {

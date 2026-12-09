@@ -1,4 +1,4 @@
-import Chart from "chart.js/auto";
+import { formatAddress } from "../lib/address";
 import {
   api,
   isEnvelopeFailure,
@@ -9,15 +9,21 @@ import {
   type Position,
   type StatementSummary,
 } from "../lib/api";
-import { buildAccountTree, rootsForLeaf } from "../lib/accountTree";
+import { rootsForLeaf } from "../lib/accountTree";
+import { el, escapeHtml } from "../lib/dom";
+import { guardForm } from "../lib/leave";
+import { balanceSeries, cents, effect, flow, signed, whole } from "../lib/money";
 import { heldAtCost, positionCells } from "../lib/positions";
-import { axisColors, chartAccent, chartFill } from "../lib/chartTheme";
-import { escapeHtml, formatEpoch, setHtml } from "../lib/dom";
-import { refreshIcons } from "../lib/icons";
-import { accountsAtom } from "../lib/stores";
-import { panelClose, panelOpen, statusBanner } from "./shared";
+import { blocks, flowChart, splitBar } from "../ui/breakdown";
+import { datedLine, type DrawnChart } from "../ui/chart";
+import { parseNumber } from "../ui/form";
+import { mountItemPage } from "../ui/itemPage";
+import { listState } from "../ui/listState";
+import { button, emptyList, errorText, facts, problem } from "../ui/parts";
 
-type Period = "day" | "week" | "month";
+/* Accounts: all of them by what the money is for (to spend, put away,
+   invested), then the institutions they belong to. An account opens as its
+   own page, which for securities shows the holdings. */
 
 const SOURCE_LABELS: Record<string, string> = {
   credit_agricole: "Crédit Agricole",
@@ -25,900 +31,540 @@ const SOURCE_LABELS: Record<string, string> = {
   firstrade: "Firstrade",
 };
 
-/** Account types: what an account *holds* — cash, savings, or securities.
- *
- *  The server owns this vocabulary. It sends the type down in the pull and
- *  only accepts one it knows in a push, so offering anything else here would
- *  be an edit the server silently ignores. The list keeps the account's
- *  current type visible even when it is outside this set, so a legacy account
- *  still shows what it is. */
+/** What an account holds. The server owns this vocabulary and ignores any
+ *  other type in a push; an account keeps showing a type outside it. */
 const ACCOUNT_TYPES = ["cash", "savings", "securities"];
+const KINDS = ["bank", "broker", "neobank"];
 
-/** Amount with its currency code, signed for the account the row belongs to.
- *  Income and inbound transfers show `+`; expenses and outbound transfers
- *  show `−`; rows already in base currency use their base amount, foreign
- *  currency keeps its own. */
-function signedAmount(
-  tx: FinanceTransaction,
-  accountId: string,
-  baseCurrency: string,
-): { value: number; currency: string } {
-  let inbound: boolean;
-  switch (tx.type) {
-    case "income":
-      inbound = tx.accountId === accountId;
-      break;
-    case "transfer":
-      inbound = tx.toAccountId === accountId;
-      break;
-    default:
-      inbound = false;
-  }
-  // Rows already in base currency fold into amount_base, which is what
-  // balances are kept in; foreign rows show their original amount.
-  const magnitude = tx.currencyCode === baseCurrency ? tx.amountBase : tx.amount;
-  return { value: inbound ? magnitude : -Math.abs(magnitude), currency: tx.currencyCode };
+type Group = "cash" | "savings" | "securities";
+const GROUPS: { group: Group; title: string; words: string; color: string }[] = [
+  { group: "cash", title: "Cash", words: "Ready to spend", color: "var(--p-data-1)" },
+  { group: "savings", title: "Savings", words: "Put away", color: "var(--p-data-2)" },
+  { group: "securities", title: "Securities", words: "Invested, at what you paid", color: "var(--p-data-3)" },
+];
+
+function groupOf(a: Pick<FinanceAccount, "type">): Group {
+  return a.type === "savings" || a.type === "securities" ? a.type : "cash";
 }
 
-type SeriesPoint = { bucket: string; balance: number };
+const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+const YEAR = 365 * 864e5;
 
-/** Accounts — the real list: computed balance per account, click-through to
- *  everything that matters for it (transactions, the statements that filled
- *  it, its balance history). */
-export function mount(root: HTMLElement): () => void {
-  /** Open account detail; `null` shows the list. Local to the view (like the
-   *  statements view's state) so re-renders keep the selection alive. */
-  let selectedId: string | null = null;
-  /** The account whose edit panel is open, when one is. */
-  let editingAccountId: string | null = null;
-  /** The root whose name is being edited, when one is. */
-  let renamingRootId: string | null = null;
-  /** Whether the "new root" form is open. */
-  let newRootOpen = false;
-  let baseCurrency = "EUR";
-  let statementItems: StatementSummary[] = [];
-  let transactionItems: FinanceTransaction[] = [];
-  let rootItems: FinanceAccountRoot[] = [];
-  let positionItems: Position[] = [];
-  /** The symbol whose opening position is being stated; `""` for a new one,
-   *  `null` when the form is closed. */
-  let openingSymbol: string | null = null;
-  let chart: Chart<any, any, any> | null = null;
-  let series: SeriesPoint[] = [];
-  let seriesPeriod: Period = "month";
+interface Money {
+  accounts: FinanceAccount[];
+  roots: FinanceAccountRoot[];
+  transactions: FinanceTransaction[];
+  positions: Position[];
+  statements: StatementSummary[];
+  base: string;
+}
 
-  root.innerHTML = `
-    ${panelOpen("Accounts", "Balances and history across your accounts")}
-      <div data-slot="status"></div>
-      <div data-slot="content"></div>
-    ${panelClose}
-  `;
-  const statusEl = root.querySelector("[data-slot='status']") as HTMLElement;
-  const contentEl = root.querySelector("[data-slot='content']") as HTMLElement;
+/** Everything both pages show. Only the accounts must load; without the rest
+ *  the page shows less, not nothing. */
+async function loadMoney(): Promise<Money> {
+  const [accounts, roots, transactions, positions, statements, base] = await Promise.allSettled([
+    api.listAccounts(),
+    api.listAccountRoots(),
+    api.listTransactions(),
+    api.listPositions(),
+    api.listStatements({}),
+    api.getBaseCurrency(),
+  ] as const);
+  if (accounts.status === "rejected") throw accounts.reason;
+  const fail = isEnvelopeFailure(accounts.value);
+  if (fail) throw new Error(fail);
+  const ok = <T,>(r: PromiseSettledResult<unknown>): T[] => (r.status === "fulfilled" && !isEnvelopeFailure(r.value) ? (unwrapList(r.value) as T[]) : []);
+  return {
+    accounts: ok<FinanceAccount>(accounts),
+    roots: ok<FinanceAccountRoot>(roots),
+    transactions: ok<FinanceTransaction>(transactions).sort((a, b) => b.date - a.date),
+    positions: positions.status === "fulfilled" && positions.value.success ? (positions.value.data ?? []) : [],
+    statements: statements.status === "fulfilled" ? ((statements.value as { data?: { items?: StatementSummary[] } }).data?.items ?? []) : [],
+    base: base.status === "fulfilled" && base.value.success && base.value.data ? base.value.data : "EUR",
+  };
+}
 
-  function accountById(id: string): FinanceAccount | undefined {
-    return accountsAtom.get().items.find((a) => a.id === id);
-  }
+const balanceOf = (accounts: FinanceAccount[]): number => accounts.reduce((s, a) => s + (Number.isFinite(a.balance) ? a.balance : 0), 0);
+const money = (n: number): string => (Number.isFinite(n) ? `${n < 0 ? "−" : ""}${cents(n)}` : "—");
 
-  function statementCount(id: string): number {
-    return statementItems.filter((s) => s.accountId === id).length;
-  }
+/** The holdings as blocks, at what they cost; those of unknown cost are said, not drawn. */
+function holdingsBlocks(positions: Position[], big: boolean): string {
+  const held = positions.filter((p) => p.quantity !== 0);
+  const bySymbol = new Map<string, number>();
+  for (const p of held) if (p.costBasis !== null && p.quantity > 0) bySymbol.set(p.symbol, (bySymbol.get(p.symbol) ?? 0) + p.costBasis);
+  // More sold than bought means the statements began after the first purchase.
+  const unknown = held.filter((p) => p.costBasis === null || p.quantity < 0).length;
+  const drawn = blocks(
+    [...bySymbol].map(([name, value]) => ({ name, value, detail: big ? `${whole(value)} paid` : undefined })),
+    "What the holdings cost, by share",
+  );
+  const note = unknown ? `<p class="ui-note">${unknown} holding${unknown === 1 ? " is" : "s are"} not drawn: what ${unknown === 1 ? "it" : "they"} cost is unknown until you add what was held before the first statement.</p>` : "";
+  return drawn || note ? `<div class="money-blocks${big ? " is-big" : ""}">${drawn}${note}</div>` : "";
+}
 
-  function transactionsOf(id: string): FinanceTransaction[] {
-    return transactionItems
-      .filter((t) => !t.isDraft && (t.accountId === id || t.toAccountId === id))
-      .sort((a, b) => b.date - a.date)
-      .slice(0, 25);
-  }
+// ---- The list ----
 
-  function statementsOf(id: string): StatementSummary[] {
-    return statementItems.filter((s) => s.accountId === id);
-  }
+function mountList(root: HTMLElement): () => void {
+  let data: Money | null = null;
+  let failure = "";
+  let closed = false;
+  const charts: DrawnChart[] = [];
+  /** The institution being renamed, "new" for a new one, or null. */
+  let editing: string | null = null;
+  let release: (() => void) | null = null;
 
-  function headlineBalance(value: number): string {
-    if (!Number.isFinite(value)) return "—";
-    return value.toLocaleString(undefined, {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
-  }
+  const view = el(`<div class="ui-page money-accounts"></div>`);
+  root.replaceChildren(view);
 
-  /** One account row: a leaf under a root, or an account with none. */
-  function accountRowHtml(ac: FinanceAccount): string {
-    const source = ac.source ? SOURCE_LABELS[ac.source] ?? ac.source : null;
-    const statements = statementCount(ac.id);
-    const negative = ac.balance < 0;
-    return `
-      <button class="list-row w-full text-left" type="button" data-account-id="${escapeHtml(ac.id)}">
-        <div class="flex flex-wrap items-center gap-2">
-          <span class="truncate text-sm font-medium text-ink-100">${escapeHtml(ac.name)}</span>
-          <span class="badge badge-ghost badge-xs">${escapeHtml(ac.type)}</span>
-          ${source ? `<span class="badge badge-xs badge-outline">${escapeHtml(source)}</span>` : ""}
-          ${statements > 0 ? `<span class="badge badge-xs badge-muted">${statements} statement${statements !== 1 ? "s" : ""}</span>` : ""}
-        </div>
-        <div class="text-sm font-mono ${negative ? "text-err-400" : "text-ok-400"}">
-          ${ac.balance < 0 ? "−" : ""}${headlineBalance(Math.abs(ac.balance))} ${escapeHtml(baseCurrency)}
-        </div>
-      </button>`;
-  }
+  const institutionName = (a: FinanceAccount): string => data?.roots.find((r) => r.id === a.rootId)?.name ?? "No institution";
 
-  /** A root and the accounts under it, with the root's total. */
-  function rootRowHtml(node: ReturnType<typeof buildAccountTree>["roots"][number]): string {
-    const { root, leaves, total } = node;
-    const renaming = renamingRootId === root.id;
-    const negative = total < 0;
-    return `
-      <div class="rounded-lg border border-base-300 bg-base-100">
-        <div class="flex flex-wrap items-center gap-2 px-3 py-2">
-          ${
-            renaming
-              ? `<input class="input input-bordered input-sm w-56" data-root-name-input="${escapeHtml(root.id)}" value="${escapeHtml(root.name)}" />`
-              : `<span class="text-sm font-medium text-ink-100">${escapeHtml(root.name)}</span>`
-          }
-          <span class="badge badge-ghost badge-xs">${escapeHtml(root.kind)}</span>
-          ${root.source ? `<span class="badge badge-xs badge-outline">${escapeHtml(SOURCE_LABELS[root.source] ?? root.source)}</span>` : ""}
-          <span class="flex-1"></span>
-          ${
-            renaming
-              ? `<button class="btn btn-primary btn-xs" type="button" data-action="root-rename-save" data-root-id="${escapeHtml(root.id)}">Save</button>
-                 <button class="btn btn-ghost btn-xs" type="button" data-action="root-rename-cancel">Cancel</button>`
-              : `<button class="btn btn-ghost btn-xs" type="button" data-action="root-rename" data-root-id="${escapeHtml(root.id)}">Rename</button>`
-          }
-          <span class="font-mono text-sm ${negative ? "text-err-400" : "text-ok-400"}">
-            ${total < 0 ? "−" : ""}${headlineBalance(Math.abs(total))} ${escapeHtml(baseCurrency)}
-          </span>
-        </div>
-        ${
-          leaves.length > 0
-            ? `<div class="space-y-0.5 border-t border-base-300 p-1">${leaves.map(accountRowHtml).join("")}</div>`
-            : `<div class="border-t border-base-300 px-3 py-2 text-xs text-ink-500">No accounts under this root yet.</div>`
-        }
-      </div>`;
-  }
-
-  function listHtml(items: FinanceAccount[]): string {
-    if (items.length === 0 && rootItems.length === 0) {
-      return `
-        <div class="rounded border border-surface-800 bg-base-100 p-4 text-sm text-ink-400">
-          No accounts yet. Import a statement on the
-          <a class="link" href="#/statements">Statements</a> page and its accounts appear here with their real balance.
-        </div>`;
+  const stripHtml = (d: Money, g: (typeof GROUPS)[number], accounts: FinanceAccount[]): string => {
+    const now = Date.now();
+    const series = balanceSeries(d.transactions, accounts, now - YEAR, now, 2);
+    let visual = "";
+    if (g.group === "cash") {
+      const f = flow(d.transactions, accounts.map((a) => a.id), now - YEAR, now, 6);
+      visual = f.cameTotal || f.wentTotal
+        ? `<div class="money-came"><p><strong>Came from</strong> <span class="ui-note">${whole(f.cameTotal)} in 12 months</span></p>${splitBar(f.came)}</div>
+           <div class="money-came"><p><strong>Went to</strong> <span class="ui-note">${whole(f.wentTotal)} in 12 months</span></p>${splitBar(f.went)}</div>`
+        : `<p class="ui-note">Nothing came in or went out in 12 months.</p>`;
+    } else if (g.group === "securities") {
+      const ids = new Set(accounts.map((a) => a.id));
+      visual = holdingsBlocks(d.positions.filter((p) => ids.has(p.accountId)), false) || `<p class="ui-note">No holdings yet.</p>`;
+    } else {
+      visual = `<div class="ui-chart money-line"><canvas data-group="${g.group}" role="img" aria-label="${escapeHtml(g.title)} over the last 12 months"></canvas></div>`;
     }
-    const tree = buildAccountTree(rootItems, items);
     return `
-      <div class="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
-        ${newRootFormHtml()}
-        ${tree.roots.map(rootRowHtml).join("")}
-        ${
-          tree.loose.length > 0
-            ? `<div class="rounded-lg border border-base-300 bg-base-100">
-                 <div class="px-3 py-2 text-xs text-ink-500">Not under a root</div>
-                 <div class="space-y-0.5 border-t border-base-300 p-1">${tree.loose.map(accountRowHtml).join("")}</div>
-               </div>`
-            : ""
-        }
-        <button class="btn btn-ghost btn-sm self-start" type="button" data-action="root-new">
-          ${newRootOpen ? "Cancel" : "New root"}
-        </button>
-      </div>`;
-  }
-
-  /** The form that makes a root: a name and what kind of institution it is. */
-  function newRootFormHtml(): string {
-    if (!newRootOpen) return "";
-    return `
-      <div class="rounded-lg border border-base-300 bg-base-100 p-3">
-        <h3 class="mb-2 text-sm font-medium text-ink-200">New root</h3>
-        <div class="flex flex-wrap items-end gap-2">
-          <label class="space-y-1">
-            <span class="text-xs text-ink-500">Name</span>
-            <input class="input input-bordered input-sm" data-new-root-name placeholder="e.g. Our money" />
-          </label>
-          <label class="space-y-1">
-            <span class="text-xs text-ink-500">Kind</span>
-            <select class="select select-bordered select-sm" data-new-root-kind>
-              ${["bank", "broker", "neobank"]
-                .map(
-                  (kind) =>
-                    `<option value="${kind}" ${kind === "neobank" ? "selected" : ""}>${kind}</option>`,
-                )
-                .join("")}
-            </select>
-          </label>
-          <button class="btn btn-primary btn-sm" type="button" data-action="root-create">Create</button>
+      <section class="money-strip" aria-label="${escapeHtml(g.title)}">
+        <div class="money-strip-figure">
+          <h2><i style="background: ${g.color}"></i>${escapeHtml(g.title)}</h2>
+          <strong>${whole(balanceOf(accounts))}</strong>
+          <small>${escapeHtml(g.words)}</small>
+          <small>${signed(series[2].value - series[0].value)} in 12 months</small>
         </div>
-        <p class="mt-2 text-xs text-ink-500">A root you make has no provider of its own, so it holds the accounts that have no number — the ones an import did not create.</p>
-      </div>`;
-  }
+        <div class="money-strip-visual">${visual}</div>
+        <div class="money-strip-accounts">${accounts
+          .map(
+            (a) =>
+              `<a href="${escapeHtml(formatAddress({ view: "accounts", item: a.id }))}"><span><span>${escapeHtml(a.name)}</span><small>${escapeHtml(institutionName(a))}</small></span><span class="ui-number">${money(a.balance)}</span></a>`,
+          )
+          .join("")}</div>
+      </section>`;
+  };
 
-  function transactionEntries(id: string): string {
-    const rows = transactionsOf(id).map((t) => {
-      const { value, currency } = signedAmount(t, id, baseCurrency);
-      const counterpart =
-        t.type === "transfer"
-          ? (t.accountId === id ? t.toAccountName : t.accountName) ?? "?"
-          : null;
-      const label = t.note || t.category || t.type;
-      return `
-        <tr>
-          <td class="whitespace-nowrap text-xs text-ink-400">${escapeHtml(formatEpoch(t.date))}</td>
-          <td>
-            <div class="text-sm text-ink-200">${escapeHtml(label)}</div>
-            ${counterpart ? `<div class="text-xs text-ink-500">↔ ${escapeHtml(counterpart)}</div>` : ""}
-          </td>
-          <td class="whitespace-nowrap text-right font-mono text-sm ${value >= 0 ? "text-ok-400" : "text-err-400"}">
-            ${value >= 0 ? "+" : "−"}${headlineBalance(Math.abs(value))} ${escapeHtml(currency)}
-          </td>
-        </tr>`;
-    });
-    return `
-      <div class="rounded border border-surface-800 bg-base-100 p-4">
-        <h3 class="mb-2 text-sm font-medium text-ink-200">Recent transactions</h3>
-        <table class="table table-sm w-full">
-          <thead><tr><th>Date</th><th>Description</th><th class="text-right">Effect</th></tr></thead>
-          <tbody>
-            ${rows.join("") || `<tr><td colspan="3" class="text-center text-sm text-ink-500">No transactions on this account.</td></tr>`}
-          </tbody>
-        </table>
-      </div>`;
-  }
-
-  function statementEntries(id: string): string {
-    const rows = statementsOf(id).map((s) => {
-      const period = s.periodStart && s.periodEnd ? `${s.periodStart} → ${s.periodEnd}` : "";
-      return `
-        <tr>
-          <td class="text-sm text-ink-200">${escapeHtml(`${s.institution} · ${s.accountName}`)}</td>
-          <td class="text-xs text-ink-500">${escapeHtml(period)}</td>
-          <td class="text-xs">${s.pendingCount} pending · ${s.importedCount} imported${s.errorCount > 0 ? ` · ${s.errorCount} failed` : ""}</td>
-          <td><span class="badge badge-ghost badge-xs">${escapeHtml(s.status)}</span></td>
-        </tr>`;
-    });
-    return `
-      <div class="rounded border border-surface-800 bg-base-100 p-4">
-        <div class="mb-2 flex items-center justify-between">
-          <h3 class="text-sm font-medium text-ink-200">Statements</h3>
-          ${statementsOf(id).length > 0 ? `<a class="btn btn-ghost btn-xs" href="#/statements">Open Statements</a>` : ""}
-        </div>
-        <table class="table table-sm w-full">
-          <thead><tr><th>Statement</th><th>Period</th><th>Entries</th><th>Status</th></tr></thead>
-          <tbody>
-            ${rows.join("") || `<tr><td colspan="4" class="text-center text-sm text-ink-500">No statement accounts under this account.</td></tr>`}
-          </tbody>
-        </table>
-      </div>`;
-  }
-
-  function editPanelHtml(ac: FinanceAccount): string {
-    const types = [...new Set([...ACCOUNT_TYPES, ac.type])];
-    return `
-      <div class="mt-3 space-y-3 border-t border-surface-800 pt-3">
-        <div class="grid grid-cols-2 gap-3 text-sm">
-          <label class="space-y-1">
-            <span class="text-xs text-ink-500">Name</span>
-            <input class="input input-bordered input-sm w-full" data-edit-field="name" value="${escapeHtml(ac.name)}" />
-          </label>
-          <label class="space-y-1">
-            <span class="text-xs text-ink-500">Type</span>
-            <select class="select select-bordered select-sm w-full" data-edit-field="type">
-              ${types
-                .map(
-                  (t) =>
-                    `<option value="${escapeHtml(t)}" ${t === ac.type ? "selected" : ""}>${escapeHtml(t)}</option>`,
-                )
-                .join("")}
-            </select>
-          </label>
-          <label class="space-y-1">
-            <span class="text-xs text-ink-500">Current balance (${escapeHtml(baseCurrency)})</span>
-            <input class="input input-bordered input-sm w-full font-mono" type="number" step="0.01" data-edit-field="balance" value="${Number(ac.balance.toFixed(2))}" />
-          </label>
-          <label class="space-y-1">
-            <span class="text-xs text-ink-500">Note</span>
-            <input class="input input-bordered input-sm w-full" data-edit-field="note" value="${escapeHtml(ac.note ?? "")}" />
-          </label>
-          <label class="space-y-1">
-            <span class="text-xs text-ink-500">Statement source</span>
-            <select class="select select-bordered select-sm w-full" data-edit-field="source">
-              <option value="" ${!ac.source ? "selected" : ""}>— none —</option>
-              ${Object.entries(SOURCE_LABELS)
-                .map(
-                  ([value, label]) =>
-                    `<option value="${escapeHtml(value)}" ${value === ac.source ? "selected" : ""}>${escapeHtml(label)}</option>`,
-                )
-                .join("")}
-            </select>
-          </label>
-          <label class="space-y-1">
-            <span class="text-xs text-ink-500">Account number at that source</span>
-            <input class="input input-bordered input-sm w-full font-mono" data-edit-field="externalId" value="${escapeHtml(ac.externalId ?? "")}" placeholder="e.g. 84890097587" />
-          </label>
-          <label class="space-y-1">
-            <span class="text-xs text-ink-500">Root</span>
-            <select class="select select-bordered select-sm w-full" data-edit-field="root">
-              <option value="" ${!ac.rootId ? "selected" : ""}>— not under a root —</option>
-              ${rootsForLeaf(rootItems, ac)
-                .map(
-                  (root) =>
-                    `<option value="${escapeHtml(root.id)}" ${root.id === ac.rootId ? "selected" : ""}>${escapeHtml(root.name)}</option>`,
-                )
-                .join("")}
-            </select>
-          </label>
-        </div>
-        <p class="text-xs text-ink-500">You set what the account holds today; the opening balance is derived from it and the net of this account's transactions.</p>
-        <p class="text-xs text-ink-500">The source and number say which provider account this is, so dropped statements land here instead of creating a new account. Changing them keeps this account's id and every transaction on it — only where the next import looks changes. Clear both to unlink.</p>
-        <p class="text-xs text-ink-500">The root says which institution the account belongs under. It can only go under a root of its own source: a Firstrade number on a Crédit Agricole leaf would say otherwise.</p>
-        <div class="flex justify-end gap-2">
-          <button class="btn btn-ghost btn-sm" type="button" data-action="account-edit-cancel">Cancel</button>
-          <button class="btn btn-primary btn-sm" type="button" data-action="account-edit-save" data-account-id="${escapeHtml(ac.id)}">Save</button>
-        </div>
-      </div>`;
-  }
-
-  /** The holdings of a securities account, at average cost, with the form
-   *  that states what it held before its trades. Money the trades cannot
-   *  account for reads "unknown", and the row offers an opening position. */
-  function positionsHtml(ac: FinanceAccount): string {
-    if (ac.type !== "securities") return "";
-    const held = positionItems.filter((p) => p.accountId === ac.id);
-    const totals = [...heldAtCost(held).entries()]
-      .map(([currency, total]) =>
-        total === null ? `unknown ${escapeHtml(currency)}` : `${headlineBalance(total)} ${escapeHtml(currency)}`,
-      )
-      .join(" · ");
-    const rows = held
-      .map((p) => {
-        const cells = positionCells(p);
-        return `
-          <tr>
-            <td class="font-medium text-ink-100">${escapeHtml(p.symbol)}</td>
-            <td class="text-right font-mono">${escapeHtml(cells.shares)}</td>
-            <td class="text-right font-mono">${escapeHtml(cells.averagePrice)}</td>
-            <td class="text-right font-mono ${cells.needsOpening ? "text-warn-400" : ""}">${escapeHtml(cells.cost)}</td>
-            <td class="text-right font-mono">${escapeHtml(cells.realisedGain)}</td>
-            <td class="text-xs text-ink-500">${p.trades} trade${p.trades !== 1 ? "s" : ""}${p.opening ? ` · opening ${escapeHtml(String(p.opening.quantity))} on ${escapeHtml(formatEpoch(p.opening.asOf))}` : ""}</td>
-            <td class="text-right">
-              <button class="btn btn-ghost btn-xs" type="button" data-action="position-opening" data-symbol="${escapeHtml(p.symbol)}">${p.opening ? "Edit opening" : cells.needsOpening ? "Set opening" : "Opening"}</button>
-              ${p.opening ? `<button class="btn btn-ghost btn-xs" type="button" data-action="position-opening-clear" data-account-id="${escapeHtml(ac.id)}" data-symbol="${escapeHtml(p.symbol)}">Clear</button>` : ""}
-            </td>
-          </tr>`;
-      })
-      .join("");
-    const editing = openingSymbol !== null;
-    const current = held.find((p) => p.symbol === openingSymbol)?.opening ?? null;
-    const asOf = current ? new Date(current.asOf).toISOString().slice(0, 10) : "";
-    const form = editing
-      ? `
-        <div class="mt-3 grid grid-cols-2 gap-3 rounded border border-surface-800 p-3 md:grid-cols-4">
-          <label class="space-y-1">
-            <span class="text-xs text-ink-500">Symbol</span>
-            <input class="input input-bordered input-sm w-full uppercase" data-opening-field="symbol" value="${escapeHtml(openingSymbol ?? "")}" placeholder="INTC" />
-          </label>
-          <label class="space-y-1">
-            <span class="text-xs text-ink-500">Shares held</span>
-            <input class="input input-bordered input-sm w-full font-mono" type="number" step="any" min="0" data-opening-field="quantity" value="${current ? escapeHtml(String(current.quantity)) : ""}" />
-          </label>
-          <label class="space-y-1">
-            <span class="text-xs text-ink-500">What they cost in all</span>
-            <input class="input input-bordered input-sm w-full font-mono" type="number" step="0.01" min="0" data-opening-field="cost" value="${current ? escapeHtml(String(current.costBasis)) : ""}" />
-          </label>
-          <label class="space-y-1">
-            <span class="text-xs text-ink-500">Held at the end of</span>
-            <input class="input input-bordered input-sm w-full" type="date" data-opening-field="asOf" value="${escapeHtml(asOf)}" />
-          </label>
-          <p class="col-span-full text-xs text-ink-500">What the account held before the trades the statements show. Trades after this day are counted on top of it; the ones on or before it are already in it.</p>
-          <div class="col-span-full flex justify-end gap-2">
-            <button class="btn btn-ghost btn-sm" type="button" data-action="position-opening-cancel">Cancel</button>
-            <button class="btn btn-primary btn-sm" type="button" data-action="position-opening-save" data-account-id="${escapeHtml(ac.id)}">Save opening</button>
-          </div>
-        </div>`
-      : "";
-    return `
-      <div class="rounded border border-surface-800 bg-base-100 p-4">
-        <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <h3 class="text-sm font-medium text-ink-200">Positions <span class="font-normal text-ink-500">(average cost${totals ? ` · held at cost ${totals}` : ""})</span></h3>
-          ${!editing ? `<button class="btn btn-ghost btn-xs" type="button" data-action="position-opening" data-symbol="">State an opening position</button>` : ""}
-        </div>
-        ${held.length > 0
-          ? `<table class="table table-sm w-full">
-              <thead><tr><th>Symbol</th><th class="text-right">Shares</th><th class="text-right">Avg price</th><th class="text-right">Cost</th><th class="text-right">Realised</th><th></th><th></th></tr></thead>
-              <tbody>${rows}</tbody>
-            </table>`
-          : `<p class="text-sm text-ink-500">No trades booked into this account yet.</p>`}
-        ${form}
-      </div>`;
-  }
-
-  function detailHtml(ac: FinanceAccount): string {
-    const source = ac.source ? SOURCE_LABELS[ac.source] ?? ac.source : null;
-    const negative = ac.balance < 0;
-    const editing = editingAccountId === ac.id;
-    return `
-      <div class="min-h-0 flex-1 space-y-4 overflow-auto">
-        <button class="btn btn-ghost btn-sm" type="button" data-action="accounts-back">← Back to accounts</button>
-
-        <div class="rounded border border-surface-800 bg-base-100 p-4">
-          <div class="mb-3 flex flex-wrap items-center gap-2">
-            <h3 class="text-base font-medium text-ink-100">${escapeHtml(ac.name)}</h3>
-            <span class="badge badge-ghost badge-xs">${escapeHtml(ac.type)}</span>
-            ${source ? `<span class="badge badge-xs badge-outline">${escapeHtml(source)}</span>` : ""}
-            ${!editing ? `<button class="btn btn-ghost btn-xs ml-auto" type="button" data-action="account-edit" data-account-id="${escapeHtml(ac.id)}">
-              <i data-lucide="pencil" class="h-3.5 w-3.5"></i> Edit
-            </button>` : ""}
-          </div>
-          ${editing ? editPanelHtml(ac) : ""}
-          <div class="grid grid-cols-2 gap-3 text-sm">
-            <div><span class="text-ink-500">Current balance:</span> <span class="font-mono ${negative ? "text-err-400" : "text-ok-400"}">${ac.balance < 0 ? "−" : ""}${headlineBalance(Math.abs(ac.balance))} ${escapeHtml(baseCurrency)}</span></div>
-            <div><span class="text-ink-500">Opening balance:</span> <span class="font-mono text-ink-300">${headlineBalance(ac.openingBalance)} ${escapeHtml(baseCurrency)}</span></div>
-            ${ac.externalId ? `<div><span class="text-ink-500">Account number:</span> <span class="font-mono text-ink-300">${escapeHtml(ac.externalId)}</span></div>` : ""}
-            <div><span class="text-ink-500">Created:</span> <span class="text-ink-300">${escapeHtml(formatEpoch(ac.createdAt))}</span></div>
-          </div>
-        </div>
-
-        <div class="rounded border border-surface-800 bg-base-100 p-4">
-          <div class="mb-2 flex items-center justify-between">
-            <h3 class="text-sm font-medium text-ink-200">Balance over time</h3>
-            <div class="join">
-              ${(["day", "week", "month"] as Period[])
-                .map(
-                  (p) => `
-                <button class="btn btn-xs join-item ${seriesPeriod === p ? "btn-primary" : ""}" type="button" data-action="balance-period" data-period="${p}">${p}</button>`,
-                )
-                .join("")}
-            </div>
-          </div>
-          <div class="h-48"><canvas data-slot="balance-chart"></canvas></div>
-        </div>
-
-        ${positionsHtml(ac)}
-        ${transactionEntries(ac.id)}
-        ${statementEntries(ac.id)}
-      </div>`;
-  }
-
-  function render(): void {
-    const a = accountsAtom.get();
-    setHtml(statusEl, statusBanner(a));
-    const items = a.items as FinanceAccount[];
-    if (selectedId) {
-      const ac = accountById(selectedId);
-      if (!ac) {
-        selectedId = null;
-      } else {
-        setHtml(contentEl, detailHtml(ac));
-        refreshIcons(contentEl);
-        renderChart();
-        void loadSeries();
-        return;
+  const institutionsHtml = (d: Money): string => {
+    const row = (r: FinanceAccountRoot): string => {
+      const leaves = d.accounts.filter((a) => a.rootId === r.id);
+      if (editing === r.id) {
+        return `<tr class="ui-editing" data-root="${escapeHtml(r.id)}"><td><input class="ui-field" name="name" aria-label="Name" value="${escapeHtml(r.name)}" /></td><td>${escapeHtml(capital(r.kind))}</td><td class="ui-number">${leaves.length}</td><td class="ui-number">${money(balanceOf(leaves))}</td><td class="ui-row-actions"><div>${button({ label: "Cancel", action: "cancel" })}${button({ label: "Save", kind: "main", action: "save" })}</div></td></tr><tr class="ui-editing-errors"><td colspan="5" data-slot="error"></td></tr>`;
       }
-    }
-    setHtml(contentEl, listHtml(items));
-    refreshIcons(contentEl);
-  }
+      return `<tr data-root="${escapeHtml(r.id)}"><td>${escapeHtml(r.name)}</td><td class="ui-note">${escapeHtml(capital(r.kind))}${r.source ? ` · ${escapeHtml(SOURCE_LABELS[r.source] ?? r.source)}` : ""}</td><td class="ui-number">${leaves.length}</td><td class="ui-number">${money(balanceOf(leaves))}</td><td class="ui-row-actions"><div>${button({ label: "Rename", action: "rename" })}</div></td></tr>`;
+    };
+    const fresh =
+      editing === "new"
+        ? `<tr class="ui-editing" data-root="new"><td><input class="ui-field" name="name" aria-label="Name" placeholder="Name" /></td><td><select class="ui-field" name="kind" aria-label="Kind">${KINDS.map((k) => `<option value="${k}"${k === "neobank" ? " selected" : ""}>${capital(k)}</option>`).join("")}</select></td><td></td><td></td><td class="ui-row-actions"><div>${button({ label: "Cancel", action: "cancel" })}${button({ label: "Save", kind: "main", action: "save" })}</div></td></tr><tr class="ui-editing-errors"><td colspan="5" data-slot="error"></td></tr>`
+        : "";
+    const loose = d.accounts.filter((a) => !a.rootId || !d.roots.some((r) => r.id === a.rootId));
+    return `
+      <section class="money-section" aria-label="Institutions">
+        <header><h2>Institutions</h2></header>
+        <table class="ui-table">
+          <thead><tr><th scope="col">Name</th><th scope="col">Kind</th><th scope="col" class="ui-number">Accounts</th><th scope="col" class="ui-number">Total, ${escapeHtml(d.base)}</th><th class="ui-row-actions"><span class="sr-only">Actions</span></th></tr></thead>
+          <tbody>${fresh}${d.roots.map(row).join("")}</tbody>
+        </table>
+        ${loose.length ? `<p class="ui-note">Not under an institution: ${loose.map((a) => escapeHtml(a.name)).join(", ")}. Edit an account to file it under one.</p>` : ""}
+        <p class="ui-note">An institution you make has no provider of its own, so it holds the accounts an import did not create.</p>
+      </section>`;
+  };
 
-  // ---- Balance history chart ----
-
-  function renderChart(): void {
-    const canvas = contentEl.querySelector<HTMLCanvasElement>("[data-slot='balance-chart']");
-    if (!canvas) return;
-    // A re-render rebuilds the page; the previous instance's canvas is
-    // detached then, and updating it would draw into nothing.
-    if (chart && !chart.canvas.isConnected) {
-      chart.destroy();
-      chart = null;
-    }
-    const data = series.map((p) => p.balance);
-    const labels = series.map((p) => p.bucket);
-    if (chart) {
-      chart.data.labels = labels as never;
-      chart.data.datasets[0].data = data as never;
-      chart.update();
+  const render = (): void => {
+    charts.splice(0).forEach((c) => c.destroy());
+    const d = data;
+    const head = `<header class="ui-head"><h1>Accounts</h1>${button({ label: "New institution", kind: "main", action: "new" })}</header>${problem(failure)}`;
+    if (!d) {
+      view.innerHTML = head;
       return;
     }
-    chart = new Chart(canvas, {
-      type: "line",
-      data: {
-        labels: labels as never,
-        datasets: [
-          {
-            data: data as never,
-            borderColor: chartAccent,
-            backgroundColor: chartFill,
-            borderWidth: 2,
-            pointRadius: 0,
-            tension: 0.2,
-            fill: true,
-          },
-        ],
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: { legend: { display: false } },
-        scales: {
-          x: axisColors,
-          y: axisColors,
-        },
-      },
-    });
-  }
-
-  const loadSeries = async (): Promise<void> => {
-    const id = selectedId;
-    if (!id) return;
-    try {
-      const res = await api.financeAccountBalance(id, seriesPeriod);
-      if (selectedId !== id) return;
-      series = (unwrapList(res) as SeriesPoint[]) ?? [];
-      renderChart();
-    } catch {
-      // The chart already shows the last good series; a failure must not
-      // blank the detail page.
+    if (!d.accounts.length && !d.roots.length) {
+      view.innerHTML = head + emptyList("No accounts yet", "Import a statement on the Statements page, and its accounts show up here with their balance.");
+      return;
     }
+    const now = Date.now();
+    const total = balanceOf(d.accounts);
+    const year = balanceSeries(d.transactions, d.accounts, now - YEAR, now, 2);
+    const grouped = GROUPS.map((g) => ({ g, accounts: d.accounts.filter((a) => groupOf(a) === g.group) })).filter((x) => x.accounts.length);
+    listState("accounts").order = grouped.flatMap((x) => x.accounts.map((a) => a.id));
+    view.innerHTML = `${head}
+      <div class="money-figures">
+        <div><small>All accounts</small><p><strong>${whole(total)}</strong> <span class="ui-note">${escapeHtml(d.base)}</span></p></div>
+        <div><small>In 12 months</small><b>${signed(year[2].value - year[0].value)}</b></div>
+        ${d.accounts.some((a) => groupOf(a) === "securities") ? `<small class="money-aside">Securities count at what you paid for them</small>` : ""}
+      </div>
+      <div class="ui-split" aria-hidden="true">${grouped.map(({ g, accounts }) => `<i style="flex: ${Math.max(balanceOf(accounts), 0)} 1 0.25rem; background: ${g.color}"></i>`).join("")}</div>
+      ${grouped.map(({ g, accounts }) => stripHtml(d, g, accounts)).join("")}
+      ${institutionsHtml(d)}`;
+    for (const canvas of view.querySelectorAll<HTMLCanvasElement>("canvas[data-group]")) {
+      const accounts = d.accounts.filter((a) => groupOf(a) === canvas.dataset.group);
+      const points = balanceSeries(d.transactions, accounts, now - YEAR, now, 90);
+      charts.push(datedLine(canvas, { points: points.map((p) => ({ ...p, words: `${cents(p.value)} ${d.base}` })), from: now - YEAR, to: now, format: (v) => whole(v), dots: false, fill: true }));
+    }
+    view.querySelector<HTMLInputElement>(".ui-editing .ui-field")?.focus();
   };
 
-  // ---- Data ----
-
-  /** The transaction and statement lists drive badges on the list page and
-   *  the detail headings; a failure must not blank anything, so they are
-   *  loaded best-effort in one pass. */
-  const loadTransactionsAndStatements = async (): Promise<void> => {
-    const [trRes, stRes] = await Promise.allSettled([
-      api.listTransactions(),
-      api.listStatements({}),
-    ] as const);
-    if (trRes.status === "fulfilled" && !isEnvelopeFailure(trRes.value)) {
-      transactionItems = unwrapList(trRes.value) as FinanceTransaction[];
-    }
-    if (stRes.status === "fulfilled") {
-      const res = stRes.value as { data?: { items?: StatementSummary[] } };
-      statementItems = res.data?.items ?? [];
-    }
-    if (selectedId === null) render();
+  const stopEditing = (): void => {
+    release?.();
+    release = null;
+    editing = null;
   };
 
-  const load = async (): Promise<void> => {
-    accountsAtom.set({ ...accountsAtom.get(), status: "loading", message: "" });
-    try {
-      const [res, rootsRes] = await Promise.all([api.listAccounts(), api.listAccountRoots()]);
-      const failure = isEnvelopeFailure(res);
-      if (failure) {
-        accountsAtom.set({ ...accountsAtom.get(), status: "error", message: failure });
-        render();
-        return;
-      }
-      const data = (res as { data?: unknown })?.data ?? res;
-      // The roots are a view of the same accounts: a failure to read them
-      // leaves the tree flat rather than blank.
-      if (!isEnvelopeFailure(rootsRes)) {
-        rootItems = (unwrapList(rootsRes) as FinanceAccountRoot[]) ?? [];
-      }
-      accountsAtom.set({ ...accountsAtom.get(), items: Array.isArray(data) ? data : [], status: "idle", message: "" });
-    } catch (e) {
-      accountsAtom.set({ ...accountsAtom.get(), status: "error", message: String(e) });
-    }
+  const startEditing = (id: string): void => {
+    stopEditing();
+    editing = id;
     render();
+    const line = view.querySelector<HTMLElement>(".ui-editing");
+    const before = line ? [...line.querySelectorAll<HTMLInputElement>(".ui-field")].map((f) => f.value).join("\n") : "";
+    release = guardForm(() => (line ? [...line.querySelectorAll<HTMLInputElement>(".ui-field")].map((f) => f.value).join("\n") !== before : false));
   };
 
-  /** The holdings, derived locally by the server's own code. A failure leaves
-   *  the positions card empty rather than the accounts screen broken. */
-  const loadPositions = async (): Promise<void> => {
-    try {
-      const res = await api.listPositions();
-      if (res.success && res.data) positionItems = res.data;
-    } catch {
-      positionItems = [];
-    }
-    if (selectedId !== null) render();
-  };
-
-  /** States what the account held of a symbol before its trades. */
-  const saveOpening = async (accountId: string): Promise<void> => {
-    const field = (name: string): string =>
-      root.querySelector<HTMLInputElement>(`[data-opening-field="${name}"]`)?.value.trim() ?? "";
-    const symbol = field("symbol").toUpperCase();
-    const quantity = Number(field("quantity"));
-    const costBasis = Number(field("cost"));
-    const day = field("asOf");
-    if (!symbol || !(quantity > 0) || !(costBasis >= 0) || !day) {
-      accountsAtom.set({
-        ...accountsAtom.get(),
-        status: "error",
-        message: "An opening position needs a symbol, the shares held, what they cost and the day",
-      });
+  const save = async (): Promise<void> => {
+    const line = view.querySelector<HTMLElement>(".ui-editing");
+    const error = view.querySelector<HTMLElement>("[data-slot='error']");
+    if (!line || !error || !editing) return;
+    const name = line.querySelector<HTMLInputElement>("[name='name']")?.value.trim() ?? "";
+    if (!name) {
+      error.textContent = "Name: fill this in";
       return;
     }
-    const [year, month, date] = day.split("-").map(Number);
-    const asOf = Date.UTC(year, month - 1, date);
-    accountsAtom.set({ ...accountsAtom.get(), status: "saving", message: "" });
+    const saveButton = line.querySelector<HTMLButtonElement>("[data-action='save']");
+    if (saveButton) saveButton.disabled = true;
     try {
-      const res = await api.setOpeningPosition({ accountId, symbol, quantity, costBasis, asOf });
-      if (!res.success) {
-        accountsAtom.set({ ...accountsAtom.get(), status: "error", message: res.error ?? "Could not save the opening position" });
-        return;
-      }
-      openingSymbol = null;
-      await loadPositions();
-      accountsAtom.set({ ...accountsAtom.get(), status: "saved", message: `Opening position of ${symbol} saved.` });
+      const res =
+        editing === "new"
+          ? await api.createAccountRoot({ name, kind: line.querySelector<HTMLSelectElement>("[name='kind']")?.value ?? "neobank" })
+          : await api.renameAccountRoot({ id: editing, name });
+      if (!res.success) throw new Error(res.error ?? "no answer");
+      stopEditing();
+      await load();
     } catch (e) {
-      accountsAtom.set({ ...accountsAtom.get(), status: "error", message: String(e) });
+      if (saveButton) saveButton.disabled = false;
+      error.textContent = `Not saved: ${errorText(e)}`;
     }
   };
 
-  /** Forgets an opening position: the holding goes back to the trades alone. */
-  const clearOpening = async (accountId: string, symbol: string): Promise<void> => {
-    accountsAtom.set({ ...accountsAtom.get(), status: "saving", message: "" });
-    try {
-      const res = await api.clearOpeningPosition({ accountId, symbol });
-      if (!res.success) {
-        accountsAtom.set({ ...accountsAtom.get(), status: "error", message: res.error ?? "Could not clear the opening position" });
-        return;
-      }
-      await loadPositions();
-      accountsAtom.set({ ...accountsAtom.get(), status: "saved", message: `Opening position of ${symbol} cleared.` });
-    } catch (e) {
-      accountsAtom.set({ ...accountsAtom.get(), status: "error", message: String(e) });
-    }
-  };
-
-  const unsub = accountsAtom.subscribe(render);
-
-  const loadBaseCurrency = async (): Promise<void> => {
-    try {
-      const res = await api.getBaseCurrency();
-      if (res.success && res.data) {
-        baseCurrency = res.data;
-        if (selectedId === null) render();
-      }
-    } catch {
-      // The command's own default (EUR) is what the list already shows.
-    }
-  };
-
-  root.addEventListener("click", (event) => {
+  view.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
-    const accountRow = target.closest<HTMLElement>("[data-account-id]");
-    // A row carrying its own action (the detail page's Edit/Save buttons also
-    // carry data-account-id) is a control, not a navigation.
-    if (accountRow?.dataset.accountId && !accountRow.closest("[data-action]")) {
-      selectedId = accountRow.dataset.accountId;
+    const action = target.closest<HTMLElement>("[data-action]")?.dataset.action;
+    const rootId = target.closest<HTMLElement>("tr[data-root]")?.dataset.root;
+    if (action === "new") startEditing("new");
+    else if (action === "rename" && rootId) startEditing(rootId);
+    else if (action === "cancel") {
+      stopEditing();
       render();
-      return;
-    }
-    if (target.matches("[data-action='accounts-back']")) {
-      selectedId = null;
-      openingSymbol = null;
+    } else if (action === "save") void save();
+  });
+  view.addEventListener("keydown", (event) => {
+    if (!(event.target as HTMLElement).closest(".ui-editing")) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void save();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      stopEditing();
       render();
-      return;
-    }
-    const periodButton = target.closest<HTMLElement>("[data-action='balance-period']");
-    if (periodButton?.dataset.period) {
-      seriesPeriod = periodButton.dataset.period as Period;
-      render();
-      return;
-    }
-    if (target.closest("[data-action='account-edit']")) {
-      editingAccountId = target.closest<HTMLElement>("[data-account-id]")?.dataset.accountId ?? null;
-      render();
-      return;
-    }
-    if (target.closest("[data-action='account-edit-cancel']")) {
-      editingAccountId = null;
-      render();
-      return;
-    }
-    if (target.closest("[data-action='root-new']")) {
-      newRootOpen = !newRootOpen;
-      render();
-      return;
-    }
-    const renameButton = target.closest<HTMLElement>("[data-action='root-rename']");
-    if (renameButton?.dataset.rootId) {
-      renamingRootId = renameButton.dataset.rootId;
-      render();
-      return;
-    }
-    if (target.closest("[data-action='root-rename-cancel']")) {
-      renamingRootId = null;
-      render();
-      return;
-    }
-    const openingButton = target.closest<HTMLElement>("[data-action='position-opening']");
-    if (openingButton) {
-      openingSymbol = openingButton.dataset.symbol ?? "";
-      render();
-      return;
-    }
-    if (target.closest("[data-action='position-opening-cancel']")) {
-      openingSymbol = null;
-      render();
-      return;
-    }
-    const openingSave = target.closest<HTMLElement>("[data-action='position-opening-save']");
-    if (openingSave?.dataset.accountId) {
-      void saveOpening(openingSave.dataset.accountId);
-      return;
-    }
-    const openingClear = target.closest<HTMLElement>("[data-action='position-opening-clear']");
-    if (openingClear?.dataset.accountId && openingClear.dataset.symbol) {
-      void clearOpening(openingClear.dataset.accountId, openingClear.dataset.symbol);
-      return;
-    }
-    if (target.closest("[data-action='root-create']")) {
-      void createRoot();
-      return;
-    }
-    const renameSave = target.closest<HTMLElement>("[data-action='root-rename-save']");
-    if (renameSave?.dataset.rootId) {
-      void renameRoot(renameSave.dataset.rootId);
-      return;
-    }
-    const saveButton = target.closest<HTMLElement>("[data-action='account-edit-save']");
-    if (saveButton?.dataset.accountId) {
-      void saveAccountEdits(saveButton.dataset.accountId);
     }
   });
 
-  /** Makes a root: the institution a set of accounts belongs to. */
-  const createRoot = async (): Promise<void> => {
-    const nameEl = root.querySelector<HTMLInputElement>("[data-new-root-name]");
-    const kindEl = root.querySelector<HTMLSelectElement>("[data-new-root-kind]");
-    const name = nameEl?.value.trim() ?? "";
-    if (!name) {
-      accountsAtom.set({ ...accountsAtom.get(), status: "error", message: "A root needs a name" });
-      return;
-    }
-    accountsAtom.set({ ...accountsAtom.get(), status: "saving", message: "" });
+  const load = async (): Promise<void> => {
     try {
-      const res = await api.createAccountRoot({ name, kind: kindEl?.value ?? "neobank" });
-      if (!res.success) {
-        accountsAtom.set({ ...accountsAtom.get(), status: "error", message: res.error ?? "Could not create the root" });
-        return;
-      }
-      newRootOpen = false;
-      await load();
-      accountsAtom.set({ ...accountsAtom.get(), status: "saved", message: `Root "${name}" created.` });
+      data = await loadMoney();
+      failure = "";
     } catch (e) {
-      accountsAtom.set({ ...accountsAtom.get(), status: "error", message: String(e) });
+      failure = `Could not load the accounts: ${errorText(e)}`;
     }
+    if (!closed) render();
   };
 
-  /** Renames a root. The name is the only thing the user changes about it. */
-  const renameRoot = async (id: string): Promise<void> => {
-    const nameEl = root.querySelector<HTMLInputElement>(`[data-root-name-input="${CSS.escape(id)}"]`);
-    const name = nameEl?.value.trim() ?? "";
-    if (!name) {
-      accountsAtom.set({ ...accountsAtom.get(), status: "error", message: "A root needs a name" });
-      return;
-    }
-    accountsAtom.set({ ...accountsAtom.get(), status: "saving", message: "" });
-    try {
-      const res = await api.renameAccountRoot({ id, name });
-      if (!res.success) {
-        accountsAtom.set({ ...accountsAtom.get(), status: "error", message: res.error ?? "Could not rename the root" });
-        return;
-      }
-      renamingRootId = null;
-      await load();
-      accountsAtom.set({ ...accountsAtom.get(), status: "saved", message: `Root renamed to "${name}".` });
-    } catch (e) {
-      accountsAtom.set({ ...accountsAtom.get(), status: "error", message: String(e) });
-    }
-  };
-
-  /** Reads the open edit panel, validates it client-side, and pushes the
-   *  change server-ward. Reuses `load()` so the new balance/name arrive the
-   *  same way the page first got its data. */
-  const saveAccountEdits = async (id: string): Promise<void> => {
-    const nameEl = root.querySelector<HTMLInputElement>("[data-edit-field='name']");
-    const balanceEl = root.querySelector<HTMLInputElement>("[data-edit-field='balance']");
-    if (!nameEl || !balanceEl) return;
-    const name = nameEl.value.trim();
-    if (!name) {
-      accountsAtom.set({ ...accountsAtom.get(), status: "error", message: "Account name cannot be empty" });
-      return;
-    }
-    const currentBalance = Number(balanceEl.value.trim());
-    if (!Number.isFinite(currentBalance)) {
-      accountsAtom.set({ ...accountsAtom.get(), status: "error", message: "Current balance must be a number" });
-      return;
-    }
-    const typeEl = root.querySelector<HTMLSelectElement>("[data-edit-field='type']");
-    const noteEl = root.querySelector<HTMLInputElement>("[data-edit-field='note']");
-    const sourceEl = root.querySelector<HTMLSelectElement>("[data-edit-field='source']");
-    const externalIdEl = root.querySelector<HTMLInputElement>("[data-edit-field='externalId']");
-    const rootEl = root.querySelector<HTMLSelectElement>("[data-edit-field='root']");
-    const before = accountById(id);
-    const source = sourceEl?.value.trim() ?? "";
-    const externalId = externalIdEl?.value.trim() ?? "";
-    // Half an identity matches nothing, so say so here rather than letting the
-    // server refuse a save the user believes went through.
-    if ((source === "") !== (externalId === "")) {
-      accountsAtom.set({
-        ...accountsAtom.get(),
-        status: "error",
-        message: "A statement source needs an account number, and vice versa — set both, or clear both.",
-      });
-      return;
-    }
-    accountsAtom.set({ ...accountsAtom.get(), status: "saving", message: "" });
-    try {
-      const res = await api.saveAccount({
-        id,
-        name,
-        accountType: typeEl?.value ?? "",
-        currentBalance,
-        note: noteEl?.value ?? "",
-      });
-      if (!res.success) {
-        accountsAtom.set({ ...accountsAtom.get(), status: "error", message: res.error ?? "Could not save the account" });
-        return;
-      }
-      // The identity goes through its own endpoint, and only when it changed:
-      // it is server-only state that `/budget-accounts` deliberately cannot
-      // carry.
-      if (source !== (before?.source ?? "") || externalId !== (before?.externalId ?? "")) {
-        const identity = await api.setAccountIdentity({ id, source, externalId });
-        if (!identity.success) {
-          await load();
-          accountsAtom.set({
-            ...accountsAtom.get(),
-            status: "error",
-            message: identity.error ?? "Could not set the account number",
-          });
-          return;
-        }
-        const resolved = identity.data?.statementsResolved ?? 0;
-        if (resolved > 0) {
-          editingAccountId = null;
-          await load();
-          accountsAtom.set({
-            ...accountsAtom.get(),
-            status: "saved",
-            message: `Account saved — ${resolved} staged statement${resolved !== 1 ? "s" : ""} now point here.`,
-          });
-          return;
-        }
-      }
-      // So does the root: it is server-only state too, and a leaf can only go
-      // under a root of its own source — the server refuses the rest, and its
-      // refusal says which institution the leaf would be filed under wrongly.
-      const targetRoot = rootEl?.value ?? "";
-      if (targetRoot !== (before?.rootId ?? "")) {
-        const moved = await api.moveAccountToRoot({ id, rootId: targetRoot });
-        if (!moved.success) {
-          await load();
-          accountsAtom.set({
-            ...accountsAtom.get(),
-            status: "error",
-            message: moved.error ?? "Could not move the account",
-          });
-          return;
-        }
-      }
-      editingAccountId = null;
-      // `load()` re-renders with its own status; the confirmation lands
-      // after it (the atom subscription carries it to the banner), naming
-      // the derived opening so the swap is visible, not magic.
-      await load();
-      accountsAtom.set({
-        ...accountsAtom.get(),
-        status: "saved",
-        message: `Account saved — opening balance set to ${headlineBalance(res.data?.openingBalance ?? 0)} ${baseCurrency}`,
-      });
-    } catch (e) {
-      accountsAtom.set({ ...accountsAtom.get(), status: "error", message: String(e) });
-    }
-  };
-
-  void load();
-  void loadTransactionsAndStatements();
-  void loadBaseCurrency();
-  void loadPositions();
   render();
+  void load();
   return () => {
-    if (chart) chart.destroy();
-    unsub();
+    closed = true;
+    stopEditing();
+    charts.forEach((c) => c.destroy());
   };
+}
+
+// ---- One account ----
+
+interface Loaded {
+  account: FinanceAccount;
+  money: Money;
+}
+
+const FLOW_PERIODS: [string, (now: Date) => number][] = [
+  ["12 months", (now) => now.getTime() - YEAR],
+  ["3 months", (now) => new Date(now.getFullYear(), now.getMonth() - 3, now.getDate()).getTime()],
+  ["This month", (now) => new Date(now.getFullYear(), now.getMonth(), 1).getTime()],
+];
+
+function aboutHtml({ account: a, money: m }: Loaded): string {
+  const institution = m.roots.find((r) => r.id === a.rootId);
+  const statements = m.statements.filter((s) => s.accountId === a.id);
+  return `
+    <section class="money-about" aria-label="About this account">
+      ${facts([
+        ["Institution", institution?.name ?? "None"],
+        ["Holds", capital(a.type)],
+        ["Statements from", a.source ? (SOURCE_LABELS[a.source] ?? a.source) : null],
+        ["Number", a.externalId],
+        ["Opened with", `${money(a.openingBalance)} ${m.base}`],
+        ["Note", a.note],
+        ["Added to Maia", new Date(a.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })],
+      ])}
+      <div>
+        <h2>Statements</h2>
+        ${
+          statements.length
+            ? `<div class="money-links">${statements
+                .map(
+                  (s) =>
+                    `<a href="#/statements"><span>${escapeHtml(s.periodStart && s.periodEnd ? `${s.periodStart} to ${s.periodEnd}` : s.accountName)}</span><span class="ui-note">${s.importedCount} imported${s.pendingCount ? `, ${s.pendingCount} waiting` : ""}</span></a>`,
+                )
+                .join("")}</div>`
+            : `<p class="ui-note">None yet.</p>`
+        }
+      </div>
+    </section>`;
+}
+
+function ledgerHtml({ account: a, money: m }: Loaded, trades: boolean): string {
+  const own = m.transactions.filter((t) => t.accountId === a.id || t.toAccountId === a.id);
+  if (!own.length) return emptyList("No transactions yet", "They come from the statements you import.");
+  let balance = a.balance;
+  const rows = own.map((t) => {
+    const e = effect(t, a.id);
+    const after = balance;
+    balance -= e;
+    const other = t.type === "transfer" ? (t.accountId === a.id ? t.toAccountName : t.accountName) : null;
+    const label = t.trade ? `${t.trade.side === "buy" ? "Bought" : "Sold"} ${t.trade.quantity ?? ""} ${t.trade.symbol}${t.trade.price !== null ? ` at ${t.trade.price}` : ""}` : t.note || t.category || capital(t.type);
+    return `<tr><td class="ui-note">${escapeHtml(new Date(t.date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }))}</td>
+      <td><a href="${escapeHtml(formatAddress({ view: "transactions", item: t.id }))}">${escapeHtml(label)}</a>${other && !t.trade ? `<small class="ui-note"> ${t.accountId === a.id ? "to" : "from"} ${escapeHtml(other)}</small>` : ""}</td>
+      <td class="ui-note ui-hide-medium">${escapeHtml(t.category ?? "")}</td>
+      <td class="ui-number"><span class="money-amount money-${e > 0 ? "in" : e < 0 ? "out" : "move"}">${signed(e, cents)}</span></td>
+      ${trades ? "" : `<td class="ui-number ui-note">${money(after)}</td>`}</tr>`;
+  });
+  return `<div class="money-scroll"><table class="ui-table"><thead><tr><th scope="col">Date</th><th scope="col">${trades ? "Trade" : "Description"}</th><th scope="col" class="ui-hide-medium">Category</th><th scope="col" class="ui-number">${escapeHtml(m.base)}</th>${trades ? "" : `<th scope="col" class="ui-number">Balance</th>`}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+}
+
+function holdingsHtml({ account: a, money: m }: Loaded, opening: string | null): string {
+  const held = m.positions.filter((p) => p.accountId === a.id);
+  const total = [...heldAtCost(held).values()].reduce<number | null>((s, v) => (s === null || v === null ? null : s + v), 0);
+  const rows = held
+    .map((p) => {
+      const c = positionCells(p);
+      const part = total && p.costBasis !== null && p.quantity > 0 ? `${Math.round((p.costBasis / total) * 100)}%` : "";
+      return `<tr data-symbol="${escapeHtml(p.symbol)}"><td>${escapeHtml(p.symbol)}</td><td class="ui-number">${part}</td><td class="ui-number">${escapeHtml(c.shares)}</td><td class="ui-number ui-hide-medium">${escapeHtml(c.averagePrice)}</td><td class="ui-number${c.needsOpening ? " ui-state-waiting" : ""}">${escapeHtml(c.cost)}</td><td class="ui-number ui-note ui-hide-narrow">${escapeHtml(c.realisedGain)}</td>
+        <td class="ui-row-actions"><div>${button({ label: p.opening || c.needsOpening ? "Opening" : "Add opening", action: "opening" })}${p.opening ? button({ label: "Clear", action: "clear-opening" }) : ""}</div></td></tr>`;
+    })
+    .join("");
+  const current = held.find((p) => p.symbol === opening)?.opening ?? null;
+  const form =
+    opening === null
+      ? button({ label: "Add what was held before the first statement", action: "opening" })
+      : `<form class="money-opening" novalidate>
+          <label class="ui-labelled">Symbol<input class="ui-field" name="symbol" value="${escapeHtml(opening)}" placeholder="VWCE" autocomplete="off" /></label>
+          <label class="ui-labelled">Shares held<input class="ui-field ui-field-number" name="quantity" inputmode="decimal" value="${current ? escapeHtml(String(current.quantity)) : ""}" /></label>
+          <label class="ui-labelled">What they cost in all, ${escapeHtml(held[0]?.currencyCode ?? m.base)}<input class="ui-field ui-field-number" name="cost" inputmode="decimal" value="${current ? escapeHtml(String(current.costBasis)) : ""}" /></label>
+          <label class="ui-labelled">Held at the end of<input class="ui-field" type="date" name="asOf" value="${current ? new Date(current.asOf).toISOString().slice(0, 10) : ""}" /></label>
+          <div class="ui-actions">${button({ label: "Cancel", action: "opening-cancel" })}${button({ label: "Save", kind: "main", submit: true })}</div>
+          <p class="ui-note">What the account held before the trades the statements show. Trades after this day count on top of it; those on or before it are already in it.</p>
+          <p class="ui-error" data-slot="opening-error"></p>
+        </form>`;
+  return `
+    ${holdingsBlocks(held, true)}
+    ${held.length ? `<div class="money-scroll"><table class="ui-table"><thead><tr><th scope="col">Symbol</th><th scope="col" class="ui-number">Part</th><th scope="col" class="ui-number">Shares</th><th scope="col" class="ui-number ui-hide-medium">Average price</th><th scope="col" class="ui-number">Paid</th><th scope="col" class="ui-number ui-hide-narrow">Gain from sales</th><th class="ui-row-actions"><span class="sr-only">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="ui-note">No trades booked into this account yet.</p>`}
+    <div>${form}</div>`;
+}
+
+function detailsHtml(l: Loaded): string {
+  const { account: a, money: m } = l;
+  const now = Date.now();
+  const year = balanceSeries(m.transactions, [a], now - YEAR, now, 2);
+  if (groupOf(a) === "securities") {
+    const held = m.positions.filter((p) => p.accountId === a.id);
+    const unknown = held.some((p) => p.quantity > 0 && p.costBasis === null);
+    return `<div class="money-account">${aboutHtml(l)}
+      <section class="money-rest" aria-label="Holdings">
+        <div class="money-figures">
+          <div><small>Paid in, less what sales brought back</small><p><strong>${money(a.balance)}</strong> <span class="ui-note">${escapeHtml(m.base)}</span></p>${unknown ? `<small>Some holdings are missing their cost</small>` : ""}</div>
+          <div><small>Put in over 12 months</small><b>${signed(year[2].value - year[0].value)}</b></div>
+        </div>
+        <section class="money-section"><header><h2>What it is made of</h2></header><div data-slot="holdings">${holdingsHtml(l, null)}</div></section>
+        <section class="money-section"><header><h2>Paid in, last 12 months</h2></header><div class="ui-chart money-line"><canvas role="img" aria-label="What was paid for the holdings over the last 12 months"></canvas></div></section>
+        <section class="money-section"><header><h2>Trades and transfers</h2></header>${ledgerHtml(l, true)}</section>
+      </section></div>`;
+  }
+  const month = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime();
+  const thisMonth = m.transactions.filter((t) => t.date >= month).map((t) => effect(t, a.id));
+  return `<div class="money-account">${aboutHtml(l)}
+    <section class="money-rest" aria-label="Money">
+      <div class="money-figures">
+        <div><small>Balance</small><p><strong>${money(a.balance)}</strong> <span class="ui-note">${escapeHtml(m.base)}</span></p></div>
+        <div><small>In, this month</small><b>${whole(thisMonth.filter((n) => n > 0).reduce((s, n) => s + n, 0))}</b></div>
+        <div><small>Out, this month</small><b>${whole(-thisMonth.filter((n) => n < 0).reduce((s, n) => s + n, 0))}</b></div>
+      </div>
+      <section class="money-section"><header><h2>Where it comes from, and where it goes</h2><div class="money-switch" role="group" aria-label="Period">${FLOW_PERIODS.map(([name], i) => `<button type="button" data-flow="${i}" aria-pressed="${i === 0}">${name}</button>`).join("")}</div></header><div data-slot="flow"></div></section>
+      <section class="money-section"><header><h2>Balance, last 12 months</h2></header><div class="ui-chart money-line"><canvas role="img" aria-label="Balance over the last 12 months"></canvas></div></section>
+      <section class="money-section"><header><h2>Transactions</h2></header>${ledgerHtml(l, false)}</section>
+    </section></div>`;
+}
+
+function flowHtml({ account: a, money: m }: Loaded, period: number): string {
+  const now = new Date();
+  const f = flow(m.transactions, [a.id], FLOW_PERIODS[period][1](now), now.getTime(), 9);
+  return flowChart(f, `Where the money in ${a.name} came from and where it went, ${FLOW_PERIODS[period][0].toLowerCase()}`) || `<p class="ui-note">Nothing came in or went out in this period.</p>`;
+}
+
+/** Saves an edit: the account, then its number and its institution, each
+ *  through its own endpoint and only when it changed. */
+async function saveAccount(a: FinanceAccount, values: Record<string, string | number | null>): Promise<void> {
+  const source = String(values.source ?? "");
+  const externalId = String(values.externalId ?? "");
+  // Half an identity matches nothing.
+  if ((source === "") !== (externalId === "")) throw new Error("statements from a provider need its account number, and a number needs its provider: set both, or clear both");
+  const saved = await api.saveAccount({ id: a.id, name: String(values.name), accountType: String(values.type), currentBalance: Number(values.balance), note: String(values.note ?? "") });
+  if (!saved.success) throw new Error(saved.error ?? "no answer");
+  if (source !== (a.source ?? "") || externalId !== (a.externalId ?? "")) {
+    const identity = await api.setAccountIdentity({ id: a.id, source, externalId });
+    if (!identity.success) throw new Error(`the account is saved, but not its number: ${identity.error ?? "no answer"}`);
+  }
+  const rootId = String(values.root ?? "");
+  if (rootId !== (a.rootId ?? "")) {
+    const moved = await api.moveAccountToRoot({ id: a.id, rootId });
+    if (!moved.success) throw new Error(`the account is saved, but not moved: ${moved.error ?? "no answer"}`);
+  }
+}
+
+function mountAccount(root: HTMLElement, id: string): () => void {
+  return mountItemPage<Loaded>(root, id, {
+    view: "accounts",
+    list: "Accounts",
+    noun: "account",
+    load: async (accountId) => {
+      const m = await loadMoney();
+      const account = m.accounts.find((a) => a.id === accountId);
+      return account ? { account, money: m } : null;
+    },
+    title: (l) => l.account.name,
+    details: detailsHtml,
+    onDetails: (element, l) => {
+      const { account: a, money: m } = l;
+      const now = Date.now();
+      const canvas = element.querySelector("canvas");
+      const chart =
+        canvas &&
+        datedLine(canvas, {
+          points: balanceSeries(m.transactions, [a], now - YEAR, now, 120).map((p) => ({ ...p, words: `${cents(p.value)} ${m.base}` })),
+          from: now - YEAR,
+          to: now,
+          format: (v) => whole(v),
+          dots: false,
+          fill: true,
+        });
+      const flowSlot = element.querySelector<HTMLElement>("[data-slot='flow']");
+      if (flowSlot) flowSlot.innerHTML = flowHtml(l, 0);
+      const holdings = element.querySelector<HTMLElement>("[data-slot='holdings']");
+      let openingRelease: (() => void) | null = null;
+
+      const showHoldings = (opening: string | null): void => {
+        if (!holdings) return;
+        openingRelease?.();
+        openingRelease = null;
+        holdings.innerHTML = holdingsHtml(l, opening);
+        const form = holdings.querySelector("form");
+        if (!form) return;
+        form.querySelector<HTMLInputElement>(opening ? "[name='quantity']" : "[name='symbol']")?.focus();
+        const values = (): string => [...form.querySelectorAll<HTMLInputElement>("input")].map((i) => i.value).join("\n");
+        const before = values();
+        openingRelease = guardForm(() => values() !== before);
+        form.addEventListener("submit", async (event) => {
+          event.preventDefault();
+          const field = (name: string): string => form.querySelector<HTMLInputElement>(`[name='${name}']`)?.value.trim() ?? "";
+          const error = form.querySelector<HTMLElement>("[data-slot='opening-error']")!;
+          const symbol = field("symbol").toUpperCase();
+          const quantity = parseNumber(field("quantity"));
+          const costBasis = parseNumber(field("cost"));
+          const day = field("asOf");
+          if (!symbol || quantity === null || quantity <= 0 || costBasis === null || costBasis < 0 || !day) {
+            error.textContent = "An opening needs the symbol, the shares held, what they cost and the day.";
+            return;
+          }
+          const [y, mo, d] = day.split("-").map(Number);
+          const res = await api.setOpeningPosition({ accountId: a.id, symbol, quantity, costBasis, asOf: Date.UTC(y, mo - 1, d) });
+          if (!res.success) {
+            error.textContent = `Not saved: ${res.error ?? "no answer"}`;
+            return;
+          }
+          await reloadPositions();
+          showHoldings(null);
+        });
+      };
+
+      const reloadPositions = async (): Promise<void> => {
+        const res = await api.listPositions();
+        if (res.success && res.data) m.positions = res.data;
+      };
+
+      element.addEventListener("click", async (event) => {
+        const target = event.target as HTMLElement;
+        const period = target.closest<HTMLElement>("[data-flow]");
+        if (period && flowSlot) {
+          for (const b of element.querySelectorAll<HTMLElement>("[data-flow]")) b.setAttribute("aria-pressed", String(b === period));
+          flowSlot.innerHTML = flowHtml(l, Number(period.dataset.flow));
+          return;
+        }
+        const action = target.closest<HTMLElement>("[data-action]")?.dataset.action;
+        const symbol = target.closest<HTMLElement>("tr[data-symbol]")?.dataset.symbol ?? "";
+        if (action === "opening") showHoldings(symbol);
+        else if (action === "opening-cancel") showHoldings(null);
+        else if (action === "clear-opening" && symbol) {
+          const res = await api.clearOpeningPosition({ accountId: a.id, symbol });
+          if (!res.success) {
+            holdings?.insertAdjacentHTML("afterbegin", problem(`Not cleared: ${res.error ?? "no answer"}`));
+            return;
+          }
+          await reloadPositions();
+          showHoldings(null);
+        }
+      });
+      return () => {
+        openingRelease?.();
+        chart?.destroy();
+      };
+    },
+    form: {
+      fields: (l) => {
+        const a = l?.account;
+        const roots = a ? rootsForLeaf(l.money.roots, a) : [];
+        return [
+          { name: "name", label: "Name", value: a?.name, required: true },
+          { name: "type", label: "Holds", type: "select", value: a?.type ?? "cash", options: [...new Set([...ACCOUNT_TYPES, a?.type ?? "cash"])].map((t): [string, string] => [t, capital(t)]) },
+          { name: "balance", label: "Balance today", unit: l?.money.base ?? "EUR", type: "number", value: a ? Number(a.balance.toFixed(2)) : null, required: true, hint: "The opening balance is worked out from it and the transactions." },
+          { name: "note", label: "Note", value: a?.note },
+          { name: "source", label: "Statements from", type: "select", value: a?.source ?? "", options: [["", "None"], ...Object.entries(SOURCE_LABELS)] },
+          { name: "externalId", label: "Account number there", value: a?.externalId, hint: "With the provider, it says which account a dropped statement belongs to. Clear both to unlink; the account keeps its transactions." },
+          { name: "root", label: "Institution", type: "select", value: a?.rootId ?? "", options: [["", "None"], ...roots.map((r): [string, string] => [r.id, r.name])], hint: "Only those of the same provider: an institution's accounts all come from it." },
+        ];
+      },
+      save: async (values, l) => {
+        if (!l) throw new Error("accounts are made by importing statements");
+        await saveAccount(l.account, values);
+        return l.account.id;
+      },
+    },
+  });
+}
+
+/** Accounts, or one account. */
+export function mount(root: HTMLElement, item: string | null): () => void {
+  return item === null ? mountList(root) : mountAccount(root, item);
 }
