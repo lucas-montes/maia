@@ -441,23 +441,9 @@ export interface SavedUrl {
   created_at: string;
 }
 
-export interface Todo {
-  id: string;
-  date: number;
-  title: string;
-  done: number;
-  taskStatus: number | null;
-  carryOver: boolean;
-  sortOrder: number;
-  dueDate: number | null;
-  notes: string | null;
-  createdAt: number;
-  updatedAt: number;
-}
-
 /** Row shape of `list_tasks_range` — wide enough to feed `recurrence.ts`'s
- *  `expandRecurrence`/`buildOccurrences` (unlike `Todo`, this carries the
- *  recurrence rule, series id, and all three time-of-day fields). */
+ *  `expandRecurrence`/`buildOccurrences`: it carries the recurrence rule,
+ *  series id, and all three time-of-day fields. */
 export interface CalendarTask {
   id: string;
   date: number;
@@ -770,8 +756,6 @@ export const api = {
     }),
 
   reparseReceipt: (id: string) => invoke<Envelope<Receipt>>("reparse_receipt", { id }),
-
-  listTasks: () => invoke<Envelope<Todo[]>>("list_tasks"),
 
   /** One task with everything attached to it: the full row, its tags, the
    *  goals and notes linked to it, and the occurrences of a repeating

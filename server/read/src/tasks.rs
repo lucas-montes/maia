@@ -3,33 +3,6 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
-/// The live tasks, most recently updated first.
-pub fn list(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, date, title, done, task_status, carry_over, sort_order, due_date, notes, created_at, updated_at \
-         FROM tasks WHERE deleted_at IS NULL ORDER BY updated_at DESC LIMIT 500",
-    )?;
-    let rows = stmt
-        .query_map([], |r| {
-            Ok(json!({
-                "id": r.get::<_, String>(0)?,
-                "date": r.get::<_, i64>(1)?,
-                "title": r.get::<_, String>(2)?,
-                "done": r.get::<_, i64>(3)?,
-                "taskStatus": r.get::<_, Option<i64>>(4)?,
-                "carryOver": r.get::<_, i64>(5)? != 0,
-                "sortOrder": r.get::<_, i64>(6)?,
-                "dueDate": r.get::<_, Option<i64>>(7)?,
-                "notes": r.get::<_, Option<String>>(8)?,
-                "createdAt": r.get::<_, i64>(9)?,
-                "updatedAt": r.get::<_, i64>(10)?,
-            }))
-        })?
-        .filter_map(|r| r.ok())
-        .collect();
-    Ok(rows)
-}
-
 /// Tasks for a calendar: every task whose own day (`due_date` if set, else
 /// `date`) falls within `[start, end]` (epoch ms, inclusive), plus *every*
 /// recurring anchor regardless of its own date — the caller expands those, and

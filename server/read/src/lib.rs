@@ -66,7 +66,6 @@ mod tests {
         receipts::list(&conn).unwrap();
         assert!(receipts::get(&conn, "x").unwrap().is_none());
         assert!(receipts::picture_paths(&conn, "x").unwrap().is_none());
-        tasks::list(&conn).unwrap();
         tasks::in_range(&conn, 0, i64::MAX).unwrap();
         assert!(tasks::detail(&conn, "x").unwrap().is_none());
         tasks::goals(&conn).unwrap();

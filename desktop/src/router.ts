@@ -16,7 +16,6 @@ const KNOWN: ViewId[] = [
   "stores",
   "meals",
   "bodyMetrics",
-  "todos",
   "calendar",
   "receipts",
   "notes",

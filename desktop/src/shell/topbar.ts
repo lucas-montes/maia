@@ -13,7 +13,6 @@ const VIEW_TITLES: Record<string, string> = {
   stores: "Stores",
   meals: "Meals",
   bodyMetrics: "Body Metrics",
-  todos: "Tasks",
   calendar: "Calendar",
   goals: "Goals",
   notes: "Notes",

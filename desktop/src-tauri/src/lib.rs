@@ -412,12 +412,6 @@ fn get_workout(state: tauri::State<AppState>, id: String) -> CommandResult<serde
     read_one(&state, "Workout", |conn| workouts::workout(conn, &id))
 }
 
-/// Lists tasks, newest update first.
-#[tauri::command]
-fn list_tasks(state: tauri::State<AppState>) -> CommandResult<Vec<serde_json::Value>> {
-    read(&state, tasks::list)
-}
-
 /// Lists tasks for the desktop calendar (see [`tasks::in_range`]); recurring
 /// anchors are expanded client-side, in `src/lib/recurrence.ts`.
 #[tauri::command]
@@ -2460,7 +2454,6 @@ pub fn run() {
             confirm_receipt,
             reopen_receipt,
             reparse_receipt,
-            list_tasks,
             list_tasks_range,
             get_task,
             list_templates,

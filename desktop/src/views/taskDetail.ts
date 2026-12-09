@@ -4,8 +4,7 @@ import { describeRecurrence, parseRecurrence } from "../lib/recurrence";
 import { taskDetailAtom } from "../lib/stores";
 
 /**
- * The read-only detail page for one task, shared by the Tasks view and the
- * Calendar view so a task opened from either reads the same.
+ * The read-only detail page for one task, opened from the Calendar view.
  *
  * The desktop app opens the database read-only — the sync server is the only
  * writer — so nothing here edits anything. Tasks are managed on the phone.

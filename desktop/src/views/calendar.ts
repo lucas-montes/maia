@@ -9,8 +9,8 @@ import { closeTaskDetail, openTaskDetail, taskDetailHtml } from "./taskDetail";
 /**
  * Read-only month-grid calendar with week/day drill-down, plus an "up next"
  * panel showing the nearest upcoming time-blocked task. No create/edit here
- * by design (see context/plans/desktop-task-calendar.md) — editing a task
- * still goes through the Tasks list/form.
+ * by design (see context/plans/desktop-task-calendar.md): tasks are managed on
+ * mobile.
  *
  * Recurring tasks are expanded client-side for whatever range is on screen
  * (`buildOccurrences`, see lib/recurrence.ts) — the backend only returns raw
@@ -144,7 +144,7 @@ export function mount(root: HTMLElement): () => void {
   root.innerHTML = `
     <div data-slot="task-detail" class="hidden"></div>
     <div data-slot="calendar">
-    ${panelOpen("Calendar", "Month and week view of your tasks — read-only; edit from Tasks")}
+    ${panelOpen("Calendar", "Your tasks by month, week or day. Read-only — managed on mobile")}
       <div data-slot="status"></div>
       <div class="flex flex-wrap items-center gap-3">
         <div class="join">
@@ -289,7 +289,7 @@ export function mount(root: HTMLElement): () => void {
           : formatDayHeading(s.selectedDate);
 
     root.querySelectorAll<HTMLElement>("[data-cal-granularity]").forEach((b) => {
-      b.classList.toggle("btn-active", b.dataset.calGranularity === s.granularity);
+      b.classList.toggle("btn-primary", b.dataset.calGranularity === s.granularity);
     });
 
     const { start, end } = visibleRange(s.granularity, s.selectedDate);

@@ -12,7 +12,6 @@ import type {
   SavedUrl,
   SyncInfo,
   TemplateDetail,
-  Todo,
   TaskDetail,
   WorkoutDetail,
 } from "./api";
@@ -42,7 +41,6 @@ export type ViewId =
   | "stores"
   | "meals"
   | "bodyMetrics"
-  | "todos"
   | "calendar"
   | "receipts"
   | "notes"
@@ -72,11 +70,6 @@ export const countsAtom = atom<DashboardCounts | null>(null);
 
 // ---- Per-domain stores ----
 
-export const todosAtom = atom<ListState<Todo> & { filter: "all" | "active" | "completed" }>({
-  ...emptyList<Todo>(),
-  filter: "all",
-});
-
 export type CalendarGranularity = "month" | "week" | "day";
 
 /** Calendar view state. `selectedDate` is the anchor day for whichever grid
@@ -105,8 +98,7 @@ export const calendarAtom = atom<{
 export const goalsAtom = atom<ListState<Goal>>(emptyList<Goal>());
 
 /**
- * The task detail currently open, shared by the Tasks and Calendar views so
- * a task opened from either one shows the same page.
+ * The task detail currently open, opened from a calendar entry.
  *
  * `occurrenceDate` is set when the task was opened from a calendar entry: a
  * repeating task's entry is often a synthesized occurrence that has no row of

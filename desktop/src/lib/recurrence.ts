@@ -16,8 +16,7 @@
  * All timestamps here are epoch milliseconds representing a *day*, read in
  * the local timezone — matching how the Dart side stores
  * `DateTime(y, m, d).millisecondsSinceEpoch` (local midnight), and how the
- * rest of this frontend already treats date columns (see `formatDateMs` in
- * views/todos.ts). Day-count math is done via UTC-normalized calendar
+ * rest of this frontend already treats date columns. Day-count math is done via UTC-normalized calendar
  * fields so DST transitions never shift a day-difference by an hour.
  */
 

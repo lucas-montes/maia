@@ -54,7 +54,7 @@ export function mount(root: HTMLElement): () => void {
           <p class="text-base-content/60">Jump straight into the modules you use most.</p>
           <ul class="list bg-base-100 rounded-box">
             ${[
-              ["todos", "list-checks", "Manage tasks", "Plan and complete your next steps"],
+              ["calendar", "calendar", "Open calendar", "See your tasks by month, week or day"],
               ["goals", "target", "View goals", "Track progress toward active objectives"],
               ["receipts", "receipt", "Review receipts", "Capture and parse expense receipts"],
               ["notes", "file-text", "Browse notes", "Read-only note archive synced from mobile"],
