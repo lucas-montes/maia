@@ -16,6 +16,7 @@ pub mod insights;
 pub mod mail;
 pub mod notes;
 pub mod nutrition;
+pub mod overview;
 pub mod pricing;
 pub mod receipts;
 mod rows;
@@ -79,6 +80,7 @@ mod tests {
         urls::list(&conn).unwrap();
         assert!(urls::for_push(&conn, "x").unwrap().is_none());
         dashboard::counts(&conn);
+        overview::overview(&conn, &chrono::Local::now()).unwrap();
         workouts::exercises(&conn).unwrap();
         workouts::templates(&conn).unwrap();
         workouts::workouts(&conn).unwrap();

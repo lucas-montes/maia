@@ -602,6 +602,36 @@ export interface DashboardCounts {
   waiting: { receiptsToCheck: number; receiptsFailed: number; statements: number };
 }
 
+export interface Nutrients {
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+}
+
+/** `maia_read::overview`: days are local, as `YYYY-MM-DD`. */
+export interface Overview {
+  food: {
+    /** The last 14 full days, oldest first; a null total is a day nobody logged. */
+    days: { day: string; total: Nutrients | null }[];
+    today: Nutrients | null;
+    /** A day's average over the logged ones of the last 7. */
+    average: Nutrients | null;
+    averageDays: number;
+  };
+  /** The last 12 weeks, oldest first, this one included. */
+  training: { week: string; workouts: number; volumeKg: number; kcal: number; notEstimated: number }[];
+  spending: {
+    /** The 1st of the latest month with spending, which may not be this one. */
+    month: string;
+    /** Added up day by day: that month, to today at most, and the one before. */
+    current: number[];
+    previous: number[];
+    categories: { category: string; total: number }[];
+  };
+  overdue: { id: string; title: string; day: string }[];
+}
+
 export interface SyncInfo {
   port: number;
   localUrl: string;
@@ -784,6 +814,8 @@ export const api = {
   listGoals: () => invoke<Envelope<Goal[]>>("list_goals"),
 
   getCounts: () => invoke<Envelope<DashboardCounts>>("get_counts"),
+
+  getOverview: () => invoke<Envelope<Overview>>("get_overview"),
 
   listUrls: () => invoke<Envelope<SavedUrl[]>>("list_urls"),
 

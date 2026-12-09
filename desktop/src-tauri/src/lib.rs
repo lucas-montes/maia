@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use maia_read::Config as SyncConfig;
 use maia_read::notes::{self, Note};
 use maia_read::receipts::{self, Receipt};
-use maia_read::{dashboard, finance, insights, nutrition, tasks, urls, workouts};
+use maia_read::{dashboard, finance, insights, nutrition, overview, tasks, urls, workouts};
 
 /// Shared application state managed by Tauri.
 struct AppState {
@@ -494,6 +494,11 @@ fn list_goals(state: tauri::State<AppState>) -> CommandResult<Vec<serde_json::Va
 #[tauri::command]
 fn get_counts(state: tauri::State<AppState>) -> CommandResult<dashboard::Counts> {
     read(&state, |conn| Ok(dashboard::counts(conn)))
+}
+
+#[tauri::command]
+fn get_overview(state: tauri::State<AppState>) -> CommandResult<overview::Overview> {
+    read(&state, |conn| overview::overview(conn, &chrono::Local::now()))
 }
 
 // ---- URL commands ----
@@ -2515,6 +2520,7 @@ pub fn run() {
             get_workout,
             list_goals,
             get_counts,
+            get_overview,
             list_urls,
             create_url,
             delete_url,

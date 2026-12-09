@@ -269,7 +269,7 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
 
 ### 3. Overview
 
-- [ ] T08: `Give the Overview its data` (status:todo)
+- [x] T08: `Give the Overview its data` (status:done)
   - Scope: In: `maia-read` queries for 14 days of calories and macros with gaps,
     weekly volume from completed sets, weekly calories burned with the phone's formula
     and the count of workouts left out, this month against last month, work waiting.
@@ -278,6 +278,8 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
   - Dependencies: none
   - Done when: each query has a test with planned, completed and missing data.
   - Verify: `cargo test -p maia-read`, with the phone's own energy test cases ported.
+  - Completed: 2026-12-09. `maia-read`'s `overview.rs` and the `get_overview` command. A set is completed once it has an actual count, time or distance, and every workout uses the latest body weight, both as on the phone. Spending shows the latest month that has any, because transactions arrive weeks later with a statement.
+  - Evidence: 6 tests, with the phone's energy cases among them; on the real database it takes 6 ms, 11 of 12 weeks have training, and 9 workouts contain an exercise without a MET.
 - [ ] T09: `Rebuild the Overview` (status:todo)
   - Scope: In: the five parts; one chart style using the palette. The exercise and
     account charts leave the Overview here and stay reachable on their current pages
