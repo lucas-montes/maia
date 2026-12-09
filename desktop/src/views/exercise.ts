@@ -4,7 +4,7 @@ import { escapeHtml } from "../lib/dom";
 import { bestEver, bestSet, changeText, measureOf, progress, questions, setText, shortSetText, sixMonthsBefore, textList, valueText, volumeKg, type Measure } from "../lib/exerciseHistory";
 import { datedLine } from "../ui/chart";
 import { mountItemPage } from "../ui/itemPage";
-import { emptyList, facts } from "../ui/parts";
+import { button, emptyList, errorText, facts } from "../ui/parts";
 
 const BEST: Record<Measure, string> = { weight: "Heaviest set", distance: "Longest distance", time: "Longest time", reps: "Most repetitions" };
 
@@ -41,36 +41,32 @@ function howTo(e: ExerciseDetail): string {
     </section>`;
 }
 
-/** The video with the picture until it plays, or whichever there is. */
+/** The picture, and a button that opens the video in the system's player: the
+ *  window does not play video, as WebKitGTK froze the page on these. */
 async function showMedia(slot: HTMLElement, e: ExerciseDetail, gone: () => boolean): Promise<void> {
-  const read = async (video: boolean): Promise<string | null> => {
+  let picture: string | null = null;
+  if (e.hasImage) {
     try {
-      const res = (await api.exerciseMedia({ id: e.id, video })) as { data?: { dataUrl?: string } | null };
-      return res.data?.dataUrl ?? null;
+      picture = (await api.exercisePicture(e.id)).data ?? null;
     } catch {
-      return null;
+      picture = null;
     }
-  };
-  const [image, video] = await Promise.all([e.hasImage ? read(false) : null, e.hasVideo ? read(true) : null]);
+  }
   if (gone()) return;
-  if (!image && !video) return slot.remove();
-  const picture = (): void => {
-    if (!image) return slot.remove();
-    const img = document.createElement("img");
-    img.src = image;
-    img.alt = e.name;
-    slot.replaceChildren(img);
-  };
-  if (!video) return picture();
-  const player = document.createElement("video");
-  player.controls = true;
-  player.loop = true;
-  player.muted = true;
-  if (image) player.poster = image;
-  player.setAttribute("aria-label", `Video: ${e.name}`);
-  player.addEventListener("error", picture, { once: true });
-  player.src = video;
-  slot.replaceChildren(player);
+  if (!picture && !e.hasVideo) return slot.remove();
+  slot.innerHTML = `${picture ? `<img alt="${escapeHtml(e.name)}">` : ""}${e.hasVideo ? `<div class="exercise-video">${button({ label: "Play video", action: "video" })}<span class="ui-note" data-slot="video-note"></span></div>` : ""}`;
+  const img = slot.querySelector("img");
+  if (img && picture) img.src = picture;
+  slot.querySelector<HTMLElement>("[data-action='video']")?.addEventListener("click", async () => {
+    const note = slot.querySelector<HTMLElement>("[data-slot='video-note']")!;
+    note.textContent = "";
+    try {
+      const res = await api.openExerciseVideo(e.id);
+      if (!res.success) note.textContent = res.error ?? "Could not open the video";
+    } catch (error) {
+      note.textContent = errorText(error);
+    }
+  });
 }
 
 // ---- Progress ----

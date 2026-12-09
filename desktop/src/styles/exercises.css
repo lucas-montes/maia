@@ -60,15 +60,22 @@
     text-align: left;
   }
   .exercise-media {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .exercise-media img {
+    width: 100%;
     aspect-ratio: 16 / 10;
     border-radius: 0.75rem;
     background: var(--p-surface);
-    overflow: hidden;
-  }
-  .exercise-media > * {
-    width: 100%;
-    height: 100%;
     object-fit: contain;
+  }
+  .exercise-video {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
   }
   .exercise-how :is(ol, ul) {
     display: flex;

@@ -2317,63 +2317,57 @@ fn read_food_for_push(state: &tauri::State<'_, AppState>, id: &str) -> Option<se
     lookup(state, |conn| nutrition::food_for_push(conn, id))
 }
 
-/// Reads an exercise image or video as a data URL.
+/// An exercise's media file, named by the exercise id in the media folder.
+///
+/// The id comes from the database but still reaches the filesystem, so it gets
+/// the same check the server applies to its own media routes.
+fn exercise_media_file(id: &str, extension: &str) -> Result<std::path::PathBuf, String> {
+    let safe = !id.is_empty()
+        && !id.contains("..")
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.');
+    if !safe {
+        return Err("Invalid media id".into());
+    }
+    Ok(sync_config().media_dir().join(format!("{id}.{extension}")))
+}
+
+/// Reads an exercise's picture as a data URL, or null when it has none.
 ///
 /// The webview cannot be relied on to fetch `GET /media/*` from the server, so
-/// the bytes come through the bridge as base64 and become a `data:` URL. A data
-/// URL also avoids the `asset:` conversion a local file path would need.
+/// the bytes come through the bridge. Async, so reading the file never holds up
+/// the window.
 #[tauri::command]
-fn exercise_media(
-    state: tauri::State<AppState>,
-    id: String,
-    video: bool,
-) -> CommandResult<serde_json::Value> {
+async fn exercise_picture(id: String) -> CommandResult<Option<String>> {
     use base64::Engine as _;
-
-    // The id comes from the database but still reaches the filesystem, so it
-    // gets the same check the server applies to its own media routes.
-    if id.is_empty()
-        || id.contains('/')
-        || id.contains('\\')
-        || id.contains("..")
-        || !id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
-    {
-        return CommandResult {
-            success: false,
-            data: None,
-            error: Some("Invalid media id".into()),
-        };
-    }
-
-    let dir = sync_config().media_dir();
-    let (file, content_type) = if video {
-        (dir.join(format!("{id}.mp4")), "video/mp4")
-    } else {
-        (dir.join(format!("{id}.jpg")), "image/jpeg")
+    let file = match exercise_media_file(&id, "jpg") {
+        Ok(file) => file,
+        Err(e) => return CommandResult::fail(e),
     };
-    let _ = &state;
-
+    // Absent media is normal: most exercises have no picture.
     match std::fs::read(&file) {
-        Ok(bytes) => {
-            let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
-            CommandResult {
-                success: true,
-                data: Some(serde_json::json!({
-                    "contentType": content_type,
-                    "dataUrl": format!("data:{content_type};base64,{encoded}"),
-                })),
-                error: None,
-            }
-        }
-        // Absent media is normal -- most exercises have no image -- so the
-        // caller gets a null rather than an error it has to special-case.
-        Err(_) => CommandResult {
-            success: true,
-            data: Some(serde_json::Value::Null),
-            error: None,
-        },
+        Ok(bytes) => CommandResult::ok(Some(format!(
+            "data:image/jpeg;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(&bytes)
+        ))),
+        Err(_) => CommandResult::ok(None),
+    }
+}
+
+/// Opens an exercise's video in the system's video player.
+///
+/// Not played in the window: WebKitGTK's media stack froze the whole page on
+/// these videos (it misses GStreamer elements such as `autoaudiosink`).
+#[tauri::command]
+fn open_exercise_video(app: tauri::AppHandle, id: String) -> CommandResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let file = match exercise_media_file(&id, "mp4") {
+        Ok(file) if file.is_file() => file,
+        Ok(_) => return CommandResult::fail("This exercise's video is not in the media folder"),
+        Err(e) => return CommandResult::fail(e),
+    };
+    match app.opener().open_path(file.to_string_lossy(), None::<&str>) {
+        Ok(()) => CommandResult::ok(()),
+        Err(e) => CommandResult::fail(e),
     }
 }
 
@@ -2526,7 +2520,8 @@ pub fn run() {
             archive_food,
             restore_food,
             get_template,
-            exercise_media,
+            exercise_picture,
+            open_exercise_video,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

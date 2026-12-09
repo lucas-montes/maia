@@ -172,6 +172,3 @@ export const fxRatesAtom = atom<{ filters: Required<Pick<FxRateFilter, "code" | 
   filters: { code: "", from: "", to: "", source: "" },
 });
 
-/** Media data URLs for exercise images/videos, filled lazily. */
-export const exerciseImagesAtom = atom<Record<string, string>>({});
-export const exerciseVideosAtom = atom<Record<string, string>>({});

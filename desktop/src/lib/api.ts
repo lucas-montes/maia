@@ -1097,8 +1097,11 @@ export const api = {
 
   getExercise: (id: string) => invoke<Envelope<ExerciseDetail | null>>("get_exercise", { id }),
 
-  exerciseMedia: (args: { id: string; video: boolean }) =>
-    invoke<unknown>("exercise_media", args),
+  /** The picture as a data URL; null when there is none. */
+  exercisePicture: (id: string) => invoke<Envelope<string | null>>("exercise_picture", { id }),
+
+  /** Opens the video in the system's player: the window does not play video. */
+  openExerciseVideo: (id: string) => invoke<Envelope<null>>("open_exercise_video", { id }),
 
   listIngredients: () => invoke<unknown>("list_ingredients"),
 
