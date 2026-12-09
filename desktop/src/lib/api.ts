@@ -138,17 +138,42 @@ export interface FinanceTransaction {
 
 // ---- Shared record shapes ----
 
-export interface Note {
-  id: number;
-  title: string;
-  path: string;
-  tags: string;
-  created_at: string;
-  updated_at: string;
+/** A tag as a note carries it. */
+export interface NoteTag {
+  id: string;
+  name: string;
+  /** ARGB, as the phone stores it; null when the tag has no color. */
+  color: number | null;
 }
 
-export interface NoteWithContent extends Note {
-  content: string;
+/** A voice clip recorded on the phone. */
+export interface NoteClip {
+  id: string;
+  durationMs: number;
+  createdAt: number;
+}
+
+export interface Note {
+  id: string;
+  title: string;
+  /** Markdown. */
+  body: string;
+  createdAt: number;
+  updatedAt: number;
+  tags: NoteTag[];
+  clips: NoteClip[];
+}
+
+/** A row of the Tags page. */
+export interface Tag {
+  id: string;
+  name: string;
+  color: number | null;
+  sortOrder: number;
+  createdAt: number;
+  taskCount: number;
+  goalCount: number;
+  noteCount: number;
 }
 
 /** Matches the `receipts` table in `sync_server::db` (v30 schema). */
@@ -464,7 +489,8 @@ export interface SavedUrl {
   source: string | null;
   tags: string;
   is_new: boolean;
-  created_at: string;
+  /** Milliseconds; the answer to a save gives it as text. */
+  created_at: number | string;
 }
 
 /** Row shape of `list_tasks_range` — wide enough to feed `recurrence.ts`'s
@@ -825,7 +851,21 @@ export const api = {
 
   listNotes: () => invoke<Envelope<Note[]>>("list_notes"),
 
-  readNote: (id: string) => invoke<Envelope<NoteWithContent>>("read_note", { id }),
+  readNote: (id: string) => invoke<Envelope<Note>>("read_note", { id }),
+
+  /** Saves through the server, which rewrites the note's file; answers the id. */
+  saveNote: (note: { id: string | null; title: string; body: string; tags: { id: string | null; name: string }[] }) =>
+    invoke<Envelope<string>>("save_note", note),
+
+  deleteNote: (id: string) => invoke<Envelope<unknown>>("delete_note", { id }),
+
+  /** A voice clip as a data: address. */
+  noteClip: (id: string) => invoke<Envelope<string>>("note_clip", { id }),
+
+  /** The note's Markdown file, or null. */
+  noteFile: (id: string) => invoke<string | null>("note_file", { id }),
+
+  openNoteFile: (id: string) => invoke<Envelope<null>>("open_note_file", { id }),
 
   listReceipts: () => invoke<Envelope<Receipt[]>>("list_receipts"),
 
@@ -898,7 +938,10 @@ export const api = {
 
   deleteUrl: (id: string) => invoke<Envelope<void>>("delete_url", { id }),
 
-  markUrlRead: (id: string) => invoke<Envelope<void>>("mark_url_read", { id }),
+  /** Opening a link does not mark it read; only this does. */
+  setUrlRead: (id: string, read: boolean) => invoke<Envelope<SavedUrl>>("set_url_read", { id, read }),
+
+  updateUrl: (args: { id: string; title: string | null; url: string; tags: string }) => invoke<Envelope<SavedUrl>>("update_url", args),
 
   // ---- Raw-value commands (FitFat style) ----
 
@@ -1041,7 +1084,10 @@ export const api = {
   listBodyMetrics: () => invoke<unknown>("list_body_metrics"),
 
 
-  listTags: () => invoke<unknown>("list_tags"),
+  listTags: () => invoke<Envelope<Tag[]>>("list_tags"),
+
+  /** Creates a tag (id null), or renames and recolors one. */
+  saveTag: (tag: { id: string | null; name: string; color: number | null }) => invoke<Envelope<string>>("save_tag", tag),
 
   listAccounts: () => invoke<unknown>("list_accounts"),
 

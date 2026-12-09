@@ -241,13 +241,159 @@ fn mask_secret(secret: &str) -> String {
 // ---- Tauri commands ----
 
 #[tauri::command]
-fn list_notes(state: tauri::State<AppState>) -> CommandResult<Vec<serde_json::Value>> {
+fn list_notes(state: tauri::State<AppState>) -> CommandResult<Vec<Note>> {
     read(&state, notes::list)
 }
 
 #[tauri::command]
 fn read_note(state: tauri::State<AppState>, id: String) -> CommandResult<Note> {
     read_one(&state, "Note", |conn| notes::get(conn, &id))
+}
+
+/// A tag as a note's page sends it: an existing one by id, or a new name.
+#[derive(Deserialize)]
+struct TagChoice {
+    id: Option<String>,
+    name: String,
+}
+
+/// The note's push: the row and the whole set of its tags. Voice clips are
+/// left out, so the server keeps the ones it has.
+fn note_push(id: &str, title: &str, body: &str, created_at: i64, updated_at: i64, tags: &[TagChoice]) -> serde_json::Value {
+    let note_tags: Vec<_> = tags
+        .iter()
+        .map(|t| {
+            let tag_id = t.id.clone().unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+            serde_json::json!({ "tagId": tag_id, "noteId": id, "tagName": t.name })
+        })
+        .collect();
+    serde_json::json!({
+        "notes": [{ "id": id, "title": title, "body": body, "createdAt": created_at, "updatedAt": updated_at }],
+        "noteTags": note_tags,
+        "deleted": [],
+    })
+}
+
+/// Saves a note through the server, which also rewrites its Markdown file.
+/// Returns the note's id, new when `id` is None.
+#[tauri::command]
+async fn save_note(
+    state: tauri::State<'_, AppState>,
+    id: Option<String>,
+    title: String,
+    body: String,
+    tags: Vec<TagChoice>,
+) -> Result<CommandResult<String>, String> {
+    let now = now_ms();
+    let (id, created_at) = match id {
+        Some(id) => match lookup(&state, |conn| notes::get(conn, &id)) {
+            Some(note) => (id, note.created_at),
+            None => return Ok(CommandResult::fail("This note no longer exists")),
+        },
+        None => (uuid::Uuid::now_v7().to_string(), now),
+    };
+    let result = push_ok("/notes", &note_push(&id, &title, &body, created_at, now, &tags), serde_json::json!({})).await;
+    Ok(match result.success {
+        true => CommandResult::ok(id),
+        false => CommandResult::fail(result.error.unwrap_or_default()),
+    })
+}
+
+/// Deletes a note by tombstone; the server removes its file.
+#[tauri::command]
+async fn delete_note(id: String) -> CommandResult<serde_json::Value> {
+    push_ok("/notes", &serde_json::json!({ "notes": [], "deleted": [id] }), serde_json::json!({})).await
+}
+
+/// A voice clip's sound as a `data:` address the page can play.
+#[tauri::command]
+async fn note_clip(id: String) -> CommandResult<String> {
+    use base64::Engine;
+    match api::get_bytes(&format!("/notes/audio/{}", urlencoding_path(&id))).await {
+        Ok((bytes, kind)) => CommandResult::ok(format!(
+            "data:{};base64,{}",
+            kind.unwrap_or_else(|| "audio/mpeg".into()),
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        )),
+        Err(e) => CommandResult::fail(e.to_message()),
+    }
+}
+
+/// Keeps an id from reaching another route.
+fn urlencoding_path(id: &str) -> String {
+    id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect()
+}
+
+/// The note's Markdown file in the notes folder, found by the id's first eight
+/// characters that end its name; None when there is no folder or no file yet.
+fn find_note_file(id: &str) -> Option<PathBuf> {
+    let dir = maia_read::Config::shared(None).ok()?.notes_dir.clone()?;
+    let end = format!("-{}.md", id.chars().take(8).collect::<String>());
+    std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(&end)))
+}
+
+#[tauri::command]
+fn note_file(id: String) -> Option<String> {
+    find_note_file(&id).map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Opens the note's file in the program the system uses for Markdown.
+#[tauri::command]
+fn open_note_file(app: tauri::AppHandle, id: String) -> CommandResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let Some(path) = find_note_file(&id) else {
+        return CommandResult::fail("The server has not written this note's file yet");
+    };
+    match app.opener().open_path(path.to_string_lossy(), None::<&str>) {
+        Ok(()) => CommandResult::ok(()),
+        Err(e) => CommandResult::fail(e),
+    }
+}
+
+/// Creates a tag (`id` None) or renames and recolors one. Tags are not deleted
+/// from the desktop.
+#[tauri::command]
+async fn save_tag(
+    state: tauri::State<'_, AppState>,
+    id: Option<String>,
+    name: String,
+    color: Option<i64>,
+) -> Result<CommandResult<String>, String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Ok(CommandResult::fail("A tag needs a name"));
+    }
+    let Some(all) = lookup(&state, |conn| tasks::tags(conn).map(Some)) else {
+        return Ok(CommandResult::fail("Could not read the tags"));
+    };
+    let field = |t: &serde_json::Value, k: &str| t.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    if all.iter().any(|t| field(t, "name").to_lowercase() == name.to_lowercase() && Some(field(t, "id")) != id) {
+        return Ok(CommandResult::fail(format!("There is already a tag called {name}")));
+    }
+    let now = now_ms();
+    let (id, order, created_at) = match id {
+        Some(id) => match all.iter().find(|t| field(t, "id") == id) {
+            Some(t) => (id, t["sortOrder"].as_i64().unwrap_or(0), t["createdAt"].as_i64().unwrap_or(now)),
+            None => return Ok(CommandResult::fail("This tag no longer exists")),
+        },
+        None => {
+            let next = all.iter().filter_map(|t| t["sortOrder"].as_i64()).max().map_or(0, |m| m + 1);
+            (uuid::Uuid::now_v7().to_string(), next, now)
+        }
+    };
+    let body = serde_json::json!({
+        "tags": [{ "id": id, "name": name, "color": color, "sortOrder": order, "createdAt": created_at, "updatedAt": now }],
+        "deleted": [],
+    });
+    let result = push_ok("/tags", &body, serde_json::json!({})).await;
+    Ok(match result.success {
+        true => CommandResult::ok(id),
+        false => CommandResult::fail(result.error.unwrap_or_default()),
+    })
 }
 
 // ---- Receipt commands ----
@@ -620,41 +766,50 @@ async fn delete_url(id: String) -> CommandResult<()> {
     }
 }
 
-/// Marks a bookmark read by re-sending it with `isNew` false.
-#[tauri::command]
-async fn mark_url_read(
-    state: tauri::State<'_, AppState>,
-    id: String,
-) -> Result<CommandResult<SavedUrl>, String> {
-    let Some(mut entry) = read_url_for_push(&state, &id) else {
-        return Ok(CommandResult {
-            success: false,
-            data: None,
-            error: Some("Url not found".into()),
-        });
+/// Re-sends a saved url with some of its fields changed; the server keeps
+/// the page text it saved for it.
+async fn push_url_change(
+    state: &tauri::State<'_, AppState>,
+    id: &str,
+    change: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>),
+) -> CommandResult<SavedUrl> {
+    let Some(mut entry) = read_url_for_push(state, id) else {
+        return CommandResult::fail("This link no longer exists");
     };
     if let Some(obj) = entry.as_object_mut() {
-        obj.insert("isNew".into(), serde_json::json!(false));
+        change(obj);
     }
     let saved = saved_url_from(&entry);
-    let result = push_ok(
-        "/urls",
-        &serde_json::json!({ "urls": [entry], "deleted": [] }),
-        serde_json::json!({}),
-    )
-    .await;
-    Ok(match result {
-        CommandResult { success: true, .. } => CommandResult {
-            success: true,
-            data: Some(saved),
-            error: None,
-        },
-        CommandResult { error, .. } => CommandResult {
-            success: false,
-            data: None,
-            error,
-        },
+    match push_ok("/urls", &serde_json::json!({ "urls": [entry], "deleted": [] }), serde_json::json!({})).await {
+        CommandResult { success: true, .. } => CommandResult::ok(saved),
+        CommandResult { error, .. } => CommandResult::fail(error.unwrap_or_default()),
+    }
+}
+
+/// Marks a link read or not read. Opening a link does not mark it.
+#[tauri::command]
+async fn set_url_read(state: tauri::State<'_, AppState>, id: String, read: bool) -> Result<CommandResult<SavedUrl>, String> {
+    Ok(push_url_change(&state, &id, |o| {
+        o.insert("isNew".into(), serde_json::json!(!read));
     })
+    .await)
+}
+
+/// Changes a link's title, address and tags (a JSON list of words).
+#[tauri::command]
+async fn update_url(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    title: Option<String>,
+    url: String,
+    tags: String,
+) -> Result<CommandResult<SavedUrl>, String> {
+    Ok(push_url_change(&state, &id, |o| {
+        o.insert("title".into(), serde_json::json!(title));
+        o.insert("url".into(), serde_json::json!(url));
+        o.insert("tags".into(), serde_json::json!(tags));
+    })
+    .await)
 }
 
 /// Reads a url back in the shape `POST /urls` expects.
@@ -2553,6 +2708,12 @@ pub fn run() {
             sync_info,
             list_notes,
             read_note,
+            save_note,
+            delete_note,
+            note_clip,
+            note_file,
+            open_note_file,
+            save_tag,
             list_receipts,
             read_receipt,
             read_receipt_picture,
@@ -2576,7 +2737,8 @@ pub fn run() {
             list_urls,
             create_url,
             delete_url,
-            mark_url_read,
+            set_url_read,
+            update_url,
             list_exercises,
             list_trained_exercises,
             get_exercise,

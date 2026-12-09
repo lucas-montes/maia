@@ -36,7 +36,7 @@ The FitFat offline-first sync contract lives in the sibling repo, not here:
 ### In progress
 | Plan | Status | Description |
 |---|---|---|
-| `desktop-ui-redesign` | T01–T09 done; next, the pages, after the Overview is reviewed | One page layout, form and button set for all 23 desktop views, a regrouped sidebar with every group open, a useful Overview, and palettes that follow XDG and the phone |
+| `desktop-ui-redesign` | T01–T13 and T23 done; T14 and T18 in progress; the other pages todo | One page layout, form and button set for all 23 desktop views, a regrouped sidebar with every group open, a useful Overview, and palettes that follow XDG and the phone |
 | `mail-and-calendar-accounts` | T01, T08 and T09 of 11 done; T02 and T03 built but not tried with real accounts | Outlook and Gmail accounts owned by the server: OAuth, mail sync, reading, tagging, trashing, drafts (no sending), with a desktop Mail page. Calendar events are tasks: made on the desktop, or read in from Google and Outlook |
 
 ### Not started
@@ -67,7 +67,7 @@ The FitFat offline-first sync contract lives in the sibling repo, not here:
 | `ui-rebuild` | The sober responsive desktop UI rebuild with files, SQLite indexing and saved URLs |
 | `ui-vanilla-rewrite` | The `maia-ui` monolith rewritten as modular vanilla TS (daisyUI dashboard shell, `shell/` + `views/` per screen, no framework) |
 | `tauri-desktop` | The Tauri desktop shell itself: built, Nix-packaged as `maia-desktop` and installed by `services.maia.desktop.enable`. The generic filesystem command surface it proposed was never built |
-| `tauri-desktop-files` | File-backed notes and receipts in the desktop: the receipt browser, the thumbnails, the archive/restore. The notes side is now read-only from the database |
+| `tauri-desktop-files` | File-backed notes and receipts in the desktop: the receipt browser, the thumbnails, the archive/restore. Notes are now written from the desktop through the server (`desktop-ui-redesign` T13) |
 | `receipt-matching` | Server-side matching, auto only when exactly one candidate fits (mutual), recorded as `auto` with Undo and remembered rejections: **receipt ↔ store** through server-only `store_aliases` (normalised merchant, whole-token fallback); **receipt ↔ transaction** by exact amount in the receipt's currency and the purchase day (the `dd/mm` in a card description, else a posting window), triggered after a parse, after an import and by a backfill; the desktop stops making drafts and gets "Book as expense"; **line ↔ ingredient** through per-store `product_aliases` learned from manual matches, with `receipt_line_matches` recording which line made which price. Migrations v16–v17 landed (`src/matching/`, `store_aliases`, `product_aliases`, `receipt_match_rejections`, `receipt_line_matches`); deployed 2026-11-17, idle until the first receipt arrives. Documented in `context/receipts/matching.md` |
 | `desktop-entry-and-state-dir` | The service owns `/var/lib/maia` from first boot via `StateDirectory`. The `.desktop` entry was closed without building — Maia is launched without rofi, and the `2775` / group-`maia` permission target was dropped |
 | `fitfat-server-health` | Per-request logging with latency and a masked auth hint, a log ring buffer and a `get_server_diagnostics` command. No diagnostics view and no Test Connection button |

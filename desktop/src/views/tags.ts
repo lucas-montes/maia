@@ -1,55 +1,80 @@
-import { api } from "../lib/api";
-import { escapeHtml, setHtml } from "../lib/dom";
-import { refreshIcons } from "../lib/icons";
-import { tagsAtom } from "../lib/stores";
-import { isEnvelopeFailure, unwrapList } from "../lib/api";
-import { panelClose, panelOpen, statusBanner } from "./shared";
+import { api, type Tag } from "../lib/api";
+import { goTo } from "../lib/address";
+import { escapeHtml } from "../lib/dom";
+import { TAG_COLORS, tagCss } from "../lib/library";
+import { listState } from "../ui/listState";
+import { mountListPage } from "../ui/listPage";
 
-/** Tags — read-only usage summary per entity. */
+async function load(): Promise<Tag[]> {
+  const res = await api.listTags();
+  if (!res.success || !res.data) throw new Error(res.error ?? "no answer");
+  return res.data;
+}
+
+/** A tag's dot; a tag without a color has an empty ring. */
+export function tagDot(color: number | null): string {
+  const css = tagCss(color);
+  return `<i class="lib-dot"${css ? ` style="background:${css}"` : ""} aria-hidden="true"></i>`;
+}
+
+const count = (n: number, tag: Tag | null = null): string =>
+  !n ? `<span class="ui-note">–</span>` : tag ? `<a href="#/notes" data-notes-tag="${escapeHtml(tag.id)}">${n}</a>` : String(n);
+
+async function save(id: string | null, name: string, color: string | null): Promise<void> {
+  const res = await api.saveTag({ id, name, color: color ? Number(color) : null });
+  if (!res.success) throw new Error(res.error ?? "no answer");
+}
+
+/** Tags: shared with the phone; renamed and colored here, never deleted. */
 export function mount(root: HTMLElement): () => void {
-  root.innerHTML = `
-    ${panelOpen("Tags", "Usage per entity")}
-      <div data-slot="status"></div>
-      <div class="list-divided" data-slot="list"></div>
-    ${panelClose}
-  `;
-  const statusEl = root.querySelector("[data-slot='status']") as HTMLElement;
-  const listEl = root.querySelector("[data-slot='list']") as HTMLElement;
-
-  const render = (): void => {
-    const t = tagsAtom.get();
-    setHtml(statusEl, statusBanner(t));
-    setHtml(
-      listEl,
-      t.items
-        .map(
-          (tag) => `
-          <div class="flex justify-between">
-            <span class="text-sm" style="color:${tag.color ? `#${tag.color.toString(16).padStart(6, "0")}` : "var(--p-fg)"}">${escapeHtml(tag.name)}</span>
-            <span class="text-xs text-ink-400">tasks:${tag.taskCount ?? 0} goals:${tag.goalCount ?? 0} notes:${tag.noteCount ?? 0}</span>
-          </div>`,
-        )
-        .join("") || `<div class="p-3 text-xs text-ink-400">No tags</div>`,
-    );
-    refreshIcons(listEl);
+  // The notes count opens Notes showing only that tag's.
+  const open = (event: Event): void => {
+    const link = (event.target as HTMLElement).closest<HTMLElement>("[data-notes-tag]");
+    if (!link) return;
+    event.preventDefault();
+    listState("notes").filters.tag = link.dataset.notesTag!;
+    goTo("notes");
   };
-
-  const load = async (): Promise<void> => {
-    tagsAtom.set({ ...tagsAtom.get(), status: "loading", message: "" });
-    try {
-      const res = await api.listTags();
-      const failure = isEnvelopeFailure(res);
-      if (failure) {
-        tagsAtom.set({ ...tagsAtom.get(), status: "error", message: failure });
-        return;
-      }
-      tagsAtom.set({ ...tagsAtom.get(), items: unwrapList(res), status: "idle", message: "" });
-    } catch (e) {
-      tagsAtom.set({ ...tagsAtom.get(), status: "error", message: String(e) });
-    }
+  root.addEventListener("click", open);
+  const dispose = mountListPage<Tag>(root, {
+    view: "tags",
+    title: "Tags",
+    noun: ["tag", "tags"],
+    id: (t) => t.id,
+    load,
+    text: (t) => t.name,
+    columns: [
+      { title: "Tag", field: "name", cell: (t) => `<span class="lib-tag">${tagDot(t.color)}${escapeHtml(t.name)}</span>` },
+      { title: "Color", field: "color", cell: (t) => `<span class="ui-note">${escapeHtml(TAG_COLORS.find(([c]) => tagCss(c) === tagCss(t.color))?.[1] ?? (t.color === null ? "None" : (tagCss(t.color) ?? "")))}</span>`, hide: "narrow" },
+      { title: "Tasks", cell: (t) => count(t.taskCount), number: true },
+      { title: "Goals", cell: (t) => count(t.goalCount), number: true },
+      { title: "Notes", cell: (t) => count(t.noteCount, t), number: true },
+    ],
+    countNote: () => "shared with the phone",
+    empty: { title: "No tags yet", how: "Make one with New tag, or on the phone." },
+    create: "New tag",
+    inPlace: {
+      fields: (t) => [
+        { name: "name", label: "Tag", value: t?.name ?? "", required: true, placeholder: "Name" },
+        {
+          name: "color",
+          label: "Color",
+          type: "select",
+          value: t?.color === null || t?.color === undefined ? "" : String(TAG_COLORS.find(([c]) => tagCss(c) === tagCss(t.color))?.[0] ?? t.color),
+          // A color made elsewhere stays a choice, so saving a new name keeps it.
+          options: [
+            ["", "No color"],
+            ...TAG_COLORS.map(([c, name]): [string, string] => [String(c), name]),
+            ...(t?.color != null && !TAG_COLORS.some(([c]) => tagCss(c) === tagCss(t.color)) ? [[String(t.color), "Its own color"] as [string, string]] : []),
+          ],
+        },
+      ],
+      create: (v) => save(null, String(v.name), v.color === null ? null : String(v.color)),
+      update: (t, v) => save(t.id, String(v.name), v.color === null ? null : String(v.color)),
+    },
+  });
+  return () => {
+    root.removeEventListener("click", open);
+    dispose();
   };
-
-  void load();
-  const unsub = tagsAtom.subscribe(render);
-  return unsub;
 }

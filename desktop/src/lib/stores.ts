@@ -7,9 +7,7 @@ import type {
   FinanceScenario,
   FxRateFilter,
   Goal,
-  Note,
   Receipt,
-  SavedUrl,
   SyncInfo,
   TemplateDetail,
   WorkoutDetail,
@@ -86,27 +84,10 @@ export const calendarAtom = atom<{
 
 export const goalsAtom = atom<ListState<Goal>>(emptyList<Goal>());
 
-export const notesAtom = atom<
-  ListState<Note> & {
-    selectedId: number | null;
-    editTitle: string;
-    editContent: string;
-    editTags: string;
-  }
->({
-  ...emptyList<Note>(),
-  selectedId: null,
-  editTitle: "",
-  editContent: "",
-  editTags: "",
-});
-
 export const receiptsAtom = atom<ListState<Receipt> & { selectedId: string | null }>({
   ...emptyList<Receipt>(),
   selectedId: null,
 });
-
-export const urlsAtom = atom<ListState<SavedUrl>>(emptyList<SavedUrl>());
 
 export const syncAtom = atom<
   ListState<any> & {
@@ -192,8 +173,6 @@ export const storesAtom = atom<ListState<any>>(emptyList<any>());
 export const mealsAtom = atom<ListState<any>>(emptyList<any>());
 
 export const bodyMetricsAtom = atom<ListState<any>>(emptyList<any>());
-
-export const tagsAtom = atom<ListState<any>>(emptyList<any>());
 
 export const accountsAtom = atom<ListState<any>>(emptyList<any>());
 

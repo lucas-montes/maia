@@ -154,6 +154,34 @@ async fn send<R: DeserializeOwned>(
     decode_response(response).await
 }
 
+/// GETs [path] and returns the body as bytes, with its content type.
+pub async fn get_bytes(path: &str) -> Result<(Vec<u8>, Option<String>), ApiError> {
+    let url = format!("{}{path}", server_base());
+    let api_key = maia_read::Config::shared(None)
+        .map(|c| c.api_key.clone())
+        .unwrap_or_default();
+    let response = client()?
+        .get(&url)
+        .bearer_auth(api_key)
+        .send()
+        .await
+        .map_err(|e| ApiError::Unreachable(e.to_string()))?;
+    let status = response.status();
+    let kind = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(String::from);
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|e| ApiError::Unreachable(e.to_string()))?;
+    if !status.is_success() {
+        return Err(error_message(status.as_u16(), &String::from_utf8_lossy(&bytes)));
+    }
+    Ok((bytes.to_vec(), kind))
+}
+
 /// One file the receipt import form picked, decoded from base64 already.
 ///
 /// `data` may still carry a `data:` URL prefix as `FileReader.readAsDataURL`

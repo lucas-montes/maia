@@ -65,15 +65,23 @@ export interface ListPage<T> {
   create: string | null;
   /** Rows are edited where they are, instead of opening a page of their own. */
   inPlace?: InPlace<T>;
+  /** Buttons of the page's own on a row, before Edit and Delete. */
+  rowButtons?: (row: T) => ButtonSpec[];
+  /** Runs one of those; the list reloads after it. */
+  onRowAction?: (action: string, row: T) => Promise<unknown>;
+  /** The filters' choices the first time the list is shown. */
+  initialFilters?: Record<string, string>;
 }
 
 /** The standard list: a title and the main button, search and filters, and a
  *  table whose rows open their item or are edited in place. */
 export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => void {
   const state = listState<T>(page.view);
+  if (state.rows === null) for (const [name, value] of Object.entries(page.initialFilters ?? {})) if (!(name in state.filters)) state.filters[name] = value;
   const edit = page.inPlace;
-  const actions = Boolean(edit?.update || edit?.remove);
-  const width = page.columns.length + (edit ? 1 : 0);
+  // In-place rows and rows with buttons of their own have a column for them.
+  const tools = Boolean(edit || page.rowButtons);
+  const width = page.columns.length + (tools ? 1 : 0);
   let closed = false;
   let failure = "";
 
@@ -90,7 +98,7 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
       </div>
       <div data-slot="problem"></div>
       <table class="ui-table">
-        <thead><tr>${page.columns.map((c) => `<th scope="col" class="${cellClass(c)}">${escapeHtml(c.title)}</th>`).join("")}${edit ? `<th class="ui-row-actions"><span class="sr-only">Actions</span></th>` : ""}</tr></thead>
+        <thead><tr>${page.columns.map((c) => `<th scope="col" class="${cellClass(c)}">${escapeHtml(c.title)}</th>`).join("")}${tools ? `<th class="ui-row-actions"><span class="sr-only">Actions</span></th>` : ""}</tr></thead>
         <tbody></tbody>
       </table>
       <div data-slot="empty"></div>
@@ -119,10 +127,11 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
       return `<td class="${cellClass(c)}">${link ? `<a href="${escapeHtml(formatAddress({ view: page.view, item: page.id(row) }))}">${html}</a>` : html}</td>`;
     });
     const buttons: ButtonSpec[] = [
+      ...(page.rowButtons?.(row) ?? []),
       ...(edit?.update ? [{ label: "Edit", action: "edit" }] : []),
       ...(edit?.remove ? [{ label: "Delete", kind: "danger" as const, action: "remove" }] : []),
     ];
-    if (edit) cells.push(`<td class="ui-row-actions">${actions ? `<div>${buttons.map(button).join("")}</div>` : ""}</td>`);
+    if (tools) cells.push(`<td class="ui-row-actions">${buttons.length ? `<div>${buttons.map(button).join("")}</div>` : ""}</td>`);
     return `<tr data-id="${id}"${edit ? "" : ` class="ui-opens"`}>${cells.join("")}</tr>`;
   };
 
@@ -282,6 +291,16 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
     }
   };
 
+  const rowAction = async (action: string, row: T): Promise<void> => {
+    try {
+      await page.onRowAction!(action, row);
+      if (!closed) await load();
+    } catch (e) {
+      failure = errorText(e);
+      if (!closed) render();
+    }
+  };
+
   // ---- Interaction ----
 
   view.addEventListener("click", (event) => {
@@ -296,6 +315,7 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
     else if (action === "cancel") void cancelEditor(false);
     else if (action === "edit" && row) void openEditor(row);
     else if (action === "remove" && row) void removeRow(row);
+    else if (action && row && page.onRowAction) void rowAction(action, row);
     else if (row && !edit && !target.closest("a, button") && !window.getSelection()?.toString()) goTo(page.view, page.id(row));
   });
 

@@ -40,6 +40,7 @@ details pane on Ingredients (D5) and the choice of Overview charts (D6).
 | D12 | Settings layout | **decided**: round 4. The sections in a column on the left, each with its state, and the open one beside them. A key is entered in its own row, without an Edit mode. This is the one place with a second column of navigation |
 | D13 | Sync | **decided**: a section of Settings, not a page. The Overview has it on top, with the pairing code always visible; the user knows the code holds the API key |
 | D14 | Money pages | **decided** (round 8): Transactions = periods on the left (all time, years, months); each shows spent, came in, the difference, month-by-month bars (several months), where it went; filters narrow the period's summary too; a row opens in place. Accounts = by what the money holds (cash with where it came from and went, savings as a line, securities as blocks of holdings), then institutions in place. A cash account's page has a flow chart (12 months, 3 months, this month); a securities account's, blocks of its holdings. Missing categories are replaced by the payee named in the bank's wording |
+| D16 | Library pages | **decided** (round 9, 2026-12-09): Notes = A, a table; a note opens as its own page with Read / Write / Both (Markdown beside how it reads), its tags and voice clips, saved through the server, which rewrites its Markdown file. Links: in place; opening a link never marks it read, a Mark read / Mark unread button does; the list starts on "Not read". A link's tags stay loose words, apart from Tags. Tags: in place, renamed and colored, never deleted from the desktop |
 
 | Group | Pages (current view id) |
 |---|---|
@@ -133,9 +134,9 @@ place" means a list page whose rows are edited there.
 | Overview | Counts, six charts, a list of links | The table above |
 | Receipts | Paged table; a receipt replaces the list; correcting is a pop-up | Same table and steps; item page with picture and reading side by side, corrected in place; "Confirm and next" |
 | Statements | Filters, feed card, hidden add form; two review screens | Standard, with "Add statement" as the main button; both reviews share one layout |
-| Notes | "Edit Note" page that cannot edit | Standard, with search |
-| Links | Form always on the page | In place: added there, marked read and deleted from the row, as today |
-| Tags | `tasks:0 goals:0 notes:0` text | List with a column per count |
+| Notes | "Edit Note" page that cannot edit | Standard (D16): a table, and a note's own page that writes it |
+| Links | Form always on the page | In place (D16): added, edited and deleted in the row; Mark read is a button, opening is not reading |
+| Tags | `tasks:0 goals:0 notes:0` text | In place (D16): a column per count, renamed and colored, not deleted |
 | Workouts | Detail replaces the list | Standard; weekly volume and calories burned on top |
 | Templates | Create field on top, inline edit, a Save per exercise | Standard; one Save for the whole template |
 | Exercises | Four filters and an Apply button, first 100 shown | Standard; live filters, all results reachable; media, instructions and progress on the item page |
@@ -327,7 +328,18 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
   - Evidence: 7 new tests; 40 browser checks on stubbed data; on a throwaway server the server read the repo's
     sample export, and choosing an account, importing, skipping, ignoring and deleting all worked; no overflow at
     1440 px, beside the drawer at 125%, or at 800 px; light mode.
-- [ ] T13: `Convert Notes, Links and Tags` (status:todo). Dependencies: T04
+- [x] T13: `Convert Notes, Links and Tags` (status:done 2026-12-09). Dependencies: T04
+  - Built: layout D16 (canvas Round 9). `views/notes/{index,note}.ts`, `views/urls.ts`, `views/tags.ts`,
+    `lib/markdown.ts` (escaped first; only http, https and mailto links), `lib/library.ts`, `styles/library.css`.
+    `maia-read`: notes come with their live tags and clips; tags skip deleted ones and count only live
+    tasks, goals and notes. New desktop commands: `save_note`, `delete_note`, `note_clip` (via
+    `GET /notes/audio/:id`), `note_file`, `open_note_file`, `save_tag`, `set_url_read` (replaces
+    `mark_url_read`), `update_url`. The list page gained `rowButtons`, `onRowAction`, `initialFilters`.
+  - Evidence: 1 `maia-read` test, 10 frontend tests; a headless run (39 checks) over every action of
+    the three pages; the exact requests sent to a throwaway server (10 checks: the note's row, tags,
+    file written and removed, clips kept and served, a tag renamed keeping its order, a link edited
+    keeping its saved page); no overflow at 1440 and 800 px or beside the 380 px drawer; light and dark.
+  - Not built: a link's saved page text (`GET /urls/:id/content`) is not shown yet.
 - [ ] T14: `Convert Workouts and Exercises` (status:in progress), with the exercise progress
   query and chart. Dependencies: T09
   - Exercises: built 2026-12-09, waiting for the user's review. Layout = round 4 A on the canvas: one list, trained

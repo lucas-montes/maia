@@ -216,29 +216,27 @@ pub fn goals(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
 
 /// Every tag, in its sort order, with how many tasks, goals and notes use it.
 pub fn tags(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
-    let mut stmt = conn.prepare("SELECT id, name, color, sort_order, created_at FROM tags ORDER BY sort_order")?;
-    let rows: Vec<(String, String, Option<i64>, i64)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-        .filter_map(|r| r.ok())
-        .collect();
-    let count = |table: &str, id: &str| -> i64 {
-        conn.query_row(&format!("SELECT count(*) FROM {table} WHERE tag_id=?1"), [id], |r| r.get(0))
-            .unwrap_or(0)
-    };
-    Ok(rows
-        .into_iter()
-        .map(|(id, name, color, order)| {
-            json!({
-                "id": id,
-                "name": name,
-                "color": color,
-                "sortOrder": order,
-                "taskCount": count("task_tags", &id),
-                "goalCount": count("goal_tags", &id),
-                "noteCount": count("note_tags", &id),
-            })
-        })
-        .collect())
+    // Only live tasks, goals and notes count: a deleted one keeps its links.
+    let mut stmt = conn.prepare(
+        "SELECT t.id, t.name, t.color, t.sort_order, t.created_at, \
+           (SELECT count(*) FROM task_tags x JOIN tasks o ON o.id = x.task_id WHERE x.tag_id = t.id AND o.deleted_at IS NULL), \
+           (SELECT count(*) FROM goal_tags x JOIN goals o ON o.id = x.goal_id WHERE x.tag_id = t.id AND o.deleted_at IS NULL), \
+           (SELECT count(*) FROM note_tags x JOIN notes o ON o.id = x.note_id WHERE x.tag_id = t.id AND o.deleted_at IS NULL) \
+         FROM tags t WHERE t.deleted_at IS NULL ORDER BY t.sort_order, t.name",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(json!({
+            "id": r.get::<_, String>(0)?,
+            "name": r.get::<_, String>(1)?,
+            "color": r.get::<_, Option<i64>>(2)?,
+            "sortOrder": r.get::<_, i64>(3)?,
+            "createdAt": r.get::<_, i64>(4)?,
+            "taskCount": r.get::<_, i64>(5)?,
+            "goalCount": r.get::<_, i64>(6)?,
+            "noteCount": r.get::<_, i64>(7)?,
+        }))
+    })?;
+    rows.collect()
 }
 
 #[cfg(test)]
