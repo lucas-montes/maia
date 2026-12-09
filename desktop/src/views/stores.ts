@@ -1,192 +1,60 @@
-import { api, isEnvelopeFailure, unwrapList, type ReceiptEffect, type StoreDetails } from "../lib/api";
-import { escapeHtml, setHtml } from "../lib/dom";
-import { goTo } from "../lib/address";
-import { refreshIcons } from "../lib/icons";
-import { toast } from "../lib/overlay";
-import { storesAtom } from "../lib/stores";
-import { panelClose, panelOpen, statusBanner } from "./shared";
+import { api, isEnvelopeFailure, type Receipt } from "../lib/api";
+import { escapeHtml } from "../lib/dom";
+import { readReading } from "../lib/receiptReading";
+import { mountListPage } from "../ui/listPage";
+import { loadStores, shortDate, type StoreRow } from "./foodData";
+import { mountStore } from "./store";
 
-type StoreRow = StoreDetails & { createdAt: number; receiptCount: number; priceCount: number };
+/** The day a receipt is from, read off it, or when it was sent. */
+export function receiptDate(r: Receipt): number {
+  const day = readReading(r.parsedJson)?.date?.slice(0, 10) ?? "";
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) ? new Date(`${day}T12:00:00`).getTime() : r.createdAt;
+}
 
-/** The identifier fields, in the order the form shows them. */
-const FIELDS: [keyof StoreDetails, string][] = [
-  ["brand", "Brand"],
-  ["legalName", "Legal name"],
-  ["country", "Country (ISO, e.g. HR)"],
-  ["taxId", "Tax number (OIB, SIRET…)"],
-  ["taxIdKind", "Tax number kind"],
-  ["vatNumber", "VAT number"],
-  ["address", "Address"],
-  ["postcode", "Postcode"],
-  ["city", "City"],
-  ["website", "Website"],
-];
+export async function loadReceipts(): Promise<Receipt[]> {
+  const res = await api.listReceipts();
+  const failure = isEnvelopeFailure(res);
+  if (failure) throw new Error(failure);
+  return res.data ?? [];
+}
 
-/** Stores: what identifies each one (so two shops of a chain in two countries
- *  stay two stores), editable; how many receipts and prices it has; and the
- *  receipts that made or changed it. */
+type Row = StoreRow & { lastReceipt: number | null };
+
+const taxText = (s: StoreRow): string => (s.taxId ? `${s.taxIdKind ? `${s.taxIdKind} ` : ""}${s.taxId}` : "");
+
+/** Stores: where they are and what identifies them, a page at a time. */
 export function mount(root: HTMLElement, item: string | null): () => void {
-  let selected = item;
-  let origins: ReceiptEffect[] = [];
-
-  root.innerHTML = `
-    ${panelOpen("Stores", "Where you shop")}
-      <div data-slot="status"></div>
-      <div class="flex gap-2">
-        <input id="store-name" placeholder="New store name" class="input input-bordered flex-1" />
-        <button class="btn btn-primary btn-sm" data-action="store-create">Create</button>
-      </div>
-      <div class="grid min-h-0 flex-1 gap-4 md:grid-cols-2">
-        <div class="list-divided min-h-0 overflow-auto" data-slot="list"></div>
-        <div class="min-h-0 overflow-auto" data-slot="detail"></div>
-      </div>
-    ${panelClose}
-  `;
-  const statusEl = root.querySelector("[data-slot='status']") as HTMLElement;
-  const listEl = root.querySelector("[data-slot='list']") as HTMLElement;
-  const detailEl = root.querySelector("[data-slot='detail']") as HTMLElement;
-
-  const items = (): StoreRow[] => storesAtom.get().items as StoreRow[];
-
-  const detailHtml = (s: StoreRow): string => {
-    const receipts = [...new Set(origins.map((e) => e.receiptId))];
-    return `
-      <div class="space-y-3 rounded border border-surface-800 bg-base-100 p-4">
-        <div>
-          <label class="field-label text-xs">Name</label>
-          <input class="input input-bordered input-sm w-full" data-field="name" value="${escapeHtml(s.name)}" />
-        </div>
-        <div class="grid grid-cols-2 gap-2">
-          ${FIELDS.map(
-            ([key, label]) => `
-            <div>
-              <label class="field-label text-xs">${escapeHtml(label)}</label>
-              <input class="input input-bordered input-sm w-full" data-field="${key}" value="${escapeHtml(String(s[key] ?? ""))}" />
-            </div>`,
-          ).join("")}
-        </div>
-        <div class="flex items-center justify-between">
-          <span class="text-xs text-ink-500">${s.receiptCount} receipt${s.receiptCount === 1 ? "" : "s"} · ${s.priceCount} price${s.priceCount === 1 ? "" : "s"}${s.detailsSource ? ` · details by ${escapeHtml(s.detailsSource)}` : ""}</span>
-          <button class="btn btn-primary btn-sm" data-action="store-save">Save</button>
-        </div>
-        ${
-          receipts.length
-            ? `<div class="text-xs text-ink-400">From receipt${receipts.length === 1 ? "" : "s"}: ${receipts
-                .map((id) => `<button class="link link-accent" data-action="open-receipt" data-receipt="${escapeHtml(id)}">${escapeHtml(id.slice(0, 8))}</button>`)
-                .join(" ")}</div>`
-            : ""
-        }
-      </div>`;
-  };
-
-  const render = (): void => {
-    const s = storesAtom.get();
-    setHtml(statusEl, statusBanner(s));
-    setHtml(
-      listEl,
-      items()
-        .map(
-          (st) => `
-          <button type="button" class="list-row w-full text-left ${st.id === selected ? "active" : ""}" data-store="${escapeHtml(st.id)}">
-            <div class="min-w-0 flex-1">
-              <div class="truncate text-sm text-ink-100">${escapeHtml(st.name)}</div>
-              <div class="text-xs text-ink-500">${escapeHtml([st.country, st.city, st.taxId].filter(Boolean).join(" · ") || "no details yet")}</div>
-            </div>
-            <span class="text-xs text-ink-400">${st.receiptCount} · ${st.priceCount}</span>
-          </button>`,
-        )
-        .join("") || `<div class="p-3 text-xs text-ink-400">No stores</div>`,
-    );
-    const current = items().find((x) => x.id === selected);
-    setHtml(detailEl, current ? detailHtml(current) : `<div class="p-3 text-xs text-ink-500">Pick a store to see and edit what identifies it.</div>`);
-    refreshIcons(root);
-  };
-
-  const load = async (): Promise<void> => {
-    storesAtom.set({ ...storesAtom.get(), status: "loading", message: "" });
-    try {
-      const res = await api.listStores();
-      const failure = isEnvelopeFailure(res);
-      if (failure) {
-        storesAtom.set({ ...storesAtom.get(), status: "error", message: failure });
-        return;
-      }
-      storesAtom.set({ ...storesAtom.get(), items: unwrapList(res), status: "idle", message: "" });
-    } catch (e) {
-      storesAtom.set({ ...storesAtom.get(), status: "error", message: String(e) });
-    }
-  };
-
-  const select = async (id: string): Promise<void> => {
-    selected = id;
-    origins = [];
-    render();
-    const res = await api
-      .matchingRequest<{ effects: ReceiptEffect[] }>("GET", `/receipt-effects?table=stores&id=${encodeURIComponent(id)}`)
-      .catch(() => null);
-    if (res?.success && res.data && selected === id) {
-      origins = res.data.effects;
-      render();
-    }
-  };
-
-  const save = async (): Promise<void> => {
-    const s = items().find((x) => x.id === selected);
-    if (!s) return;
-    const value = (k: string): string => root.querySelector<HTMLInputElement>(`[data-field='${k}']`)?.value.trim() ?? "";
-    const name = value("name");
-    if (!name) {
-      toast("A store needs a name", "err");
-      return;
-    }
-    const details: Record<string, string> = {};
-    for (const [key] of FIELDS) {
-      const v = value(key);
-      if (v !== String(s[key] ?? "")) details[key] = v;
-    }
-    const id = encodeURIComponent(s.id);
-    if (name !== s.name) {
-      const res = await api.matchingRequest("PUT", `/stores/${id}/name`, { name });
-      if (!res.success) return void toast(res.error ?? "Could not rename the store", "err");
-    }
-    if (Object.keys(details).length) {
-      const res = await api.matchingRequest("PUT", `/stores/${id}/details`, details);
-      if (!res.success) return void toast(res.error ?? "Could not save the store", "err");
-    }
-    toast("Store saved", "ok");
-    await load();
-  };
-
-  root.addEventListener("click", (event) => {
-    const t = event.target as HTMLElement;
-    const row = t.closest<HTMLElement>("[data-store]");
-    if (row?.dataset.store) {
-      void select(row.dataset.store);
-      return;
-    }
-    if (t.closest("[data-action='store-save']")) {
-      void save();
-      return;
-    }
-    const open = t.closest<HTMLElement>("[data-action='open-receipt']");
-    if (open?.dataset.receipt) {
-      goTo("receipts", open.dataset.receipt);
-      return;
-    }
-    if (!t.closest("[data-action='store-create']")) return;
-    const input = root.querySelector<HTMLInputElement>("#store-name");
-    const name = input?.value.trim();
-    if (name) {
-      api.createStore({ name }).then(() => {
-        if (input) input.value = "";
-        void load();
-      });
-    }
+  if (item !== null) return mountStore(root, item);
+  return mountListPage<Row>(root, {
+    view: "stores",
+    title: "Stores",
+    noun: ["store", "stores"],
+    id: (s) => s.id,
+    load: async () => {
+      const [stores, receipts] = await Promise.all([loadStores(), loadReceipts().catch(() => [])]);
+      const last = new Map<string, number>();
+      for (const r of receipts) if (r.storeId) last.set(r.storeId, Math.max(last.get(r.storeId) ?? 0, receiptDate(r)));
+      return stores.map((s) => ({ ...s, lastReceipt: last.get(s.id) ?? null }));
+    },
+    text: (s) => [s.name, s.brand, s.legalName, s.city, s.taxId, s.vatNumber].filter(Boolean).join(" "),
+    columns: [
+      { title: "Store", cell: (s) => escapeHtml(s.name) },
+      { title: "City", cell: (s) => `<span class="ui-note">${escapeHtml(s.city ?? "–")}</span>`, hide: "narrow" },
+      { title: "Country", cell: (s) => `<span class="ui-note">${escapeHtml(s.country ?? "–")}</span>`, hide: "medium" },
+      { title: "Tax number", cell: (s) => `<span class="ui-note">${escapeHtml(taxText(s) || "–")}</span>`, hide: "medium" },
+      { title: "Receipts", cell: (s) => s.receiptCount.toLocaleString(), number: true },
+      { title: "Prices", cell: (s) => s.priceCount.toLocaleString(), number: true, hide: "narrow" },
+      { title: "Last receipt", cell: (s) => `<span class="ui-note">${s.lastReceipt ? escapeHtml(shortDate(s.lastReceipt)) : "Never"}</span>`, number: true },
+    ],
+    filters: [
+      {
+        name: "country",
+        all: "All countries",
+        options: (rows) => [...new Set(rows.map((s) => s.country).filter((c): c is string => Boolean(c)))].sort().map((c) => [c, c]),
+        match: (s, value) => s.country === value,
+      },
+    ],
+    empty: { title: "No stores yet", how: "Stores are added when a receipt is confirmed, or with New store." },
+    create: "New store",
   });
-
-  void load().then(() => {
-    if (selected) void select(selected);
-  });
-  const unsub = storesAtom.subscribe(render);
-  return unsub;
 }

@@ -151,26 +151,3 @@ export function countStages(rows: ReceiptRow[]): Record<Stage, number> {
   return counts;
 }
 
-export const PAGE_SIZE = 25;
-
-/** The rows of one page. A page past the end, as after confirming the last row
- *  of the last one, is the last page. */
-export function pageOf<T>(rows: T[], page: number): { rows: T[]; page: number; pages: number; first: number } {
-  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
-  const current = Math.min(Math.max(1, page), pages);
-  const start = (current - 1) * PAGE_SIZE;
-  return { rows: rows.slice(start, start + PAGE_SIZE), page: current, pages, first: start + 1 };
-}
-
-/** The page numbers to offer: the ends and the current one's neighbours, with
- *  null for each gap. */
-export function pageNumbers(page: number, pages: number): (number | null)[] {
-  const shown = Array.from({ length: pages }, (_, i) => i + 1).filter(
-    (n) => n === 1 || n === pages || Math.abs(n - page) <= 1,
-  );
-  return shown.flatMap((n, i) => {
-    const skipped = n - (shown[i - 1] ?? 0) - 1;
-    // A gap of one page is that page.
-    return skipped === 0 ? [n] : skipped === 1 ? [n - 1, n] : [null, n];
-  });
-}

@@ -1,0 +1,227 @@
+/* Food: Meals, Recipes, Ingredients, Prices and Stores (plan desktop-ui-redesign,
+   T16 and T17). */
+
+@layer components {
+  /* An item page's details: one column across the page, or the two of .food-two. */
+  .food-page {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    min-width: 0;
+  }
+
+  /* ---- Figures and charts ---- */
+
+  .food-figures {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.75rem 3rem;
+  }
+  .food-figures > div {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+  }
+  .food-figures small,
+  .food-charts small,
+  .food-split small,
+  .food-rest > div > small {
+    color: var(--p-muted);
+    font-size: 0.75rem;
+  }
+  .food-figures b {
+    font-size: 1.375rem;
+    line-height: 2rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .food-figures b.food-big {
+    font-size: 2rem;
+    line-height: 2.375rem;
+    letter-spacing: -0.02em;
+  }
+  .food-figures b span {
+    color: var(--p-muted);
+    font-size: 0.875rem;
+    font-weight: 400;
+    letter-spacing: 0;
+  }
+  .food-charts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+    gap: 1rem 3rem;
+    margin: 0.5rem 0 0.75rem;
+  }
+  .food-charts small {
+    display: block;
+    margin-bottom: 0.5rem;
+  }
+  .ui-chart.food-chart {
+    min-height: 6.5rem;
+    height: 6.5rem;
+  }
+  .food-axis {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 0.375rem;
+  }
+  .food-axis small {
+    margin: 0;
+  }
+  .food-split small {
+    display: block;
+    margin-bottom: 0.5rem;
+  }
+  .ui-chart.food-price-chart {
+    height: 12rem;
+    margin-top: 0.5rem;
+  }
+
+  /* ---- Tables ---- */
+
+  .food-two-lines {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .food-two-lines small {
+    color: var(--p-muted);
+    font-size: 0.75rem;
+    font-weight: 400;
+  }
+  .food-table tfoot th,
+  .food-table tfoot td {
+    border-top: 1px solid var(--p-hairline);
+    font-weight: 600;
+  }
+  .food-share {
+    display: block;
+    width: 100%;
+    height: 0.375rem;
+    border-radius: 0.1875rem;
+    background: linear-gradient(to right, color-mix(in oklab, var(--p-accent) 55%, var(--p-bg)) var(--share), transparent var(--share));
+  }
+  .food-dot {
+    display: inline-block;
+    width: 0.5rem;
+    height: 0.5rem;
+    margin-right: 0.5rem;
+    border-radius: 2px;
+    vertical-align: 0.0625rem;
+  }
+  .food-trend {
+    display: block;
+    margin-left: auto;
+  }
+  .food-trend polyline {
+    fill: none;
+    stroke: color-mix(in oklab, var(--p-data-2) 55%, var(--p-bg));
+    stroke-width: 1.75;
+    stroke-linejoin: round;
+  }
+  .food-trend circle {
+    fill: var(--p-data-2);
+  }
+  .food-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .food-bar i {
+    flex: none;
+    max-width: 70%;
+    height: 0.625rem;
+    border-radius: 3px;
+    background: var(--p-data-2);
+  }
+  .food-bar i.food-bar-quiet {
+    background: color-mix(in oklab, var(--p-data-2) 45%, var(--p-bg));
+  }
+
+  /* ---- One recipe, ingredient or store ---- */
+
+  .food-two {
+    display: grid;
+    grid-template-columns: 20rem minmax(0, 1fr);
+    gap: 1.5rem;
+  }
+  .food-about {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    padding-right: 1.5rem;
+    border-right: 1px solid var(--p-hairline);
+  }
+  .food-about .ui-facts {
+    padding: 0;
+    background: none;
+  }
+  .food-about .ui-facts dt {
+    color: var(--p-muted);
+  }
+  .food-about .ui-facts dd {
+    text-align: left;
+  }
+  .food-about a {
+    text-decoration: underline;
+  }
+  .food-rest {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+    min-width: 0;
+  }
+  .food-cols {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 34rem), 1fr));
+    gap: 1.5rem 2.5rem;
+    align-items: start;
+  }
+  @container main (max-width: 56rem) {
+    .food-two {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .food-about {
+      padding-right: 0;
+      border-right: 0;
+    }
+  }
+
+  /* ---- The recipe's ingredients in its form ---- */
+
+  .food-parts {
+    max-width: 40rem;
+  }
+  .food-parts .ui-table td:nth-child(2) {
+    width: 8rem;
+  }
+  .food-parts .ui-table td:nth-child(3) {
+    width: 1.5rem;
+  }
+  .food-amount {
+    width: 100%;
+    text-align: right;
+  }
+  .food-parts-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+
+  /* ---- A price in its own row ---- */
+
+  .food-prices .ui-editing .ui-field {
+    width: 100%;
+    min-width: 0;
+  }
+  .food-prices .ui-editing td {
+    vertical-align: top;
+  }
+  .food-new-store {
+    margin-top: 0.375rem;
+  }
+}

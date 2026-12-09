@@ -121,37 +121,6 @@ export const ingredientsAtom = atom<
   showAddModal: false,
 });
 
-export const priceComparisonAtom = atom<
-  ListState<any> & { period: "week" | "month" | "year"; nutrient: string }
->({
-  ...emptyList<any>(),
-  period: "month",
-  nutrient: "protein",
-});
-
-export const foodsAtom = atom<
-  ListState<any> & {
-    editorOpen: boolean;
-    editingId: string | null;
-    editingName: string;
-    editingCookedWeight: string;
-    draft: { ingredientId: string; amount: number }[];
-    search: string;
-  }
->({
-  ...emptyList<any>(),
-  editorOpen: false,
-  editingId: null,
-  editingName: "",
-  editingCookedWeight: "",
-  draft: [],
-  search: "",
-});
-
-export const storesAtom = atom<ListState<any>>(emptyList<any>());
-
-export const mealsAtom = atom<ListState<any>>(emptyList<any>());
-
 export const accountsAtom = atom<ListState<any>>(emptyList<any>());
 
 export const transactionsAtom = atom<ListState<any> & { search: string }>({

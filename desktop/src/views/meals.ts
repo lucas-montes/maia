@@ -1,200 +1,124 @@
-import Chart from "chart.js/auto";
-import { api } from "../lib/api";
-import { axisColors, chartAccent } from "../lib/chartTheme";
-import { escapeHtml, setHtml } from "../lib/dom";
-import { refreshIcons } from "../lib/icons";
-import { mealsAtom } from "../lib/stores";
-import { isEnvelopeFailure, unwrapList } from "../lib/api";
-import { panelClose, panelOpen, statusBanner } from "./shared";
+import type { Meal } from "../lib/api";
+import { escapeHtml } from "../lib/dom";
+import { caloriesByDay, costText, dayTitle, days, DAY_MS, mealCost, mealMacros, spendByWeek, startOfDay, startOfWeek, usualCalories, type Day } from "../lib/food";
+import { glanceBars, type DrawnChart } from "../ui/chart";
+import { mountListPage } from "../ui/listPage";
+import { baseCurrency, costCell, figures, loadMeals, shortDate, timeOf, whole } from "./foodData";
+import { mountMeal } from "./meal";
 
-/**
- * Display name for a meal.
- *
- * A blank name is valid — most meals are not named — so fall back to a generic
- * label built from when it was eaten, mirroring the mobile list.
- */
-function mealTitle(meal: any): string {
-  const name = (meal.name ?? "").trim();
-  if (name) return name;
-  return `Meal · ${new Date(meal.eatenAt).toLocaleString()}`;
-}
+let currency = "EUR";
 
-interface CostEstimate {
-  totalBase: number;
-  complete: boolean;
-  currencyCode: string;
-}
 
-/** T06: per-meal cost chip. `undefined` means "not loaded yet", `null` means
- *  loaded but nothing in the meal has ever been priced -- shown as nothing
- *  rather than a misleading 0. */
-function costChip(estimate: CostEstimate | null | undefined): string {
-  if (estimate === undefined) return "";
-  if (estimate === null) return "";
-  const amount = estimate.totalBase.toFixed(2);
-  const label = estimate.complete ? `~${amount} ${estimate.currencyCode}` : `~${amount} ${estimate.currencyCode} (partial)`;
-  return `<span class="chip ${estimate.complete ? "" : "text-warn-400"}">${escapeHtml(label)}</span>`;
-}
-
-const ROLLUP_BUCKETS: { value: "day" | "week" | "month"; label: string; windowMs: number }[] = [
-  { value: "day", label: "Last 30 days", windowMs: 30 * 24 * 3600 * 1000 },
-  { value: "week", label: "Last 12 weeks", windowMs: 12 * 7 * 24 * 3600 * 1000 },
-  { value: "month", label: "Last 12 months", windowMs: 365 * 24 * 3600 * 1000 },
+const PERIODS: [value: string, words: string, days: number][] = [
+  ["30", "Last 30 days", 30],
+  ["84", "Last 12 weeks", 84],
+  ["365", "Last 12 months", 365],
 ];
 
-/** Meals — read-only list with a macro summary, an estimated cost per meal
- *  (T06), and a day/week/month "estimated food spend" rollup chart. */
-export function mount(root: HTMLElement): () => void {
-  root.innerHTML = `
-    ${panelOpen("Meals", "Auto-calc all macros (cal/prot/carb/fat + sodium/fiber/sugar)", "panel-fit")}
-      <div data-slot="status"></div>
-      <div class="rounded border border-surface-800 bg-base-100 p-3">
-        <div class="mb-2 flex items-center justify-between">
-          <h3 class="text-sm font-medium text-ink-200">Estimated food spend</h3>
-          <select id="rollup-bucket" class="select select-bordered select-sm">
-            ${ROLLUP_BUCKETS.map((b) => `<option value="${b.value}">${b.label}</option>`).join("")}
-          </select>
-        </div>
-        <!-- Fixed-height wrapper: with "maintainAspectRatio: false", Chart.js
-             sizes the canvas to its containing block, so an auto-height parent
-             produces a can-grow-forever feedback loop. Same pattern as
-             every chart panel in insightCharts.ts. -->
-        <div class="relative h-48"><canvas data-slot="rollup-chart"></canvas></div>
-        <div class="mt-1 text-xs text-ink-500" data-slot="rollup-note"></div>
-      </div>
-      <div class="min-h-0 flex-1 space-y-2 overflow-auto" data-slot="list"></div>
-    ${panelClose}
-  `;
-  const statusEl = root.querySelector("[data-slot='status']") as HTMLElement;
-  const listEl = root.querySelector("[data-slot='list']") as HTMLElement;
-  const rollupCanvas = root.querySelector("[data-slot='rollup-chart']") as HTMLCanvasElement;
-  const rollupNoteEl = root.querySelector("[data-slot='rollup-note']") as HTMLElement;
-  const bucketSel = root.querySelector("#rollup-bucket") as HTMLSelectElement;
+function dayText(m: Meal, all: Map<number, Day>): string {
+  const d = all.get(startOfDay(m.eatenAt));
+  if (!d) return "";
+  return `${whole(d.calories)} kcal · protein ${whole(d.protein)} g · carbs ${whole(d.carbs)} g · fat ${whole(d.fat)} g · ${costText(d.cost)}${d.cost.priced ? ` ${currency}` : ""}`;
+}
 
-  let rollupChart: Chart<any, any, any> | null = null;
-  const costCache = new Map<string, CostEstimate | null>();
+/** Today's figures, the last 14 days of calories and the last 12 weeks of spend. */
+function above(meals: Meal[]): string {
+  const now = Date.now();
+  const today = days(meals).get(startOfDay(now));
+  const usual = usualCalories(meals, now);
+  const week = spendByWeek(meals, now, 1)[0].cost;
+  return `
+    ${figures([
+      ["Today so far", whole(today?.calories ?? 0), "kcal"],
+      ["Usual day, last 4 weeks", usual === null ? "–" : whole(usual), usual === null ? "" : "kcal"],
+      ["Protein today", whole(today?.protein ?? 0), "g"],
+      ["Food spend this week", costText(week), week.priced ? currency : ""],
+    ])}
+    <div class="food-charts">
+      <div><small>Calories per day, last 14 days</small><div class="ui-chart food-chart"><canvas data-chart="calories" role="img" aria-label="Calories per day for the last 14 days"></canvas></div><div class="food-axis"><small>${escapeHtml(shortDate(now - 13 * DAY_MS))}</small><small>Today</small></div></div>
+      <div><small>Food spend per week, last 12 weeks</small><div class="ui-chart food-chart"><canvas data-chart="spend" role="img" aria-label="Food spend per week for the last 12 weeks"></canvas></div><div class="food-axis"><small>Week of ${escapeHtml(shortDate(startOfWeek(now) - 11 * 7 * DAY_MS))}</small><small>This week</small></div></div>
+    </div>`;
+}
 
-  const render = (): void => {
-    const m = mealsAtom.get();
-    setHtml(statusEl, statusBanner(m));
-    setHtml(
-      listEl,
-      m.items
-        .slice(0, 50)
-        .map(
-          (meal) => `
-          <div class="rounded border border-surface-800 bg-base-100 p-3">
-            <div class="flex items-center justify-between gap-2">
-              <div class="text-sm text-ink-100">${escapeHtml(mealTitle(meal))}</div>
-              ${costChip(costCache.get(meal.id))}
-            </div>
-            <div class="text-xs text-ink-400">${(meal.foods || []).map((mf: any) => `${escapeHtml(mf.foodName || mf.foodId)} ${mf.amount}g · ${Number(mf.calories).toFixed(0)} kcal`).join(" • ") || "No foods"}</div>
-          </div>`,
-        )
-        .join("") || `<div class="text-xs text-ink-400">No meals</div>`,
-    );
-    refreshIcons(listEl);
-  };
-
-  /** Fetches cost estimates for whatever meals are visible and not already
-   *  cached, then re-renders once. One command per meal -- fine at the list's
-   *  own 50-row cap, and avoided entirely for meals already looked up. */
-  const loadCosts = async (): Promise<void> => {
-    const visible = mealsAtom.get().items.slice(0, 50);
-    const missing = visible.filter((meal) => !costCache.has(meal.id));
-    if (!missing.length) return;
-    await Promise.all(
-      missing.map(async (meal) => {
-        try {
-          const res = (await api.mealCostEstimate(meal.id)) as any;
-          costCache.set(meal.id, res?.success === false ? null : (res?.data ?? null));
-        } catch {
-          costCache.set(meal.id, null);
-        }
+function drawCharts(element: HTMLElement, meals: Meal[]): () => void {
+  const now = Date.now();
+  const charts: DrawnChart[] = [];
+  const byDay = caloriesByDay(meals, now, 14);
+  const calories = element.querySelector<HTMLCanvasElement>("[data-chart='calories']");
+  if (calories)
+    charts.push(
+      glanceBars(calories, {
+        labels: byDay.map((d) => shortDate(d.start)),
+        values: byDay.map((d) => d.calories),
+        format: (v) => `${whole(v)} kcal`,
+        heading: (i) => (i === byDay.length - 1 ? "Today so far" : dayTitle(byDay[i].start, now)),
+        color: 0,
+        usual: usualCalories(meals, now),
       }),
     );
-    render();
-  };
+  const weeks = spendByWeek(meals, now, 12);
+  const spend = element.querySelector<HTMLCanvasElement>("[data-chart='spend']");
+  const past = weeks.slice(0, -1).filter((w) => w.cost.priced);
+  if (spend)
+    charts.push(
+      glanceBars(spend, {
+        labels: weeks.map((w) => shortDate(w.start)),
+        values: weeks.map((w) => (w.cost.priced ? w.cost.total : null)),
+        format: (v) => `${v.toFixed(2)} ${currency}`,
+        heading: (i) => `${i === weeks.length - 1 ? "This week" : `Week of ${shortDate(weeks[i].start)}`}${weeks[i].cost.complete ? "" : ", some foods without a price"}`,
+        color: 1,
+        usual: past.length ? past.reduce((s, w) => s + w.cost.total, 0) / past.length : null,
+      }),
+    );
+  return () => charts.forEach((c) => c.destroy());
+}
 
-  const loadRollup = async (): Promise<void> => {
-    const bucket = ROLLUP_BUCKETS.find((b) => b.value === bucketSel.value) ?? ROLLUP_BUCKETS[1];
-    const untilMs = Date.now();
-    const sinceMs = untilMs - bucket.windowMs;
-    try {
-      const res = (await api.foodSpendRollup({ bucket: bucket.value, sinceMs, untilMs })) as any;
-      if (res?.success === false) {
-        setHtml(rollupNoteEl, escapeHtml(res.error || "Could not load spend rollup"));
-        return;
-      }
-      const buckets: { bucketStartMs: number; totalBase: number; complete: boolean }[] = res?.data ?? [];
-      const labels = buckets.map((b) => new Date(b.bucketStartMs).toLocaleDateString());
-      const totals = buckets.map((b) => b.totalBase);
-      const incomplete = buckets.some((b) => !b.complete);
-      setHtml(
-        rollupNoteEl,
-        buckets.length
-          ? incomplete
-            ? "Some buckets include meals with at least one unpriced ingredient — totals there are a partial, best-effort sum."
-            : ""
-          : "No priced meals in this window yet.",
-      );
-      if (rollupChart) {
-        rollupChart.data.labels = labels;
-        rollupChart.data.datasets[0].data = totals;
-        rollupChart.update();
-      } else {
-        rollupChart = new Chart(rollupCanvas, {
-          type: "bar",
-          data: {
-            labels,
-            datasets: [
-              {
-                label: "Estimated spend",
-                data: totals,
-                backgroundColor: chartAccent,
-              },
-            ],
-          },
-          options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            plugins: { legend: { display: false } },
-            scales: {
-              x: axisColors,
-              y: { ...axisColors, beginAtZero: true },
-            },
-          },
-        });
-      }
-    } catch (e) {
-      setHtml(rollupNoteEl, `Could not load spend rollup: ${e}`);
-    }
-  };
-
-  const load = async (): Promise<void> => {
-    mealsAtom.set({ ...mealsAtom.get(), status: "loading", message: "" });
-    try {
-      const res = await api.listMeals();
-      const failure = isEnvelopeFailure(res);
-      if (failure) {
-        mealsAtom.set({ ...mealsAtom.get(), status: "error", message: failure });
-        return;
-      }
-      mealsAtom.set({ ...mealsAtom.get(), items: unwrapList(res), status: "idle", message: "" });
-      void loadCosts();
-    } catch (e) {
-      mealsAtom.set({ ...mealsAtom.get(), status: "error", message: String(e) });
-    }
-  };
-
-  bucketSel.addEventListener("change", () => void loadRollup());
-
-  void load();
-  void loadRollup();
-  const unsub = mealsAtom.subscribe(render);
-  return () => {
-    rollupChart?.destroy();
-    rollupChart = null;
-    unsub();
-  };
+/** Meals: today's figures and charts on top, then every meal by day, a page at a time. */
+export function mount(root: HTMLElement, item: string | null): () => void {
+  if (item !== null) return mountMeal(root, item);
+  let byDay = days([]);
+  return mountListPage<Meal>(root, {
+    view: "meals",
+    title: "Meals",
+    noun: ["meal", "meals"],
+    id: (m) => m.id,
+    load: async () => {
+      const [rows, base] = await Promise.all([loadMeals(), baseCurrency()]);
+      currency = base;
+      byDay = days(rows);
+      return rows;
+    },
+    above: { html: above, mount: drawCharts },
+    text: (m) => [m.name ?? "", ...m.foods.map((f) => f.name ?? "")].join(" "),
+    columns: [
+      { title: "Time", cell: (m) => `<span class="ui-note">${escapeHtml(timeOf(m.eatenAt))}</span>` },
+      {
+        title: "Meal",
+        cell: (m) => {
+          const foods = escapeHtml(m.foods.map((f) => f.name ?? "A deleted food").join(", ") || "Nothing logged");
+          // Most meals have no name: then what was in it is the name.
+          return m.name?.trim() ? `${escapeHtml(m.name.trim())} <span class="ui-note">${foods}</span>` : foods;
+        },
+      },
+      { title: "kcal", cell: (m) => whole(mealMacros(m).calories), number: true },
+      { title: "Protein", cell: (m) => `<span class="ui-note">${whole(mealMacros(m).protein)}</span>`, number: true, hide: "narrow" },
+      { title: "Carbs", cell: (m) => `<span class="ui-note">${whole(mealMacros(m).carbs)}</span>`, number: true, hide: "medium" },
+      { title: "Fat", cell: (m) => `<span class="ui-note">${whole(mealMacros(m).fat)}</span>`, number: true, hide: "medium" },
+      { title: "Cost", cell: (m) => costCell(mealCost(m)), number: true },
+    ],
+    filters: [
+      {
+        name: "period",
+        all: "All time",
+        options: () => PERIODS.map(([value, words]) => [value, words]),
+        match: (m, value) => m.eatenAt >= startOfDay(Date.now()) - (Number(value) - 1) * DAY_MS,
+      },
+    ],
+    group: (m) => {
+      const start = startOfDay(m.eatenAt);
+      return { key: String(start), title: dayTitle(m.eatenAt, Date.now()), detail: dayText(m, byDay) };
+    },
+    empty: { title: "No meals yet", how: "Meals logged on the phone show up here after it syncs." },
+    create: null,
+  });
 }

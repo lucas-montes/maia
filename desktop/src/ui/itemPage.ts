@@ -18,8 +18,9 @@ export interface ItemPage<T> {
   title: (item: T) => string;
   /** The item, as HTML: sections of facts, tables and charts. */
   details: (item: T) => string;
-  /** Called with the details on screen, for charts and the like. */
-  onDetails?: (element: HTMLElement, item: T) => void | (() => void);
+  /** Called with the details on screen, for charts and the like; `reload`
+   *  reads the item again, as after a change made from its details. */
+  onDetails?: (element: HTMLElement, item: T, reload: () => Promise<void>) => void | (() => void);
   /** HTML between the heading and the details. */
   above?: () => string;
   /** Why there is no form, when it is not that the phone manages it. */
@@ -75,7 +76,7 @@ export function mountItemPage<T>(root: HTMLElement, id: string, page: ItemPage<T
       </header>
       ${problem(failure)}${page.above?.() ?? ""}
       <div class="ui-details">${page.details(item)}</div>`;
-    disposeDetails = page.onDetails?.(view.querySelector(".ui-details") as HTMLElement, item);
+    disposeDetails = page.onDetails?.(view.querySelector(".ui-details") as HTMLElement, item, () => load());
   };
 
   const showForm = (): void => {

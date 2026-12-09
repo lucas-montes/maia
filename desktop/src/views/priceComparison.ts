@@ -1,108 +1,126 @@
-import { api } from "../lib/api";
-import { escapeHtml, setHtml } from "../lib/dom";
-import { refreshIcons } from "../lib/icons";
-import { isEnvelopeFailure, unwrapList } from "../lib/api";
-import { priceComparisonAtom } from "../lib/stores";
-import { panelClose, panelOpen, statusBanner } from "./shared";
+import { formatAddress } from "../lib/address";
+import { api, type Ingredient } from "../lib/api";
+import { escapeHtml } from "../lib/dom";
+import { cheapestSince, DAY_MS } from "../lib/food";
+import { mountListPage } from "../ui/listPage";
+import { baseCurrency, loadIngredients, loadStores, must, oneDecimal } from "./foodData";
 
-const NUTRIENTS: { value: string; label: string }[] = [
-  { value: "protein", label: "Protein" },
-  { value: "carbs", label: "Carbs" },
-  { value: "fat", label: "Fat" },
-  { value: "sodium", label: "Sodium" },
-  { value: "fiber", label: "Fiber" },
-  { value: "sugar", label: "Sugar" },
+type Period = "week" | "month" | "year";
+
+const PERIODS: [Period, string][] = [
+  ["month", "This month"],
+  ["week", "This week"],
+  ["year", "This year"],
 ];
 
-const PERIODS: { value: "week" | "month" | "year"; label: string }[] = [
-  { value: "week", label: "This week" },
-  { value: "month", label: "This month" },
-  { value: "year", label: "This year" },
-];
+const NUTRIENTS = [
+  ["protein", "Protein", (i: Ingredient) => i.protein_per100g],
+  ["carbs", "Carbs", (i: Ingredient) => i.carbs_per100g],
+  ["fat", "Fat", (i: Ingredient) => i.fat_per100g],
+  ["fiber", "Fiber", (i: Ingredient) => i.fiber_per100g],
+  ["sugar", "Sugar", (i: Ingredient) => i.sugar_per100g],
+  ["sodium", "Sodium", (i: Ingredient) => i.sodium_per100g],
+] as const;
 
-/**
- * Price Comparison (T05) — cheapest-per-nutrient-gram ranking across every
- * ingredient with price data for the selected period, derived from T04's
- * period price-per-100g. An ingredient with no priced observations in the
- * period (or no figure for the chosen nutrient) is simply absent from the
- * list rather than shown with a misleading zero.
- */
-export function mount(root: HTMLElement): () => void {
-  root.innerHTML = `
-    ${panelOpen("Price Comparison", "Cheapest ingredients per gram of a nutrient, this period", "panel-fit")}
-      <div data-slot="status"></div>
-      <div class="flex flex-wrap gap-2">
-        <select id="pc-period" class="select select-bordered select-sm">
-          ${PERIODS.map((p) => `<option value="${p.value}">${p.label}</option>`).join("")}
-        </select>
-        <select id="pc-nutrient" class="select select-bordered select-sm">
-          ${NUTRIENTS.map((n) => `<option value="${n.value}">${n.label}</option>`).join("")}
-        </select>
-      </div>
-      <div class="list-divided min-h-0 flex-1 overflow-auto" data-slot="list"></div>
-    ${panelClose}
-  `;
-  const statusEl = root.querySelector("[data-slot='status']") as HTMLElement;
-  const listEl = root.querySelector("[data-slot='list']") as HTMLElement;
-  const periodSel = root.querySelector("#pc-period") as HTMLSelectElement;
-  const nutrientSel = root.querySelector("#pc-nutrient") as HTMLSelectElement;
+/** One ingredient in the ranking of one nutrient in one period. */
+interface Row {
+  key: string;
+  period: Period;
+  nutrient: string;
+  ingredient: Ingredient;
+  /** Grams of the nutrient in 100 g. */
+  amount: number;
+  /** What 100 g of the ingredient cost in the period. */
+  per100g: number;
+  /** What 100 g of the nutrient cost through this ingredient. */
+  perNutrient: number;
+  rank: number;
+  /** Width of the bar, as a share of the longest drawn. */
+  bar: number;
+  cheapestAt: string;
+}
 
-  const render = (): void => {
-    const s = priceComparisonAtom.get();
-    setHtml(statusEl, statusBanner(s));
-    periodSel.value = s.period;
-    nutrientSel.value = s.nutrient;
-    const nutrientLabel = NUTRIENTS.find((n) => n.value === s.nutrient)?.label ?? s.nutrient;
-    const rows = s.items
-      .map(
-        (it, i) => `
-        <div class="flex items-center justify-between gap-3 py-2">
-          <div class="min-w-0">
-            <div class="text-xs text-ink-500">#${i + 1}</div>
-            <div class="truncate text-sm font-medium text-ink-100">${escapeHtml(it.name)}</div>
-            <div class="text-xs text-ink-500">${it.pricePer100g.toFixed(3)} ${escapeHtml(it.currencyCode)} / 100g</div>
-          </div>
-          <div class="shrink-0 text-right">
-            <div class="font-mono text-sm font-semibold text-accent-400">${it.pricePerNutrientGram.toFixed(4)}</div>
-            <div class="text-xs text-ink-500">${escapeHtml(it.currencyCode)} / g ${escapeHtml(nutrientLabel.toLowerCase())}</div>
-          </div>
-        </div>`,
-      )
-      .join("");
-    setHtml(
-      listEl,
-      rows ||
-        `<div class="p-3 text-xs text-ink-400">No ingredient has both a price and ${escapeHtml(nutrientLabel.toLowerCase())} data for this period yet.</div>`,
-    );
-    refreshIcons(listEl);
-  };
+let currency = "EUR";
 
-  const load = async (): Promise<void> => {
-    const s = priceComparisonAtom.get();
-    priceComparisonAtom.set({ ...s, status: "loading", message: "" });
-    try {
-      const res = await api.nutrientPriceComparison({ period: s.period, nutrient: s.nutrient, atMs: Date.now() });
-      const failure = isEnvelopeFailure(res);
-      if (failure) {
-        priceComparisonAtom.set({ ...priceComparisonAtom.get(), status: "error", message: failure });
-        return;
-      }
-      priceComparisonAtom.set({ ...priceComparisonAtom.get(), items: unwrapList(res), status: "idle", message: "" });
-    } catch (e) {
-      priceComparisonAtom.set({ ...priceComparisonAtom.get(), status: "error", message: String(e) });
+async function load(): Promise<Row[]> {
+  const now = Date.now();
+  const [ingredients, stores, base, ...periods] = await Promise.all([
+    loadIngredients(),
+    loadStores().catch(() => []),
+    baseCurrency(),
+    ...PERIODS.map(([period]) => api.periodPrices({ period, atMs: now })),
+  ]);
+  currency = base;
+  const names = new Map(stores.map((s) => [s.id, s.name]));
+  const byId = new Map(ingredients.map((i) => [i.id, i]));
+  const rows: Row[] = [];
+  PERIODS.forEach(([period], at) => {
+    const prices = must<{ ingredientId: string; pricePer100g: number }[]>(periods[at], "prices");
+    for (const [nutrient, , amountOf] of NUTRIENTS) {
+      const ranked = prices
+        .map((p) => ({ p, ingredient: byId.get(p.ingredientId), amount: 0 }))
+        .map((x) => ({ ...x, amount: x.ingredient ? (amountOf(x.ingredient) ?? 0) : 0 }))
+        .filter((x): x is { p: (typeof prices)[number]; ingredient: Ingredient; amount: number } => Boolean(x.ingredient) && x.amount > 0)
+        .map((x) => ({ ...x, perNutrient: (x.p.pricePer100g / x.amount) * 100 }))
+        .sort((a, b) => a.perNutrient - b.perNutrient);
+      // The longest bar is the dearest but a tenth, so a few very dear ones do
+      // not flatten all the others.
+      const longest = ranked.length ? ranked[Math.max(0, Math.ceil(ranked.length * 0.9) - 1)].perNutrient : 1;
+      ranked.forEach((x, i) => {
+        const cheap = cheapestSince(x.ingredient.prices, now - 90 * DAY_MS);
+        rows.push({
+          key: `${period}:${nutrient}:${x.ingredient.id}`,
+          period,
+          nutrient,
+          ingredient: x.ingredient,
+          amount: x.amount,
+          per100g: x.p.pricePer100g,
+          perNutrient: x.perNutrient,
+          rank: i + 1,
+          bar: Math.min(1, x.perNutrient / longest),
+          cheapestAt: cheap ? (names.get(cheap.storeId) ?? "") : "",
+        });
+      });
     }
-  };
-
-  periodSel.addEventListener("change", () => {
-    priceComparisonAtom.set({ ...priceComparisonAtom.get(), period: periodSel.value as "week" | "month" | "year" });
-    void load();
   });
-  nutrientSel.addEventListener("change", () => {
-    priceComparisonAtom.set({ ...priceComparisonAtom.get(), nutrient: nutrientSel.value });
-    void load();
-  });
+  return rows;
+}
 
-  void load();
-  const unsub = priceComparisonAtom.subscribe(render);
-  return unsub;
+const money = (n: number): string => (n < 10 ? n.toFixed(2) : n.toFixed(1));
+
+/** Prices: which ingredients give a nutrient for the least money, in a week,
+ *  month or year, from what was paid and what was eaten. */
+export function mount(root: HTMLElement): () => void {
+  return mountListPage<Row>(root, {
+    view: "priceComparison",
+    title: "Prices",
+    noun: ["ingredient", "ingredients"],
+    id: (r) => r.key,
+    load,
+    text: (r) => [r.ingredient.name, r.ingredient.brand ?? ""].join(" "),
+    columns: [
+      { title: "#", cell: (r) => `<span class="ui-note">${r.rank}</span>`, number: true },
+      { title: "Ingredient", cell: (r) => `<a href="${escapeHtml(formatAddress({ view: "ingredients", item: r.ingredient.id }))}">${escapeHtml(r.ingredient.name)}</a>` },
+      {
+        title: "Per 100 g of the nutrient",
+        cell: (r) => `<span class="food-bar"><i style="width: ${Math.max(2, r.bar * 100).toFixed(1)}%"${r.rank > 3 ? ` class="food-bar-quiet"` : ""}></i><span>${money(r.perNutrient)}</span></span>`,
+      },
+      { title: "In 100 g", cell: (r) => `<span class="ui-note">${oneDecimal(r.amount)} g</span>`, number: true, hide: "narrow" },
+      { title: "Per 100 g", cell: (r) => `<span class="ui-note">${r.per100g.toFixed(2)}</span>`, number: true, hide: "narrow" },
+      { title: "Cheapest, 3 months", cell: (r) => `<span class="ui-note">${escapeHtml(r.cheapestAt || "–")}</span>`, hide: "medium" },
+    ],
+    filters: [
+      { name: "nutrient", label: "Nutrient", options: () => NUTRIENTS.map(([value, words]) => [value, words]), match: (r, value) => r.nutrient === value },
+      { name: "period", label: "Period", options: () => PERIODS, match: (r, value) => r.period === value },
+    ],
+    initialFilters: { nutrient: "protein", period: "month" },
+    countNote: () => `prices in ${currency}`,
+    opens: false,
+    note: "Prices are added on an ingredient's page",
+    empty: {
+      title: "No prices to compare yet",
+      how: "A price here is what was paid for an ingredient over what of it was eaten in the period. Add prices on an ingredient's page, or confirm receipts.",
+    },
+    create: null,
+  });
 }

@@ -13,6 +13,7 @@ pub mod config;
 pub mod dashboard;
 pub mod exercises;
 pub mod finance;
+pub mod food;
 pub mod insights;
 pub mod mail;
 pub mod notes;
@@ -103,6 +104,10 @@ mod tests {
         nutrition::meals(&conn).unwrap();
         nutrition::foods(&conn).unwrap();
         assert!(nutrition::food_for_push(&conn, "x").unwrap().is_none());
+        food::meals(&conn, "EUR").unwrap();
+        food::recipes(&conn, "EUR", 0).unwrap();
+        food::period_prices(&conn, "EUR", pricing::Period::Month, 0).unwrap();
+        food::grams_eaten(&conn, "x", 0, 1).unwrap();
         finance::accounts(&conn).unwrap();
         assert!(finance::account_facts(&conn, "x").unwrap().is_none());
         finance::account_roots(&conn).unwrap();

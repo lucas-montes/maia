@@ -3,6 +3,8 @@ import { api, isEnvelopeFailure, unwrapList, type FinanceTransaction } from "../
 import { el, escapeHtml } from "../lib/dom";
 import { cents, inOut, median, monthName, monthOf, netEffect, parts, purposeOf, signed, whole } from "../lib/money";
 import { transactionKind, transactionLabel } from "../lib/transactionLabel";
+import { listState, PAGE_SIZES, pageOf, setPageSize } from "../ui/listState";
+import { pagerHtml, pagerTopHtml, wirePager } from "../ui/pager";
 import { emptyList, errorText, problem } from "../ui/parts";
 
 /* Transactions: the period on the left (all of it, a year or a month), and for
@@ -19,10 +21,9 @@ const KINDS: [string, string][] = [
   ["trade", "Trades"],
 ];
 const NO_CATEGORY = "-";
-const DRAWN = 300;
 
 /** Kept between visits, like a list's search and filters. */
-const kept = { period: "all" as Period, search: "", kind: "", account: "", category: "", open: null as string | null, drawn: DRAWN };
+const kept = { period: "all" as Period, search: "", kind: "", account: "", category: "", open: null as string | null, page: 0 };
 
 function inPeriod(t: FinanceTransaction, period: Period): boolean {
   if (period === "all") return true;
@@ -90,6 +91,7 @@ export function mount(root: HTMLElement, item: string | null): () => void {
           <select class="ui-field" data-filter="account" aria-label="All accounts"></select>
           <select class="ui-field" data-filter="category" aria-label="All categories"></select>
           <span class="ui-count" data-slot="count" aria-live="polite"></span>
+          <div data-slot="pager-top"></div>
         </div>
         <div data-slot="problem"></div>
         <div data-slot="summary"></div>
@@ -222,8 +224,11 @@ export function mount(root: HTMLElement, item: string | null): () => void {
 
     const byMonth = kept.period[0] === "m";
     let before = "";
-    body.innerHTML = rows
-      .slice(0, kept.drawn)
+    const size = listState("transactions").size;
+    const paging = pageOf(rows, kept.page, size);
+    kept.page = paging.page;
+    pages = paging.pages;
+    body.innerHTML = paging.shown
       .map((t) => {
         const d = new Date(t.date);
         const day = byMonth ? d.toLocaleDateString(undefined, { weekday: "short", day: "numeric" }) : d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
@@ -238,14 +243,27 @@ export function mount(root: HTMLElement, item: string | null): () => void {
       : all.length
         ? emptyList("Nothing matches", "Change the search or the filters, or choose another period.")
         : emptyList("No transactions yet", "They come from the statements you import on the Statements page.");
-    const left = rows.length - kept.drawn;
-    slot("more").innerHTML = left > 0 ? `<button type="button" class="ui-button" data-action="more">Show ${Math.min(left, DRAWN).toLocaleString()} more</button>` : "";
+    slot("more").innerHTML = pagerHtml(paging.page, paging.pages, rows.length, size, PAGE_SIZES);
+    slot("pager-top").innerHTML = pagerTopHtml(paging.page, paging.pages);
   };
 
+  let pages = 1;
   const look = (): void => {
-    kept.drawn = DRAWN;
+    kept.page = 0;
     render();
   };
+  const unwire = wirePager(view, {
+    pages: () => pages,
+    turn: (to, below) => {
+      kept.page = to;
+      render();
+      if (below) view.querySelector("table")?.scrollIntoView({ block: "start" });
+    },
+    resize: (size) => {
+      setPageSize("transactions", size);
+      look();
+    },
+  });
   search.addEventListener("input", () => {
     kept.search = search.value;
     look();
@@ -265,11 +283,6 @@ export function mount(root: HTMLElement, item: string | null): () => void {
       kept.open = null;
       look();
       view.querySelector(".money-main")?.scrollIntoView({ block: "start" });
-      return;
-    }
-    if (target.closest("[data-action='more']")) {
-      kept.drawn += DRAWN;
-      render();
       return;
     }
     const row = target.closest<HTMLElement>("tr.ui-opens");
@@ -295,8 +308,11 @@ export function mount(root: HTMLElement, item: string | null): () => void {
     const shown = reveal && all?.find((t) => t.id === reveal);
     if (shown) {
       // Its month, with nothing filtering it out.
-      Object.assign(kept, { period: `m${monthOf(shown.date)}`, search: "", kind: "", account: "", category: "", open: shown.id, drawn: Number.MAX_SAFE_INTEGER });
+      Object.assign(kept, { period: `m${monthOf(shown.date)}`, search: "", kind: "", account: "", category: "", open: shown.id });
       search.value = "";
+      // The page it is on.
+      const month = filtered().filter((t) => inPeriod(t, kept.period));
+      kept.page = Math.max(0, Math.floor(month.findIndex((t) => t.id === shown.id) / listState("transactions").size));
     }
     render();
     if (shown) body.querySelector(`tr[data-id='${CSS.escape(shown.id)}']`)?.scrollIntoView({ block: "center" });
@@ -307,5 +323,6 @@ export function mount(root: HTMLElement, item: string | null): () => void {
   void load();
   return () => {
     closed = true;
+    unwire();
   };
 }

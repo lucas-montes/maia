@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Receipt, ReceiptProgress } from "./api";
-import { countStages, ordinal, pageNumbers, pageOf, receiptRow, receiptRows } from "./receiptProgress";
+import { countStages, ordinal, receiptRow, receiptRows } from "./receiptProgress";
 
 function receipt(over: Partial<Receipt> = {}): Receipt {
   return {
@@ -65,23 +65,6 @@ test("rows go from what needs you to what is done", () => {
   const rows = receiptRows(items, progress({ reading: [{ id: "reading", elapsedMs: 0 }], waiting: ["first", "second"] }));
   expect(rows.map((r) => r.receipt.id)).toEqual(["failed", "open", "r1", "reading", "first", "second", "done"]);
   expect(countStages(rows)).toEqual({ failed: 1, waiting: 3, review: 2, confirmed: 1 });
-});
-
-describe("pages", () => {
-  const rows = Array.from({ length: 60 }, (_, i) => i + 1);
-  test("cut the rows and keep their numbers", () => {
-    expect(pageOf(rows, 2)).toMatchObject({ page: 2, pages: 3, first: 26 });
-    expect(pageOf(rows, 3).rows).toEqual(rows.slice(50));
-  });
-  test("a page past the end is the last one", () => {
-    expect(pageOf(rows, 9).page).toBe(3);
-    expect(pageOf([], 2)).toMatchObject({ page: 1, pages: 1, rows: [] });
-  });
-  test("numbers show the ends, the neighbours and the gaps", () => {
-    expect(pageNumbers(1, 3)).toEqual([1, 2, 3]);
-    expect(pageNumbers(5, 10)).toEqual([1, null, 4, 5, 6, null, 10]);
-    expect(pageNumbers(4, 10)).toEqual([1, 2, 3, 4, 5, null, 10]);
-  });
 });
 
 test("ordinals", () => {

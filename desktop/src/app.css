@@ -6,6 +6,7 @@
 @import "./styles/money.css";
 @import "./styles/library.css";
 @import "./styles/training.css";
+@import "./styles/food.css";
 
 @plugin "daisyui" {
   themes: false;

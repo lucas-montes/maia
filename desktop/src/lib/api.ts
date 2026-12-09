@@ -18,6 +18,99 @@ export interface Envelope<T> {
   error?: string;
 }
 
+/** One food logged in a meal: a recipe, or an ingredient logged on its own.
+ *  Its numbers are as they were when it was logged. */
+export interface MealFood {
+  id: string;
+  foodId: string;
+  kind: "recipe" | "ingredient";
+  /** The recipe's or the ingredient's id, for a link to it. */
+  itemId: string;
+  name: string | null;
+  amount: number;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+  /** Null when nothing in it has a price; `costComplete` false when part has none. */
+  cost: number | null;
+  costComplete: boolean;
+}
+
+export interface Meal {
+  id: string;
+  /** Empty for most meals. */
+  name: string | null;
+  eatenAt: number;
+  foods: MealFood[];
+  cost: number | null;
+  costComplete: boolean;
+}
+
+export interface RecipePart {
+  ingredientId: string;
+  name: string;
+  amount: number;
+  cost: number | null;
+  /** For this amount; missing when the ingredient is gone. */
+  calories?: number;
+  protein?: number;
+  carbs?: number;
+  fat?: number;
+}
+
+export interface Recipe {
+  id: string;
+  name: string;
+  createdAt: number;
+  archivedAt: number | null;
+  cookedWeight: number | null;
+  components: RecipePart[];
+  /** Per 100 g of the finished dish; null when an ingredient is missing. */
+  nutrition: { caloriesPer100g: number; proteinPer100g: number; carbsPer100g: number; fatPer100g: number; totalAmount: number } | null;
+  rawWeight: number;
+  /** The cooked weight, or the raw one without it. */
+  batchWeight: number;
+  cost: number | null;
+  costPer100g: number | null;
+  costComplete: boolean;
+  lastEaten: number | null;
+  timesEaten30d: number;
+  gramsEaten30d: number;
+}
+
+export interface IngredientPrice {
+  id: string;
+  storeId: string;
+  price: number;
+  currencyCode: string;
+  packageGrams: number | null;
+  recordedAt: number;
+  sourceUrl: string | null;
+  /** The receipt it was read from. */
+  receiptId?: string | null;
+}
+
+/** As `list_ingredients` has it: the per-100 g columns keep their database names. */
+export interface Ingredient {
+  id: string;
+  name: string;
+  calories_per100g: number;
+  protein_per100g: number;
+  carbs_per100g: number;
+  fat_per100g: number;
+  sodium_per100g: number | null;
+  fiber_per100g: number | null;
+  sugar_per100g: number | null;
+  is_archived: boolean;
+  brand: string | null;
+  barcode: string | null;
+  createdAt: number;
+  pictures: { id: string; imagePath: string; sortOrder: number }[];
+  /** The latest 100, latest first. */
+  prices: IngredientPrice[];
+}
+
 /** Filters for `list_fx_rates`; empty strings mean "no filter". */
 export interface FxRateFilter {
   code?: string;
@@ -1022,6 +1115,7 @@ export const api = {
     barcode: string | null;
   }) => invoke<unknown>("create_ingredient", args),
 
+  /** Every field of the form; its pictures and prices stay as they are. */
   updateIngredient: (args: {
     id: string;
     name: string;
@@ -1029,7 +1123,12 @@ export const api = {
     proteinPer100g: number;
     carbsPer100g: number;
     fatPer100g: number;
-  }) => invoke<unknown>("update_ingredient", args),
+    fiberPer100g: number | null;
+    sugarPer100g: number | null;
+    sodiumPer100g: number | null;
+    brand: string | null;
+    barcode: string | null;
+  }) => invoke<Envelope<{ id: string }>>("update_ingredient", args),
 
   // ---- Ingredient price tracking (T02/T03/T05/T06) ----
 
@@ -1087,6 +1186,20 @@ export const api = {
   createStore: (args: { name: string }) => invoke<unknown>("create_store", args),
 
   listMeals: () => invoke<unknown>("list_meals"),
+
+  /** Every meal, latest first, with what each part of it cost. */
+  listMealCosts: () => invoke<Envelope<Meal[]>>("list_meal_costs"),
+
+  /** Every recipe with its cost today and when it was last eaten. */
+  listRecipes: () => invoke<Envelope<Recipe[]>>("list_recipes"),
+
+  /** Each ingredient's price per 100 g in the base currency, in the period
+   *  holding `atMs`: what was paid over what was eaten. */
+  periodPrices: (args: { period: "week" | "month" | "year"; atMs: number }) =>
+    invoke<Envelope<{ ingredientId: string; pricePer100g: number }[]>>("period_prices", args),
+
+  ingredientGramsEaten: (args: { id: string; sinceMs: number; untilMs: number }) =>
+    invoke<Envelope<number>>("ingredient_grams_eaten", args),
 
   listBodyMetrics: () => invoke<Envelope<BodyMetric[]>>("list_body_metrics"),
 

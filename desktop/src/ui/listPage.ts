@@ -4,8 +4,9 @@ import { guardForm, mayLeave } from "../lib/leave";
 import { confirmDialog } from "../lib/overlay";
 import type { ViewId } from "../lib/stores";
 import { cellField, rawValues, readValues, showErrors, type Field, type Values } from "./form";
-import { listState, matches, PAGE, PAGE_SIZE, pageOf } from "./listState";
-import { button, emptyList, errorText, pagerHtml, phoneNote, problem, type ButtonSpec } from "./parts";
+import { listState, matches, PAGE, PAGE_SIZES, pageOf, setPageSize } from "./listState";
+import { pagerHtml, pagerTopHtml, wirePager } from "./pager";
+import { button, emptyList, errorText, phoneNote, problem, type ButtonSpec } from "./parts";
 
 export interface Column<T> {
   title: string;
@@ -21,8 +22,11 @@ export interface Column<T> {
 
 export interface Filter<T> {
   name: string;
-  /** The choice that filters nothing: "All stores". */
-  all: string;
+  /** The choice that filters nothing: "All stores". Without it one of the
+   *  options is always chosen, the first unless `initialFilters` says. */
+  all?: string;
+  /** What it chooses, for screen readers, when there is no `all`: "Nutrient". */
+  label?: string;
   options: (rows: T[]) => [value: string, words: string][];
   match: (row: T, value: string) => boolean;
 }
@@ -63,6 +67,8 @@ export interface ListPage<T> {
   empty: { title: string; how: string };
   /** The main button's words; null on pages the phone manages. */
   create: string | null;
+  /** Without a main button: why, when it is not that the phone manages it. */
+  note?: string;
   /** Rows are edited where they are, instead of opening a page of their own. */
   inPlace?: InPlace<T>;
   /** Buttons of the page's own on a row, before Edit and Delete. */
@@ -74,8 +80,8 @@ export interface ListPage<T> {
   /** Between the title and the search, such as a chart of every row. Drawn each
    *  time the rows load; `mount` gets it on screen and returns its cleanup. */
   above?: { html: (rows: T[]) => string; mount?: (element: HTMLElement, rows: T[]) => void | (() => void) };
-  /** 20 rows at a time, with Previous and Next under the table, instead of
-   *  drawing more while scrolling. */
+  /** A page of rows at a time, with the page numbers and how many rows a page
+   *  shows (D17). Every list is paged; false draws more while scrolling. */
   paged?: boolean;
   /** False: no search field, for lists with nothing to search in. */
   search?: boolean;
@@ -100,13 +106,14 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
     <div class="ui-page">
       <header class="ui-head">
         <h1>${escapeHtml(page.title)}</h1>
-        ${page.create === null ? phoneNote : button({ label: page.create, kind: "main", action: "new" })}
+        ${page.create !== null ? button({ label: page.create, kind: "main", action: "new" }) : page.note ? `<span class="ui-note">${escapeHtml(page.note)}</span>` : phoneNote}
       </header>
       <div data-slot="above"></div>
       <div class="ui-filters">
         <input class="ui-field" type="search" placeholder="Search" aria-label="Search ${escapeHtml(page.noun[1])}" data-slot="search"${page.search === false ? " hidden" : ""} />
-        ${(page.filters ?? []).map((f) => `<select class="ui-field" data-filter="${escapeHtml(f.name)}" aria-label="${escapeHtml(f.all)}"></select>`).join("")}
+        ${(page.filters ?? []).map((f) => `<select class="ui-field" data-filter="${escapeHtml(f.name)}" aria-label="${escapeHtml(f.all ?? f.label ?? f.name)}"></select>`).join("")}
         <span class="ui-count" data-slot="count" aria-live="polite"></span>
+        <div data-slot="pager-top"></div>
       </div>
       <div data-slot="problem"></div>
       <table class="ui-table">
@@ -154,32 +161,45 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
   const render = (): void => {
     for (const f of page.filters ?? []) {
       const select = view.querySelector<HTMLSelectElement>(`[data-filter='${CSS.escape(f.name)}']`)!;
-      const options: [string, string][] = [["", f.all], ...f.options(state.rows ?? [])];
+      const options: [string, string][] = [...(f.all === undefined ? [] : [["", f.all] as [string, string]]), ...f.options(state.rows ?? [])];
       const chosen = state.filters[f.name] ?? "";
       select.innerHTML = options.map(([v, words]) => `<option value="${escapeHtml(v)}">${escapeHtml(words)}</option>`).join("");
-      // A choice that is gone, such as a deleted store, filters nothing.
-      if (state.rows && !options.some(([v]) => v === chosen)) delete state.filters[f.name];
+      // A choice that is gone, such as a deleted store, filters nothing, or
+      // falls back to the first one where something must be chosen.
+      if (state.rows && !options.some(([v]) => v === chosen)) {
+        if (f.all === undefined && options.length) state.filters[f.name] = options[0][0];
+        else delete state.filters[f.name];
+      }
       select.value = state.filters[f.name] ?? "";
     }
     const rows = visible();
     state.order = rows.map(page.id);
-    const total = state.rows?.length ?? 0;
+    // A filter without an "all" choice picks which list this is, so the count
+    // is of that list.
+    const total = (state.rows ?? []).filter((row) => (page.filters ?? []).every((f) => f.all !== undefined || !state.filters[f.name] || f.match(row, state.filters[f.name]))).length;
     const noun = (n: number): string => `${n.toLocaleString()} ${page.noun[n === 1 ? 0 : 1]}`;
     slot("count").textContent = !state.rows ? "" : rows.length === total ? [noun(total), total ? page.countNote?.(state.rows) : ""].filter(Boolean).join(", ") : `${rows.length.toLocaleString()} of ${noun(total)}`;
 
-    let group: string | null = null;
-    const paging = page.paged ? pageOf(rows, state.page) : null;
+    const paging = page.paged !== false ? pageOf(rows, state.page, state.size) : null;
     if (paging) state.page = paging.page;
+    // A group that began on the page before starts this one again, so said.
+    const before = paging && paging.page > 0 ? rows[paging.page * state.size - 1] : undefined;
+    let group: string | null = before === undefined ? null : (page.group?.(before)?.key ?? null);
+    let first = true;
     body.innerHTML = (paging ? paging.shown : rows.slice(0, state.drawn))
       .map((row) => {
         const g = page.group?.(row) ?? null;
-        const heading = g && g.key !== group ? groupHtml(g) : "";
+        const goesOn = first && g !== null && g.key === group;
+        first = false;
+        const heading = goesOn ? groupHtml({ ...g, title: `${g.title}, continued` }) : g && g.key !== group ? groupHtml(g) : "";
         group = g?.key ?? null;
         return heading + rowHtml(row);
       })
       .join("");
     if (editor) placeEditor(editor);
-    slot("pager").innerHTML = paging ? pagerHtml(paging.page, paging.pages, rows.length, PAGE_SIZE) : "";
+    slot("pager").innerHTML = paging ? pagerHtml(paging.page, paging.pages, rows.length, state.size, PAGE_SIZES) : "";
+    slot("pager-top").innerHTML = paging ? pagerTopHtml(paging.page, paging.pages) : "";
+    pages = paging?.pages ?? 1;
     slot("problem").innerHTML = problem(failure);
     const blank = state.rows !== null && rows.length === 0 && !editor;
     (view.querySelector("table") as HTMLElement).hidden = blank;
@@ -335,15 +355,7 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
     const action = target.closest<HTMLElement>("[data-action]")?.dataset.action;
     const line = target.closest<HTMLElement>("tr[data-id]");
     const row = line && state.rows?.find((r) => page.id(r) === line.dataset.id);
-    if (action === "page") {
-      const turn = target.closest<HTMLButtonElement>("[data-action='page']")!;
-      state.page = Number(turn.dataset.page);
-      render();
-      view.querySelector("table")?.scrollIntoView({ block: "start" });
-      // The same button again, or the other one at the first and last page.
-      const again = [...slot("pager").querySelectorAll<HTMLButtonElement>("button")];
-      (again.find((b) => b.textContent === turn.textContent && !b.disabled) ?? again.find((b) => !b.disabled))?.focus({ preventScroll: true });
-    } else if (action === "new") {
+    if (action === "new") {
       if (edit) void openEditor(null);
       else goTo(page.view, NEW_ITEM);
     } else if (action === "save") void saveEditor();
@@ -375,11 +387,27 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
     (links[to] ?? (to < 0 ? search : links[at])).focus();
   });
 
+  let pages = 1;
+  const unwire = wirePager(view, {
+    pages: () => pages,
+    turn: (to, below) => {
+      state.page = to;
+      render();
+      // Under the table: back up to where the new rows start.
+      if (below) view.querySelector("table")?.scrollIntoView({ block: "start" });
+    },
+    resize: (size) => {
+      setPageSize(page.view, size);
+      render();
+    },
+  });
+
   showAbove();
   render();
   void load();
   return () => {
     closed = true;
+    unwire();
     disposeAbove?.();
     more.disconnect();
     closeEditor();

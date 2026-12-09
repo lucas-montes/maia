@@ -130,7 +130,7 @@ pub fn grams_of_ingredient_in_meal_food(meal_amount: f64, ingredient_amount: f64
 /// Every ingredient a food is built from, with its grams-per-unit-batch
 /// fraction already resolved against [`food_batch_weight`]. `None` when the
 /// food has no usable batch weight (see `food_batch_weight`).
-fn food_components(conn: &Connection, food_id: &str) -> rusqlite::Result<Option<Vec<(String, f64)>>> {
+pub fn food_components(conn: &Connection, food_id: &str) -> rusqlite::Result<Option<Vec<(String, f64)>>> {
     let Some(batch) = food_batch_weight(conn, food_id)? else {
         return Ok(None);
     };
@@ -311,7 +311,7 @@ pub fn price_per_nutrient_gram(price_per_100g: f64, nutrient_per_100g: Option<f6
 /// How many months back [`nearest_period_price`] searches for the per-meal
 /// cost estimate. Three years covers "I haven't bought this in a while"
 /// without an unbounded scan over every month since the ingredient existed.
-const MEAL_COST_LOOKBACK_MONTHS: u32 = 36;
+pub const MEAL_COST_LOOKBACK_MONTHS: u32 = 36;
 
 /// A meal's estimated cost, in `base_currency`.
 #[derive(Debug, Clone, PartialEq)]

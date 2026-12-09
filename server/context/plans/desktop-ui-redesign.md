@@ -18,7 +18,7 @@ The right side of the window is kept free for a drawer where the user will talk
 to an agent. The chat itself is a separate plan.
 
 Mockups (sample data): https://claude.ai/artifact/Sr6fZcjkjhVG1AHHv41A26, page
-Round 2. Still valid: sidebar, shared parts, color settings. **Out of date:** the
+Round 2. Still valid: sidebar, shared parts, color settings. Food: page Round 11. **Out of date:** the
 details pane on Ingredients (D5) and the choice of Overview charts (D6).
 
 ## Decisions
@@ -41,6 +41,8 @@ details pane on Ingredients (D5) and the choice of Overview charts (D6).
 | D13 | Sync | **decided**: a section of Settings, not a page. The Overview has it on top, with the pairing code always visible; the user knows the code holds the API key |
 | D14 | Money pages | **decided** (round 8): Transactions = periods on the left (all time, years, months); each shows spent, came in, the difference, month-by-month bars (several months), where it went; filters narrow the period's summary too; a row opens in place. Accounts = by what the money holds (cash with where it came from and went, savings as a line, securities as blocks of holdings), then institutions in place. A cash account's page has a flow chart (12 months, 3 months, this month); a securities account's, blocks of its holdings. Missing categories are replaced by the payee named in the bank's wording |
 | D15 | Body pages | **decided** (round 10, 2026-12-09): Workouts = round 10 A with B's calendar on top (26 weeks of days shaded by volume, cardio apart) instead of the 12-week charts, then one list grouped by week with each week's volume and calories; a workout's page shows planned against done per set. Weight = round 10 A: latest 7-day average, 30-day change, height once, a chart of weigh-ins and the 7-day average (3 months, 1 year, all), then a **paginated** table (20 per page, newest first), never an endless scroll. Templates are made and changed **on the phone only** for now: the desktop shows the list and a read-only template page |
+| D17 | Lists are paged | **decided** (2026-12-09): no list scrolls on without end. A list is a table in pages. Under it: the count ("21–40 of 152"), Previous, the first and last page and two on each side of the current one, Next, a "Go to page" box from 8 pages, and how many rows a page shows (10, 20 or 50; 20 at first, remembered per list). Beside the count above it: Previous, "Page 2 of 8", Next. Left and right arrows on the pager turn the page. Search and filters go back to page 1. A group that runs onto the next page starts it again, "continued". Every list page is paged, Transactions too; Exchange rates' "Load 100 more" goes with T19 |
+| D18 | Food pages | **decided** (round 11, 2026-12-09): Meals = round 11 A: today's kcal, the usual day, today's protein and this week's spend, calories per day (14 days) and spend per week (12 weeks), then every meal by day with each day's totals; a meal's page shows its foods with their share of the calories and cost; logged on the phone. Recipes, Ingredients, Prices and Stores as drawn in round 11: per 100 g of the finished dish and its cost per 100 g; an ingredient's prices by store as a chart, added in their own row; prices ranked per 100 g of a nutrient; a store's details beside its receipts and its latest prices. A cost that leaves out unpriced foods says "≥"; one with none priced is "–" |
 | D16 | Library pages | **decided** (round 9, 2026-12-09): Notes = A, a table; a note opens as its own page with Read / Write / Both (Markdown beside how it reads), its tags and voice clips, saved through the server, which rewrites its Markdown file. Links: in place; opening a link never marks it read, a Mark read / Mark unread button does; the list starts on "Not read". A link's tags stay loose words, apart from Tags. Tags: in place, renamed and colored, never deleted from the desktop |
 
 | Group | Pages (current view id) |
@@ -63,8 +65,8 @@ chat exists.
 
 **List page.** One title, with the main button at the top right. Below it, one
 row with search, filters and the count. Then a table with aligned columns,
-numbers on the right, one line per row. Filters apply as they change, with no
-Apply button. No "Back to Dashboard", no second title and no subtitle that
+numbers on the right, one line per row, in pages (D17). Filters apply as they
+change, with no Apply button. No "Back to Dashboard", no second title and no subtitle that
 describes the implementation ("From maia.db").
 
 **Large or small.** An item is small when its row can show all of it: up to about
@@ -142,11 +144,11 @@ place" means a list page whose rows are edited there.
 | Templates | Create field on top, inline edit, a Save per exercise | Read-only (D15): list and template page, "Edit on the phone"; creating, editing and deleting are removed from the desktop |
 | Exercises | Four filters and an Apply button, first 100 shown | Standard; live filters, all results reachable; media, instructions and progress on the item page |
 | Weight | Chart and rows | Figures and chart above a paginated table (D15) |
-| Meals | 50 cards under a chart | List by day with kcal, macros and cost; foods on the item page; spend chart on top |
-| Recipes | Rows with a pop-up editor | Standard |
-| Ingredients | List, detail page, pop-up for New; Edit offers five fields, New ten | Standard; price chart on the item page, prices added there in place |
-| Prices | Ranked two-line rows | List; a row opens the ingredient |
-| Stores | List beside an always-open form; name field on top to create | Standard |
+| Meals | 50 cards under a chart | Figures and two charts above every meal by day, paged (D18); foods on the item page |
+| Recipes | Rows with a pop-up editor | Standard (D18); the ingredients are edited in the form, added with a picker |
+| Ingredients | List, detail page, pop-up for New; Edit offers five fields, New ten | Standard (D18); price chart on the item page, prices added there in place; New and Edit offer the same ten fields |
+| Prices | Ranked two-line rows | A paged ranking (D18) per nutrient and period; a row's name opens the ingredient |
+| Stores | List beside an always-open form; name field on top to create | Standard (D18) |
 | Transactions | Two or three lines each, up to 200 | One line each, grouped by day with the net, all reachable; receipt link on the item page |
 | Accounts | Accounts nested in "root" boxes; inline forms | List grouped by institution with totals; holdings, transactions and balance on the item page; institutions created and renamed in place; "root" becomes "institution" on screen |
 | Simulations | List, chart and table stacked; pop-up editor | Scenarios and comparison chart on the list page; editor as the item page |
@@ -372,9 +374,37 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
     deleted rows and has no 500-row limit (`nutrition::body_metrics` is gone).
   - Evidence: as T14's, plus paging (Previous disabled on page 1, Next keeps focus), the range switch, and the
     real database (9 templates, 22 weigh-ins). Not yet tried in the real window.
-- [ ] T16: `Convert Meals and Recipes` (status:todo). Dependencies: T09
-- [ ] T17: `Convert Ingredients, Prices and Stores` (status:todo). An ingredient edit
-  must keep its pictures and prices. Dependencies: T09
+- [ ] T24: `Number the pages and choose how many rows` (status:in progress, built 2026-12-09, waiting for the user's review). D17 in
+  `ui/pager.ts`: `pagerHtml` (under the table), `pagerTopHtml` (beside the count), `wirePager` (buttons, the page
+  box, arrow keys, the size select, focus kept); `pageNumbers`, `setPageSize` and a remembered `size` per list in
+  `ui/listState.ts`. Used by `listPage` (paged unless `paged: false`), `queuePage`, Transactions and the tables on
+  the ingredient and store pages. A list page's filter without an "all" choice (`all` left out) always has one
+  chosen and counts that list. `receiptProgress`'s unused pager is gone. Dependencies: T04
+  - Evidence: 7 pager tests; headless on the real data: Exercises (3,800) in 190 pages, top Next, the page box
+    (Enter, past the end), the arrow keys, 50 a page kept after leaving; Transactions (925), Workouts, Weight,
+    Receipts in pages; "continued" headings; no overflow at 1440, 1060 and 800 px.
+- [ ] T16: `Convert Meals and Recipes` (status:in progress, built 2026-12-09, waiting for the user's review). Layout D18 (canvas
+  Round 11). Dependencies: T09, T24
+  - Built: `maia-read`'s `food.rs` (every meal with each food's cost, recipes with their cost, last eaten and 30 days
+    eaten, month prices looked up once per call); commands `list_meal_costs`, `list_recipes`; `lib/food.ts`
+    (days, the usual day, weekly spend, "≥" costs); `views/{meals,meal,foods,food,foodData}.ts`, `styles/food.css`.
+    The recipe editor is the item page's form; archiving and restoring stay. `mealCostEstimate`,
+    `foodSpendRollup` and `listMeals` are unused now: left for T22.
+  - Evidence: 3 Rust and 9 frontend tests; on a copy of the real database 152 meals read in 0.12 s; headless run on
+    that data with sample prices: paging, the period filter, a meal's page, the recipe form (remove, pick, change,
+    save, a new one refused without ingredients), archive notice and restore; no overflow at 1440, 1060 and 800 px.
+    Not yet tried in the real window.
+- [ ] T17: `Convert Ingredients, Prices and Stores` (status:in progress, built 2026-12-09, waiting for the user's review). Layout D18.
+  Dependencies: T09, T24
+  - Built: `food::period_prices` and `food::grams_eaten` (commands `period_prices`, `ingredient_grams_eaten`);
+    `update_ingredient` takes the same ten fields as a new one and still starts from the stored row, so pictures
+    and prices stay; `views/{ingredients,ingredient,priceComparison,stores,store}.ts`. A price is added in its own
+    row (a new store can be named there); editing or deleting a price is not possible today and is not added.
+    The real database has no prices yet. `nutrientPriceComparison` is unused now: left for T22.
+  - Evidence: headless run: filters, paging, the price chart, adding a price (errors under the row, per 100 g
+    worked out, a new store made first, Escape), the ingredient form sending every field, the ranking per
+    nutrient, a store's receipts in pages and an edit sending only the changed detail; no overflow at 1440,
+    1060 and 800 px. Not yet tried in the real window or against a test server.
 - [ ] T18: `Convert Transactions and Accounts` (status:in progress, built 2026-12-09, waiting for the user's review), with the all-accounts
   query and chart. Read `statements/account-tree.md` first. Dependencies: T09
   - Built: layout D14 (canvas Round 8). `lib/money.ts` (balances worked back from today's, flows,

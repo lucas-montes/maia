@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use maia_read::Config as SyncConfig;
 use maia_read::notes::{self, Note};
 use maia_read::receipts::{self, Receipt};
-use maia_read::{dashboard, exercises, finance, insights, nutrition, overview, tasks, training, urls, workouts};
+use maia_read::{dashboard, exercises, finance, food, insights, nutrition, overview, tasks, training, urls, workouts};
 
 /// Shared application state managed by Tauri.
 struct AppState {
@@ -897,6 +897,38 @@ fn list_meals(state: tauri::State<AppState>) -> CommandResult<Vec<serde_json::Va
     read(&state, nutrition::meals)
 }
 
+/// Every meal with what each part of it cost, for the Meals pages.
+#[tauri::command]
+fn list_meal_costs(state: tauri::State<AppState>) -> CommandResult<Vec<serde_json::Value>> {
+    let base = base_currency();
+    read(&state, |conn| food::meals(conn, &base))
+}
+
+/// Every recipe with its cost today and when it was last eaten.
+#[tauri::command]
+fn list_recipes(state: tauri::State<AppState>) -> CommandResult<Vec<serde_json::Value>> {
+    let base = base_currency();
+    read(&state, |conn| food::recipes(conn, &base, now_ms()))
+}
+
+/// Each ingredient's price per 100 g in the week, month or year holding `atMs`.
+#[tauri::command]
+#[allow(non_snake_case)]
+fn period_prices(state: tauri::State<AppState>, period: String, atMs: i64) -> CommandResult<Vec<serde_json::Value>> {
+    let Some(period) = parse_period(&period) else {
+        return CommandResult::fail(format!("unknown period '{period}'"));
+    };
+    let base = base_currency();
+    read(&state, |conn| food::period_prices(conn, &base, period, atMs))
+}
+
+/// Grams of an ingredient eaten between two times, in everything it is in.
+#[tauri::command]
+#[allow(non_snake_case)]
+fn ingredient_grams_eaten(state: tauri::State<AppState>, id: String, sinceMs: i64, untilMs: i64) -> CommandResult<f64> {
+    read(&state, |conn| food::grams_eaten(conn, &id, sinceMs, untilMs))
+}
+
 #[tauri::command]
 fn list_body_metrics(state: tauri::State<AppState>) -> CommandResult<Vec<training::BodyMetric>> {
     read(&state, training::body_metrics)
@@ -1752,6 +1784,7 @@ async fn matching_request(
 }
 
 #[tauri::command]
+#[allow(non_snake_case, clippy::too_many_arguments)]
 async fn update_ingredient(
     state: tauri::State<'_, AppState>,
     id: String,
@@ -1760,9 +1793,16 @@ async fn update_ingredient(
     proteinPer100g: f64,
     carbsPer100g: f64,
     fatPer100g: f64,
+    fiberPer100g: Option<f64>,
+    sugarPer100g: Option<f64>,
+    sodiumPer100g: Option<f64>,
+    brand: Option<String>,
+    barcode: Option<String>,
 ) -> Result<CommandResult<serde_json::Value>, String> {
     // POST /ingredients replaces the whole row, so an edit has to start from
-    // what is stored rather than send only the fields that changed.
+    // what is stored rather than send only the fields that changed: that keeps
+    // its pictures and prices. Every field of the form is sent; an empty one
+    // is cleared.
     let Some(mut ingredient) = read_ingredient_for_push(&state, &id) else {
         return Ok(CommandResult {
             success: false,
@@ -1776,6 +1816,11 @@ async fn update_ingredient(
         obj.insert("proteinPer100g".into(), serde_json::json!(proteinPer100g));
         obj.insert("carbsPer100g".into(), serde_json::json!(carbsPer100g));
         obj.insert("fatPer100g".into(), serde_json::json!(fatPer100g));
+        obj.insert("fiberPer100g".into(), serde_json::json!(fiberPer100g));
+        obj.insert("sugarPer100g".into(), serde_json::json!(sugarPer100g));
+        obj.insert("sodiumPer100g".into(), serde_json::json!(sodiumPer100g));
+        obj.insert("brand".into(), serde_json::json!(brand));
+        obj.insert("barcode".into(), serde_json::json!(barcode));
     }
     Ok(push_ok("/ingredients", &ingredient, serde_json::json!({ "id": id })).await)
 }
@@ -2416,6 +2461,10 @@ pub fn run() {
             list_ingredients,
             list_stores,
             list_meals,
+            list_meal_costs,
+            list_recipes,
+            period_prices,
+            ingredient_grams_eaten,
             list_body_metrics,
             list_tags,
             list_accounts,
