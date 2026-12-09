@@ -146,14 +146,10 @@ it again would duplicate the transaction.
 
 A review whose entries are all duplicates of another file has nothing to tick,
 and that reads as broken unless it says why. `reviewEmptiness`
-(`maia-ui/src/lib/statementReview.ts`) reports what can still be imported and
-how many entries duplicate another file; the file review and the statement
-review use it to explain the empty state — "every entry duplicates another
-file", with the way out: re-drop the file, which re-reads it and recomputes
-the verdicts.
-
-The summary no longer says "Nothing selected. Tick the entries to import" when
-there is nothing to tick.
+(`desktop/src/lib/statementReview.ts`) reports what can still be imported and
+how many entries duplicate another file; the file's page uses it to say so,
+with the way out: add the file again once the other is gone, which re-reads it
+and recomputes the verdicts.
 
 ## What a parser records
 
@@ -166,7 +162,7 @@ date, so it cannot become an entry. It used to be dropped by the CSV reader,
 which made an export short a line with nothing to show for it. The reader now
 keeps it, the parser warns about it by name, and the statement records the
 counts. The review shows them (`parsedRowsSummary` in
-`maia-ui/src/lib/statementReview.ts`): "67 rows read · 66 kept · 1 skipped".
+`desktop/src/lib/statementReview.ts`): "67 rows read · 66 kept · 1 skipped".
 
 ## Where a file sits
 `reconcile_files` derives each file's root from the state of its statements
@@ -203,6 +199,24 @@ Tracked in `context/plans/finance-model.md`:
   with its details is imported like any entry, so this is only a trade that
   moved no cash, or one whose file has not been read again since trades kept
   their details.
+
+## The desktop
+
+- **List** (`views/statements/list.ts`, `lib/statementSteps.ts`, on the shared
+  `ui/queuePage.ts`): one row per dropped file (a feed's statement stands
+  alone), with its steps (added, read, accounts, imported), what is left, and a
+  button for the next step. "Import" from the list books every entry the file
+  offers as the parser suggested; a file with a new account or a blocked entry
+  says "Check" instead. Stages: Needs you, Imported, Ignored; a source filter.
+- **File page** (`views/statements/detail.ts`, on `ui/review.ts`): every button
+  on top ("Import N and next", tick, skip, ignore, delete), the four steps, and
+  one table of entries grouped by account. Each account row says where its
+  entries go, offers the institution and "Choose an account" (which writes the
+  number on it through `PUT /accounts/:id/identity`). A transfer is one row. An
+  entry the preview says cannot be booked is marked, with the reason. The raw
+  JSON shows alone or beside the table; the last choice is remembered.
+- What the page says the import will do is `POST /statements/preview`, asked
+  again whenever the ticks or an institution change.
 
 ## Where the code lives
 

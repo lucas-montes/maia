@@ -65,12 +65,12 @@ export function mount(root: HTMLElement): () => void {
     </div>`);
   root.replaceChildren(view);
   const slot = (name: string): HTMLElement => view.querySelector(`[data-slot='${name}']`) as HTMLElement;
-  // "Check" opens the list on what needs the user, not on every receipt.
+  // "Check" and "Import" open the list on what needs the user, not on everything.
   slot("waiting").addEventListener("click", (event) => {
-    const link = (event.target as HTMLElement).closest<HTMLElement>("[data-waiting='receipts']");
+    const link = (event.target as HTMLElement).closest<HTMLElement>("[data-waiting]");
     if (!link) return;
     event.preventDefault();
-    openStage("receipts", "you");
+    openStage(link.dataset.waiting as ViewId, "you");
   });
   let charts: DrawnChart[] = [];
   let closed = false;

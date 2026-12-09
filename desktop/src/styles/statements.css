@@ -1,0 +1,87 @@
+/* A file's page: the account rows in its table, and room for the raw JSON. */
+@layer components {
+  .ui-check {
+    width: 1rem;
+    height: 1rem;
+    accent-color: var(--p-accent);
+    cursor: pointer;
+  }
+  .st-entries td:first-child,
+  .st-entries th:first-child {
+    width: 2rem;
+    padding-right: 0;
+  }
+  .st-entries .ui-field {
+    width: 100%;
+    min-width: 6.5rem;
+    height: 1.75rem;
+    padding-block: 0;
+    font-size: 0.8125rem;
+  }
+  .st-entries .st-now {
+    white-space: nowrap;
+  }
+  .st-entries td:nth-child(3) {
+    min-width: 9rem;
+  }
+  .st-kind {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+  }
+  .st-kind > * {
+    flex: 1 1 7rem;
+  }
+  /* Narrow, the row's color and the reason under its text say what "Now" would. */
+  @container main (max-width: 56rem) {
+    .st-entries .st-now {
+      display: none;
+    }
+    .st-kind {
+      flex-direction: column;
+    }
+    .st-kind > * {
+      flex: none;
+    }
+  }
+  .st-entries tbody + tbody .st-account td {
+    padding-top: 1.5rem;
+  }
+  .st-account td {
+    border-bottom: 1px solid var(--p-line);
+    vertical-align: middle;
+  }
+  .st-account-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .st-account-row > div:first-child {
+    min-width: 12rem;
+  }
+  .st-account-row .ui-field {
+    width: auto;
+    min-width: 10rem;
+  }
+  .st-month td {
+    padding-top: 0.75rem;
+    color: var(--p-muted);
+    font-size: 0.75rem;
+    font-weight: 500;
+  }
+
+  /* The raw JSON: alone it takes the page, beside the entries a third of it. */
+  .st-page .rv-body[data-look="json"] .rv-source {
+    flex: 1;
+    border-right: 0;
+  }
+  .st-page .rv-body[data-look="both"] .rv-source {
+    flex: 0 0 34%;
+  }
+  .st-page .rv-source .rv-json {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+  }
+}

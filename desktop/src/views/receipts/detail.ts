@@ -321,7 +321,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
         return;
       }
       receipt = row.data;
-      page = matching.success ? (matching.data ?? null) : null;
+      page = matching.success && matching.data ? whole(matching.data) : null;
       offline = page ? "" : (matching.error ?? "the server does not answer");
     } catch (e) {
       failure = `Could not load the receipt: ${errorText(e)}`;
@@ -343,6 +343,9 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
   };
 
   // ---- Changing ----
+
+  /** An answer missing a list is read as an empty one, so the page still draws. */
+  const whole = (p: MatchingPage): MatchingPage => ({ ...p, lines: p.lines ?? [], effects: p.effects ?? [], recommendations: p.recommendations ?? [], transactionCandidates: p.transactionCandidates ?? [], checks: p.checks ?? [] });
 
   const at = (suffix = ""): string => `/receipt-pictures/${encodeURIComponent(id)}${suffix}`;
 
@@ -372,7 +375,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
       const res = await api.matchingRequest<MatchingPage | Record<string, unknown>>(method, to, body);
       if (!res.success) throw new Error(res.error ?? "the server refused");
       const data = res.data as MatchingPage | undefined;
-      if (data && "effects" in data && "lines" in data) page = data;
+      if (data && "effects" in data && "lines" in data) page = whole(data);
       else await load();
       return true;
     });

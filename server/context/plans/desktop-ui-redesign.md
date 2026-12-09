@@ -318,8 +318,14 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
     server; no overflow at 1440 px, beside the drawer, at 800 px, or at 125%.
 - [x] T11: `Split statements.ts into files` (status:done, 2026-12-09: `views/statements/`, every line compared). 1,900 lines; no change in
   behavior. Dependencies: none
-- [ ] T12: `Convert Statements` (status:todo). Read `statements/entry-lifecycle.md`
+- [x] T12: `Convert Statements` (status:done, 2026-12-09). Read `statements/entry-lifecycle.md`
   first. Dependencies: T10, T11
+  - Layout = round 6: one row per dropped file with its progress; the file's page has every button on top, the
+    steps, and one table grouped by account, with the raw JSON alone or beside it. The single-statement review is
+    gone: a feed's statement opens as a file of one. `views/statements/{list,detail,data}.ts`, `lib/statementSteps.ts`.
+  - Evidence: 7 new tests; 40 browser checks on stubbed data; on a throwaway server the server read the repo's
+    sample export, and choosing an account, importing, skipping, ignoring and deleting all worked; no overflow at
+    1440 px, beside the drawer at 125%, or at 800 px; light mode.
 - [ ] T13: `Convert Notes, Links and Tags` (status:todo). Dependencies: T04
 - [ ] T14: `Convert Workouts and Exercises` (status:todo), with the exercise progress
   query and chart. Dependencies: T09

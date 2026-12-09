@@ -202,47 +202,6 @@ export const transactionsAtom = atom<ListState<any> & { search: string }>({
   search: "",
 });
 
-export const statementsAtom = atom<
-  ListState<any> & {
-    selectedId: string | null;
-    detail: any | null;
-    filter: string;
-    source: string;
-    selectedLines: string[];
-    /** Statements of one dropped file, when the file review page is open. */
-    fileReview: { path: string; statements: any[] } | null;
-    /** What importing the current selection would do, from the server. `null`
-     *  while the first preview is in flight; it is re-fetched whenever the
-     *  selection or an account override changes, so the summary on screen is
-     *  always the summary the button will produce. */
-    preview: any | null;
-    /** True while a re-preview is in flight, so the summary can say it is
-     *  catching up rather than silently showing stale numbers. */
-    previewing: boolean;
-    /** Per-statement institution picked in the review, keyed by statement id —
-     *  sent as `rootId` with the import and the preview alike. The user picks
-     *  the institution; the server picks the account inside it. */
-    rootChoices: Record<string, string>;
-    /** Statement ids picked on the list page for bulk import/delete. */
-    selectedStatements: string[];
-    /** Last source the drop form placed files under, so the dropdown stays on it. */
-    lastDropSource: string;
-  }
->({
-  ...emptyList<any>(),
-  selectedId: null,
-  detail: null,
-  filter: "awaiting",
-  source: "",
-  selectedLines: [],
-  fileReview: null,
-  preview: null,
-  previewing: false,
-  rootChoices: {},
-  selectedStatements: [],
-  lastDropSource: localStorage.getItem("maia.statements.lastDropSource") ?? "credit_agricole",
-});
-
 /** Scenario id used for the always-available "no changes" reference line —
     it never collides with a real scenario id (those are UUIDs). */
 export const BASELINE_PSEUDO_ID = "__baseline__";
