@@ -1093,9 +1093,18 @@ pub async fn push_tasks(
 ) -> impl IntoResponse {
     let server_time = db::server_time_ms();
     let conn = state.db.get().unwrap();
-    let tx = conn.unchecked_transaction().unwrap();
-    let task_ids: Vec<String> = payload.tasks.iter().map(|t| t.id.clone()).collect();
+    // Immediate: it reads before it writes, and must not lose the lock between.
+    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate).unwrap();
+    let mut task_ids: Vec<String> = Vec::new();
+    // Deleted on the desktop, though this phone still has them.
+    let mut deleted_here = std::collections::HashSet::new();
     for t in payload.tasks {
+        let id = t.id.clone();
+        let Some(t) = super::tasks::merge_push(&tx, t).unwrap() else {
+            deleted_here.insert(id);
+            continue;
+        };
+        task_ids.push(id);
         tx.execute(
             "INSERT INTO tasks (id, date, title, done, task_status, carry_over, sort_order, due_date, due_time_minutes, start_time_minutes, end_time_minutes, notes, workout_id, workout_template_id, recurrence, series_id, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19) ON CONFLICT(id) DO UPDATE SET date=excluded.date, title=excluded.title, done=excluded.done, task_status=excluded.task_status, carry_over=excluded.carry_over, sort_order=excluded.sort_order, due_date=excluded.due_date, due_time_minutes=excluded.due_time_minutes, start_time_minutes=excluded.start_time_minutes, end_time_minutes=excluded.end_time_minutes, notes=excluded.notes, workout_id=excluded.workout_id, workout_template_id=excluded.workout_template_id, recurrence=excluded.recurrence, series_id=excluded.series_id, created_at=excluded.created_at, updated_at=excluded.updated_at, deleted_at=excluded.deleted_at",
             rusqlite::params![t.id, t.date, t.title, t.done, t.task_status, if t.carry_over {1} else {0}, t.sort_order, t.due_date, t.due_time_minutes, t.start_time_minutes, t.end_time_minutes, t.notes, t.workout_id, t.workout_template_id, t.recurrence, t.series_id, t.created_at, server_time, t.deleted_at],
@@ -1111,6 +1120,9 @@ pub async fn push_tasks(
         );
     }
     for tt in payload.task_tags {
+        if deleted_here.contains(&tt.task_id) {
+            continue;
+        }
         ensure_tag(&tx, &tt.tag_id, tt.tag_name.as_deref(), server_time);
         tx.execute(
             "INSERT OR IGNORE INTO task_tags (tag_id, task_id) VALUES (?1, ?2)",

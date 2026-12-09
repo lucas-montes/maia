@@ -425,9 +425,6 @@ fn list_tasks_range(
 }
 
 /// One task, with everything linked to it (see [`tasks::detail`]).
-///
-/// There is no `update_task` yet: the phone pushes its whole task list before it
-/// pulls, so it would put back whatever was edited or deleted here.
 #[tauri::command]
 fn get_task(state: tauri::State<AppState>, id: String) -> CommandResult<serde_json::Value> {
     read_one(&state, "Task", |conn| tasks::detail(conn, &id))
@@ -480,6 +477,32 @@ fn event_task(
         "notes": notes.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()),
         "createdAt": now_ms(),
     })
+}
+
+/// Changes a task's title, day, times and notes. The server refuses a repeating
+/// one, and keeps the change when a phone that has not pulled it syncs.
+#[tauri::command]
+async fn update_event(
+    id: String,
+    title: String,
+    date: i64,
+    start_time_minutes: Option<i64>,
+    end_time_minutes: Option<i64>,
+    notes: Option<String>,
+) -> CommandResult<serde_json::Value> {
+    let body = serde_json::json!({
+        "title": title,
+        "date": date,
+        "startTimeMinutes": start_time_minutes,
+        "endTimeMinutes": end_time_minutes,
+        "notes": notes,
+    });
+    json_result(api::put(&format!("/tasks/{id}"), &body).await)
+}
+
+#[tauri::command]
+async fn delete_event(id: String) -> CommandResult<serde_json::Value> {
+    json_result(api::delete(&format!("/tasks/{id}")).await)
 }
 
 // ---- Goal commands ----
@@ -2515,6 +2538,8 @@ pub fn run() {
             list_tasks_range,
             get_task,
             create_event,
+            update_event,
+            delete_event,
             list_templates,
             list_workouts,
             get_workout,

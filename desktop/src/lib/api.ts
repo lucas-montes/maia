@@ -799,11 +799,15 @@ export const api = {
 
   /** One task with everything attached to it: the full row, its tags, the
    *  goals and notes linked to it, and the occurrences of a repeating
-   *  series. Read-only — the desktop app never writes to the database. */
+   *  series. */
   getTask: (id: string) => invoke<Envelope<TaskDetail>>("get_task", { id }),
 
   /** Creates a calendar event: a task, which the phone gets on its next sync. */
   createEvent: (args: NewEvent) => invoke<Envelope<{ id: string }>>("create_event", { ...args }),
+
+  updateEvent: (id: string, args: NewEvent) => invoke<Envelope<{ id: string }>>("update_event", { id, ...args }),
+
+  deleteEvent: (id: string) => invoke<Envelope<{ id: string }>>("delete_event", { id }),
 
   /** Tasks for the calendar view: everything due/dated within `[start, end]`
    *  (epoch ms, inclusive), plus every recurring anchor for client-side

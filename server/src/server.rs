@@ -126,6 +126,11 @@ pub fn create_router(state: AppState) -> Router {
         .route("/notes", get(crate::handlers::pull::pull_notes).post(crate::handlers::push::push_notes))
         .route("/notes/audio/:id", get(crate::handlers::pull::get_note_audio))
         .route("/tasks", get(crate::handlers::pull::pull_tasks).post(crate::handlers::push::push_tasks))
+        // Desktop-only: the phone pushes its whole list to /tasks instead.
+        .route(
+            "/tasks/:id",
+            axum::routing::put(crate::handlers::tasks::put_task).delete(crate::handlers::tasks::delete_task),
+        )
         .route("/agenda", get(crate::handlers::agenda::get_agenda))
         .route("/goals", get(crate::handlers::pull::pull_goals).post(crate::handlers::push::push_goals))
         .route("/meals", get(crate::handlers::read::pull_meals).post(crate::handlers::push::push_meals))

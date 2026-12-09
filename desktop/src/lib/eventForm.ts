@@ -57,8 +57,14 @@ export function readEvent(f: EventFields): { event: NewEvent } | { errors: Event
   if (f.end.trim() && end == null) errors.end = "Use a time like 14:30";
   else if (end != null && !f.start.trim()) errors.start = "Add a start time too";
   // A task has one day, so an event cannot run past midnight.
-  else if (start != null && end != null && end <= start) errors.end = "Must be after the start";
+  else if (start != null && end != null && end <= start) errors.end = "The end must be after the start";
 
   if (date == null || Object.keys(errors).length) return { errors };
   return { event: { title, date, startTimeMinutes: start, endTimeMinutes: end, notes: f.notes.trim() || null } };
+}
+
+/** Minutes since midnight to "09:30"; nothing for none. */
+export function clockValue(minutes: number | null | undefined): string {
+  if (minutes == null) return "";
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 }

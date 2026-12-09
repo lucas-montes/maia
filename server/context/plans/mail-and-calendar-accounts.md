@@ -1,6 +1,6 @@
 # Plan: mail-and-calendar-accounts
 
-**Status:** in progress (approved 2026-12-09). T01 and T08 are done; T02 and T09 can each go next.
+**Status:** in progress (approved 2026-12-09). T01, T08 and T09 are done; T02 is next.
 Replaces `outlook-calendar-sync`, which was Outlook-only, calendar-only and read-only.
 
 ## Change summary
@@ -56,9 +56,9 @@ Graph, sending needs a separate `Mail.Send`, which is not requested.
 - **Provider first.** A change calls the provider, then stores what it returned.
   A failed call changes nothing locally. There is no offline write queue.
 - The new tables are server-only; the phone sync contract does not change.
-- **The phone pushes its whole task list, then pulls.** `push_tasks` takes every
-  row as it comes, so a stale phone undoes a desktop edit and revives a deleted
-  task. A new task is safe: the phone does not have its id yet.
+- **The phone pushes its whole task list, then pulls.** Any server-side change to a
+  task it already has needs the guard in `handlers::tasks` (T09), or a stale phone
+  undoes it. A new task is safe: the phone does not have its id yet.
 
 ## Non-goals
 
@@ -133,7 +133,7 @@ importing receipts or statements from attachments (a good follow-up plan).
   - Verify: `cargo test -p maia`; manual check per provider.
 
 - [x] T08: Create events in the desktop calendar (status:done)
-  - Goal: New event in `desktop/src/views/calendar.ts`: title, day, optional start
+  - Goal: New event in the Calendar (since T09 on the task page): title, day, optional start
     and end, notes. `create_event` posts a task to `/tasks` with `carryOver` off,
     so the phone does not move a past event to today.
   - Boundaries: one day, no repeat, no tags.
@@ -141,14 +141,20 @@ importing receipts or statements from attachments (a good follow-up plan).
     driven in headless chromium (errors, server down, save, grid, up next); an
     equivalent task accepted and pulled back from a server on a copy of the real data.
 
-- [ ] T09: Edit and delete events on the desktop (status:open)
-  - Goal: edit and delete a task from its page, and a guard in `push_tasks` so a
-    phone that has not pulled the change cannot undo it. Proposal: keep the row as
-    the phone last saw it; a pushed row equal to that is stale and is ignored, any
-    other is a real phone edit and wins.
-  - Done when: tests cover a stale push after an edit and after a delete, and a
-    phone edit made after both.
-  - Verify: `cargo test -p maia`; headless chromium; one real phone sync.
+- [x] T09: Edit and delete events on the desktop (status:done)
+  - Goal: a task has its own page (`desktop/src/views/taskPage.ts`, the shared item
+    page) to read, create, edit and delete it. `PUT` and `DELETE /tasks/:id` in
+    `server/src/handlers/tasks.rs`.
+  - The guard: `task_phone_rows` (schema v25) keeps the row as the phone last saw
+    it, from a desktop change until `GET /tasks` serves the new one. A push in
+    between is merged per field: what the desktop changed stays, the rest is the
+    phone's. Both changed the same field: the desktop wins, because the phone also
+    moves and cancels past tasks by itself. A desktop delete is final.
+  - Boundaries: a repeating task, or one synced from a provider, is refused (409).
+    A pull whose answer is lost on the way still counts as pulled.
+  - Evidence (2026-12-09): 7 tests in `handlers::tasks`; the page driven in headless
+    chromium; stale pushes after an edit and a delete, over HTTP on a copy of the
+    real data. **Not done yet:** one sync with the real phone.
 
 - [ ] T10: Google and Outlook events as tasks (status:open)
   - Goal: sync the primary calendar from 30 days back to 90 ahead, recurrences

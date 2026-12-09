@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayValue, parseClock, parseDay, readEvent, type EventFields } from "./eventForm";
+import { clockValue, dayValue, parseClock, parseDay, readEvent, type EventFields } from "./eventForm";
 
 const form = (over: Partial<EventFields> = {}): EventFields => ({
   title: "Dentist",
@@ -40,4 +40,10 @@ it("refuses days and times that do not exist", () => {
   expect(parseDay("2026-02-31")).toBeNull();
   expect(parseClock("12:60")).toBeNull();
   expect(dayValue(parseDay("2028-02-29")!)).toBe("2028-02-29");
+});
+
+it("shows a time the way it is read", () => {
+  expect(clockValue(parseClock("9:05"))).toBe("09:05");
+  expect(clockValue(0)).toBe("00:00");
+  expect(clockValue(null)).toBe("");
 });

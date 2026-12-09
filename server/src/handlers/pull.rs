@@ -565,11 +565,16 @@ pub async fn pull_notes(State(state): State<AppState>, Query(q): Query<SinceQuer
 }
 pub async fn pull_tasks(State(state): State<AppState>, Query(q): Query<SinceQuery>) -> impl IntoResponse {
     let since = q.since.unwrap_or(0); let server_time = db::server_time_ms(); let conn = state.db.get().unwrap();
+    // One transaction, so a desktop edit cannot land between reading the rows and
+    // noting that the phone has them.
+    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate).unwrap();
     let mut stmt = conn.prepare("SELECT id, date, title, done, task_status, carry_over, sort_order, due_date, due_time_minutes, start_time_minutes, end_time_minutes, notes, workout_id, workout_template_id, recurrence, series_id, created_at, updated_at FROM tasks WHERE deleted_at IS NULL AND (?1 <= 0 OR updated_at > ?1) ORDER BY updated_at").unwrap();
     let items: Vec<serde_json::Value> = stmt.query_map([since], |r| Ok(serde_json::json!({"id":r.get::<_,String>(0)?,"date":r.get::<_,i64>(1)?,"title":r.get::<_,String>(2)?,"done":r.get::<_,i64>(3)?,"taskStatus":r.get::<_,Option<i64>>(4)?,"carryOver":r.get::<_,i64>(5)?!=0,"sortOrder":r.get::<_,i64>(6)?,"dueDate":r.get::<_,Option<i64>>(7)?,"dueTimeMinutes":r.get::<_,Option<i64>>(8)?,"startTimeMinutes":r.get::<_,Option<i64>>(9)?,"endTimeMinutes":r.get::<_,Option<i64>>(10)?,"notes":r.get::<_,Option<String>>(11)?,"workoutId":r.get::<_,Option<String>>(12)?,"workoutTemplateId":r.get::<_,Option<String>>(13)?,"recurrence":r.get::<_,Option<String>>(14)?,"seriesId":r.get::<_,Option<String>>(15)?,"createdAt":r.get::<_,i64>(16)?,"updatedAt":r.get::<_,i64>(17)?}))).unwrap().filter_map(|r|r.ok()).collect();
     let mut stmt2 = conn.prepare("SELECT tt.tag_id, tt.task_id FROM task_tags tt JOIN tasks t ON t.id = tt.task_id WHERE t.deleted_at IS NULL AND (?1 <= 0 OR t.updated_at > ?1)").unwrap();
     let task_tags: Vec<serde_json::Value> = stmt2.query_map([since], |r| Ok(serde_json::json!({"tagId":r.get::<_,String>(0)?,"taskId":r.get::<_,String>(1)?}))).unwrap().filter_map(|r|r.ok()).collect();
     let deleted: Vec<String> = conn.prepare("SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at > ?1").unwrap().query_map([since], |r| r.get(0)).unwrap().filter_map(|r|r.ok()).collect();
+    super::tasks::phone_has_pulled(&tx, since).unwrap();
+    tx.commit().unwrap();
     Json(PullTasksResponse{server_time, items, task_tags, deleted})
 }
 pub async fn pull_goals(State(state): State<AppState>, Query(q): Query<SinceQuery>) -> impl IntoResponse {

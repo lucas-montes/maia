@@ -360,6 +360,18 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
     // tombstoned, and an account's mail cascades with it. The tasks themselves do
     // sync, like any task. Tokens are never stored here.
     (24, Step::Sql(MAIL_AND_CALENDAR_SCHEMA)),
+    // A task changed on the desktop, as the phone last saw it, so that a push
+    // from a phone that has not pulled the change cannot undo it
+    // (`handlers::tasks`). Server-only.
+    (
+        25,
+        Step::Sql(
+            "CREATE TABLE IF NOT EXISTS task_phone_rows (
+                task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+                row_json TEXT NOT NULL
+            );",
+        ),
+    ),
 ];
 
 /// v24. Times are epoch milliseconds.
@@ -561,7 +573,7 @@ fn add_receipt_matching(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 24;
+pub const LATEST_VERSION: i64 = 25;
 
 /// The v1 schema, exactly as it shipped.
 ///

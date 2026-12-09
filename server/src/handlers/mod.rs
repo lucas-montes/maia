@@ -15,6 +15,7 @@ pub mod receipt_delete;
 pub mod receipt_ocr;
 pub mod receipts;
 pub mod statements;
+pub mod tasks;
 
 /// The models a task tried before the one that answered, for a response body:
 /// `[{ "model": "<id> (<name>)", "error": "…" }]`. Empty when the first model
