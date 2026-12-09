@@ -43,7 +43,7 @@
 
 @theme {
   /* Preserve v3 border rendering: v4 defaults borders to currentColor. */
-  --default-border-color: var(--color-base-300);
+  --default-border-color: var(--color-hairline);
 
   /* Readability: the micro sizes used across the views were too small to be
      comfortable at a 14px-ish UI scale, so xs/sm sit just above the stock
@@ -51,6 +51,14 @@
      scales everything from here. */
   --text-xs: 0.8125rem;
   --text-sm: 0.9375rem;
+}
+
+/* The system asks for less motion (desktop portal, through lib/theme.ts). */
+[data-reduced-motion] *,
+[data-reduced-motion] *::before,
+[data-reduced-motion] *::after {
+  animation-duration: 0s !important;
+  transition-duration: 0s !important;
 }
 
 @layer base {

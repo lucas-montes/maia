@@ -6,11 +6,11 @@ import { mountShell } from "./shell/shell";
 import { countsAtom, syncAtom } from "./lib/stores";
 import { initOverlays } from "./lib/overlay";
 import { refreshIcons } from "./lib/icons";
-import { applyPalette, paletteAtom } from "./lib/theme";
+import { initAppearance } from "./lib/appearance";
 import { followPalette } from "./lib/chartTheme";
 
 // Before anything draws: the stylesheet has no colors of its own.
-applyPalette(paletteAtom.get());
+initAppearance();
 followPalette();
 
 /**

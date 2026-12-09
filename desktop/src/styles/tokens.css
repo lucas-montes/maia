@@ -14,6 +14,7 @@
   --color-fg: var(--p-fg);
   --color-muted: var(--p-muted);
   --color-line: var(--p-line);
+  --color-hairline: var(--p-hairline);
   --color-accent-text: var(--p-accent-text);
   --color-success-text: var(--p-success-text);
   --color-warning-text: var(--p-warning-text);

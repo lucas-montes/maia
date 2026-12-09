@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { Appearance, AppearanceData } from "./appearance";
 
 /**
  * Typed wrappers over every Tauri command the desktop app registers.
@@ -713,6 +714,12 @@ export interface ScenarioProjection {
 // ---- Envelope-style commands ----
 
 export const api = {
+  readAppearance: () => invoke<Envelope<AppearanceData>>("read_appearance"),
+
+  /** Fails, and changes nothing, when the file is managed outside the app. */
+  saveAppearance: (appearance: Appearance) =>
+    invoke<Envelope<AppearanceData>>("save_appearance", { appearance }),
+
   readSettings: () => invoke<Envelope<SettingsData>>("read_settings"),
 
   saveSecrets: (patch: SecretsPatch) => invoke<Envelope<SecretFlags>>("save_secrets", { patch }),

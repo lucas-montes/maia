@@ -204,7 +204,7 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
     built-in palette; screenshots of every view.
   - Completed: 2026-12-09. `lib/palettes.ts`, `lib/theme.ts`, `lib/chartTheme.ts`. Status and accent colors used as text are moved towards the text color just enough to stay readable.
   - Evidence: 24 palette tests, among them 4.5:1 for every text color of every palette; type-check; screenshots of all 23 views.
-- [ ] T02: `Read and save the appearance the XDG way` (status:todo)
+- [x] T02: `Read and save the appearance the XDG way` (status:done)
   - Scope: In: `$XDG_CONFIG_HOME/maia/appearance.json` (mode, dark and light
     palette, custom colors), kept apart from the secrets in `config.json`;
     light/dark, contrast and reduced motion from the desktop portal, with live
@@ -215,6 +215,8 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
     change applies at once.
   - Verify: Rust tests for the path, a missing or broken file and a linked file;
     AC4 by hand.
+  - Completed: 2026-12-09. `src-tauri/src/appearance.rs`, `lib/appearance.ts`. The page gets its colors before its first paint. A file with a mistake in it is reported and never written over.
+  - Evidence: 5 Rust tests and 7 frontend tests; the real app on a private D-Bus with a stand-in portal: dark, then light, then no preference (dark) while open, and a file choosing Nord that a light system does not override.
 - [ ] T03: `Open an item by its address` (status:todo)
   - Scope: In: `#/ingredients/<id>` routes, replacing `lib/focus.ts`; a list keeps
     its search, filters and scroll position; a fresh element per view, so click

@@ -1,4 +1,5 @@
 pub mod api;
+mod appearance;
 mod receipt_folder;
 mod settings;
 use std::fs;
@@ -2434,8 +2435,11 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(appearance::plugin())
         .manage(app_state)
         .invoke_handler(tauri::generate_handler![
+            appearance::read_appearance,
+            appearance::save_appearance,
             settings::read_settings,
             settings::save_secrets,
             settings::test_model,

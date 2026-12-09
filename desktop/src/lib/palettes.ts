@@ -351,12 +351,12 @@ export function contrast(a: string, b: string): number {
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
 
-/** `color` as text: moved towards `fg` only as far as it takes to reach 4.5:1
+/** `color` as text: moved towards `fg` only as far as it takes to reach `ratio`
  *  on every one of `surfaces`. Colors that already do are left alone. */
-export function readable(color: string, fg: string, surfaces: string[]): string {
+export function readable(color: string, fg: string, surfaces: string[], ratio = 4.5): string {
   for (let t = 0; t < 1; t += 0.05) {
     const candidate = mix(color, fg, t);
-    if (surfaces.every((s) => contrast(candidate, s) >= 4.5)) return candidate;
+    if (surfaces.every((s) => contrast(candidate, s) >= ratio)) return candidate;
   }
   return fg;
 }
