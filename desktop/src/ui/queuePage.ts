@@ -1,0 +1,206 @@
+import { formatAddress, goTo } from "../lib/address";
+import { el, escapeHtml } from "../lib/dom";
+import type { ViewId } from "../lib/stores";
+import { listState, matches, PAGE } from "./listState";
+import { button, emptyList, errorText, problem, type ButtonSpec } from "./parts";
+
+/* The list of things that go through steps: like the standard list, with a tab per
+   stage, a button on each row for what comes next, and it keeps itself current. */
+
+export interface QueueColumn<T> {
+  /** HTML, for the names above the progress dots. */
+  title: string;
+  cell: (row: T) => string;
+  className?: string;
+}
+
+export interface Stage<T> {
+  key: string;
+  label: string;
+  /** The color of its count. */
+  state?: "waiting" | "busy" | "done";
+  match: (row: T) => boolean;
+}
+
+export interface QueuePage<T> {
+  view: ViewId;
+  title: string;
+  /** "receipts" */
+  many: string;
+  id: (row: T) => string;
+  text: (row: T) => string;
+  columns: QueueColumn<T>[];
+  stages: Stage<T>[];
+  /** What each row can do next without opening it. */
+  next: (row: T) => ButtonSpec | null;
+  /** The buttons at the top, the main one last. */
+  actions: ButtonSpec[];
+  /** More choices beside the search, as HTML with `data-choice`. */
+  extra?: string;
+  onAction: (action: string, row: T | null, button: HTMLButtonElement) => void | Promise<void>;
+  /** Reads the rows again, in the order to show them. */
+  load: () => Promise<T[]>;
+  /** How long until the next look for changes. */
+  every: (rows: T[]) => number;
+  /** HTML under the title: what an import is doing. */
+  banner?: () => string;
+  empty: { title: string; how: string };
+}
+
+export interface MountedQueue {
+  /** Reads the rows again now. */
+  reload: () => Promise<void>;
+  /** Draws again without reading, as after the banner changed. */
+  redraw: () => void;
+  element: HTMLElement;
+  dispose: () => void;
+}
+
+/** The stage the list opens on, for links that mean one: "5 receipts to check". */
+export function openStage(view: ViewId, stage: string): void {
+  const state = listState(view);
+  state.filters.stage = stage;
+  state.search = "";
+  goTo(view);
+}
+
+export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): MountedQueue {
+  const state = listState<T>(page.view);
+  let closed = false;
+  let failure = "";
+  let timer = 0;
+  let drawn = "";
+
+  const view = el(`
+    <div class="ui-page">
+      <header class="ui-head"><h1>${escapeHtml(page.title)}</h1><div class="ui-actions">${page.actions.map(button).join("")}</div></header>
+      <div data-slot="banner"></div>
+      <div class="ui-filters"><div class="rv-stages" data-slot="stages" role="group" aria-label="Stage"></div><span class="rv-space"></span>${page.extra ?? ""}<input class="ui-field" type="search" placeholder="Search" aria-label="Search ${escapeHtml(page.many)}" data-slot="search" /></div>
+      <div data-slot="problem"></div>
+      <table class="ui-table rv-queue">
+        <thead><tr>${page.columns.map((c) => `<th scope="col" class="${c.className ?? ""}">${c.title}</th>`).join("")}<th><span class="sr-only">Next step</span></th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div data-slot="empty"></div>
+    </div>`);
+  root.replaceChildren(view);
+  const slot = (name: string): HTMLElement => view.querySelector(`[data-slot='${name}']`) as HTMLElement;
+  const body = view.querySelector("tbody") as HTMLElement;
+  const search = slot("search") as HTMLInputElement;
+  search.value = state.search;
+
+  const stage = (): Stage<T> | undefined => page.stages.find((s) => s.key === state.filters.stage);
+
+  const rowHtml = (row: T): string => {
+    const id = page.id(row);
+    const cells = page.columns.map((c, i) => {
+      const html = c.cell(row);
+      return `<td class="${c.className ?? ""}">${i === 0 ? `<a href="${escapeHtml(formatAddress({ view: page.view, item: id }))}">${html}</a>` : html}</td>`;
+    });
+    const next = page.next(row);
+    return `<tr data-id="${escapeHtml(id)}" class="ui-opens">${cells.join("")}<td class="rv-next">${next ? button(next) : ""}</td></tr>`;
+  };
+
+  const render = (): void => {
+    const all = state.rows ?? [];
+    const chosen = stage();
+    const rows = all.filter((r) => (!chosen || chosen.match(r)) && (!state.search.trim() || matches(page.text(r), state.search.trim())));
+    state.order = rows.map(page.id);
+    slot("banner").innerHTML = page.banner?.() ?? "";
+    slot("problem").innerHTML = problem(failure);
+
+    const tab = (key: string, label: string, n: number, color = ""): string =>
+      `<button type="button" data-stage="${key}" aria-pressed="${(chosen?.key ?? "") === key}">${escapeHtml(label)} <b class="${color}">${state.rows ? n.toLocaleString() : ""}</b></button>`;
+    const stages = tab("", "All", all.length) + page.stages.map((s) => tab(s.key, s.label, all.filter(s.match).length, s.state ? `ui-state-${s.state}` : "")).join("");
+    const html = rows.slice(0, state.drawn).map(rowHtml).join("");
+    // It looks for changes by itself: leave the page alone when there are none,
+    // and keep the focus where it was when there are.
+    if (stages + html === drawn && body.childElementCount) return;
+    drawn = stages + html;
+    const focus = focusMark(view);
+    slot("stages").innerHTML = stages;
+    body.innerHTML = html;
+    if (focus) view.querySelector<HTMLElement>(focus)?.focus({ preventScroll: true });
+
+    const blank = state.rows !== null && rows.length === 0;
+    (view.querySelector("table") as HTMLElement).hidden = blank;
+    slot("empty").innerHTML = !blank ? "" : all.length === 0 ? emptyList(page.empty.title, page.empty.how) : emptyList("Nothing here", "Choose another stage, or change the search.");
+    more.disconnect();
+    if (body.lastElementChild && rows.length > state.drawn) more.observe(body.lastElementChild);
+  };
+
+  const more = new IntersectionObserver((seen) => {
+    if (!seen.some((s) => s.isIntersecting)) return;
+    state.drawn += PAGE;
+    render();
+  });
+
+  const reload = async (): Promise<void> => {
+    window.clearTimeout(timer);
+    try {
+      state.rows = await page.load();
+      failure = "";
+    } catch (e) {
+      failure = `Could not load the ${page.many}: ${errorText(e)}`;
+    }
+    if (closed) return;
+    render();
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => void reload(), page.every(state.rows ?? []));
+  };
+
+  search.addEventListener("input", () => {
+    state.search = search.value;
+    state.drawn = PAGE;
+    render();
+  });
+
+  view.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    const tab = target.closest<HTMLElement>("[data-stage]");
+    if (tab) {
+      state.filters.stage = tab.dataset.stage ?? "";
+      state.drawn = PAGE;
+      render();
+      return;
+    }
+    const line = target.closest<HTMLElement>("tr[data-id]");
+    const row = line ? (state.rows?.find((r) => page.id(r) === line.dataset.id) ?? null) : null;
+    const pressed = target.closest<HTMLButtonElement>("[data-action]");
+    if (pressed) void page.onAction(pressed.dataset.action!, row, pressed);
+    else if (row && !target.closest("a") && !window.getSelection()?.toString()) goTo(page.view, page.id(row));
+  });
+
+  view.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const links = [...body.querySelectorAll<HTMLElement>("td:first-child a")];
+    const at = links.indexOf(event.target as HTMLElement);
+    if (at < 0 && event.target !== search) return;
+    event.preventDefault();
+    const to = at < 0 ? (event.key === "ArrowDown" ? 0 : -1) : at + (event.key === "ArrowDown" ? 1 : -1);
+    (links[to] ?? (to < 0 ? search : links[at])).focus();
+  });
+
+  render();
+  void reload();
+  return {
+    reload,
+    redraw: render,
+    element: view,
+    dispose: () => {
+      closed = true;
+      window.clearTimeout(timer);
+      more.disconnect();
+    },
+  };
+}
+
+/** Finds the focused control again after a redraw. */
+function focusMark(view: HTMLElement): string | null {
+  const e = document.activeElement as HTMLElement | null;
+  if (!e || !view.contains(e)) return null;
+  if (e.dataset.stage !== undefined) return `[data-stage='${CSS.escape(e.dataset.stage)}']`;
+  const id = e.closest<HTMLElement>("tr[data-id]")?.dataset.id;
+  if (!id) return null;
+  return `tr[data-id='${CSS.escape(id)}'] ${e.dataset.action ? `[data-action='${CSS.escape(e.dataset.action)}']` : "a"}`;
+}

@@ -308,8 +308,14 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
 
 ### 4. Pages
 
-- [ ] T10: `Convert Receipts` (status:todo). Read `receipts/matching.md` first;
+- [x] T10: `Convert Receipts` (status:done, 2026-12-09). Read `receipts/matching.md` first;
   confirming, correcting, matching and undo keep their rules. Dependencies: T04
+  - Layout = round 6 on the canvas, chosen by the user: a list with each receipt's progress, and a page with
+    every button on top, the steps (decided, by whom, left), and the picture, the raw JSON or both.
+  - Shared with T12: `ui/queuePage.ts` (list with stages and progress), `ui/review.ts` (top rows, steps, JSON),
+    `ui/picker.ts` (choose one, ask a few fields), `styles/review.css`. The page is `views/receipts/`.
+  - Evidence: 12 new tests; 41 browser checks on stubbed data; every create, edit and delete on a throwaway
+    server; no overflow at 1440 px, beside the drawer, at 800 px, or at 125%.
 - [x] T11: `Split statements.ts into files` (status:done, 2026-12-09: `views/statements/`, every line compared). 1,900 lines; no change in
   behavior. Dependencies: none
 - [ ] T12: `Convert Statements` (status:todo). Read `statements/entry-lifecycle.md`

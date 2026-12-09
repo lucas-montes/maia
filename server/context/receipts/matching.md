@@ -141,8 +141,8 @@ fees are never matched.
 ## Correcting a reading
 
 `PUT /receipt-pictures/:id/reading {base, reading, from}`
-(`src/matching/correct.rs`; the desktop's form is `views/receiptEditor.ts`,
-its logic `lib/receiptEdit.ts`). `base` is the `parsed_json` it was made from,
+(`src/matching/correct.rs`; the desktop's forms are in `views/receipts/correct.ts`,
+their logic in `lib/receiptEdit.ts`). `base` is the `parsed_json` it was made from,
 and `from` says which of its lines each line was (null for a new one). A
 reading that changed meanwhile, is being read, or is confirmed answers `409`.
 
@@ -237,20 +237,24 @@ opens a small form, then the match.
 
 ## The desktop
 
-- **Receipt list** (`views/receiptTable.ts`, `lib/receiptProgress.ts`): one
-  numbered table, 25 to a page, filtered by stage (failed, waiting, to review,
-  confirmed). Each row shows its steps (uploaded, read, matched, confirmed) and
-  what is missing. What needs the user comes first. The rows come from the
-  database and the rest from `GET /receipt-pictures/progress`; without the
-  server no row is called ready to confirm. It refreshes every 3 seconds while
-  a receipt is being read, otherwise every 15. A store that could be renamed is
-  not counted here, only asked about when confirming.
-- **Receipt detail:** the reading with Read again, then the matching page
-  (`views/receiptPage.ts`): what is still open, the store, the transaction,
-  the lines, and "What this receipt did" with Open, Edit and Undo, plus
-  Improve with AI.
-- **Open** goes through `lib/focus.ts` (or the ingredients atom) to the
-  store, the transaction or the ingredient.
+- **Receipt list** (`views/receipts/list.ts`, `lib/receiptProgress.ts`, on the
+  shared `ui/queuePage.ts`): one table with the stages All, Needs you (failed and
+  to review), Being read and Confirmed. Each row shows its steps (uploaded, read,
+  matched, confirmed), what is missing, and a button for the next step. The rows
+  come from the database and the rest from `GET /receipt-pictures/progress`;
+  without the server no row is called ready to confirm. It refreshes every 3
+  seconds while a receipt is being read, otherwise every 15. A store that could be
+  renamed is not counted here, only asked about when confirming.
+- **Receipt page** (`views/receipts/detail.ts`, on the shared `ui/review.ts`):
+  every button is on top. Below it, four steps say what is decided, by whom, and
+  what is left (`lib/receiptSteps.ts`). The picture, the raw JSON or both are on
+  the left (the last choice is remembered). On the right, in the paper's order:
+  shop, date, lines, total, payment. A choice is changed where it stands; "Edit
+  everything" and "History" (effects with Open, Edit and Undo, and each reading
+  attempt) take the right side's place. "Confirm and next" goes on to the next
+  receipt that needs the user.
+- **Open** goes to the address of the store, transaction or ingredient
+  (`lib/address.ts`).
 - **Back links:** the Stores view edits identifiers and links to the
   receipts behind a store. Transactions and ingredient prices link back to
   their receipt.
@@ -269,7 +273,7 @@ opens a small form, then the match.
 | AI proposals | `src/matching/assist.rs`, `ai/src/model.rs` (`generate_json`) |
 | endpoints | `src/handlers/matching.rs`, `src/handlers/receipts.rs` |
 | tables | `src/db.rs` v16 (store identifiers, `store_aliases`, `receipt_rejections`, `receipt_effects`, receipt columns) and v17 (`product_aliases`, `receipt_line_matches`) |
-| desktop | `maia-ui/src/views/receiptPage.ts`, `receipts.ts`, `stores.ts`; `lib/receiptPage.ts`, `lib/receiptReading.ts`, `lib/focus.ts` |
+| desktop | `desktop/src/views/receipts/`, `views/stores.ts`; `lib/receiptPage.ts`, `receiptSteps.ts`, `receiptProgress.ts`, `receiptReading.ts`, `receiptEdit.ts` |
 | phone | mobile `lib/src/budget/services/budget_sync.dart` (`send`) |
 
 See also: [account-tree.md](../statements/account-tree.md),

@@ -1,0 +1,559 @@
+/* Receipts and Statements (ui/review.ts, ui/queuePage.ts): lists with progress, and
+   pages that show what is decided and what is left. */
+
+@layer components {
+  .rv-space {
+    flex: 1;
+  }
+
+  /* ---- The list ---- */
+
+  .rv-stages {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .rv-stages button {
+    height: 2rem;
+    padding: 0 0.8125rem;
+    border-radius: 1rem;
+    background: var(--p-surface);
+    color: var(--p-muted);
+    font-size: 0.875rem;
+    cursor: pointer;
+  }
+  .rv-stages button[aria-pressed="true"] {
+    background: var(--p-surface2);
+    color: var(--p-fg);
+  }
+  .rv-stages b {
+    margin-left: 0.25rem;
+    font-weight: 500;
+  }
+  .rv-queue td {
+    height: 2.875rem;
+    border-bottom: 1px solid var(--p-surface);
+  }
+  .rv-queue td small {
+    display: block;
+    color: var(--p-muted);
+    font-size: 0.75rem;
+    font-weight: 400;
+    line-height: 1rem;
+  }
+  .rv-queue .rv-steps-cell {
+    width: 20rem;
+    padding-inline: 1.25rem;
+  }
+  .rv-date {
+    white-space: nowrap;
+  }
+  .rv-next {
+    width: 1%;
+    text-align: right;
+  }
+  .rv-progress {
+    display: flex;
+    align-items: center;
+  }
+  .rv-progress b {
+    flex: 1;
+    height: 2px;
+    background: var(--p-hairline);
+  }
+  .rv-progress b.is-done {
+    background: var(--p-success);
+  }
+  .rv-progress i,
+  .rv-steps i {
+    flex: none;
+    width: 0.75rem;
+    height: 0.75rem;
+    border: 2px solid var(--p-hairline);
+    border-radius: 50%;
+  }
+  :is(.rv-progress i.is-done, .rv-steps .is-done i) {
+    border-color: var(--p-success);
+    background: var(--p-success);
+  }
+  :is(.rv-progress i.is-left, .rv-steps .is-left i) {
+    border-color: var(--p-warning);
+  }
+  :is(.rv-progress i.is-busy, .rv-steps .is-busy i) {
+    border-color: var(--p-data-2);
+  }
+  :is(.rv-progress i.is-failed, .rv-steps .is-failed i) {
+    border-color: var(--p-danger);
+    background: var(--p-danger);
+  }
+  .rv-progress-head {
+    display: flex;
+    justify-content: space-between;
+  }
+
+  /* ---- The page ---- */
+
+  .app-main-scroll:has(> div > .rv-page) {
+    padding: 0;
+    overflow: hidden;
+  }
+  .rv-page {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .rv-page small {
+    color: var(--p-muted);
+    font-size: 0.75rem;
+    line-height: 1rem;
+  }
+  .rv-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.75rem 1.5rem 0;
+  }
+  .rv-bar h1 {
+    margin: 0;
+    font-size: 1.125rem;
+    line-height: 1.5rem;
+    font-weight: 600;
+  }
+  .rv-tools {
+    padding-block: 0.625rem 0.75rem;
+  }
+  .rv-tools .ui-button,
+  .rv-doc .ui-button {
+    height: 1.75rem;
+    padding: 0 0.625rem;
+    font-size: 0.8125rem;
+  }
+  .rv-tools .ui-button[data-on="true"] {
+    box-shadow: 0 0 0 2px var(--p-accent);
+  }
+  .rv-switch {
+    display: flex;
+    padding: 2px;
+    border-radius: 0.5625rem;
+    background: var(--p-surface);
+  }
+  .rv-switch button {
+    height: 1.75rem;
+    padding: 0 0.75rem;
+    border-radius: 0.4375rem;
+    color: var(--p-muted);
+    font-size: 0.8125rem;
+    cursor: pointer;
+  }
+  .rv-switch button[aria-pressed="true"] {
+    background: var(--p-surface2);
+    color: var(--p-fg);
+  }
+
+  .rv-steps {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin: 0;
+    padding: 0;
+    border-block: 1px solid var(--p-hairline);
+    list-style: none;
+  }
+  .rv-steps li {
+    display: grid;
+    grid-template-columns: 1.125rem minmax(0, 1fr);
+    gap: 0 0.625rem;
+    padding: 0.625rem 1.25rem;
+  }
+  .rv-steps li + li {
+    border-left: 1px solid var(--p-hairline);
+  }
+  .rv-steps i {
+    margin-top: 0.25rem;
+  }
+  .rv-steps li > span {
+    color: var(--p-fg);
+    font-weight: 500;
+  }
+  .rv-steps small {
+    grid-column: 2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .rv-steps .is-todo > span {
+    color: var(--p-muted);
+    font-weight: 400;
+  }
+  .rv-steps .is-left,
+  .rv-left {
+    background: color-mix(in oklab, var(--p-warning) 8%, transparent);
+  }
+  .rv-steps .is-failed {
+    background: color-mix(in oklab, var(--p-danger) 12%, transparent);
+  }
+
+  .rv-notes:empty {
+    display: none;
+  }
+  .rv-notes {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.75rem 1.5rem;
+    border-bottom: 1px solid var(--p-hairline);
+  }
+  .rv-body {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+  .rv-source {
+    display: flex;
+    flex: 0 0 23rem;
+    flex-direction: column;
+    gap: 1rem;
+    padding: 1rem;
+    border-right: 1px solid var(--p-hairline);
+    background: color-mix(in oklab, var(--p-surface) 55%, var(--p-bg));
+    overflow: auto;
+  }
+  .rv-source[hidden] {
+    display: none;
+  }
+  .rv-picture {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.625rem;
+  }
+  /* Both at once: each scrolls on its own, so neither hides the other. */
+  .rv-source[data-look="both"] {
+    overflow: hidden;
+  }
+  .rv-source[data-look="both"] > * {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: auto;
+  }
+  .rv-picture[hidden] {
+    display: none;
+  }
+  .rv-picture button {
+    cursor: zoom-in;
+  }
+  .rv-picture img {
+    max-width: 100%;
+    border-radius: 0.25rem;
+  }
+  .rv-zoom {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    padding: 1.5rem;
+    background: rgb(0 0 0 / 0.85);
+    overflow: auto;
+    cursor: zoom-out;
+  }
+  .rv-zoom img {
+    display: block;
+    width: min(100%, 60rem);
+    margin: 0 auto;
+  }
+  .rv-json {
+    margin: 0;
+    color: var(--p-muted);
+    font: 0.75rem/1.125rem ui-monospace, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .rv-json span,
+  .rv-json mark {
+    display: block;
+    color: inherit;
+  }
+  .rv-json span {
+    background: none;
+  }
+  .rv-json mark {
+    background: color-mix(in oklab, var(--p-warning) 16%, transparent);
+    color: var(--p-fg);
+  }
+  .rv-json i {
+    color: var(--p-data-2);
+    font-style: normal;
+  }
+
+  .rv-doc {
+    flex: 1;
+    min-width: 0;
+    padding: 0.375rem 1.25rem 1.5rem;
+    overflow: auto;
+  }
+  .rv-fact {
+    display: grid;
+    grid-template-columns: 4rem minmax(0, 1fr) 6rem 14rem;
+    align-items: center;
+    gap: 0.25rem 0.75rem;
+    min-height: 3.25rem;
+    padding: 0.5rem;
+    border-bottom: 1px solid var(--p-hairline);
+  }
+  .rv-fact p {
+    margin: 0;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+  .rv-fact > .ui-actions {
+    justify-content: flex-end;
+    gap: 0.375rem;
+  }
+  .rv-more {
+    grid-column: 2 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem;
+  }
+  .rv-who {
+    color: var(--p-muted);
+    font-size: 0.75rem;
+    white-space: nowrap;
+  }
+  .rv-lines {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  .rv-lines th {
+    padding: 0.5rem;
+    border-bottom: 1px solid var(--p-hairline);
+    color: var(--p-muted);
+    font-size: 0.8125rem;
+    font-weight: 400;
+    text-align: left;
+    white-space: nowrap;
+  }
+  .rv-lines td {
+    height: 2.5rem;
+    padding: 0.3125rem 0.5rem;
+    border-bottom: 1px solid var(--p-surface);
+    overflow-wrap: anywhere;
+  }
+  .rv-lines .ui-number {
+    text-align: right;
+    white-space: nowrap;
+  }
+  .rv-lines .rv-quiet {
+    color: var(--p-muted);
+  }
+  .rv-choice {
+    width: 12.5rem;
+  }
+  .rv-pick {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    width: 100%;
+    min-height: 1.875rem;
+    padding: 0.125rem 0.625rem;
+    border: 1px solid var(--p-hairline);
+    border-radius: 0.4375rem;
+    background: var(--p-surface);
+    text-align: left;
+    cursor: pointer;
+  }
+  .rv-pick:disabled {
+    border-color: transparent;
+    background: none;
+    cursor: default;
+  }
+  .rv-pick:enabled::after {
+    content: "";
+    width: 0.375rem;
+    height: 0.375rem;
+    margin-bottom: 0.1875rem;
+    border-right: 1.5px solid var(--p-muted);
+    border-bottom: 1.5px solid var(--p-muted);
+    transform: rotate(45deg);
+  }
+  .rv-edit {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 0.375rem 0;
+  }
+  .rv-edit > .ui-button {
+    align-self: flex-end;
+  }
+  .rv-edit > .ui-labelled {
+    flex: 1 1 5rem;
+    min-width: 0;
+    gap: 0.125rem;
+    color: var(--p-muted);
+    font-size: 0.75rem;
+  }
+  .rv-edit > .ui-labelled:first-child {
+    flex: 3 1 12rem;
+  }
+  .rv-edit .ui-field,
+  .rv-form .ui-field {
+    background-color: var(--p-bg);
+    border-color: var(--p-hairline);
+    height: 1.875rem;
+    padding-inline: 0.5rem;
+  }
+  .rv-form h2 {
+    margin: 1.25rem 0 0.5rem;
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+  .rv-form .rv-edit + .rv-edit {
+    border-top: 1px solid var(--p-surface);
+  }
+  .rv-sum {
+    margin: 0.75rem 0 0;
+  }
+  .rv-doc section {
+    margin-top: 1.25rem;
+  }
+
+  /* ---- Choosing ---- */
+
+  .rv-pop {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    max-width: 36rem;
+    max-height: 85vh;
+    background: var(--p-surface);
+    font-size: 0.875rem;
+  }
+  .rv-pop form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .rv-pop header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+  .rv-pop h2,
+  .rv-pop p {
+    margin: 0;
+  }
+  .rv-pop h2 {
+    font-size: 1rem;
+    font-weight: 600;
+  }
+  .rv-pop p,
+  .rv-pop small {
+    color: var(--p-muted);
+  }
+  .rv-pop .ui-error {
+    color: var(--p-danger-text);
+  }
+  .rv-pop .ui-field {
+    flex: none;
+    background-color: var(--p-bg);
+    border-color: var(--p-hairline);
+  }
+  .rv-pop form > .ui-actions {
+    justify-content: flex-end;
+  }
+  .rv-picks {
+    min-height: 6rem;
+    overflow: auto;
+  }
+  .rv-picks button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    width: 100%;
+    padding: 0.4375rem 0.625rem;
+    border-radius: 0.5rem;
+    text-align: left;
+    cursor: pointer;
+  }
+  .rv-picks button:hover,
+  .rv-picks button:focus-visible,
+  .rv-picks button[aria-current] {
+    background: var(--p-surface2);
+  }
+  .rv-picks small {
+    display: block;
+    font-size: 0.75rem;
+  }
+  .rv-picks span:last-child:not(:first-child) {
+    white-space: nowrap;
+  }
+
+  /* ---- Beside the drawer, and narrower ---- */
+
+  @container main (max-width: 66rem) {
+    .rv-source {
+      flex-basis: 17rem;
+    }
+    .rv-queue .rv-steps-cell {
+      width: 13rem;
+      padding-inline: 0.5rem;
+    }
+    .rv-progress-head span:not(:first-child, :last-child) {
+      display: none;
+    }
+    .rv-steps li {
+      padding-inline: 0.75rem;
+    }
+    .rv-doc {
+      padding-inline: 0.75rem;
+    }
+    .rv-choice {
+      width: 9.5rem;
+    }
+    .rv-fact {
+      grid-template-columns: 3.75rem minmax(0, 1fr) auto;
+    }
+    .rv-fact > .ui-actions {
+      grid-column: 2 / -1;
+      justify-content: flex-start;
+    }
+  }
+  @container main (max-width: 44rem) {
+    .app-main-scroll:has(> div > .rv-page) {
+      overflow: auto;
+    }
+    .rv-page {
+      flex: none;
+    }
+    .rv-steps {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .rv-steps li:nth-child(3) {
+      border-left: 0;
+    }
+    .rv-steps li:nth-child(n + 3) {
+      border-top: 1px solid var(--p-hairline);
+    }
+    .rv-body {
+      flex-direction: column;
+    }
+    /* Stacked, the source keeps its height, and both sit side by side in it. */
+    .rv-source {
+      flex: none;
+      height: 20rem;
+      border-right: 0;
+      border-bottom: 1px solid var(--p-hairline);
+    }
+    .rv-hide-narrow,
+    .rv-queue .rv-steps-cell {
+      display: none;
+    }
+  }
+}

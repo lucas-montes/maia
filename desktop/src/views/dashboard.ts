@@ -9,6 +9,7 @@ import { sources } from "../lib/syncText";
 import { hoursShown, place } from "../lib/timeline";
 import { glanceBars, glanceLine, type DrawnChart } from "../ui/chart";
 import { errorText, problem } from "../ui/parts";
+import { openStage } from "../ui/queuePage";
 
 const CANCELLED = 2;
 const CHARTED = ["food", "volume", "energy", "spending"] as const;
@@ -64,6 +65,13 @@ export function mount(root: HTMLElement): () => void {
     </div>`);
   root.replaceChildren(view);
   const slot = (name: string): HTMLElement => view.querySelector(`[data-slot='${name}']`) as HTMLElement;
+  // "Check" opens the list on what needs the user, not on every receipt.
+  slot("waiting").addEventListener("click", (event) => {
+    const link = (event.target as HTMLElement).closest<HTMLElement>("[data-waiting='receipts']");
+    if (!link) return;
+    event.preventDefault();
+    openStage("receipts", "you");
+  });
   let charts: DrawnChart[] = [];
   let closed = false;
   let drawn = "";
@@ -183,7 +191,7 @@ function waitingHtml(waiting: DashboardCounts["waiting"] | null): string {
   // Only the first is the main one: it is where to start.
   const html = open.map(
     ([n, one, many, action, view], i) =>
-      `<div><strong>${n.toLocaleString()}</strong><span>${n === 1 ? one : many}</span><a class="ui-button${i ? "" : " ui-button-main"}" href="${link(view)}" aria-label="${action} ${n === 1 ? one : many}">${action}</a></div>`,
+      `<div><strong>${n.toLocaleString()}</strong><span>${n === 1 ? one : many}</span><a class="ui-button${i ? "" : " ui-button-main"}" href="${link(view)}" data-waiting="${view}" aria-label="${action} ${n === 1 ? one : many}">${action}</a></div>`,
   );
   return `<h2>Waiting for you</h2>${html.join("") || `<p class="day-quiet">Nothing. Receipts and statements are all dealt with.</p>`}`;
 }
