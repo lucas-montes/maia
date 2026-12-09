@@ -1,5 +1,6 @@
 import Chart from "chart.js/auto";
 import { api } from "../lib/api";
+import { axisColors, chartAccent } from "../lib/chartTheme";
 import { escapeHtml, setHtml } from "../lib/dom";
 import { refreshIcons } from "../lib/icons";
 import { mealsAtom } from "../lib/stores";
@@ -150,8 +151,7 @@ export function mount(root: HTMLElement): () => void {
               {
                 label: "Estimated spend",
                 data: totals,
-                backgroundColor: "rgba(56, 189, 248, 0.5)",
-                borderColor: "#38bdf8",
+                backgroundColor: chartAccent,
               },
             ],
           },
@@ -160,8 +160,8 @@ export function mount(root: HTMLElement): () => void {
             maintainAspectRatio: false,
             plugins: { legend: { display: false } },
             scales: {
-              x: { ticks: { color: "#94a3b8" }, grid: { color: "#1e293b" } },
-              y: { ticks: { color: "#94a3b8" }, grid: { color: "#1e293b" }, beginAtZero: true },
+              x: axisColors,
+              y: { ...axisColors, beginAtZero: true },
             },
           },
         });

@@ -5,37 +5,32 @@
   themes: false;
 }
 
-/* Theme copied from the daisyUI dashboard template's output.css (dark
-   variant). DaisyUI components pick these up; our own classes keep using the
-   raw token scales so nothing visually drifts. */
+/* daisyUI's colors, pointed at the palette on screen (see styles/tokens.css).
+   `color-scheme` is set with the palette, in lib/theme.ts. */
 @plugin "daisyui/theme" {
   name: "maia";
   default: true;
   prefersdark: true;
-  /* Exact token set — key template traits: hairline .5px borders,
-     --depth: 1 for subtle component shadows, stock .25rem control sizing,
-     blue primary, warm-gray near-black surfaces. */
-  color-scheme: dark;
-  --color-base-100: oklch(20.46% .007 257.8);
-  --color-base-200: oklch(22.86% .007 257.8);
-  --color-base-300: oklch(24.86% .007 257.8);
-  --color-base-content: oklch(97.807% .029 256.847);
-  --color-primary: oklch(46% .228 260.92);
-  --color-primary-content: oklch(96% .018 272.314);
-  --color-secondary: oklch(68% .163 184.32);
-  --color-secondary-content: oklch(94% .028 342.258);
-  --color-accent: oklch(36.27% .1049 260.92);
-  --color-accent-content: oklch(73.18% .1049 260.92);
-  --color-neutral: oklch(43% .046 261.32);
-  --color-neutral-content: oklch(92% .004 286.32);
-  --color-info: oklch(29% .066 243.157);
-  --color-info-content: oklch(83% .094 211.43);
-  --color-success: oklch(37% .077 168.94);
-  --color-success-content: oklch(82% .092 163.21);
-  --color-warning: oklch(41% .112 45.904);
-  --color-warning-content: oklch(83% .092 76.54);
-  --color-error: oklch(27% .105 12.094);
-  --color-error-content: oklch(82% .112 24.87);
+  --color-base-100: var(--p-bg);
+  --color-base-200: var(--p-surface);
+  --color-base-300: var(--p-surface2);
+  --color-base-content: var(--p-fg);
+  --color-primary: var(--p-accent);
+  --color-primary-content: var(--p-on-accent);
+  --color-secondary: var(--p-surface2);
+  --color-secondary-content: var(--p-fg);
+  --color-accent: var(--p-accent);
+  --color-accent-content: var(--p-on-accent);
+  --color-neutral: var(--p-surface2);
+  --color-neutral-content: var(--p-fg);
+  --color-info: var(--p-surface2);
+  --color-info-content: var(--p-fg);
+  --color-success: var(--p-success);
+  --color-success-content: var(--p-on-success);
+  --color-warning: var(--p-warning);
+  --color-warning-content: var(--p-on-warning);
+  --color-error: var(--p-danger);
+  --color-error-content: var(--p-on-danger);
   --radius-selector: .5rem;
   --radius-field: .25rem;
   --radius-box: .5rem;
@@ -76,7 +71,7 @@
   }
 
   body {
-    @apply bg-base-200 text-base-content antialiased;
+    @apply bg-canvas text-fg antialiased;
   }
 
   /* Unified form field styling (same scheme as the old UI) */
@@ -92,11 +87,11 @@
   select {
     appearance: none;
     -webkit-appearance: none;
-    color-scheme: dark;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+    /* A chevron in the text color, so it follows the palette. */
+    background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
     background-repeat: no-repeat;
-    background-position: right 0.75rem center;
-    background-size: 1rem;
+    background-position: right 1.05rem center, right 0.8rem center;
+    background-size: 0.25rem 0.25rem;
     padding-right: 2.25rem;
   }
 

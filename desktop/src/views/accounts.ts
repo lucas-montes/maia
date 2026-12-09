@@ -11,6 +11,7 @@ import {
 } from "../lib/api";
 import { buildAccountTree, rootsForLeaf } from "../lib/accountTree";
 import { heldAtCost, positionCells } from "../lib/positions";
+import { axisColors, chartAccent, chartFill } from "../lib/chartTheme";
 import { escapeHtml, formatEpoch, setHtml } from "../lib/dom";
 import { refreshIcons } from "../lib/icons";
 import { accountsAtom } from "../lib/stores";
@@ -522,8 +523,8 @@ export function mount(root: HTMLElement): () => void {
         datasets: [
           {
             data: data as never,
-            borderColor: "#3987e5",
-            backgroundColor: "rgba(57, 135, 229, 0.15)",
+            borderColor: chartAccent,
+            backgroundColor: chartFill,
             borderWidth: 2,
             pointRadius: 0,
             tension: 0.2,
@@ -536,8 +537,8 @@ export function mount(root: HTMLElement): () => void {
         maintainAspectRatio: false,
         plugins: { legend: { display: false } },
         scales: {
-          x: { ticks: { color: "#94a3b8" }, grid: { color: "#1e293b" } },
-          y: { ticks: { color: "#94a3b8" }, grid: { color: "#1e293b" } },
+          x: axisColors,
+          y: axisColors,
         },
       },
     });

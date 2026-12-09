@@ -1,5 +1,6 @@
 import Chart from "chart.js/auto";
 import { api } from "../lib/api";
+import { axisColors, chartAccent, chartFill, chartMuted, seriesColor } from "../lib/chartTheme";
 import { escapeHtml, setHtml } from "../lib/dom";
 import { refreshIcons } from "../lib/icons";
 import { isEnvelopeFailure, unwrapList } from "../lib/api";
@@ -22,16 +23,6 @@ import { statusBanner } from "./shared";
 
 type Period = "day" | "week" | "month";
 
-const AXIS_TICK = "#94a3b8";
-const AXIS_GRID = "#1e293b";
-const BLUE = "#3987e5";
-const BLUE_FILL = "rgba(57, 135, 229, 0.15)";
-
-// Fixed-order categorical hues (dark-surface step), picked for CVD-safe
-// adjacent pairs — never cycled, never reassigned by rank. A category beyond
-// this count folds into "Other" rather than generating a ninth hue.
-const SERIES_COLORS = ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"];
-const OTHER_COLOR = "#52525b";
 const MAX_CATEGORY_SERIES = 7;
 
 /** Formats a bucket key ("YYYY-MM-DD" for day/week-start, "YYYY-MM-01" for
@@ -63,8 +54,8 @@ function periodButtons(sectionId: string, active: Period, options: Period[]): st
   </div>`;
 }
 
-function colorFor(category: string, index: number): string {
-  return category === "Other" ? OTHER_COLOR : SERIES_COLORS[index % SERIES_COLORS.length];
+function colorFor(category: string, index: number): () => string {
+  return category === "Other" ? chartMuted : seriesColor(index);
 }
 
 /** Pivots flat `{bucket, category, total}` rows into chart-ready series: one
@@ -226,10 +217,7 @@ export function mountInsightCharts(root: HTMLElement): () => void {
   let balanceChart: Chart | null = null;
   let balancePeriod: Period = "week";
 
-  const axisScales = {
-    x: { ticks: { color: AXIS_TICK }, grid: { color: AXIS_GRID } },
-    y: { ticks: { color: AXIS_TICK }, grid: { color: AXIS_GRID } },
-  };
+  const axisScales = { x: axisColors, y: axisColors };
 
   const loadProgression = async (exerciseId: string): Promise<void> => {
     if (!exerciseId) return;
@@ -260,8 +248,8 @@ export function mountInsightCharts(root: HTMLElement): () => void {
             {
               label: "Weight (kg)",
               data: weights,
-              borderColor: BLUE,
-              backgroundColor: BLUE_FILL,
+              borderColor: chartAccent,
+              backgroundColor: chartFill,
               fill: true,
               tension: 0.3,
               spanGaps: true,
@@ -355,7 +343,7 @@ export function mountInsightCharts(root: HTMLElement): () => void {
       }
       volumeChart = new Chart(volumeCanvas, {
         type: "bar",
-        data: { labels, datasets: [{ label: "Volume (kg)", data, backgroundColor: BLUE }] },
+        data: { labels, datasets: [{ label: "Volume (kg)", data, backgroundColor: chartAccent }] },
         options: {
           responsive: true,
           maintainAspectRatio: false,
@@ -397,8 +385,8 @@ export function mountInsightCharts(root: HTMLElement): () => void {
             {
               label,
               data,
-              borderColor: BLUE,
-              backgroundColor: BLUE_FILL,
+              borderColor: chartAccent,
+              backgroundColor: chartFill,
               fill: true,
               tension: 0.3,
               spanGaps: true,
@@ -448,15 +436,15 @@ export function mountInsightCharts(root: HTMLElement): () => void {
         data: {
           labels,
           datasets: [
-            { label: nutritionSeriesLabel("Protein (g)", macrosPeriod), data: protein, borderColor: SERIES_COLORS[0], backgroundColor: SERIES_COLORS[0], tension: 0.3, spanGaps: true },
-            { label: nutritionSeriesLabel("Carbs (g)", macrosPeriod), data: carbs, borderColor: SERIES_COLORS[1], backgroundColor: SERIES_COLORS[1], tension: 0.3, spanGaps: true },
-            { label: nutritionSeriesLabel("Fat (g)", macrosPeriod), data: fat, borderColor: SERIES_COLORS[2], backgroundColor: SERIES_COLORS[2], tension: 0.3, spanGaps: true },
+            { label: nutritionSeriesLabel("Protein (g)", macrosPeriod), data: protein, borderColor: seriesColor(0), backgroundColor: seriesColor(0), tension: 0.3, spanGaps: true },
+            { label: nutritionSeriesLabel("Carbs (g)", macrosPeriod), data: carbs, borderColor: seriesColor(1), backgroundColor: seriesColor(1), tension: 0.3, spanGaps: true },
+            { label: nutritionSeriesLabel("Fat (g)", macrosPeriod), data: fat, borderColor: seriesColor(2), backgroundColor: seriesColor(2), tension: 0.3, spanGaps: true },
           ],
         },
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          plugins: { legend: { display: true, labels: { color: AXIS_TICK } } },
+          plugins: { legend: { display: true } },
           scales: axisScales,
         },
       });
@@ -495,7 +483,7 @@ export function mountInsightCharts(root: HTMLElement): () => void {
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          plugins: { legend: { display: true, labels: { color: AXIS_TICK } } },
+          plugins: { legend: { display: true } },
           scales: axisScales,
         },
       });
@@ -533,8 +521,8 @@ export function mountInsightCharts(root: HTMLElement): () => void {
             {
               label: "Balance",
               data,
-              borderColor: BLUE,
-              backgroundColor: BLUE_FILL,
+              borderColor: chartAccent,
+              backgroundColor: chartFill,
               fill: true,
               tension: 0.3,
               spanGaps: true,

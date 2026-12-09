@@ -25,7 +25,7 @@ export function mount(root: HTMLElement): () => void {
         .map(
           (tag) => `
           <div class="flex justify-between">
-            <span class="text-sm" style="color:${tag.color ? `#${tag.color.toString(16).padStart(6, "0")}` : "#cbd5e1"}">${escapeHtml(tag.name)}</span>
+            <span class="text-sm" style="color:${tag.color ? `#${tag.color.toString(16).padStart(6, "0")}` : "var(--p-fg)"}">${escapeHtml(tag.name)}</span>
             <span class="text-xs text-ink-400">tasks:${tag.taskCount ?? 0} goals:${tag.goalCount ?? 0} notes:${tag.noteCount ?? 0}</span>
           </div>`,
         )

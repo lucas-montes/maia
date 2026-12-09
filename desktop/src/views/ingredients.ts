@@ -1,5 +1,6 @@
 import Chart from "chart.js/auto";
 import { api } from "../lib/api";
+import { axisColors, chartAccent, chartFill } from "../lib/chartTheme";
 import { escapeHtml, setHtml } from "../lib/dom";
 import { refreshIcons } from "../lib/icons";
 import { toast } from "../lib/overlay";
@@ -225,8 +226,8 @@ export function mount(root: HTMLElement): () => void {
           {
             label: "Cost per 100g",
             data,
-            borderColor: "#38bdf8",
-            backgroundColor: "rgba(56, 189, 248, 0.15)",
+            borderColor: chartAccent,
+            backgroundColor: chartFill,
             fill: true,
             tension: 0.3,
             spanGaps: true,
@@ -238,8 +239,8 @@ export function mount(root: HTMLElement): () => void {
         maintainAspectRatio: false,
         plugins: { legend: { display: false } },
         scales: {
-          x: { ticks: { color: "#94a3b8" }, grid: { color: "#1e293b" } },
-          y: { ticks: { color: "#94a3b8" }, grid: { color: "#1e293b" } },
+          x: axisColors,
+          y: axisColors,
         },
       },
     });

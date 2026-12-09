@@ -194,7 +194,7 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
 
 ### 1. Foundation
 
-- [ ] T01: `Colors come from one palette` (status:todo)
+- [x] T01: `Colors come from one palette` (status:done)
   - Scope: In: the phone's 13 color roles as CSS variables, the palettes and the
     base16 mapping ported from `palettes.dart`, daisyUI and the old color names
     pointed at the roles so unconverted views follow along. Out: choosing a palette.
@@ -202,6 +202,8 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
   - Done when: the whole app shows the custom Dracula by default.
   - Verify: unit tests for the base16 mapping and for 4.5:1 text contrast in each
     built-in palette; screenshots of every view.
+  - Completed: 2026-12-09. `lib/palettes.ts`, `lib/theme.ts`, `lib/chartTheme.ts`. Status and accent colors used as text are moved towards the text color just enough to stay readable.
+  - Evidence: 24 palette tests, among them 4.5:1 for every text color of every palette; type-check; screenshots of all 23 views.
 - [ ] T02: `Read and save the appearance the XDG way` (status:todo)
   - Scope: In: `$XDG_CONFIG_HOME/maia/appearance.json` (mode, dark and light
     palette, custom colors), kept apart from the secrets in `config.json`;

@@ -2,6 +2,7 @@ import Chart from "chart.js/auto";
 import { api } from "../lib/api";
 import type { CategoryOverride, FinanceScenario, ScenarioAssumptions } from "../lib/api";
 import { isEnvelopeFailure } from "../lib/api";
+import { axisColors, seriesColor, seriesVariable } from "../lib/chartTheme";
 import { escapeHtml, setHtml } from "../lib/dom";
 import { refreshIcons } from "../lib/icons";
 import { confirmDialog, toast } from "../lib/overlay";
@@ -15,21 +16,6 @@ import { panelClose, panelOpen, statusBanner } from "./shared";
  * All writes go through the server (see `handlers::finance_scenarios`); this
  * view only ever reads via `api.*` and never touches SQLite directly.
  */
-
-/** Fixed categorical hue order (dark-surface steps), never cycled — see the
-    dataviz skill's reference palette. Slot order is the CVD-safety
-    mechanism, so scenarios keep the same color as selection order changes
-    only insofar as they keep the same position in `selectedIds`. */
-const SERIES_COLORS = [
-  "#3987e5", // blue
-  "#d95926", // orange
-  "#199e70", // aqua
-  "#c98500", // yellow
-  "#d55181", // magenta
-  "#008300", // green
-  "#9085e9", // violet
-  "#e66767", // red
-];
 
 function fmtMoney(v: number): string {
   return v.toLocaleString(undefined, { maximumFractionDigits: 0 });
@@ -61,9 +47,8 @@ export function mount(root: HTMLElement): () => void {
 
   /** Color for a selected id, by its position in the selection order — stable
       as long as the selection itself does not change. */
-  function colorFor(id: string): string {
-    const idx = simulationsAtom.get().selectedIds.indexOf(id);
-    return SERIES_COLORS[idx % SERIES_COLORS.length] ?? SERIES_COLORS[0];
+  function seriesIndex(id: string): number {
+    return Math.max(0, simulationsAtom.get().selectedIds.indexOf(id));
   }
 
   function scenarioById(id: string): FinanceScenario | undefined {
@@ -120,7 +105,7 @@ export function mount(root: HTMLElement): () => void {
     const baselineRow = `
       <label class="flex items-center gap-3 rounded-lg border border-surface-800 px-3 py-2">
         <input type="checkbox" class="checkbox checkbox-sm" data-action="toggle-select" data-id="${BASELINE_PSEUDO_ID}" ${s.selectedIds.includes(BASELINE_PSEUDO_ID) ? "checked" : ""} />
-        <span class="h-2.5 w-2.5 shrink-0 rounded-full" style="background:${s.selectedIds.includes(BASELINE_PSEUDO_ID) ? colorFor(BASELINE_PSEUDO_ID) : "transparent"}; border:1px dashed #898781;"></span>
+        <span class="h-2.5 w-2.5 shrink-0 rounded-full" style="background:${s.selectedIds.includes(BASELINE_PSEUDO_ID) ? seriesVariable(seriesIndex(BASELINE_PSEUDO_ID)) : "transparent"}; border:1px dashed var(--p-line);"></span>
         <div class="min-w-0 flex-1">
           <div class="text-sm font-medium text-ink-100">Baseline (no changes)</div>
           <div class="text-xs text-ink-500">Projects today's averages forward unmodified — the reference line.</div>
@@ -132,7 +117,7 @@ export function mount(root: HTMLElement): () => void {
         return `
         <div class="flex items-center gap-3 rounded-lg border border-surface-800 px-3 py-2">
           <input type="checkbox" class="checkbox checkbox-sm" data-action="toggle-select" data-id="${escapeHtml(it.id)}" ${selected ? "checked" : ""} />
-          <span class="h-2.5 w-2.5 shrink-0 rounded-full" style="background:${selected ? colorFor(it.id) : "transparent"}; border:1px solid #898781;"></span>
+          <span class="h-2.5 w-2.5 shrink-0 rounded-full" style="background:${selected ? seriesVariable(seriesIndex(it.id)) : "transparent"}; border:1px solid var(--p-line);"></span>
           <div class="min-w-0 flex-1">
             <div class="truncate text-sm font-medium text-ink-100">${escapeHtml(it.name)}</div>
             <div class="truncate text-xs text-ink-500">${escapeHtml(assumptionsSummary(it.assumptions))}</div>
@@ -161,8 +146,8 @@ export function mount(root: HTMLElement): () => void {
         return {
           label: labelFor(id),
           data: p.series.map((pt) => pt.netWorth),
-          borderColor: colorFor(id),
-          backgroundColor: colorFor(id),
+          borderColor: seriesColor(seriesIndex(id)),
+          backgroundColor: seriesColor(seriesIndex(id)),
           borderWidth: 2,
           borderDash: id === BASELINE_PSEUDO_ID ? [6, 4] : undefined,
           pointRadius: 0,
@@ -189,7 +174,7 @@ export function mount(root: HTMLElement): () => void {
         maintainAspectRatio: false,
         interaction: { mode: "index", intersect: false },
         plugins: {
-          legend: { display: true, position: "bottom", labels: { color: "#94a3b8" } },
+          legend: { display: true, position: "bottom" },
           tooltip: {
             callbacks: {
               label: (ctx) => ` ${ctx.dataset.label}: €${fmtMoney(ctx.parsed.y ?? 0)}`,
@@ -198,14 +183,12 @@ export function mount(root: HTMLElement): () => void {
         },
         scales: {
           x: {
-            title: { display: true, text: "Month", color: "#94a3b8" },
-            ticks: { color: "#94a3b8" },
-            grid: { color: "#1e293b" },
+            title: { display: true, text: "Month" },
+            ...axisColors,
           },
           y: {
-            title: { display: true, text: "Net worth", color: "#94a3b8" },
-            ticks: { color: "#94a3b8" },
-            grid: { color: "#1e293b" },
+            title: { display: true, text: "Net worth" },
+            ...axisColors,
           },
         },
       },
@@ -225,7 +208,7 @@ export function mount(root: HTMLElement): () => void {
         return `
         <tr>
           <td class="flex items-center gap-2">
-            <span class="h-2.5 w-2.5 shrink-0 rounded-full" style="background:${colorFor(id)}"></span>
+            <span class="h-2.5 w-2.5 shrink-0 rounded-full" style="background:${seriesVariable(seriesIndex(id))}"></span>
             ${escapeHtml(labelFor(id))}
           </td>
           <td class="text-right">€${fmtMoney(sum.endingNetWorth)}</td>
