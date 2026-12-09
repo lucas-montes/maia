@@ -1,3 +1,4 @@
+import type { NewEvent } from "./eventForm";
 import { invoke } from "@tauri-apps/api/core";
 import type { Appearance, AppearanceData } from "./appearance";
 
@@ -768,6 +769,9 @@ export const api = {
    *  goals and notes linked to it, and the occurrences of a repeating
    *  series. Read-only — the desktop app never writes to the database. */
   getTask: (id: string) => invoke<Envelope<TaskDetail>>("get_task", { id }),
+
+  /** Creates a calendar event: a task, which the phone gets on its next sync. */
+  createEvent: (args: NewEvent) => invoke<Envelope<{ id: string }>>("create_event", { ...args }),
 
   /** Tasks for the calendar view: everything due/dated within `[start, end]`
    *  (epoch ms, inclusive), plus every recurring anchor for client-side

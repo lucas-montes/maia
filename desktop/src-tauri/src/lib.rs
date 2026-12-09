@@ -426,11 +426,60 @@ fn list_tasks_range(
 
 /// One task, with everything linked to it (see [`tasks::detail`]).
 ///
-/// There is deliberately no `update_task` counterpart: tasks are edited on the
-/// phone and arrive here through the sync server.
+/// There is no `update_task` yet: the phone pushes its whole task list before it
+/// pulls, so it would put back whatever was edited or deleted here.
 #[tauri::command]
 fn get_task(state: tauri::State<AppState>, id: String) -> CommandResult<serde_json::Value> {
     read_one(&state, "Task", |conn| tasks::detail(conn, &id))
+}
+
+/// Creates a calendar event, which is a task with a day and maybe a time.
+///
+/// `date` is local midnight of the event's day, like every task's. The phone
+/// gets it on its next sync.
+#[tauri::command]
+async fn create_event(
+    state: tauri::State<'_, AppState>,
+    title: String,
+    date: i64,
+    start_time_minutes: Option<i64>,
+    end_time_minutes: Option<i64>,
+    notes: Option<String>,
+) -> Result<CommandResult<serde_json::Value>, ()> {
+    let sort_order = match read(&state, |conn| tasks::next_sort_order(conn, date)) {
+        CommandResult { data: Some(order), .. } => order,
+        CommandResult { error, .. } => return Ok(CommandResult::fail(error.unwrap_or_default())),
+    };
+    let task = event_task(&title, date, start_time_minutes, end_time_minutes, notes, sort_order);
+    let payload = serde_json::json!({ "tasks": [task] });
+    Ok(push_ok("/tasks", &payload, serde_json::json!({ "id": task["id"] })).await)
+}
+
+/// The row `POST /tasks` takes for a new event.
+///
+/// `carryOver` is off: the phone moves an unfinished task to today, and an
+/// event that is over must stay on its day.
+fn event_task(
+    title: &str,
+    date: i64,
+    start: Option<i64>,
+    end: Option<i64>,
+    notes: Option<String>,
+    sort_order: i64,
+) -> serde_json::Value {
+    serde_json::json!({
+        "id": uuid::Uuid::now_v7().to_string(),
+        "date": date,
+        "title": title.trim(),
+        "done": 0,
+        "taskStatus": 0,
+        "carryOver": false,
+        "sortOrder": sort_order,
+        "startTimeMinutes": start,
+        "endTimeMinutes": end,
+        "notes": notes.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()),
+        "createdAt": now_ms(),
+    })
 }
 
 // ---- Goal commands ----
@@ -2460,6 +2509,7 @@ pub fn run() {
             reparse_receipt,
             list_tasks_range,
             get_task,
+            create_event,
             list_templates,
             list_workouts,
             get_workout,
@@ -2552,6 +2602,19 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    /// The payload has to be one the server's `/tasks` route accepts.
+    #[test]
+    fn a_new_event_is_a_task_the_server_takes() {
+        let task = super::event_task("  Dentist ", 1000, Some(540), Some(600), Some("  ".into()), 3);
+        let push: maia::handlers::push::TasksPush =
+            serde_json::from_value(serde_json::json!({ "tasks": [task] })).unwrap();
+        let t = &push.tasks[0];
+        assert_eq!((t.title.as_str(), t.date, t.sort_order), ("Dentist", 1000, 3));
+        assert_eq!((t.start_time_minutes, t.end_time_minutes), (Some(540), Some(600)));
+        assert_eq!(t.notes, None);
+        assert!(!t.carry_over);
+    }
+
     /// Every command the frontend invokes must be registered.
     ///
     /// The two halves are separate files that only meet through strings, so

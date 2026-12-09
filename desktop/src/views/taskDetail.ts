@@ -7,7 +7,7 @@ import { taskDetailAtom } from "../lib/stores";
  * The read-only detail page for one task, opened from the Calendar view.
  *
  * The desktop app opens the database read-only — the sync server is the only
- * writer — so nothing here edits anything. Tasks are managed on the phone.
+ * writer — so nothing here edits anything. Tasks are edited on the phone.
  */
 
 /** Opens a task's detail page and loads it. */

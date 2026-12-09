@@ -1,5 +1,6 @@
 import { api } from "../lib/api";
 import { addDaysMs, buildOccurrences, startOfDayMs, type CalendarOccurrence } from "../lib/recurrence";
+import { dayValue, readEvent, type EventErrors, type EventFields } from "../lib/eventForm";
 import { escapeHtml, setHtml } from "../lib/dom";
 import { refreshIcons } from "../lib/icons";
 import { calendarAtom, taskDetailAtom, type CalendarGranularity } from "../lib/stores";
@@ -7,10 +8,10 @@ import { backToDashboard, emptyState, panelClose, panelOpen, statusBanner } from
 import { closeTaskDetail, openTaskDetail, taskDetailHtml } from "./taskDetail";
 
 /**
- * Read-only month-grid calendar with week/day drill-down, plus an "up next"
- * panel showing the nearest upcoming time-blocked task. No create/edit here
- * by design (see context/plans/desktop-task-calendar.md): tasks are managed on
- * mobile.
+ * Month-grid calendar with week/day drill-down, plus an "up next"
+ * panel showing the nearest upcoming time-blocked task. A new event is a task
+ * (see server/context/plans/mail-and-calendar-accounts.md); editing and deleting
+ * one still happens on the phone.
  *
  * Recurring tasks are expanded client-side for whatever range is on screen
  * (`buildOccurrences`, see lib/recurrence.ts) — the backend only returns raw
@@ -140,11 +141,36 @@ function occurrenceBadge(occ: CalendarOccurrence, compact: boolean): string {
   </button>`;
 }
 
+/** The new-event form, opened in place above the grid. */
+function eventFormHtml(day: number): string {
+  const field = (name: string, label: string, input: string): string =>
+    `<label class="flex min-w-0 flex-1 flex-col gap-1 text-xs">${label}
+      ${input}
+      <span class="text-error" data-event-error="${name}"></span>
+    </label>`;
+  const cls = "input input-bordered input-sm w-full";
+  return `<form class="space-y-3 rounded border border-base-300 p-3" data-slot="event-form" novalidate>
+    <div class="flex items-center gap-2">
+      <span class="mr-auto text-sm font-semibold">New event</span>
+      <button class="btn btn-ghost btn-sm" type="button" data-action="event-cancel">Cancel</button>
+      <button class="btn btn-primary btn-sm" type="submit">Save</button>
+    </div>
+    ${field("title", "Title", `<input class="${cls}" name="title" autocomplete="off" />`)}
+    <div class="flex flex-wrap gap-2">
+      ${field("day", "Day", `<input class="${cls}" name="day" type="date" value="${dayValue(day)}" />`)}
+      ${field("start", "Start (optional)", `<input class="${cls}" name="start" type="time" placeholder="14:30" />`)}
+      ${field("end", "End (optional)", `<input class="${cls}" name="end" type="time" placeholder="15:30" />`)}
+    </div>
+    ${field("notes", "Notes", `<textarea class="textarea textarea-bordered textarea-sm w-full" name="notes" rows="2"></textarea>`)}
+    <div data-slot="event-status"></div>
+  </form>`;
+}
+
 export function mount(root: HTMLElement): () => void {
   root.innerHTML = `
     <div data-slot="task-detail" class="hidden"></div>
     <div data-slot="calendar">
-    ${panelOpen("Calendar", "Your tasks by month, week or day. Read-only — managed on mobile")}
+    ${panelOpen("Calendar", "Your tasks and events by month, week or day")}
       <div data-slot="status"></div>
       <div class="flex flex-wrap items-center gap-3">
         <div class="join">
@@ -158,10 +184,16 @@ export function mount(root: HTMLElement): () => void {
           <button class="btn btn-sm join-item" type="button" data-cal-granularity="week">Week</button>
           <button class="btn btn-sm join-item" type="button" data-cal-granularity="day">Day</button>
         </div>
+        <div>
+          <button class="btn btn-primary btn-sm" type="button" data-action="event-new">New event</button>
+        </div>
       </div>
+      <div data-slot="event"></div>
       <div class="flex min-w-0 flex-col gap-4 lg:flex-row">
         <div class="min-w-0 flex-1" data-slot="grid"></div>
-        <div class="w-full shrink-0 lg:w-72" data-slot="upnext"></div>
+        <div class="w-full shrink-0 lg:w-72">
+          <div data-slot="upnext"></div>
+        </div>
       </div>
       <div>${backToDashboard()}</div>
     ${panelClose}
@@ -172,6 +204,7 @@ export function mount(root: HTMLElement): () => void {
   const headingEl = root.querySelector("[data-slot='heading']") as HTMLElement;
   const gridEl = root.querySelector("[data-slot='grid']") as HTMLElement;
   const upNextEl = root.querySelector("[data-slot='upnext']") as HTMLElement;
+  const formEl = root.querySelector("[data-slot='event']") as HTMLElement;
   const calendarEl = root.querySelector("[data-slot='calendar']") as HTMLElement;
   const detailEl = root.querySelector("[data-slot='task-detail']") as HTMLElement;
 
@@ -187,7 +220,7 @@ export function mount(root: HTMLElement): () => void {
     setHtml(
       detailEl,
       `
-      ${panelOpen(d.detail?.title || "Task", "Read-only — managed on mobile", "panel-fit")}
+      ${panelOpen(d.detail?.title || "Task", "Edit or delete it on the phone", "panel-fit")}
         ${statusBanner(d)}
         <button class="btn btn-ghost btn-sm self-start" type="button" data-action="task-back">← Back to calendar</button>
         <div class="min-h-0 flex-1 overflow-auto">
@@ -373,6 +406,63 @@ export function mount(root: HTMLElement): () => void {
       .catch(() => calendarAtom.set({ ...calendarAtom.get(), upNextStatus: "error" }));
   }
 
+  // ---- New event ----
+
+  function openEventForm(): void {
+    if (!formEl.firstElementChild) {
+      // In the month and week views the selected date is only where the view
+      // is, so today is the better guess while today is on screen.
+      const s = calendarAtom.get();
+      const today = startOfDayMs(Date.now());
+      const { start, end } = visibleRange(s.granularity, s.selectedDate);
+      setHtml(formEl, eventFormHtml(today >= start && today <= end ? today : startOfDayMs(s.selectedDate)));
+    }
+    formEl.querySelector<HTMLInputElement>("[name='title']")?.focus();
+  }
+
+  function closeEventForm(): void {
+    setHtml(formEl, "");
+  }
+
+  const onSubmit = (event: SubmitEvent): void => {
+    const form = (event.target as HTMLElement).closest<HTMLFormElement>("[data-slot='event-form']");
+    if (!form) return;
+    event.preventDefault();
+    const save = form.querySelector("[type='submit']") as HTMLButtonElement;
+    if (save.disabled) return;
+
+    const data = new FormData(form);
+    const text = (name: keyof EventFields): string => String(data.get(name) ?? "");
+    const result = readEvent({ title: text("title"), day: text("day"), start: text("start"), end: text("end"), notes: text("notes") });
+    const errors: EventErrors = "errors" in result ? result.errors : {};
+    form.querySelectorAll<HTMLElement>("[data-event-error]").forEach((e) => {
+      e.textContent = errors[e.dataset.eventError as keyof EventFields] ?? "";
+    });
+    if ("errors" in result) return;
+
+    const status = form.querySelector("[data-slot='event-status']") as HTMLElement;
+    const fail = (message: string): void => {
+      save.disabled = false;
+      setHtml(status, statusBanner({ status: "error", message }));
+    };
+    save.disabled = true;
+    setHtml(status, statusBanner({ status: "saving", message: "" }));
+    api
+      .createEvent(result.event)
+      .then((res) => {
+        if (!res.success) return fail(res.error ?? "The event was not saved");
+        // Cancelled, or the page was left, while it was saving: it is saved,
+        // but the view is the user's again.
+        if (form.isConnected) {
+          closeEventForm();
+          calendarAtom.set({ ...calendarAtom.get(), selectedDate: result.event.date });
+        }
+        loadRange();
+        loadUpNext();
+      })
+      .catch((e) => fail(String(e)));
+  };
+
   // ---- Interaction ----
 
   const onClick = (event: MouseEvent): void => {
@@ -380,6 +470,15 @@ export function mount(root: HTMLElement): () => void {
 
     if (target.closest<HTMLElement>("[data-action='task-back']")) {
       closeTaskDetail();
+      return;
+    }
+
+    if (target.closest("[data-action='event-new']")) {
+      openEventForm();
+      return;
+    }
+    if (target.closest("[data-action='event-cancel']")) {
+      closeEventForm();
       return;
     }
 
@@ -433,6 +532,7 @@ export function mount(root: HTMLElement): () => void {
   };
 
   root.addEventListener("click", onClick);
+  root.addEventListener("submit", onSubmit);
   render();
   renderTaskDetail();
   loadRange();
@@ -442,6 +542,7 @@ export function mount(root: HTMLElement): () => void {
   const unsubDetail = taskDetailAtom.subscribe(renderTaskDetail);
   return () => {
     root.removeEventListener("click", onClick);
+    root.removeEventListener("submit", onSubmit);
     unsub();
     unsubDetail();
   };

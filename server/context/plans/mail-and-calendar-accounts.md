@@ -1,0 +1,179 @@
+# Plan: mail-and-calendar-accounts
+
+**Status:** in progress (approved 2026-12-09). T01 and T08 are done; T02 and T09 can each go next.
+Replaces `outlook-calendar-sync`, which was Outlook-only, calendar-only and read-only.
+
+## Change summary
+
+Connect Outlook and Gmail accounts to maia. From the desktop app the user can
+read mail, tag it, delete it, write drafts, and create calendar events (tasks). The
+server owns sign-in, tokens, sync and every provider call. The desktop reads the
+synced rows through `maia-read` and asks the server for every change.
+
+APIs: Gmail API + Google Calendar API, and Microsoft Graph. Not IMAP.
+
+## Decisions
+
+| # | Question | Status |
+|---|---|---|
+| D1 | Capabilities | **decided**: read, tag and delete mail; write drafts; create calendar events |
+| D2 | What a tag is | **decided**: the provider's own (Gmail label, Outlook category), so it also shows in Gmail and Outlook. Maia's `tags` table stays separate |
+| D3 | What delete does | proposed: move to the provider's trash, with Undo. Never a permanent delete |
+| D4 | Sending | **decided**: not for now. Drafts are sent from Gmail or Outlook |
+| D5 | How much mail | **decided**: the last 90 days; bodies fetched when opened, then cached |
+| D6 | Events | **decided**: a calendar event is a task, shown in the desktop Calendar. One made in maia stays in maia (and syncs to the phone like any task); nothing is written to Google or Outlook. Their events are read in as tasks. No attendees or invitations |
+| D7 | Phone | proposed: no mail on the phone. Events reach it because they are tasks |
+
+## Scopes
+
+| Need | Google | Microsoft Graph |
+|---|---|---|
+| Mail | `gmail.modify` | `Mail.ReadWrite` |
+| Events | `calendar.events.readonly` | `Calendars.Read` |
+| Category list | — | `MailboxSettings.ReadWrite` (confirm in T02) |
+| Account and refresh | `access_type=offline` | `User.Read`, `offline_access` |
+
+`gmail.modify` technically permits sending; Google has no narrower scope that
+covers this set. D4 is therefore enforced by maia having no send code. On
+Graph, sending needs a separate `Mail.Send`, which is not requested.
+
+## Constraints
+
+- **Mail HTML is hostile.** The desktop has `csp: null` and `withGlobalTauri:
+  true`, so script from a mail in the main document could call Tauri commands.
+  Mail never goes through `setHtml`. Show plain text by default; HTML is
+  sanitized in Rust and shown in an `<iframe sandbox>` without `allow-scripts`
+  or `allow-same-origin`, with its own CSP blocking remote content. Links open
+  in the system browser.
+- **The callback cannot send a Bearer key.** Exempt that exact path in
+  `src/auth.rs`, and accept it only with a single-use `state` that expires after
+  10 minutes and is tied to its PKCE verifier.
+- **The server listens on the LAN.** All mail and account routes, callback
+  included, accept loopback peers only, so the phone's sync key cannot reach mail.
+- **Tokens never enter the database, the logs or the desktop.** They live in
+  `accounts.json` (0600) beside the overlay, written only by the server. Not in
+  the overlay: the desktop writes that too, and `update_overlay` has no lock.
+- **Provider first.** A change calls the provider, then stores what it returned.
+  A failed call changes nothing locally. There is no offline write queue.
+- The new tables are server-only; the phone sync contract does not change.
+- **The phone pushes its whole task list, then pulls.** `push_tasks` takes every
+  row as it comes, so a stale phone undoes a desktop edit and revives a deleted
+  task. A new task is safe: the phone does not have its id yet.
+
+## Non-goals
+
+Sending, permanent deletion, attachments in drafts, invitations, recurring event
+creation, shared mailboxes, filters, push notifications, AI over mail, and
+importing receipts or statements from attachments (a good follow-up plan).
+
+## One-time setup by the user
+
+- **Microsoft:** an Entra app inside a directory, allowing personal accounts,
+  platform "Mobile and desktop", redirect `http://localhost/accounts/callback`.
+  The port is ignored for `localhost`. No client secret.
+- **Google:** a Cloud project with the Gmail and Calendar APIs enabled and a
+  "Desktop app" client. Publish it "In production": in "Testing", refresh tokens
+  expire after 7 days. Its client secret is a secret like any other.
+
+## Task stack
+
+- [x] T01: Schema and reads (status:done)
+  - Goal: `mail_accounts` (provider, address, status, last sync, last
+    error), `mail_cursors`, `mail_messages`, `mail_labels`, `mail_message_labels`,
+    `task_events` (which provider event a task came from). Provider ids are unique per account. Reads in `maia-read`.
+  - Done when: the migration applies to a copy of a real database; read tests pass.
+  - Verify: `cargo test -p maia -p maia-read`
+  - Evidence (2026-12-09): migration v24, `maia_read::mail`. `cargo test --workspace`
+    passes. A copy of the real database went v23 to v24 with row counts unchanged and integrity ok.
+
+- [ ] T02: Sign-in and tokens (status:open)
+  - Goal: a `Provider` enum over both services; `POST /accounts/connect`,
+    `GET /accounts/callback`, `GET /accounts`, `DELETE /accounts/:id`; the token
+    file; one refresh at a time per account; rotated refresh tokens are saved.
+  - Done when: against a fake token endpoint, tests cover a reused, expired and
+    unknown `state`, a non-loopback peer, token rotation, and `invalid_grant`
+    setting the account to `reconnect`.
+  - Verify: `cargo test -p maia`, then one real connection per provider.
+
+- [ ] T03: Accounts in Settings (status:open)
+  - Goal: client ids and secret, Connect, Disconnect, Reconnect, last sync and
+    error. Disconnect removes the token and that account's local rows.
+  - Done when: both providers complete the browser round trip.
+  - Verify: stubbed `invoke` in headless chromium; manual round trip.
+
+- [ ] T04: Mail sync (status:open)
+  - Goal: a loop shaped like `src/fx.rs`, every 5 minutes, plus a refresh route.
+    Gmail uses `historyId`; Graph uses delta per folder with immutable ids. An
+    expired cursor causes a full resync. Honour `Retry-After`.
+  - Done when: fake responses prove that a repeated sync adds nothing, remote
+    deletes and label changes arrive, and one failing account does not stop another.
+  - Verify: `cargo test -p maia`
+
+- [ ] T05: Read mail (status:open)
+  - Goal: a Mail page with account and tag filters, search over synced mail, a
+    list; a message opens as its own page with a way back. Follows `desktop-ui-redesign`
+    (D5a: the right side is reserved for the chat drawer).
+  - Done when: a hostile fixture (script, `onerror`, `javascript:` link, remote
+    image, form, CSS import) runs nothing and makes no network request.
+  - Verify: sanitizer tests; the fixture in headless chromium and in the real
+    app, since Tauri uses WebKitGTK.
+
+- [ ] T06: Tag and delete (status:open)
+  - Goal: add, remove and create tags; move to trash; Undo.
+  - Done when: changes show in Gmail and Outlook, and a provider error leaves
+    the local row unchanged. No code path calls a permanent message delete.
+  - Verify: `cargo test -p maia`; manual check on one test mail per provider.
+
+- [ ] T07: Drafts (status:open)
+  - Goal: new, reply and edit in plain text, saved to the provider's Drafts.
+    Replies keep their thread. "Open in Gmail/Outlook" to send.
+  - Done when: a draft round-trips with accents and several recipients, header
+    injection through subject or recipients is rejected, and a draft changed
+    elsewhere is not silently overwritten.
+  - Verify: `cargo test -p maia`; manual check per provider.
+
+- [x] T08: Create events in the desktop calendar (status:done)
+  - Goal: New event in `desktop/src/views/calendar.ts`: title, day, optional start
+    and end, notes. `create_event` posts a task to `/tasks` with `carryOver` off,
+    so the phone does not move a past event to today.
+  - Boundaries: one day, no repeat, no tags.
+  - Evidence (2026-12-09): `cargo test --workspace`, vitest and tsc pass; the form
+    driven in headless chromium (errors, server down, save, grid, up next); an
+    equivalent task accepted and pulled back from a server on a copy of the real data.
+
+- [ ] T09: Edit and delete events on the desktop (status:open)
+  - Goal: edit and delete a task from its page, and a guard in `push_tasks` so a
+    phone that has not pulled the change cannot undo it. Proposal: keep the row as
+    the phone last saw it; a pushed row equal to that is stale and is ignored, any
+    other is a real phone edit and wins.
+  - Done when: tests cover a stale push after an edit and after a delete, and a
+    phone edit made after both.
+  - Verify: `cargo test -p maia`; headless chromium; one real phone sync.
+
+- [ ] T10: Google and Outlook events as tasks (status:open)
+  - Goal: sync the primary calendar from 30 days back to 90 ahead, recurrences
+    expanded by the provider, into `tasks` + `task_events`, one task per day.
+    The provider owns title, day, time and existence; the phone's done state and
+    tags are kept. Disconnecting an account tombstones its tasks first. `/agenda`
+    then finds them as `nextMeeting` without a change.
+  - Needs: T02, T03 and the guard from T09.
+  - Done when: all-day, multi-day, past-midnight and DST-crossing events land on
+    the right days, a repeated sync changes no `updated_at`, and an event removed
+    remotely is not revived by a phone push.
+  - Verify: `cargo test -p maia`; one real calendar per provider.
+
+- [ ] T11: Validation and cleanup (status:open)
+  - Goal: full tests, the Nix build, and the packaged service writing
+    `accounts.json` under `ProtectHome=read-only`. Search logs and the database
+    for tokens. Write `context/mail/` as current state; update the overview,
+    glossary, `waybar-agenda.md` and the map.
+  - Verify: `cargo test --workspace`; `nix build`; a real day of sync on both.
+
+## Risks
+
+- Google may change what an unverified personal app can do with restricted Gmail
+  scopes. Try the real sign-in in T02 before building T04 onward.
+- A Google password change revokes tokens with Gmail scopes. `reconnect` must be
+  visible on the Mail page, not only in Settings.
+- Work or school accounts may need administrator consent.
+- Cached mail is plaintext in `maia.db` and its migration snapshots.
