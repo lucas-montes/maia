@@ -29,29 +29,35 @@ window.addEventListener("DOMContentLoaded", () => {
 });
 
 // Zoom via CSS custom property on :root — scales all rem units proportionally.
-// Ctrl+= / Ctrl+- to zoom in/out, Ctrl+0 to reset.
+// Ctrl+= / Ctrl+- to zoom in/out, Ctrl+0 to reset. The level is remembered
+// between runs.
+const ZOOM_KEY = "maia.zoom";
 let currentZoom = 1.0;
+
+function setZoom(level: number): void {
+  // Round to one decimal so repeated steps don't drift (1 + 0.1 * 3 ≠ 1.3).
+  currentZoom = Math.round(Math.min(2, Math.max(0.5, level)) * 10) / 10;
+  document.documentElement.style.setProperty("--zoom-level", String(currentZoom));
+  localStorage.setItem(ZOOM_KEY, String(currentZoom));
+}
+
+const savedZoom = Number(localStorage.getItem(ZOOM_KEY));
+if (savedZoom) setZoom(savedZoom);
+
 document.addEventListener("keydown", (e) => {
   if (!e.ctrlKey && !e.metaKey) return;
   const target = e.target as HTMLElement;
   if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable) return;
 
-  const step = 0.1;
-  const minZoom = 0.5;
-  const maxZoom = 2.0;
-
   if (e.key === "=" || e.key === "+") {
     e.preventDefault();
-    currentZoom = Math.min(maxZoom, currentZoom + step);
-    document.documentElement.style.setProperty("--zoom-level", String(currentZoom));
+    setZoom(currentZoom + 0.1);
   } else if (e.key === "-") {
     e.preventDefault();
-    currentZoom = Math.max(minZoom, currentZoom - step);
-    document.documentElement.style.setProperty("--zoom-level", String(currentZoom));
+    setZoom(currentZoom - 0.1);
   } else if (e.key === "0") {
     e.preventDefault();
-    currentZoom = 1.0;
-    document.documentElement.style.setProperty("--zoom-level", "1");
+    setZoom(1);
   }
 });
 
