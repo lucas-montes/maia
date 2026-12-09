@@ -276,6 +276,25 @@
     }
   }
 
+  .ui-pager {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 1rem;
+    padding-top: 1rem;
+  }
+  .ui-pager span {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 9rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .ui-pager small {
+    color: var(--p-muted);
+    font-size: 0.75rem;
+  }
+
   .ui-empty {
     display: flex;
     flex-direction: column;

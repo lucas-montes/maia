@@ -1,11 +1,12 @@
 import { formatAddress, goTo } from "../lib/address";
 import { el, escapeHtml } from "../lib/dom";
 import type { ViewId } from "../lib/stores";
-import { listState, matches, PAGE } from "./listState";
-import { button, emptyList, errorText, problem, type ButtonSpec } from "./parts";
+import { listState, matches, PAGE_SIZE, pageOf } from "./listState";
+import { button, emptyList, errorText, pagerHtml, problem, type ButtonSpec } from "./parts";
 
 /* The list of things that go through steps: like the standard list, with a tab per
-   stage, a button on each row for what comes next, and it keeps itself current. */
+   stage, a button on each row for what comes next, and it keeps itself current.
+   It shows 20 rows at a time, with Previous and Next under the table. */
 
 export interface QueueColumn<T> {
   /** HTML, for the names above the progress dots. */
@@ -61,6 +62,7 @@ export function openStage(view: ViewId, stage: string): void {
   const state = listState(view);
   state.filters.stage = stage;
   state.search = "";
+  state.page = 0;
   goTo(view);
 }
 
@@ -81,6 +83,7 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
         <thead><tr>${page.columns.map((c) => `<th scope="col" class="${c.className ?? ""}">${c.title}</th>`).join("")}<th><span class="sr-only">Next step</span></th></tr></thead>
         <tbody></tbody>
       </table>
+      <div data-slot="pager"></div>
       <div data-slot="empty"></div>
     </div>`);
   root.replaceChildren(view);
@@ -112,28 +115,26 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
     const tab = (key: string, label: string, n: number, color = ""): string =>
       `<button type="button" data-stage="${key}" aria-pressed="${(chosen?.key ?? "") === key}">${escapeHtml(label)} <b class="${color}">${state.rows ? n.toLocaleString() : ""}</b></button>`;
     const stages = tab("", "All", all.length) + page.stages.map((s) => tab(s.key, s.label, all.filter(s.match).length, s.state ? `ui-state-${s.state}` : "")).join("");
-    const html = rows.slice(0, state.drawn).map(rowHtml).join("");
+    // A page that no longer exists, as after the last row of it was dealt with,
+    // becomes the last one there is.
+    const { page: at, pages, shown } = pageOf(rows, state.page);
+    state.page = at;
+    const html = shown.map(rowHtml).join("");
+    const pager = pagerHtml(at, pages, rows.length, PAGE_SIZE);
     // It looks for changes by itself: leave the page alone when there are none,
     // and keep the focus where it was when there are.
-    if (stages + html === drawn && body.childElementCount) return;
-    drawn = stages + html;
+    if (stages + html + pager === drawn && body.childElementCount) return;
+    drawn = stages + html + pager;
     const focus = focusMark(view);
     slot("stages").innerHTML = stages;
     body.innerHTML = html;
+    slot("pager").innerHTML = pager;
     if (focus) view.querySelector<HTMLElement>(focus)?.focus({ preventScroll: true });
 
     const blank = state.rows !== null && rows.length === 0;
     (view.querySelector("table") as HTMLElement).hidden = blank;
     slot("empty").innerHTML = !blank ? "" : all.length === 0 ? emptyList(page.empty.title, page.empty.how) : emptyList("Nothing here", "Choose another stage, or change the search.");
-    more.disconnect();
-    if (body.lastElementChild && rows.length > state.drawn) more.observe(body.lastElementChild);
   };
-
-  const more = new IntersectionObserver((seen) => {
-    if (!seen.some((s) => s.isIntersecting)) return;
-    state.drawn += PAGE;
-    render();
-  });
 
   const reload = async (): Promise<void> => {
     window.clearTimeout(timer);
@@ -151,7 +152,7 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
 
   search.addEventListener("input", () => {
     state.search = search.value;
-    state.drawn = PAGE;
+    state.page = 0;
     render();
   });
 
@@ -160,8 +161,19 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
     const tab = target.closest<HTMLElement>("[data-stage]");
     if (tab) {
       state.filters.stage = tab.dataset.stage ?? "";
-      state.drawn = PAGE;
+      state.page = 0;
       render();
+      return;
+    }
+    const turn = target.closest<HTMLButtonElement>("[data-action='page']");
+    if (turn) {
+      state.page = Number(turn.dataset.page);
+      render();
+      // To the top of the table, where the new rows start.
+      view.scrollIntoView({ block: "start" });
+      // The same button again, or the other one at the first and last page.
+      const again = [...slot("pager").querySelectorAll<HTMLButtonElement>("button")];
+      (again.find((b) => b.textContent === turn.textContent && !b.disabled) ?? again.find((b) => !b.disabled))?.focus({ preventScroll: true });
       return;
     }
     const line = target.closest<HTMLElement>("tr[data-id]");
@@ -190,7 +202,6 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
     dispose: () => {
       closed = true;
       window.clearTimeout(timer);
-      more.disconnect();
     },
   };
 }
@@ -200,6 +211,7 @@ function focusMark(view: HTMLElement): string | null {
   const e = document.activeElement as HTMLElement | null;
   if (!e || !view.contains(e)) return null;
   if (e.dataset.stage !== undefined) return `[data-stage='${CSS.escape(e.dataset.stage)}']`;
+  if (e.dataset.action === "page") return `[data-action='page'][data-page='${CSS.escape(e.dataset.page ?? "")}']`;
   const id = e.closest<HTMLElement>("tr[data-id]")?.dataset.id;
   if (!id) return null;
   return `tr[data-id='${CSS.escape(id)}'] ${e.dataset.action ? `[data-action='${CSS.escape(e.dataset.action)}']` : "a"}`;

@@ -36,6 +36,15 @@ export function emptyList(title: string, how: string): string {
   return `<div class="ui-empty"><strong>${escapeHtml(title)}</strong><span>${escapeHtml(how)}</span></div>`;
 }
 
+/** Previous and Next under a paginated table, and where the rows shown are in
+ *  the whole: "21–40 of 135". Empty when everything fits on one page. */
+export function pagerHtml(page: number, pages: number, total: number, size: number): string {
+  if (pages <= 1) return "";
+  const from = page * size + 1;
+  const to = Math.min(total, (page + 1) * size);
+  return `<nav class="ui-pager" aria-label="Pages">${button({ label: "Previous", action: "page", disabled: page === 0, data: { page: String(page - 1) } })}<span>${from.toLocaleString()}–${to.toLocaleString()} of ${total.toLocaleString()}<small>Page ${page + 1} of ${pages}</small></span>${button({ label: "Next", action: "page", disabled: page >= pages - 1, data: { page: String(page + 1) } })}</nav>`;
+}
+
 /** Something to know before going on; `html` is HTML. */
 export function notice(html: string): string {
   return `<div class="ui-notice">${html}</div>`;

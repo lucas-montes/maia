@@ -8,6 +8,8 @@ export interface ListState<T> {
   drawn: number;
   /** The ids of every matching row, in order, for Previous and Next. */
   order: string[];
+  /** Paginated lists: the page shown, from 0. */
+  page: number;
 }
 
 export const PAGE = 200;
@@ -17,10 +19,20 @@ const states = new Map<string, ListState<unknown>>();
 export function listState<T>(view: string): ListState<T> {
   let state = states.get(view);
   if (!state) {
-    state = { rows: null, search: "", filters: {}, drawn: PAGE, order: [] };
+    state = { rows: null, search: "", filters: {}, drawn: PAGE, order: [], page: 0 };
     states.set(view, state);
   }
   return state as ListState<T>;
+}
+
+/** How many rows a paginated list shows at once. */
+export const PAGE_SIZE = 20;
+
+/** The page to show, kept inside the pages there are, and its rows. */
+export function pageOf<T>(rows: T[], page: number, size = PAGE_SIZE): { page: number; pages: number; shown: T[] } {
+  const pages = Math.max(1, Math.ceil(rows.length / size));
+  const at = Math.min(Math.max(0, page), pages - 1);
+  return { page: at, pages, shown: rows.slice(at * size, (at + 1) * size) };
 }
 
 /** The items before and after `id` in the list it was opened from. */
