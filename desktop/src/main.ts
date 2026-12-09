@@ -1,11 +1,8 @@
 import "./app.css";
-import { invoke } from "@tauri-apps/api/core";
 import { startRouter } from "./router";
 import { routes } from "./views";
 import { mountShell } from "./shell/shell";
-import { countsAtom, syncAtom } from "./lib/stores";
 import { initOverlays } from "./lib/overlay";
-import { refreshIcons } from "./lib/icons";
 import { initAppearance } from "./lib/appearance";
 import { followPalette } from "./lib/chartTheme";
 
@@ -15,35 +12,20 @@ followPalette();
 
 /**
  * Bootstrap. The shell is mounted once; the router swaps only the main outlet
- * from here on. Sync status and dashboard counts are warmed eagerly so the
- * sidebar badges and the topbar dot are live from the first paint.
+ * from here on.
  */
 window.addEventListener("DOMContentLoaded", () => {
   const appRoot = document.getElementById("app");
   if (!appRoot) throw new Error("Maia app root is missing");
 
   initOverlays();
-  mountShell(appRoot);
-  const outlet = appRoot.querySelector("[data-slot='outlet']") as HTMLElement;
+  const outlet = mountShell(appRoot);
   if (import.meta.env.DEV) {
     // The shared parts on made-up data, at #/parts.
     void import("./ui/demo").then(({ demoRoutes }) => startRouter(outlet, { ...routes, ...demoRoutes }));
   } else {
     startRouter(outlet, routes);
   }
-
-  // Warm the shell data. These are the only invokes outside lib/api.ts — they
-  // exist so the shell is alive before any view loads.
-  invoke<unknown>("sync_info")
-    .then((info) => syncAtom.set({ ...syncAtom.get(), info: info as never }))
-    .catch(() => {});
-  invoke<unknown>("get_counts")
-    .then((res) => {
-      const data = (res as { success?: boolean; data?: never }).data;
-      if (data) countsAtom.set(data as never);
-    })
-    .catch(() => {});
-  refreshIcons();
 });
 
 // Zoom via CSS custom property on :root — scales all rem units proportionally.

@@ -56,15 +56,6 @@ export type ViewId =
   | "simulations";
 
 export const routeAtom = atom<ViewId>("dashboard");
-export const sidebarCollapsedAtom = atom(false);
-export const sidebarGroupsAtom = atom<Record<string, boolean>>({
-  Training: true,
-  Nutrition: true,
-  Health: true,
-  Planning: true,
-  Finance: true,
-  System: true,
-});
 
 export const countsAtom = atom<DashboardCounts | null>(null);
 

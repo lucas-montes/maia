@@ -226,7 +226,7 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
   - Verify: headless: visit a view five times, one click fires one action.
   - Completed: 2026-12-09. `lib/address.ts`, `router.ts`. Converted lists keep their search and filters through T04's list state.
   - Evidence: Headless run: six visits to Stores and one click give one request; receipts, ingredients, stores and transactions open by address; back and forward work. The list's scroll position is checked with the shared list page in T04.
-- [ ] T04: `Build the shared parts` (status:built, waiting for the user's review)
+- [x] T04: `Build the shared parts` (status:done)
   - Scope: In: list page, item page, form, in-place row, field, buttons, state label, empty list,
     "Edit on the phone"; keyboard, narrow-width and unsaved-change behavior; room for
     the drawer. Out: converting views, the drawer itself.
@@ -239,13 +239,15 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
   - Evidence: 20 unit tests; 35 checks in a live browser (opening, going back to the same
     scroll position and filters, previous/next, errors, a failed save, unsaved changes, in-place rows);
     no overflow at 1440 px with a 380 px drawer, at 800 px, and at 125% zoom.
-- [ ] T05: `Regroup the sidebar` (status:todo)
+- [x] T05: `Regroup the sidebar` (status:done)
   - Scope: In: one list of pages that gives groups, names and titles (Statements
     and Simulations are titled "Maia" today); open groups; counts of work waiting
     on Receipts and Statements; server status on Sync; the top bar removed.
   - Dependencies: T01
   - Done when: AC1 holds.
   - Verify: AC1's check; at 800×600 the sidebar scrolls and the current page is visible.
+  - Completed: 2026-12-09. `shell/nav.ts` names every page. The counts are read again on every page change and every 30 s, with the server's status.
+  - Evidence: Headless run at 1440×900 and 800×600: all 23 pages open with one click, one page is marked current, and it is in view; tests that every page is listed once and that the counts follow the lists' own rules.
 
 ### 2. Settings
 

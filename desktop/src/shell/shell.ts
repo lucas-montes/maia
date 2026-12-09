@@ -1,37 +1,48 @@
+import { api } from "../lib/api";
+import { countsAtom, routeAtom, syncAtom } from "../lib/stores";
 import { mountSidebar } from "./sidebar";
-import { mountTopbar } from "./topbar";
 
-export interface Shell {
-  /** Permanently mounted main outlet views render into. */
-  outlet: HTMLElement;
-  dispose(): void;
-}
+const REFRESH_MS = 30_000;
 
 /**
- * Build the app shell exactly once: sidebar on the page bg, headings inside
- * the rounded content pane like the daisyUI dashboard template. The sidebar
- * and topbar keep their DOM identity for the whole session (AC1) — only the
- * outlet's content changes when the route changes.
+ * Build the app shell exactly once: the sidebar and the main area, with room
+ * for a drawer after them. Only the outlet's content changes with the route.
+ * Returns the outlet.
  */
-export function mountShell(appRoot: HTMLElement): Shell {
+export function mountShell(appRoot: HTMLElement): HTMLElement {
   appRoot.innerHTML = `
     <div class="app-body">
-      <div data-slot="sidebar"></div>
+      <div class="min-h-0" data-slot="sidebar"></div>
       <main class="app-main">
-        <div data-slot="topbar"></div>
-        <div class="app-main-scroll flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-4" data-slot="outlet"></div>
+        <div class="app-main-scroll" data-slot="outlet"></div>
       </main>
     </div>
   `;
+  mountSidebar(appRoot.querySelector("[data-slot='sidebar']") as HTMLElement);
 
-  const disposeTopbar = mountTopbar(appRoot.querySelector("[data-slot='topbar']") as HTMLElement);
-  const disposeSidebar = mountSidebar(appRoot.querySelector("[data-slot='sidebar']") as HTMLElement);
+  // Work gets done on the pages themselves, so the counts are read again on
+  // every move between them, and now and then for what arrives on its own.
+  routeAtom.subscribe(refreshCounts);
+  refreshStatus();
+  window.setInterval(() => {
+    refreshCounts();
+    refreshStatus();
+  }, REFRESH_MS);
+  return appRoot.querySelector("[data-slot='outlet']") as HTMLElement;
+}
 
-  return {
-    outlet: appRoot.querySelector("[data-slot='outlet']") as HTMLElement,
-    dispose() {
-      disposeTopbar();
-      disposeSidebar();
-    },
-  };
+function refreshCounts(): void {
+  api
+    .getCounts()
+    .then((res) => {
+      if (res.success && res.data) countsAtom.set(res.data);
+    })
+    .catch(() => {});
+}
+
+function refreshStatus(): void {
+  api
+    .syncInfo()
+    .then((info) => syncAtom.set({ ...syncAtom.get(), info }))
+    .catch(() => {});
 }

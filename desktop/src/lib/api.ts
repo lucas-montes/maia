@@ -598,6 +598,8 @@ export interface DashboardCounts {
   receipts: number;
   notes: number;
   urls: number;
+  /** What only the user can move along. */
+  waiting: { receiptsToCheck: number; receiptsFailed: number; statements: number };
 }
 
 export interface SyncInfo {
