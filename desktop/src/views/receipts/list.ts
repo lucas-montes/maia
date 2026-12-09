@@ -7,7 +7,7 @@ import { rowSteps } from "../../lib/receiptSteps";
 import { receiptsAtom } from "../../lib/stores";
 import { notice, problem, type ButtonSpec } from "../../ui/parts";
 import { mountQueuePage } from "../../ui/queuePage";
-import { progressHead, progressHtml } from "../../ui/review";
+import { progressHead, progressHtml, reached } from "../../ui/review";
 import { confirmReceipt, loadReceipts, needsUser, readAgain, readingSince } from "./data";
 import { importFiles, importFolder } from "./importing";
 
@@ -58,17 +58,18 @@ export function mountReceiptList(root: HTMLElement): () => void {
       return [receiptName(row.receipt), reading?.brand, receiptDay(row.receipt), reading?.total, ...(reading?.items.map((i) => i.name) ?? [])].filter(Boolean).join(" ");
     },
     columns: [
-      { title: "Receipt", cell: (row) => escapeHtml(receiptName(row.receipt)) },
-      { title: "Date", cell: (row) => escapeHtml(receiptDay(row.receipt)), className: "rv-date ui-hide-narrow" },
+      { title: "Receipt", cell: (row) => escapeHtml(receiptName(row.receipt)), sort: (row) => receiptName(row.receipt) },
+      { title: "Date", cell: (row) => escapeHtml(receiptDay(row.receipt)), sort: (row) => readReading(row.receipt.parsedJson)?.date?.slice(0, 10), className: "rv-date ui-hide-narrow" },
       {
         title: "Total",
         className: "ui-number",
+        sort: (row) => readReading(row.receipt.parsedJson)?.total,
         cell: (row) => {
           const reading = readReading(row.receipt.parsedJson);
           return reading?.total === null || !reading ? "" : escapeHtml(money(reading.total, reading.currency));
         },
       },
-      { title: progressHead(STEPS), className: "rv-steps-cell", cell: (row) => progressHtml(STEPS, rowSteps(row)) },
+      { title: progressHead(STEPS), className: "rv-steps-cell", cell: (row) => progressHtml(STEPS, rowSteps(row)), sort: (row) => reached(rowSteps(row)) },
       { title: "Now", cell: nowCell },
     ],
     stages: [
@@ -76,6 +77,7 @@ export function mountReceiptList(root: HTMLElement): () => void {
       { key: "reading", label: "Being read", state: "busy", match: (row) => row.stage === "waiting" },
       { key: "confirmed", label: "Confirmed", state: "done", match: (row) => row.stage === "confirmed" },
     ],
+    status: { names: STEPS, of: rowSteps, none: "Not uploaded" },
     next: nextStep,
     actions: [
       { label: "Import a folder", action: "folder" },

@@ -33,6 +33,12 @@ export function progressHtml(names: readonly string[], states: StepState[]): str
     .join("")}</span>`;
 }
 
+/** How far a row got: the last step done, from 0; -1 when none is. A step left
+ *  open before it, as a receipt confirmed without its transaction, does not count. */
+export function reached(states: StepState[]): number {
+  return states.lastIndexOf("done");
+}
+
 /** The names above the dots. */
 export function progressHead(names: readonly string[]): string {
   return `<span class="rv-progress-head">${names.map((n) => `<span>${escapeHtml(n)}</span>`).join("")}</span>`;

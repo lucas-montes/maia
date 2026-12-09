@@ -2,6 +2,8 @@ import { formatAddress, goTo } from "../lib/address";
 import { el, escapeHtml } from "../lib/dom";
 import type { ViewId } from "../lib/stores";
 import { listState, matches, PAGE_SIZES, pageOf, setPageSize } from "./listState";
+import { reached, type StepState } from "./review";
+import { sortButton, sortRows, wireSort, type SortKey } from "./sort";
 import { pagerHtml, pagerTopHtml, refocus, wirePager } from "./pager";
 import { button, emptyList, errorText, problem, type ButtonSpec } from "./parts";
 
@@ -14,6 +16,8 @@ export interface QueueColumn<T> {
   title: string;
   cell: (row: T) => string;
   className?: string;
+  /** Makes the column's name a button that orders the rows by this. */
+  sort?: (row: T) => SortKey;
 }
 
 export interface Stage<T> {
@@ -33,6 +37,9 @@ export interface QueuePage<T> {
   text: (row: T) => string;
   columns: QueueColumn<T>[];
   stages: Stage<T>[];
+  /** The steps each row goes through, for the status choice beside the search:
+   *  a row's status is the last step it has done. `none` names a row with none. */
+  status?: { names: readonly string[]; of: (row: T) => StepState[]; none?: string };
   /** What each row can do next without opening it. */
   next: (row: T) => ButtonSpec | null;
   /** The buttons at the top, the main one last. */
@@ -78,10 +85,10 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
     <div class="ui-page">
       <header class="ui-head"><h1>${escapeHtml(page.title)}</h1><div class="ui-actions">${page.actions.map(button).join("")}</div></header>
       <div data-slot="banner"></div>
-      <div class="ui-filters"><div class="rv-stages" data-slot="stages" role="group" aria-label="Stage"></div><span class="rv-space"></span>${page.extra ?? ""}<input class="ui-field" type="search" placeholder="Search" aria-label="Search ${escapeHtml(page.many)}" data-slot="search" /><div data-slot="pager-top"></div></div>
+      <div class="ui-filters"><div class="rv-stages" data-slot="stages" role="group" aria-label="Stage"></div><span class="rv-space"></span>${page.extra ?? ""}${statusHtml(page.status, state.filters.status ?? "")}<input class="ui-field" type="search" placeholder="Search" aria-label="Search ${escapeHtml(page.many)}" data-slot="search" /><div data-slot="pager-top"></div></div>
       <div data-slot="problem"></div>
       <table class="ui-table rv-queue">
-        <thead><tr>${page.columns.map((c) => `<th scope="col" class="${c.className ?? ""}">${c.title}</th>`).join("")}<th><span class="sr-only">Next step</span></th></tr></thead>
+        <thead><tr>${page.columns.map((c, i) => `<th scope="col" class="${c.className ?? ""}">${c.sort ? sortButton(String(i), c.title) : c.title}</th>`).join("")}<th><span class="sr-only">Next step</span></th></tr></thead>
         <tbody></tbody>
       </table>
       <div data-slot="pager"></div>
@@ -94,6 +101,12 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
   search.value = state.search;
 
   const stage = (): Stage<T> | undefined => page.stages.find((s) => s.key === state.filters.stage);
+
+  const ordered = (rows: T[]): T[] => sortRows(rows, state.filters.sort ?? "", (column) => page.columns[Number(column)]?.sort);
+  const statusMatch = (row: T): boolean => {
+    const chosen = state.filters.status ?? "";
+    return !chosen || !page.status || reached(page.status.of(row)) === Number(chosen);
+  };
 
   const rowHtml = (row: T): string => {
     const id = page.id(row);
@@ -108,7 +121,7 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
   const render = (): void => {
     const all = state.rows ?? [];
     const chosen = stage();
-    const rows = all.filter((r) => (!chosen || chosen.match(r)) && (!state.search.trim() || matches(page.text(r), state.search.trim())));
+    const rows = ordered(all.filter((r) => (!chosen || chosen.match(r)) && statusMatch(r) && (!state.search.trim() || matches(page.text(r), state.search.trim()))));
     state.order = rows.map(page.id);
     slot("banner").innerHTML = page.banner?.() ?? "";
     slot("problem").innerHTML = problem(failure);
@@ -137,7 +150,7 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
 
     const blank = state.rows !== null && rows.length === 0;
     (view.querySelector("table") as HTMLElement).hidden = blank;
-    slot("empty").innerHTML = !blank ? "" : all.length === 0 ? emptyList(page.empty.title, page.empty.how) : emptyList("Nothing here", "Choose another stage, or change the search.");
+    slot("empty").innerHTML = !blank ? "" : all.length === 0 ? emptyList(page.empty.title, page.empty.how) : emptyList("Nothing here", "Choose another stage or status, or change the search.");
   };
 
   const reload = async (): Promise<void> => {
@@ -153,6 +166,22 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
     window.clearTimeout(timer);
     timer = window.setTimeout(() => void reload(), page.every(state.rows ?? []));
   };
+
+  view.querySelector("[data-slot='status']")?.addEventListener("change", (event) => {
+    state.filters.status = (event.target as HTMLSelectElement).value;
+    state.page = 0;
+    render();
+  });
+
+  wireSort(
+    view.querySelector("thead") as HTMLElement,
+    () => state.filters.sort ?? "",
+    (sort) => {
+      state.filters.sort = sort;
+      state.page = 0;
+      render();
+    },
+  );
 
   search.addEventListener("input", () => {
     state.search = search.value;
@@ -212,6 +241,12 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
       window.clearTimeout(timer);
     },
   };
+}
+
+function statusHtml(status: QueuePage<never>["status"], chosen: string): string {
+  if (!status) return "";
+  const options: [string, string][] = [["", "Every status"], ...(status.none ? [["-1", status.none] as [string, string]] : []), ...status.names.map((n, i): [string, string] => [String(i), n])];
+  return `<select class="ui-field" data-slot="status" aria-label="Status">${options.map(([v, words]) => `<option value="${v}"${v === chosen ? " selected" : ""}>${escapeHtml(words)}</option>`).join("")}</select>`;
 }
 
 /** Finds the focused control again after a redraw. */

@@ -20,16 +20,17 @@ export function mount(root: HTMLElement, item: string | null): () => void {
     columns: [
       {
         title: "Recipe",
+        sort: (r) => r.name,
         cell: (r) =>
           `<span class="food-two-lines">${escapeHtml(r.name)}${r.archivedAt ? ` ${stateLabel("waiting", "Archived")}` : ""}<small>${escapeHtml(r.components.map((c) => c.name).join(", ") || "No ingredients yet")}</small></span>`,
       },
-      { title: "kcal", cell: (r) => (r.nutrition ? whole(r.nutrition.caloriesPer100g) : `<span class="ui-note" title="An ingredient in it is gone">–</span>`), number: true },
-      { title: "Protein", cell: (r) => `<span class="ui-note">${oneDecimal(r.nutrition?.proteinPer100g)}</span>`, number: true, hide: "narrow" },
-      { title: "Carbs", cell: (r) => `<span class="ui-note">${oneDecimal(r.nutrition?.carbsPer100g)}</span>`, number: true, hide: "medium" },
-      { title: "Fat", cell: (r) => `<span class="ui-note">${oneDecimal(r.nutrition?.fatPer100g)}</span>`, number: true, hide: "medium" },
-      { title: "Makes", cell: (r) => `<span class="ui-note">${whole(r.batchWeight)} g</span>`, number: true, hide: "narrow" },
-      { title: `Cost / 100 g`, cell: (r) => costCell(recipeCost(r)), number: true },
-      { title: "Last eaten", cell: (r) => `<span class="ui-note">${r.lastEaten ? escapeHtml(shortDate(r.lastEaten)) : "Never"}</span>`, number: true, hide: "narrow" },
+      { title: "kcal", sort: (r) => r.nutrition?.caloriesPer100g, cell: (r) => (r.nutrition ? whole(r.nutrition.caloriesPer100g) : `<span class="ui-note" title="An ingredient in it is gone">–</span>`), number: true },
+      { title: "Protein", sort: (r) => r.nutrition?.proteinPer100g, cell: (r) => `<span class="ui-note">${oneDecimal(r.nutrition?.proteinPer100g)}</span>`, number: true, hide: "narrow" },
+      { title: "Carbs", sort: (r) => r.nutrition?.carbsPer100g, cell: (r) => `<span class="ui-note">${oneDecimal(r.nutrition?.carbsPer100g)}</span>`, number: true, hide: "medium" },
+      { title: "Fat", sort: (r) => r.nutrition?.fatPer100g, cell: (r) => `<span class="ui-note">${oneDecimal(r.nutrition?.fatPer100g)}</span>`, number: true, hide: "medium" },
+      { title: "Makes", sort: (r) => r.batchWeight, cell: (r) => `<span class="ui-note">${whole(r.batchWeight)} g</span>`, number: true, hide: "narrow" },
+      { title: `Cost / 100 g`, sort: (r) => r.costPer100g, cell: (r) => costCell(recipeCost(r)), number: true },
+      { title: "Last eaten", sort: (r) => r.lastEaten, cell: (r) => `<span class="ui-note">${r.lastEaten ? escapeHtml(shortDate(r.lastEaten)) : "Never"}</span>`, number: true, hide: "narrow" },
     ],
     filters: [
       {

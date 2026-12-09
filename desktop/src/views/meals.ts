@@ -3,6 +3,7 @@ import { escapeHtml } from "../lib/dom";
 import { caloriesByDay, costText, dayTitle, days, DAY_MS, mealCost, mealMacros, spendByWeek, startOfDay, startOfWeek, usualCalories, type Day } from "../lib/food";
 import { glanceBars, type DrawnChart } from "../ui/chart";
 import { mountListPage } from "../ui/listPage";
+import { listState } from "../ui/listState";
 import { baseCurrency, costCell, figures, loadMeals, shortDate, timeOf, whole } from "./foodData";
 import { mountMeal } from "./meal";
 
@@ -91,20 +92,22 @@ export function mount(root: HTMLElement, item: string | null): () => void {
     above: { html: above, mount: drawCharts },
     text: (m) => [m.name ?? "", ...m.foods.map((f) => f.name ?? "")].join(" "),
     columns: [
-      { title: "Time", cell: (m) => `<span class="ui-note">${escapeHtml(timeOf(m.eatenAt))}</span>` },
+      // Ordered by a column, the meals leave their days: the time then says the day too.
+      { title: "Time", sort: (m) => m.eatenAt, cell: (m) => `<span class="ui-note">${escapeHtml(listState("meals").filters.sort ? `${shortDate(m.eatenAt)}, ${timeOf(m.eatenAt)}` : timeOf(m.eatenAt))}</span>` },
       {
         title: "Meal",
+        sort: (m) => m.name?.trim() || m.foods.map((f) => f.name ?? "").join(", "),
         cell: (m) => {
           const foods = escapeHtml(m.foods.map((f) => f.name ?? "A deleted food").join(", ") || "Nothing logged");
           // Most meals have no name: then what was in it is the name.
           return m.name?.trim() ? `${escapeHtml(m.name.trim())} <span class="ui-note">${foods}</span>` : foods;
         },
       },
-      { title: "kcal", cell: (m) => whole(mealMacros(m).calories), number: true },
-      { title: "Protein", cell: (m) => `<span class="ui-note">${whole(mealMacros(m).protein)}</span>`, number: true, hide: "narrow" },
-      { title: "Carbs", cell: (m) => `<span class="ui-note">${whole(mealMacros(m).carbs)}</span>`, number: true, hide: "medium" },
-      { title: "Fat", cell: (m) => `<span class="ui-note">${whole(mealMacros(m).fat)}</span>`, number: true, hide: "medium" },
-      { title: "Cost", cell: (m) => costCell(mealCost(m)), number: true },
+      { title: "kcal", sort: (m) => mealMacros(m).calories, cell: (m) => whole(mealMacros(m).calories), number: true },
+      { title: "Protein", sort: (m) => mealMacros(m).protein, cell: (m) => `<span class="ui-note">${whole(mealMacros(m).protein)}</span>`, number: true, hide: "narrow" },
+      { title: "Carbs", sort: (m) => mealMacros(m).carbs, cell: (m) => `<span class="ui-note">${whole(mealMacros(m).carbs)}</span>`, number: true, hide: "medium" },
+      { title: "Fat", sort: (m) => mealMacros(m).fat, cell: (m) => `<span class="ui-note">${whole(mealMacros(m).fat)}</span>`, number: true, hide: "medium" },
+      { title: "Cost", sort: (m) => { const c = mealCost(m); return c.priced ? c.total : null; }, cell: (m) => costCell(mealCost(m)), number: true },
     ],
     filters: [
       {

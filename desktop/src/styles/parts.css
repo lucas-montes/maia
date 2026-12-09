@@ -196,6 +196,40 @@
     text-align: left;
     white-space: nowrap;
   }
+  /* A column's name that orders the rows: the whole header, with the arrow in
+     its padding so the name stays where it was, over its cells. */
+  .ui-sort {
+    position: relative;
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: inherit;
+    white-space: inherit;
+    cursor: pointer;
+  }
+  .ui-sort:hover,
+  [aria-sort] > .ui-sort {
+    color: var(--p-fg);
+  }
+  [aria-sort] > .ui-sort::after {
+    position: absolute;
+    top: 50%;
+    right: -0.75rem;
+    width: 0.75rem;
+    translate: 0 -50%;
+    font-size: 0.5625rem;
+    text-align: center;
+  }
+  [aria-sort="ascending"] > .ui-sort::after {
+    content: "▲";
+  }
+  [aria-sort="descending"] > .ui-sort::after {
+    content: "▼";
+  }
   .ui-table td {
     height: 2.25rem;
     padding: 0 0.75rem;

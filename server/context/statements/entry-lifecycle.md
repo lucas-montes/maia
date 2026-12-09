@@ -207,7 +207,8 @@ Tracked in `context/plans/finance-model.md`:
   alone), with its steps (added, read, accounts, imported), what is left, and a
   button for the next step. "Import" from the list books every entry the file
   offers as the parser suggested; a file with a new account or a blocked entry
-  says "Check" instead. Stages: Needs you, Imported, Ignored; a source filter.
+  says "Check" instead. Stages: Needs you, Imported, Ignored; a source filter;
+  a status filter (the last step done) and ordering by clicking the steps header.
 - **File page** (`views/statements/detail.ts`, on `ui/review.ts`): every button
   on top ("Import N and next", tick, skip, ignore, delete), the four steps, and
   one table of entries grouped by account. Each account row says where its

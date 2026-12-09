@@ -1,6 +1,6 @@
 import { api, type ExerciseRow } from "../lib/api";
 import { escapeHtml } from "../lib/dom";
-import { bestEver, measureOf, progress, setText, sixMonthsBefore } from "../lib/exerciseHistory";
+import { bestEver, measureOf, progress, setText, setValue, sixMonthsBefore } from "../lib/exerciseHistory";
 import { mountListPage } from "../ui/listPage";
 import { mountExercise } from "./exercise";
 
@@ -25,6 +25,13 @@ function lastTrained(e: ExerciseRow): string {
   const date = new Date(e.workouts[0].date);
   const thisYear = date.getFullYear() === new Date().getFullYear();
   return date.toLocaleDateString(undefined, thisYear ? { weekday: "short", day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** The best set's weight, distance, time or repetitions, whichever the exercise counts. */
+function bestValue(e: ExerciseRow): number | null {
+  const measure = measureOf(e.workouts);
+  const found = bestEver(e.workouts, measure);
+  return found ? setValue(found.set, measure) : null;
 }
 
 function best(e: ExerciseRow): string {
@@ -65,12 +72,12 @@ export function mount(root: HTMLElement, item: string | null): () => void {
     load,
     text: (e) => [e.name, e.bodyPart, e.equipment, e.primaryMuscle, e.secondaryMuscle].filter(Boolean).join(" "),
     columns: [
-      { title: "Exercise", cell: (e) => escapeHtml(e.name) },
-      { title: "Body part", cell: (e) => `<span class="ui-note">${escapeHtml(e.bodyPart ?? "")}</span>`, hide: "narrow" },
-      { title: "Equipment", cell: (e) => `<span class="ui-note">${escapeHtml(e.equipment ?? "")}</span>`, hide: "medium" },
-      { title: "Best set", cell: best, number: true },
+      { title: "Exercise", sort: (e) => e.name, cell: (e) => escapeHtml(e.name) },
+      { title: "Body part", sort: (e) => e.bodyPart, cell: (e) => `<span class="ui-note">${escapeHtml(e.bodyPart ?? "")}</span>`, hide: "narrow" },
+      { title: "Equipment", sort: (e) => e.equipment, cell: (e) => `<span class="ui-note">${escapeHtml(e.equipment ?? "")}</span>`, hide: "medium" },
+      { title: "Best set", sort: (e) => bestValue(e), cell: best, number: true },
       { title: "Last 6 months", cell: trend, number: true, hide: "narrow" },
-      { title: "Last trained", cell: (e) => `<span class="ui-note">${escapeHtml(lastTrained(e))}</span>`, number: true },
+      { title: "Last trained", sort: (e) => e.workouts[0]?.date, cell: (e) => `<span class="ui-note">${escapeHtml(lastTrained(e))}</span>`, number: true },
     ],
     filters: [
       { name: "bodyPart", all: "All body parts", options: (rows) => choices(rows.flatMap((e) => parts(e.bodyPart))), match: (e, value) => parts(e.bodyPart).includes(value) },

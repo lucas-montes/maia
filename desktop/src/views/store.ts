@@ -8,6 +8,7 @@ import { mountItemPage } from "../ui/itemPage";
 import { pageOf } from "../ui/listState";
 import { pagerHtml, wirePager } from "../ui/pager";
 import { facts, section, stateLabel } from "../ui/parts";
+import { showSort, sortButton, sortRows, wireSort, wireTableSorts, type SortKey } from "../ui/sort";
 import { figures, loadIngredients, loadStores, must, shortDate, type StoreRow } from "./foodData";
 import { loadReceipts, receiptDate } from "./stores";
 
@@ -41,12 +42,20 @@ const total = (r: Receipt): { amount: number; currency: string } | null => {
   return reading?.total !== null && reading?.total !== undefined ? { amount: reading.total, currency: reading.currency ?? "" } : null;
 };
 
+/** The receipts table's order, kept while the app runs; newest first when none. */
+let receiptsSort = "";
+const RECEIPT_SORTS: ((r: Receipt) => SortKey)[] = [receiptDate, (r) => total(r)?.amount, (r) => readReading(r.parsedJson)?.items.length, (r) => (r.confirmedAt ? 1 : 0)];
+
 function receiptsTable(p: Page, page: number): string {
-  const sorted = [...p.receipts].sort((a, b) => receiptDate(b) - receiptDate(a));
+  const sorted = sortRows(
+    [...p.receipts].sort((a, b) => receiptDate(b) - receiptDate(a)),
+    receiptsSort,
+    (column) => RECEIPT_SORTS[Number(column)],
+  );
   const shown = pageOf(sorted, page, RECEIPTS_PAGE);
   if (!sorted.length) return `<p class="ui-note">No receipts from this store yet.</p>`;
   return `<table class="ui-table">
-      <thead><tr><th scope="col">Date</th><th scope="col" class="ui-number">Total</th><th scope="col" class="ui-number ui-hide-narrow">Lines</th><th scope="col">State</th></tr></thead>
+      <thead><tr><th scope="col">${sortButton("0", "Date")}</th><th scope="col" class="ui-number">${sortButton("1", "Total")}</th><th scope="col" class="ui-number ui-hide-narrow">${sortButton("2", "Lines")}</th><th scope="col">${sortButton("3", "State")}</th></tr></thead>
       <tbody>${shown.shown
         .map((r) => {
           const t = total(r);
@@ -71,16 +80,16 @@ function pricesHere(p: Page): string {
     .sort((a, b) => b.here.recordedAt - a.here.recordedAt)
     .slice(0, 12);
   if (!rows.length) return `<p class="ui-note">No prices with a package weight from this store yet.</p>`;
-  return `<table class="ui-table">
-      <thead><tr><th scope="col">Ingredient</th><th scope="col" class="ui-number">Here, per 100 g</th><th scope="col" class="ui-number ui-hide-narrow">Date</th><th scope="col">Cheaper elsewhere</th></tr></thead>
+  return `<table class="ui-table" data-sorts="store-prices">
+      <thead><tr><th scope="col">${sortButton("0", "Ingredient")}</th><th scope="col" class="ui-number">${sortButton("1", "Here, per 100 g")}</th><th scope="col" class="ui-number ui-hide-narrow">${sortButton("2", "Date")}</th><th scope="col">${sortButton("3", "Cheaper elsewhere")}</th></tr></thead>
       <tbody>${rows
         .map(({ i, here }) => {
           const best = cheapestSince(i.prices, since);
           const cheaper = best && best.storeId !== p.store.id && best.currencyCode === here.currencyCode && best.per100g < here.per100g - 0.005;
           return `<tr><td><a href="${escapeHtml(formatAddress({ view: "ingredients", item: i.id }))}">${escapeHtml(i.name)}</a></td>
-            <td class="ui-number">${here.per100g.toFixed(2)} <span class="ui-note">${escapeHtml(here.currencyCode)}</span></td>
-            <td class="ui-number ui-hide-narrow"><span class="ui-note">${escapeHtml(shortDate(here.recordedAt))}</span></td>
-            <td>${cheaper ? `${escapeHtml(names.get(best.storeId) ?? "Another store")}, ${best.per100g.toFixed(2)}` : `<span class="ui-note">Cheapest here</span>`}</td></tr>`;
+            <td class="ui-number" data-v="${here.per100g}">${here.per100g.toFixed(2)} <span class="ui-note">${escapeHtml(here.currencyCode)}</span></td>
+            <td class="ui-number ui-hide-narrow" data-v="${here.recordedAt}"><span class="ui-note">${escapeHtml(shortDate(here.recordedAt))}</span></td>
+            <td data-v="${cheaper ? escapeHtml(names.get(best.storeId) ?? "Another store") : ""}">${cheaper ? `${escapeHtml(names.get(best.storeId) ?? "Another store")}, ${best.per100g.toFixed(2)}` : `<span class="ui-note">Cheapest here</span>`}</td></tr>`;
         })
         .join("")}</tbody>
     </table>
@@ -172,13 +181,29 @@ export function mountStore(root: HTMLElement, id: string): () => void {
     },
     title: (p) => (p.store.city && !p.store.name.includes(p.store.city) ? `${p.store.name}, ${p.store.city}` : p.store.name),
     details,
-    onDetails: (element, p) =>
-      wirePager(element, {
-        pages: () => Math.max(1, Math.ceil(p.receipts.length / RECEIPTS_PAGE)),
-        turn: (to) => {
-          (element.querySelector("[data-slot='receipts']") as HTMLElement).innerHTML = receiptsTable(p, to);
-        },
-      }),
+    onDetails: (element, p) => {
+      const slot = element.querySelector<HTMLElement>("[data-slot='receipts']");
+      const draw = (to: number): void => {
+        if (!slot) return;
+        slot.innerHTML = receiptsTable(p, to);
+        showSort(slot, receiptsSort);
+      };
+      if (slot)
+        wireSort(
+          slot,
+          () => receiptsSort,
+          (sort) => {
+            receiptsSort = sort;
+            draw(0);
+          },
+        );
+      const unpage = wirePager(element, { pages: () => Math.max(1, Math.ceil(p.receipts.length / RECEIPTS_PAGE)), turn: draw });
+      const unsort = wireTableSorts(element);
+      return () => {
+        unpage();
+        unsort();
+      };
+    },
     form: { fields, save },
   });
 }

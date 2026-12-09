@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { afterThis, jsonHtml, placeIn, progressHtml } from "./review";
+import { afterThis, jsonHtml, placeIn, progressHtml, reached } from "./review";
 
 vi.mock("../styles/review.css", () => ({}));
 
@@ -31,4 +31,8 @@ describe("jsonHtml", () => {
 
 it("progress says each step in words", () => {
   expect(progressHtml(["Sent", "Read"], ["done", "failed"])).toContain('aria-label="Sent: done, Read: failed"');
+});
+
+it("reached is the last step done, whatever is open before it", () => {
+  expect([reached(["done", "done", "left", "todo"]), reached(["done", "done", "todo", "done"]), reached(["todo", "todo"]), reached(["done", "failed"])]).toEqual([1, 3, -1, 0]);
 });

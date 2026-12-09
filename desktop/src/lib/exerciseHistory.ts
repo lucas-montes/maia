@@ -16,7 +16,7 @@ export function measureOf(workouts: TrainedWorkout[]): Measure {
 
 /** Null for a set that says nothing about this measure. A weight that was never
  *  lifted is not one. */
-function valueOf(set: DoneSet, measure: Measure): number | null {
+export function setValue(set: DoneSet, measure: Measure): number | null {
   const value = { weight: set.reps ? set.weightKg : null, distance: set.meters, time: set.minutes, reps: set.reps }[measure];
   return value || null;
 }
@@ -25,9 +25,9 @@ function valueOf(set: DoneSet, measure: Measure): number | null {
 export function bestSet(sets: DoneSet[], measure: Measure): DoneSet | null {
   let best: DoneSet | null = null;
   for (const set of sets) {
-    const value = valueOf(set, measure);
+    const value = setValue(set, measure);
     if (value === null) continue;
-    const before = best && (valueOf(best, measure) as number);
+    const before = best && (setValue(best, measure) as number);
     if (before === null || value > before || (value === before && (set.reps ?? 0) > (best?.reps ?? 0))) best = set;
   }
   return best;
@@ -41,7 +41,7 @@ export interface Best {
 /** The best set ever, on the day it was first done. */
 export function bestEver(workouts: TrainedWorkout[], measure: Measure): Best | null {
   const best = bestSet(workouts.flatMap((w) => w.sets), measure);
-  const first = best && [...workouts].reverse().find((w) => w.sets.some((s) => valueOf(s, measure) === valueOf(best, measure) && s.reps === best.reps));
+  const first = best && [...workouts].reverse().find((w) => w.sets.some((s) => setValue(s, measure) === setValue(best, measure) && s.reps === best.reps));
   return best && first ? { set: best, date: first.date } : null;
 }
 
@@ -55,7 +55,7 @@ export function progress(workouts: TrainedWorkout[], measure: Measure, from: num
     .filter((w) => w.date >= from && w.date <= to)
     .flatMap((w) => {
       const set = bestSet(w.sets, measure);
-      return set ? [{ set, date: w.date, value: valueOf(set, measure) as number }] : [];
+      return set ? [{ set, date: w.date, value: setValue(set, measure) as number }] : [];
     })
     .reverse();
 }

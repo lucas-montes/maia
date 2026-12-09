@@ -29,11 +29,12 @@ export function mount(root: HTMLElement, item: string | null): () => void {
     columns: [
       {
         title: "Note",
+        sort: (n) => n.title || null,
         cell: (n) => `<span class="lib-note"><span>${escapeHtml(n.title || "Untitled")}</span><small>${escapeHtml(firstLine(n.body))}</small></span>`,
       },
-      { title: "Tags", cell: (n) => tagChips(n.tags), hide: "narrow" },
-      { title: "Voice", cell: (n) => (n.clips.length ? `<span class="ui-note">${n.clips.length} clip${n.clips.length === 1 ? "" : "s"}</span>` : ""), hide: "medium" },
-      { title: "Changed", cell: (n) => `<span class="ui-note">${escapeHtml(shortWhen(n.updatedAt))}</span>`, number: true },
+      { title: "Tags", sort: (n) => n.tags.map((t) => t.name).sort().join(", "), cell: (n) => tagChips(n.tags), hide: "narrow" },
+      { title: "Voice", sort: (n) => n.clips.length || null, cell: (n) => (n.clips.length ? `<span class="ui-note">${n.clips.length} clip${n.clips.length === 1 ? "" : "s"}</span>` : ""), hide: "medium" },
+      { title: "Changed", sort: (n) => n.updatedAt, cell: (n) => `<span class="ui-note">${escapeHtml(shortWhen(n.updatedAt))}</span>`, number: true },
     ],
     filters: [
       {

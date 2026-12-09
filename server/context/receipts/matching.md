@@ -240,7 +240,9 @@ opens a small form, then the match.
 - **Receipt list** (`views/receipts/list.ts`, `lib/receiptProgress.ts`, on the
   shared `ui/queuePage.ts`): one table with the stages All, Needs you (failed and
   to review), Being read and Confirmed. Each row shows its steps (uploaded, read,
-  matched, confirmed), what is missing, and a button for the next step. The rows
+  matched, confirmed), what is missing, and a button for the next step. A status
+  filter (the last step done, or "Not uploaded") and a click on the steps header
+  (ascending, descending, off) narrow and order the rows. The rows
   come from the database and the rest from `GET /receipt-pictures/progress`;
   without the server no row is called ready to confirm. It refreshes every 3
   seconds while a receipt is being read, otherwise every 15. A store that could be

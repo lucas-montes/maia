@@ -38,13 +38,13 @@ export function mount(root: HTMLElement, item: string | null): () => void {
     },
     text: (s) => [s.name, s.brand, s.legalName, s.city, s.taxId, s.vatNumber].filter(Boolean).join(" "),
     columns: [
-      { title: "Store", cell: (s) => escapeHtml(s.name) },
-      { title: "City", cell: (s) => `<span class="ui-note">${escapeHtml(s.city ?? "–")}</span>`, hide: "narrow" },
-      { title: "Country", cell: (s) => `<span class="ui-note">${escapeHtml(s.country ?? "–")}</span>`, hide: "medium" },
-      { title: "Tax number", cell: (s) => `<span class="ui-note">${escapeHtml(taxText(s) || "–")}</span>`, hide: "medium" },
-      { title: "Receipts", cell: (s) => s.receiptCount.toLocaleString(), number: true },
-      { title: "Prices", cell: (s) => s.priceCount.toLocaleString(), number: true, hide: "narrow" },
-      { title: "Last receipt", cell: (s) => `<span class="ui-note">${s.lastReceipt ? escapeHtml(shortDate(s.lastReceipt)) : "Never"}</span>`, number: true },
+      { title: "Store", sort: (s) => s.name, cell: (s) => escapeHtml(s.name) },
+      { title: "City", sort: (s) => s.city, cell: (s) => `<span class="ui-note">${escapeHtml(s.city ?? "–")}</span>`, hide: "narrow" },
+      { title: "Country", sort: (s) => s.country, cell: (s) => `<span class="ui-note">${escapeHtml(s.country ?? "–")}</span>`, hide: "medium" },
+      { title: "Tax number", sort: (s) => taxText(s) || null, cell: (s) => `<span class="ui-note">${escapeHtml(taxText(s) || "–")}</span>`, hide: "medium" },
+      { title: "Receipts", sort: (s) => s.receiptCount, cell: (s) => s.receiptCount.toLocaleString(), number: true },
+      { title: "Prices", sort: (s) => s.priceCount, cell: (s) => s.priceCount.toLocaleString(), number: true, hide: "narrow" },
+      { title: "Last receipt", sort: (s) => s.lastReceipt, cell: (s) => `<span class="ui-note">${s.lastReceipt ? escapeHtml(shortDate(s.lastReceipt)) : "Never"}</span>`, number: true },
     ],
     filters: [
       {

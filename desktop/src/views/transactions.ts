@@ -6,6 +6,7 @@ import { transactionKind, transactionLabel } from "../lib/transactionLabel";
 import { listState, PAGE_SIZES, pageOf, setPageSize } from "../ui/listState";
 import { pagerHtml, pagerTopHtml, wirePager } from "../ui/pager";
 import { emptyList, errorText, problem } from "../ui/parts";
+import { sortButton, sortRows, wireSort, type SortKey } from "../ui/sort";
 
 /* Transactions: the period on the left (all of it, a year or a month), and for
    it what came in, what went out and on what, then every transaction, each
@@ -23,7 +24,16 @@ const KINDS: [string, string][] = [
 const NO_CATEGORY = "-";
 
 /** Kept between visits, like a list's search and filters. */
-const kept = { period: "all" as Period, search: "", kind: "", account: "", category: "", open: null as string | null, page: 0 };
+const kept = { period: "all" as Period, search: "", kind: "", account: "", category: "", open: null as string | null, page: 0, sort: "" };
+
+/** What each column orders by; newest first when none is chosen. */
+const SORTS: Record<string, (t: FinanceTransaction) => SortKey> = {
+  date: (t) => t.date,
+  description: (t) => transactionLabel(t),
+  category: (t) => t.category?.trim(),
+  account: (t) => accountsText(t),
+  amount: (t) => (t.type === "transfer" && netEffect(t) === 0 ? t.amountBase : netEffect(t)),
+};
 
 function inPeriod(t: FinanceTransaction, period: Period): boolean {
   if (period === "all") return true;
@@ -96,7 +106,7 @@ export function mount(root: HTMLElement, item: string | null): () => void {
         <div data-slot="problem"></div>
         <div data-slot="summary"></div>
         <table class="ui-table money-table">
-          <thead><tr><th scope="col">Date</th><th scope="col">Description</th><th scope="col" class="ui-hide-medium">Category</th><th scope="col" class="ui-hide-narrow">Account</th><th scope="col"><span class="sr-only">Receipt</span></th><th scope="col" class="ui-number" data-slot="currency">EUR</th></tr></thead>
+          <thead><tr><th scope="col">${sortButton("date", "Date")}</th><th scope="col">${sortButton("description", "Description")}</th><th scope="col" class="ui-hide-medium">${sortButton("category", "Category")}</th><th scope="col" class="ui-hide-narrow">${sortButton("account", "Account")}</th><th scope="col"><span class="sr-only">Receipt</span></th><th scope="col" class="ui-number">${sortButton("amount", `<span data-slot="currency">EUR</span>`)}</th></tr></thead>
           <tbody></tbody>
         </table>
         <div data-slot="empty"></div>
@@ -118,12 +128,16 @@ export function mount(root: HTMLElement, item: string | null): () => void {
 
   const filtered = (): FinanceTransaction[] => {
     const words = plain(kept.search).split(/\s+/).filter(Boolean);
-    return (all ?? []).filter(
-      (t) =>
-        (!kept.kind || transactionKind(t) === kept.kind) &&
-        (!kept.account || t.accountId === kept.account || t.toAccountId === kept.account) &&
-        (!kept.category || (kept.category === NO_CATEGORY ? !t.category?.trim() : t.category === kept.category)) &&
-        matches(t, words),
+    return sortRows(
+      (all ?? []).filter(
+        (t) =>
+          (!kept.kind || transactionKind(t) === kept.kind) &&
+          (!kept.account || t.accountId === kept.account || t.toAccountId === kept.account) &&
+          (!kept.category || (kept.category === NO_CATEGORY ? !t.category?.trim() : t.category === kept.category)) &&
+          matches(t, words),
+      ),
+      kept.sort,
+      (column) => SORTS[column],
     );
   };
 
@@ -232,7 +246,9 @@ export function mount(root: HTMLElement, item: string | null): () => void {
       .map((t) => {
         const d = new Date(t.date);
         const day = byMonth ? d.toLocaleDateString(undefined, { weekday: "short", day: "numeric" }) : d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
-        const shown = day === before ? "" : day;
+        // A day said once while the rows go by date; out of that order every row says it.
+        const byDate = !kept.sort || kept.sort.startsWith("date:");
+        const shown = byDate && day === before ? "" : day;
         before = day;
         return rowHtml(t, shown);
       })
@@ -268,6 +284,14 @@ export function mount(root: HTMLElement, item: string | null): () => void {
     kept.search = search.value;
     look();
   });
+  wireSort(
+    view.querySelector("thead") as HTMLElement,
+    () => kept.sort,
+    (sort) => {
+      kept.sort = sort;
+      look();
+    },
+  );
   view.addEventListener("change", (event) => {
     const s = (event.target as HTMLElement).closest<HTMLSelectElement>("[data-filter]");
     if (!s) return;
@@ -276,7 +300,7 @@ export function mount(root: HTMLElement, item: string | null): () => void {
   });
   view.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
-    if (target.closest("a")) return;
+    if (target.closest("a, [data-sort]")) return;
     const period = target.closest<HTMLElement>("[data-period]")?.dataset.period;
     if (period) {
       kept.period = period;

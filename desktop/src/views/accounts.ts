@@ -20,6 +20,7 @@ import { parseNumber } from "../ui/form";
 import { mountItemPage } from "../ui/itemPage";
 import { listState } from "../ui/listState";
 import { button, emptyList, errorText, facts, problem } from "../ui/parts";
+import { sortButton, sortTables, wireTableSorts } from "../ui/sort";
 
 /* Accounts: all of them by what the money is for (to spend, put away,
    invested), then the institutions they belong to. An account opens as its
@@ -158,7 +159,7 @@ function mountList(root: HTMLElement): () => void {
       if (editing === r.id) {
         return `<tr class="ui-editing" data-root="${escapeHtml(r.id)}"><td><input class="ui-field" name="name" aria-label="Name" value="${escapeHtml(r.name)}" /></td><td>${escapeHtml(capital(r.kind))}</td><td class="ui-number">${leaves.length}</td><td class="ui-number">${money(balanceOf(leaves))}</td><td class="ui-row-actions"><div>${button({ label: "Cancel", action: "cancel" })}${button({ label: "Save", kind: "main", action: "save" })}</div></td></tr><tr class="ui-editing-errors"><td colspan="5" data-slot="error"></td></tr>`;
       }
-      return `<tr data-root="${escapeHtml(r.id)}"><td>${escapeHtml(r.name)}</td><td class="ui-note">${escapeHtml(capital(r.kind))}${r.source ? ` · ${escapeHtml(SOURCE_LABELS[r.source] ?? r.source)}` : ""}</td><td class="ui-number">${leaves.length}</td><td class="ui-number">${money(balanceOf(leaves))}</td><td class="ui-row-actions"><div>${button({ label: "Rename", action: "rename" })}</div></td></tr>`;
+      return `<tr data-root="${escapeHtml(r.id)}"><td>${escapeHtml(r.name)}</td><td class="ui-note">${escapeHtml(capital(r.kind))}${r.source ? ` · ${escapeHtml(SOURCE_LABELS[r.source] ?? r.source)}` : ""}</td><td class="ui-number">${leaves.length}</td><td class="ui-number" data-v="${balanceOf(leaves)}">${money(balanceOf(leaves))}</td><td class="ui-row-actions"><div>${button({ label: "Rename", action: "rename" })}</div></td></tr>`;
     };
     const fresh =
       editing === "new"
@@ -168,8 +169,8 @@ function mountList(root: HTMLElement): () => void {
     return `
       <section class="money-section" aria-label="Institutions">
         <header><h2>Institutions</h2></header>
-        <table class="ui-table">
-          <thead><tr><th scope="col">Name</th><th scope="col">Kind</th><th scope="col" class="ui-number">Accounts</th><th scope="col" class="ui-number">Total, ${escapeHtml(d.base)}</th><th class="ui-row-actions"><span class="sr-only">Actions</span></th></tr></thead>
+        <table class="ui-table" data-sorts="institutions">
+          <thead><tr><th scope="col">${sortButton("0", "Name")}</th><th scope="col">${sortButton("1", "Kind")}</th><th scope="col" class="ui-number">${sortButton("2", "Accounts")}</th><th scope="col" class="ui-number">${sortButton("3", `Total, ${escapeHtml(d.base)}`)}</th><th class="ui-row-actions"><span class="sr-only">Actions</span></th></tr></thead>
           <tbody>${fresh}${d.roots.map(row).join("")}</tbody>
         </table>
         ${loose.length ? `<p class="ui-note">Not under an institution: ${loose.map((a) => escapeHtml(a.name)).join(", ")}. Edit an account to file it under one.</p>` : ""}
@@ -203,6 +204,7 @@ function mountList(root: HTMLElement): () => void {
       <div class="ui-split" aria-hidden="true">${grouped.map(({ g, accounts }) => `<i style="flex: ${Math.max(balanceOf(accounts), 0)} 1 0.25rem; background: ${g.color}"></i>`).join("")}</div>
       ${grouped.map(({ g, accounts }) => stripHtml(d, g, accounts)).join("")}
       ${institutionsHtml(d)}`;
+    sortTables(view);
     for (const canvas of view.querySelectorAll<HTMLCanvasElement>("canvas[data-group]")) {
       const accounts = d.accounts.filter((a) => groupOf(a) === canvas.dataset.group);
       const points = balanceSeries(d.transactions, accounts, now - YEAR, now, 90);
@@ -284,10 +286,12 @@ function mountList(root: HTMLElement): () => void {
     if (!closed) render();
   };
 
+  const unsort = wireTableSorts(view);
   render();
   void load();
   return () => {
     closed = true;
+    unsort();
     stopEditing();
     charts.forEach((c) => c.destroy());
   };
@@ -346,13 +350,13 @@ function ledgerHtml({ account: a, money: m }: Loaded, trades: boolean): string {
     balance -= e;
     const other = t.type === "transfer" ? (t.accountId === a.id ? t.toAccountName : t.accountName) : null;
     const label = t.trade ? `${t.trade.side === "buy" ? "Bought" : "Sold"} ${t.trade.quantity ?? ""} ${t.trade.symbol}${t.trade.price !== null ? ` at ${t.trade.price}` : ""}` : t.note || t.category || capital(t.type);
-    return `<tr><td class="ui-note">${escapeHtml(new Date(t.date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }))}</td>
+    return `<tr><td class="ui-note" data-v="${t.date}">${escapeHtml(new Date(t.date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }))}</td>
       <td><a href="${escapeHtml(formatAddress({ view: "transactions", item: t.id }))}">${escapeHtml(label)}</a>${other && !t.trade ? `<small class="ui-note"> ${t.accountId === a.id ? "to" : "from"} ${escapeHtml(other)}</small>` : ""}</td>
       <td class="ui-note ui-hide-medium">${escapeHtml(t.category ?? "")}</td>
-      <td class="ui-number"><span class="money-amount money-${e > 0 ? "in" : e < 0 ? "out" : "move"}">${signed(e, cents)}</span></td>
-      ${trades ? "" : `<td class="ui-number ui-note">${money(after)}</td>`}</tr>`;
+      <td class="ui-number" data-v="${e}"><span class="money-amount money-${e > 0 ? "in" : e < 0 ? "out" : "move"}">${signed(e, cents)}</span></td>
+      ${trades ? "" : `<td class="ui-number ui-note" data-v="${after}">${money(after)}</td>`}</tr>`;
   });
-  return `<div class="money-scroll"><table class="ui-table"><thead><tr><th scope="col">Date</th><th scope="col">${trades ? "Trade" : "Description"}</th><th scope="col" class="ui-hide-medium">Category</th><th scope="col" class="ui-number">${escapeHtml(m.base)}</th>${trades ? "" : `<th scope="col" class="ui-number">Balance</th>`}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+  return `<div class="money-scroll"><table class="ui-table" data-sorts="ledger"><thead><tr><th scope="col">${sortButton("0", "Date")}</th><th scope="col">${sortButton("1", trades ? "Trade" : "Description")}</th><th scope="col" class="ui-hide-medium">${sortButton("2", "Category")}</th><th scope="col" class="ui-number">${sortButton("3", escapeHtml(m.base))}</th>${trades ? "" : `<th scope="col" class="ui-number">${sortButton("4", "Balance")}</th>`}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
 }
 
 function holdingsHtml({ account: a, money: m }: Loaded, opening: string | null): string {
@@ -362,7 +366,7 @@ function holdingsHtml({ account: a, money: m }: Loaded, opening: string | null):
     .map((p) => {
       const c = positionCells(p);
       const part = total && p.costBasis !== null && p.quantity > 0 ? `${Math.round((p.costBasis / total) * 100)}%` : "";
-      return `<tr data-symbol="${escapeHtml(p.symbol)}"><td>${escapeHtml(p.symbol)}</td><td class="ui-number">${part}</td><td class="ui-number">${escapeHtml(c.shares)}</td><td class="ui-number ui-hide-medium">${escapeHtml(c.averagePrice)}</td><td class="ui-number${c.needsOpening ? " ui-state-waiting" : ""}">${escapeHtml(c.cost)}</td><td class="ui-number ui-note ui-hide-narrow">${escapeHtml(c.realisedGain)}</td>
+      return `<tr data-symbol="${escapeHtml(p.symbol)}"><td>${escapeHtml(p.symbol)}</td><td class="ui-number" data-v="${part ? (p.costBasis ?? "") : ""}">${part}</td><td class="ui-number" data-v="${p.quantity}">${escapeHtml(c.shares)}</td><td class="ui-number ui-hide-medium" data-v="${p.quantity === 0 ? "" : (p.averagePrice ?? "")}">${escapeHtml(c.averagePrice)}</td><td class="ui-number${c.needsOpening ? " ui-state-waiting" : ""}" data-v="${p.quantity === 0 ? "" : (p.costBasis ?? "")}">${escapeHtml(c.cost)}</td><td class="ui-number ui-note ui-hide-narrow" data-v="${p.realisedGain ?? ""}">${escapeHtml(c.realisedGain)}</td>
         <td class="ui-row-actions"><div>${button({ label: p.opening || c.needsOpening ? "Opening" : "Add opening", action: "opening" })}${p.opening ? button({ label: "Clear", action: "clear-opening" }) : ""}</div></td></tr>`;
     })
     .join("");
@@ -381,7 +385,7 @@ function holdingsHtml({ account: a, money: m }: Loaded, opening: string | null):
         </form>`;
   return `
     ${holdingsBlocks(held, true)}
-    ${held.length ? `<div class="money-scroll"><table class="ui-table"><thead><tr><th scope="col">Symbol</th><th scope="col" class="ui-number">Part</th><th scope="col" class="ui-number">Shares</th><th scope="col" class="ui-number ui-hide-medium">Average price</th><th scope="col" class="ui-number">Paid</th><th scope="col" class="ui-number ui-hide-narrow">Gain from sales</th><th class="ui-row-actions"><span class="sr-only">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="ui-note">No trades booked into this account yet.</p>`}
+    ${held.length ? `<div class="money-scroll"><table class="ui-table" data-sorts="holdings"><thead><tr><th scope="col">${sortButton("0", "Symbol")}</th><th scope="col" class="ui-number">${sortButton("1", "Part")}</th><th scope="col" class="ui-number">${sortButton("2", "Shares")}</th><th scope="col" class="ui-number ui-hide-medium">${sortButton("3", "Average price")}</th><th scope="col" class="ui-number">${sortButton("4", "Paid")}</th><th scope="col" class="ui-number ui-hide-narrow">${sortButton("5", "Gain from sales")}</th><th class="ui-row-actions"><span class="sr-only">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="ui-note">No trades booked into this account yet.</p>`}
     <div>${form}</div>`;
 }
 
@@ -480,6 +484,7 @@ function mountAccount(root: HTMLElement, id: string): () => void {
         openingRelease?.();
         openingRelease = null;
         holdings.innerHTML = holdingsHtml(l, opening);
+        sortTables(holdings);
         const form = holdings.querySelector("form");
         if (!form) return;
         form.querySelector<HTMLInputElement>(opening ? "[name='quantity']" : "[name='symbol']")?.focus();
@@ -536,7 +541,9 @@ function mountAccount(root: HTMLElement, id: string): () => void {
           showHoldings(null);
         }
       });
+      const unsort = wireTableSorts(element);
       return () => {
+        unsort();
         openingRelease?.();
         chart?.destroy();
       };

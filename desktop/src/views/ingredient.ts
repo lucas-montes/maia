@@ -9,6 +9,7 @@ import { mountItemPage } from "../ui/itemPage";
 import { pageOf } from "../ui/listState";
 import { pagerHtml, wirePager } from "../ui/pager";
 import { button, errorText, facts, section } from "../ui/parts";
+import { showSort, sortButton, sortRows, wireSort, type SortKey } from "../ui/sort";
 import { figures, grams, loadIngredients, loadRecipes, loadStores, must, oneDecimal, shortDate, type StoreRow } from "./foodData";
 
 /** An ingredient with what its page shows around it. */
@@ -48,12 +49,29 @@ function priceRow(p: Page, price: IngredientPrice): string {
   </tr>`;
 }
 
+/** The prices table's order, kept while the app runs; newest first when none. */
+let pricesSort = "";
+const PRICE_SORTS = (p: Page): ((x: IngredientPrice) => SortKey)[] => [
+  (x) => x.recordedAt,
+  (x) => storeName(p, x.storeId),
+  (x) => x.price,
+  (x) => x.currencyCode,
+  (x) => x.packageGrams,
+  (x) => per100g(x),
+  (x) => (x.receiptId ? "Receipt" : x.sourceUrl ? "Link" : "By hand"),
+];
+
 function pricesTable(p: Page, page: number): string {
-  const sorted = [...p.ingredient.prices].sort((a, b) => b.recordedAt - a.recordedAt);
+  const sorts = PRICE_SORTS(p);
+  const sorted = sortRows(
+    [...p.ingredient.prices].sort((a, b) => b.recordedAt - a.recordedAt),
+    pricesSort,
+    (column) => sorts[Number(column)],
+  );
   const shown = pageOf(sorted, page, PRICES_PAGE);
   return `
     <table class="ui-table food-prices">
-      <thead><tr><th scope="col">Date</th><th scope="col">Store</th><th scope="col" class="ui-number">Price</th><th scope="col" class="ui-hide-narrow">Currency</th><th scope="col" class="ui-number ui-hide-narrow">Package</th><th scope="col" class="ui-number">Per 100 g</th><th scope="col" class="ui-hide-medium">From</th><th class="ui-row-actions"><span class="sr-only">Actions</span></th></tr></thead>
+      <thead><tr><th scope="col">${sortButton("0", "Date")}</th><th scope="col">${sortButton("1", "Store")}</th><th scope="col" class="ui-number">${sortButton("2", "Price")}</th><th scope="col" class="ui-hide-narrow">${sortButton("3", "Currency")}</th><th scope="col" class="ui-number ui-hide-narrow">${sortButton("4", "Package")}</th><th scope="col" class="ui-number">${sortButton("5", "Per 100 g")}</th><th scope="col" class="ui-hide-medium">${sortButton("6", "From")}</th><th class="ui-row-actions"><span class="sr-only">Actions</span></th></tr></thead>
       <tbody>${shown.shown.map((price) => priceRow(p, price)).join("")}</tbody>
     </table>
     ${sorted.length ? "" : `<p class="ui-note" data-slot="no-prices">No prices yet. Add one, or confirm a receipt that has it.</p>`}
@@ -310,13 +328,26 @@ export function mountIngredient(root: HTMLElement, id: string): () => void {
           format: (v) => v.toFixed(2),
         });
       let page = 0;
+      const prices = element.querySelector("[data-slot='prices']") as HTMLElement;
+      const draw = (to: number): void => {
+        page = to;
+        prices.innerHTML = pricesTable(p, to);
+        showSort(prices, pricesSort);
+      };
+      // While a price is being added, its row stays where it is: the order waits.
+      wireSort(
+        prices,
+        () => pricesSort,
+        (sort) => {
+          if (prices.querySelector(".ui-editing")) return showSort(prices, pricesSort);
+          pricesSort = sort;
+          draw(0);
+        },
+      );
       const onClick = (event: Event): void => {
         const target = (event.target as HTMLElement).closest<HTMLElement>("[data-action]");
         if (target?.dataset.action === "add-price") {
-          if (page !== 0) {
-            page = 0;
-            (element.querySelector("[data-slot='prices']") as HTMLElement).innerHTML = pricesTable(p, 0);
-          }
+          if (page !== 0) draw(0);
           addPrice(element, p, reload);
         }
       };
@@ -326,8 +357,7 @@ export function mountIngredient(root: HTMLElement, id: string): () => void {
         turn: (to) => {
           // A price being added stays where it is until it is saved or cancelled.
           if (element.querySelector(".ui-editing")) return;
-          page = to;
-          (element.querySelector("[data-slot='prices']") as HTMLElement).innerHTML = pricesTable(p, page);
+          draw(to);
         },
       });
       return () => {

@@ -99,15 +99,16 @@ export function mount(root: HTMLElement): () => void {
     load,
     text: (r) => [r.ingredient.name, r.ingredient.brand ?? ""].join(" "),
     columns: [
-      { title: "#", cell: (r) => `<span class="ui-note">${r.rank}</span>`, number: true },
-      { title: "Ingredient", cell: (r) => `<a href="${escapeHtml(formatAddress({ view: "ingredients", item: r.ingredient.id }))}">${escapeHtml(r.ingredient.name)}</a>` },
+      { title: "#", sort: (r) => r.rank, cell: (r) => `<span class="ui-note">${r.rank}</span>`, number: true },
+      { title: "Ingredient", sort: (r) => r.ingredient.name, cell: (r) => `<a href="${escapeHtml(formatAddress({ view: "ingredients", item: r.ingredient.id }))}">${escapeHtml(r.ingredient.name)}</a>` },
       {
         title: "Per 100 g of the nutrient",
+        sort: (r) => r.perNutrient,
         cell: (r) => `<span class="food-bar"><i style="width: ${Math.max(2, r.bar * 100).toFixed(1)}%"${r.rank > 3 ? ` class="food-bar-quiet"` : ""}></i><span>${money(r.perNutrient)}</span></span>`,
       },
-      { title: "In 100 g", cell: (r) => `<span class="ui-note">${oneDecimal(r.amount)} g</span>`, number: true, hide: "narrow" },
-      { title: "Per 100 g", cell: (r) => `<span class="ui-note">${r.per100g.toFixed(2)}</span>`, number: true, hide: "narrow" },
-      { title: "Cheapest, 3 months", cell: (r) => `<span class="ui-note">${escapeHtml(r.cheapestAt || "–")}</span>`, hide: "medium" },
+      { title: "In 100 g", sort: (r) => r.amount, cell: (r) => `<span class="ui-note">${oneDecimal(r.amount)} g</span>`, number: true, hide: "narrow" },
+      { title: "Per 100 g", sort: (r) => r.per100g, cell: (r) => `<span class="ui-note">${r.per100g.toFixed(2)}</span>`, number: true, hide: "narrow" },
+      { title: "Cheapest, 3 months", sort: (r) => r.cheapestAt || null, cell: (r) => `<span class="ui-note">${escapeHtml(r.cheapestAt || "–")}</span>`, hide: "medium" },
     ],
     filters: [
       { name: "nutrient", label: "Nutrient", options: () => NUTRIENTS.map(([value, words]) => [value, words]), match: (r, value) => r.nutrient === value },

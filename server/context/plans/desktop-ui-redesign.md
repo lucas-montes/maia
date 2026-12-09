@@ -44,6 +44,7 @@ details pane on Ingredients (D5) and the choice of Overview charts (D6).
 | D17 | Lists are paged | **decided** (2026-12-09): no list scrolls on without end. A list is a table in pages. Under it: the count ("21–40 of 152"), Previous, the first and last page and two on each side of the current one, Next, a "Go to page" box from 8 pages, and how many rows a page shows (10, 20 or 50; 20 at first, remembered per list). Beside the count above it: Previous, "Page 2 of 8", Next. Left and right arrows on the pager turn the page. Search and filters go back to page 1. A group that runs onto the next page starts it again, "continued". Every list page is paged, Transactions too; Exchange rates' "Load 100 more" goes with T19 |
 | D18 | Food pages | **decided** (round 11, 2026-12-09): Meals = round 11 A: today's kcal, the usual day, today's protein and this week's spend, calories per day (14 days) and spend per week (12 weeks), then every meal by day with each day's totals; a meal's page shows its foods with their share of the calories and cost; logged on the phone. Recipes, Ingredients, Prices and Stores as drawn in round 11: per 100 g of the finished dish and its cost per 100 g; an ingredient's prices by store as a chart, added in their own row; prices ranked per 100 g of a nutrient; a store's details beside its receipts and its latest prices. A cost that leaves out unpriced foods says "≥"; one with none priced is "–" |
 | D16 | Library pages | **decided** (round 9, 2026-12-09): Notes = A, a table; a note opens as its own page with Read / Write / Both (Markdown beside how it reads), its tags and voice clips, saved through the server, which rewrites its Markdown file. Links: in place; opening a link never marks it read, a Mark read / Mark unread button does; the list starts on "Not read". A link's tags stay loose words, apart from Tags. Tags: in place, renamed and colored, never deleted from the desktop |
+| D19 | Columns order the rows | **decided** (2026-12-09): a table's column names are buttons: pressed once the rows go up, again down, a third time back to the list's own order (▲/▼ beside the name, `aria-sort`). Rows with nothing to order by go last either way. Ordering goes back to page 1, holds while the app runs, and the list's groups (days, weeks) are not drawn while it is on; Meals' time then says the day. Receipts and Statements also filter by status, the last step done. Not ordered: trend sparklines, chips, tables whose order is their meaning (a receipt's lines, a statement's entries, sets, recipe parts). |
 
 | Group | Pages (current view id) |
 |---|---|
@@ -420,6 +421,14 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
     and 800 px or at 125%.
   - Left for T22: `transactionsAtom`, `accountsAtom`, `financeAccountBalance` and
     `finance_account_balance` are unused now.
+- [ ] T25: `Order every table by its columns` (status:in progress, built 2026-12-09, waiting for the user's review). D19 in
+  `ui/sort.ts`: `sortRows` (blank last, stable, words by their numbers), `sortButton`, `wireSort` for tables drawn
+  from data (`listPage` and `queuePage` columns' `sort`, Transactions, the store's receipts, the ingredient's
+  prices), and `wireTableSorts`/`sortTables` for tables drawn whole (`data-sorts`, each cell's `data-v`):
+  Accounts' institutions, an account's transactions and holdings, an exercise's workouts, a store's prices.
+  `queuePage`'s `status` choice. Exchange rates and Simulations wait for T19. Dependencies: T24
+  - Evidence: sort tests; headless: Stores, Meals (groups off, day in the time), Transactions, institutions,
+    Receipts' status filter and order.
 - [ ] T19: `Convert Simulations and Exchange rates` (status:todo). Dependencies: T09
 - [ ] T20: `Convert Calendar and Goals` (status:todo). Dependencies: T04
 

@@ -88,14 +88,14 @@ export function mount(root: HTMLElement, item: string | null): () => void {
     above: { html: calendarHtml },
     text: (w) => [w.name, w.templateName ?? ""].join(" "),
     columns: [
-      { title: "Date", cell: (w) => `<span class="ui-note">${escapeHtml(dayDate(w.date))}</span>` },
-      { title: "Workout", cell: (w) => `${escapeHtml(w.name || "Workout")}${unfinished(w) ? ` ${stateLabel("waiting", "Not finished")}` : ""}` },
-      { title: "Template", cell: (w) => `<span class="ui-note">${escapeHtml(w.templateName ?? "No template")}</span>`, hide: "medium" },
-      { title: "Exercises", cell: (w) => String(w.exercises), number: true, hide: "narrow" },
-      { title: "Sets", cell: (w) => setsText(w), number: true },
-      { title: "Time", cell: (w) => escapeHtml(durationText(minutesOf(w))), number: true, hide: "narrow" },
-      { title: "Volume", cell: (w) => escapeHtml(amountText(w)), number: true },
-      { title: "kcal", cell: (w) => (w.kcal === null ? `<span class="ui-note" title="Not estimated: an exercise has no MET, or the time or a body weight is missing">–</span>` : Math.round(w.kcal).toLocaleString()), number: true, hide: "narrow" },
+      { title: "Date", sort: (w) => w.date, cell: (w) => `<span class="ui-note">${escapeHtml(dayDate(w.date))}</span>` },
+      { title: "Workout", sort: (w) => w.name || "Workout", cell: (w) => `${escapeHtml(w.name || "Workout")}${unfinished(w) ? ` ${stateLabel("waiting", "Not finished")}` : ""}` },
+      { title: "Template", sort: (w) => w.templateName, cell: (w) => `<span class="ui-note">${escapeHtml(w.templateName ?? "No template")}</span>`, hide: "medium" },
+      { title: "Exercises", sort: (w) => w.exercises, cell: (w) => String(w.exercises), number: true, hide: "narrow" },
+      { title: "Sets", sort: (w) => w.setsDone, cell: (w) => setsText(w), number: true },
+      { title: "Time", sort: (w) => minutesOf(w), cell: (w) => escapeHtml(durationText(minutesOf(w))), number: true, hide: "narrow" },
+      { title: "Volume", sort: (w) => (w.volumeKg > 0 ? w.volumeKg : null), cell: (w) => escapeHtml(amountText(w)), number: true },
+      { title: "kcal", sort: (w) => w.kcal, cell: (w) => (w.kcal === null ? `<span class="ui-note" title="Not estimated: an exercise has no MET, or the time or a body weight is missing">–</span>` : Math.round(w.kcal).toLocaleString()), number: true, hide: "narrow" },
     ],
     filters: [
       {

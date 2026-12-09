@@ -28,12 +28,13 @@ export function mount(root: HTMLElement): () => void {
       {
         title: "Link",
         field: "title",
+        sort: (u) => u.title || linkHost(u.url),
         cell: (u) => `<span class="lib-link">${u.is_new ? `<i class="lib-new" role="img" aria-label="Not read"></i>` : `<i class="lib-new is-read" aria-hidden="true"></i>`}<span>${escapeHtml(u.title || linkHost(u.url))}</span></span>`,
       },
-      { title: "Address", field: "url", cell: (u) => `<span class="ui-note lib-host" title="${escapeHtml(u.url)}">${escapeHtml(linkHost(u.url))}</span>` },
-      { title: "Tags", field: "tags", cell: (u) => `<span class="lib-chips">${parseTags(u.tags).map((t) => `<span class="lib-chip">${escapeHtml(t)}</span>`).join("")}</span>`, hide: "narrow" },
-      { title: "From", cell: (u) => `<span class="ui-note">${escapeHtml(linkSource(u.source))}</span>`, hide: "medium" },
-      { title: "Saved", cell: (u) => `<span class="ui-note">${escapeHtml(shortWhen(Number(u.created_at)))}</span>`, number: true, hide: "narrow" },
+      { title: "Address", sort: (u) => linkHost(u.url), field: "url", cell: (u) => `<span class="ui-note lib-host" title="${escapeHtml(u.url)}">${escapeHtml(linkHost(u.url))}</span>` },
+      { title: "Tags", sort: (u) => parseTags(u.tags).join(", "), field: "tags", cell: (u) => `<span class="lib-chips">${parseTags(u.tags).map((t) => `<span class="lib-chip">${escapeHtml(t)}</span>`).join("")}</span>`, hide: "narrow" },
+      { title: "From", sort: (u) => linkSource(u.source), cell: (u) => `<span class="ui-note">${escapeHtml(linkSource(u.source))}</span>`, hide: "medium" },
+      { title: "Saved", sort: (u) => Number(u.created_at), cell: (u) => `<span class="ui-note">${escapeHtml(shortWhen(Number(u.created_at)))}</span>`, number: true, hide: "narrow" },
     ],
     filters: [
       {

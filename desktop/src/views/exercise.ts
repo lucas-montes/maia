@@ -1,10 +1,11 @@
 import { formatAddress } from "../lib/address";
 import { api, type ExerciseDetail, type TrainedWorkout } from "../lib/api";
 import { escapeHtml } from "../lib/dom";
-import { bestEver, bestSet, changeText, measureOf, progress, questions, setText, shortSetText, sixMonthsBefore, textList, valueText, volumeKg, type Measure } from "../lib/exerciseHistory";
+import { bestEver, bestSet, changeText, setValue, measureOf, progress, questions, setText, shortSetText, sixMonthsBefore, textList, valueText, volumeKg, type Measure } from "../lib/exerciseHistory";
 import { datedLine } from "../ui/chart";
 import { mountItemPage } from "../ui/itemPage";
 import { button, emptyList, errorText, facts } from "../ui/parts";
+import { sortButton, wireTableSorts } from "../ui/sort";
 
 const BEST: Record<Measure, string> = { weight: "Heaviest set", distance: "Longest distance", time: "Longest time", reps: "Most repetitions" };
 
@@ -76,10 +77,10 @@ function workoutRow(w: TrainedWorkout, measure: Measure): string {
   const sets = w.sets.map((s) => `<span${s === top ? ` class="is-top"` : ""}>${escapeHtml(shortSetText(s, measure))}</span>`).join("");
   const year = new Date(w.date).getFullYear() !== new Date().getFullYear();
   return `<tr>
-    <td>${escapeHtml(new Date(w.date).toLocaleDateString(undefined, { day: "numeric", month: "short", ...(year ? { year: "numeric" } : {}) }))}</td>
+    <td data-v="${w.date}">${escapeHtml(new Date(w.date).toLocaleDateString(undefined, { day: "numeric", month: "short", ...(year ? { year: "numeric" } : {}) }))}</td>
     <td class="ui-hide-narrow"><a class="ui-note" href="${escapeHtml(formatAddress({ view: "workouts", item: w.id }))}">${escapeHtml(w.name || "Workout")}</a></td>
-    <td><div class="exercise-sets">${sets}</div></td>
-    ${measure === "weight" ? `<td class="ui-number">${Math.round(volumeKg(w.sets)).toLocaleString()} kg</td>` : ""}
+    <td data-v="${top ? (setValue(top, measure) ?? "") : ""}"><div class="exercise-sets">${sets}</div></td>
+    ${measure === "weight" ? `<td class="ui-number" data-v="${volumeKg(w.sets)}">${Math.round(volumeKg(w.sets)).toLocaleString()} kg</td>` : ""}
   </tr>`;
 }
 
@@ -107,8 +108,8 @@ function trained(e: ExerciseDetail): string {
       }
       <div>
         <h2>Workouts</h2>
-        <table class="ui-table">
-          <thead><tr><th scope="col">Date</th><th scope="col" class="ui-hide-narrow">Workout</th><th scope="col">${measure === "weight" ? "Sets, kg × reps" : "Sets"}</th>${measure === "weight" ? `<th scope="col" class="ui-number">Volume</th>` : ""}</tr></thead>
+        <table class="ui-table" data-sorts="exercise-workouts">
+          <thead><tr><th scope="col">${sortButton("0", "Date")}</th><th scope="col" class="ui-hide-narrow">${sortButton("1", "Workout")}</th><th scope="col">${sortButton("2", measure === "weight" ? "Sets, kg × reps" : "Sets")}</th>${measure === "weight" ? `<th scope="col" class="ui-number">${sortButton("3", "Volume")}</th>` : ""}</tr></thead>
           <tbody>${e.workouts.map((w) => workoutRow(w, measure)).join("")}</tbody>
         </table>
       </div>
@@ -146,7 +147,9 @@ export function mountExercise(root: HTMLElement, id: string): () => void {
           to,
           format: (v) => valueText(v, measure),
         });
+      const unsort = wireTableSorts(element);
       return () => {
+        unsort();
         gone = true;
         chart?.destroy();
       };

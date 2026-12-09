@@ -54,14 +54,14 @@ export function mount(root: HTMLElement, item: string | null): () => void {
     },
     text: (i) => [i.name, i.brand ?? "", i.barcode ?? ""].join(" "),
     columns: [
-      { title: "Ingredient", cell: (i) => `${escapeHtml(i.name)}${i.brand ? ` <span class="ui-note">${escapeHtml(i.brand)}</span>` : ""}${i.is_archived ? ` ${stateLabel("waiting", "Archived")}` : ""}` },
-      { title: "kcal", cell: (i) => whole(i.calories_per100g), number: true },
-      { title: "Protein", cell: (i) => `<span class="ui-note">${oneDecimal(i.protein_per100g)}</span>`, number: true, hide: "narrow" },
-      { title: "Carbs", cell: (i) => `<span class="ui-note">${oneDecimal(i.carbs_per100g)}</span>`, number: true, hide: "medium" },
-      { title: "Fat", cell: (i) => `<span class="ui-note">${oneDecimal(i.fat_per100g)}</span>`, number: true, hide: "medium" },
-      { title: "Latest / 100 g", cell: latest, number: true },
+      { title: "Ingredient", sort: (i) => i.name, cell: (i) => `${escapeHtml(i.name)}${i.brand ? ` <span class="ui-note">${escapeHtml(i.brand)}</span>` : ""}${i.is_archived ? ` ${stateLabel("waiting", "Archived")}` : ""}` },
+      { title: "kcal", sort: (i) => i.calories_per100g, cell: (i) => whole(i.calories_per100g), number: true },
+      { title: "Protein", sort: (i) => i.protein_per100g, cell: (i) => `<span class="ui-note">${oneDecimal(i.protein_per100g)}</span>`, number: true, hide: "narrow" },
+      { title: "Carbs", sort: (i) => i.carbs_per100g, cell: (i) => `<span class="ui-note">${oneDecimal(i.carbs_per100g)}</span>`, number: true, hide: "medium" },
+      { title: "Fat", sort: (i) => i.fat_per100g, cell: (i) => `<span class="ui-note">${oneDecimal(i.fat_per100g)}</span>`, number: true, hide: "medium" },
+      { title: "Latest / 100 g", sort: (i) => latestPrice(i.prices)?.per100g, cell: latest, number: true },
       { title: "Price, 12 months", cell: trend, number: true, hide: "narrow" },
-      { title: "Cheapest, 3 months", cell: cheapest, hide: "medium" },
+      { title: "Cheapest, 3 months", sort: (i) => { const p = cheapestSince(i.prices, Date.now() - 90 * DAY_MS); return p ? (stores.get(p.storeId) ?? "") : null; }, cell: cheapest, hide: "medium" },
     ],
     filters: [
       {

@@ -6,7 +6,7 @@ import { listState } from "../../ui/listState";
 import { notice, problem, type ButtonSpec } from "../../ui/parts";
 import { askFields } from "../../ui/picker";
 import { mountQueuePage } from "../../ui/queuePage";
-import { progressHead, progressHtml } from "../../ui/review";
+import { progressHead, progressHtml, reached } from "../../ui/review";
 import { addFiles, guessSource, importAll, loadFeed, loadFiles, readFeed, scanFolders, SOURCES } from "./data";
 
 /** The server reads new files by itself; this is how often the list looks. */
@@ -41,10 +41,10 @@ export function mountStatementList(root: HTMLElement): () => void {
     id: (row) => row.key,
     text: (row) => [row.name, row.institution, sourceName(row.source), row.period, ...row.statements.map((s) => `${s.accountName} ${s.accountNumber ?? ""}`)].join(" "),
     columns: [
-      { title: "File", cell: (row) => `${escapeHtml(row.name)}<br><small class="rv-quiet">${escapeHtml(sourceName(row.source))}${row.statements.length > 1 ? `, ${row.statements.length} accounts` : ""}</small>` },
-      { title: "Period", cell: (row) => escapeHtml(row.period), className: "rv-date ui-hide-narrow" },
-      { title: "Entries", cell: (row) => row.entries.toLocaleString(), className: "ui-number" },
-      { title: progressHead(FILE_STEPS), className: "rv-steps-cell", cell: (row) => progressHtml(FILE_STEPS, row.steps) },
+      { title: "File", sort: (row) => row.name, cell: (row) => `${escapeHtml(row.name)}<br><small class="rv-quiet">${escapeHtml(sourceName(row.source))}${row.statements.length > 1 ? `, ${row.statements.length} accounts` : ""}</small>` },
+      { title: "Period", cell: (row) => escapeHtml(row.period), sort: (row) => row.statements.map((s) => s.periodStart ?? "").sort()[0], className: "rv-date ui-hide-narrow" },
+      { title: "Entries", cell: (row) => row.entries.toLocaleString(), sort: (row) => row.entries, className: "ui-number" },
+      { title: progressHead(FILE_STEPS), className: "rv-steps-cell", cell: (row) => progressHtml(FILE_STEPS, row.steps), sort: (row) => reached(row.steps) },
       { title: "Now", cell: (row) => `<span class="${row.nowState ? `ui-state-${row.nowState}` : "rv-quiet"}">${escapeHtml(row.now)}</span>` },
     ],
     stages: [
@@ -52,6 +52,7 @@ export function mountStatementList(root: HTMLElement): () => void {
       { key: "imported", label: "Imported", state: "done", match: (row) => row.stage === "imported" },
       { key: "ignored", label: "Ignored", match: (row) => row.stage === "ignored" },
     ],
+    status: { names: FILE_STEPS, of: (row) => row.steps },
     next: nextStep,
     actions: [
       { label: "Read Trading 212 now", action: "feed" },

@@ -5,6 +5,7 @@ import { confirmDialog } from "../lib/overlay";
 import type { ViewId } from "../lib/stores";
 import { cellField, rawValues, readValues, showErrors, type Field, type Values } from "./form";
 import { listState, matches, PAGE, PAGE_SIZES, pageOf, setPageSize } from "./listState";
+import { sortButton, sortRows, wireSort, type SortKey } from "./sort";
 import { pagerHtml, pagerTopHtml, wirePager } from "./pager";
 import { button, emptyList, errorText, phoneNote, problem, type ButtonSpec } from "./parts";
 
@@ -18,6 +19,8 @@ export interface Column<T> {
   hide?: "narrow" | "medium";
   /** In-place lists: the field this column becomes while its row is edited. */
   field?: string;
+  /** Makes the column's name a button that orders the rows by this. */
+  sort?: (row: T) => SortKey;
 }
 
 export interface Filter<T> {
@@ -117,7 +120,7 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
       </div>
       <div data-slot="problem"></div>
       <table class="ui-table">
-        <thead><tr>${page.columns.map((c) => `<th scope="col" class="${cellClass(c)}">${escapeHtml(c.title)}</th>`).join("")}${tools ? `<th class="ui-row-actions"><span class="sr-only">Actions</span></th>` : ""}</tr></thead>
+        <thead><tr>${page.columns.map((c, i) => `<th scope="col" class="${cellClass(c)}">${c.sort ? sortButton(String(i), escapeHtml(c.title)) : escapeHtml(c.title)}</th>`).join("")}${tools ? `<th class="ui-row-actions"><span class="sr-only">Actions</span></th>` : ""}</tr></thead>
         <tbody></tbody>
       </table>
       <div data-slot="pager"></div>
@@ -131,11 +134,17 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
 
   // ---- Rows ----
 
+  // A chosen order puts the rows out of their groups, so the groups are not drawn.
+  const sorted = (): boolean => !!state.filters.sort && !!page.columns[Number(state.filters.sort.split(":")[0])]?.sort;
   const visible = (): T[] =>
-    (state.rows ?? []).filter(
-      (row) =>
-        (page.filters ?? []).every((f) => !state.filters[f.name] || f.match(row, state.filters[f.name])) &&
-        (!state.search.trim() || matches(page.text(row), state.search.trim())),
+    sortRows(
+      (state.rows ?? []).filter(
+        (row) =>
+          (page.filters ?? []).every((f) => !state.filters[f.name] || f.match(row, state.filters[f.name])) &&
+          (!state.search.trim() || matches(page.text(row), state.search.trim())),
+      ),
+      state.filters.sort ?? "",
+      (column) => page.columns[Number(column)]?.sort,
     );
 
   const rowHtml = (row: T): string => {
@@ -184,11 +193,12 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
     if (paging) state.page = paging.page;
     // A group that began on the page before starts this one again, so said.
     const before = paging && paging.page > 0 ? rows[paging.page * state.size - 1] : undefined;
-    let group: string | null = before === undefined ? null : (page.group?.(before)?.key ?? null);
+    const grouping = sorted() ? undefined : page.group;
+    let group: string | null = before === undefined ? null : (grouping?.(before)?.key ?? null);
     let first = true;
     body.innerHTML = (paging ? paging.shown : rows.slice(0, state.drawn))
       .map((row) => {
-        const g = page.group?.(row) ?? null;
+        const g = grouping?.(row) ?? null;
         const goesOn = first && g !== null && g.key === group;
         first = false;
         const heading = goesOn ? groupHtml({ ...g, title: `${g.title}, continued` }) : g && g.key !== group ? groupHtml(g) : "";
@@ -247,6 +257,14 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
     state.search = search.value;
     look();
   });
+  wireSort(
+    view.querySelector("thead") as HTMLElement,
+    () => state.filters.sort ?? "",
+    (sort) => {
+      state.filters.sort = sort;
+      look();
+    },
+  );
   view.addEventListener("change", (event) => {
     const select = (event.target as HTMLElement).closest<HTMLSelectElement>("[data-filter]");
     if (!select) return;
