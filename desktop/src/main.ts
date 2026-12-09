@@ -24,7 +24,13 @@ window.addEventListener("DOMContentLoaded", () => {
 
   initOverlays();
   mountShell(appRoot);
-  startRouter(appRoot.querySelector("[data-slot='outlet']") as HTMLElement, routes);
+  const outlet = appRoot.querySelector("[data-slot='outlet']") as HTMLElement;
+  if (import.meta.env.DEV) {
+    // The shared parts on made-up data, at #/parts.
+    void import("./ui/demo").then(({ demoRoutes }) => startRouter(outlet, { ...routes, ...demoRoutes }));
+  } else {
+    startRouter(outlet, routes);
+  }
 
   // Warm the shell data. These are the only invokes outside lib/api.ts — they
   // exist so the shell is alive before any view loads.

@@ -1,0 +1,328 @@
+/* The shared parts (src/ui). Widths follow the main area, not the window, so a
+   drawer beside it needs no changes here. */
+
+@layer components {
+  .app-main {
+    container: main / inline-size;
+  }
+
+  .ui-page {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ui-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    min-height: 2.5rem;
+  }
+  .ui-head h1 {
+    margin: 0;
+    min-width: 0;
+    font-size: 1.125rem;
+    line-height: 1.5rem;
+    font-weight: 600;
+  }
+  .ui-path {
+    display: flex;
+    gap: 0.5rem;
+    overflow-wrap: anywhere;
+  }
+  .ui-path a,
+  .ui-path [aria-hidden] {
+    color: var(--p-muted);
+    font-weight: 400;
+  }
+  .ui-path a:hover {
+    color: var(--p-fg);
+    text-decoration: underline;
+  }
+  .ui-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .ui-note,
+  .ui-count {
+    color: var(--p-muted);
+  }
+
+  /* ---- Buttons ---- */
+
+  .ui-button {
+    height: 2rem;
+    padding: 0 0.875rem;
+    border: 1px solid transparent;
+    border-radius: 0.5rem;
+    background: var(--p-surface2);
+    color: var(--p-fg);
+    font-size: 0.875rem;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .ui-button:hover:enabled {
+    background: color-mix(in oklab, var(--p-surface2) 85%, var(--p-fg));
+  }
+  .ui-button-main {
+    background: var(--p-accent);
+    color: var(--p-on-accent);
+    font-weight: 600;
+  }
+  .ui-button-main:hover:enabled {
+    background: color-mix(in oklab, var(--p-accent) 85%, var(--p-fg));
+  }
+  .ui-button-danger {
+    border-color: var(--p-danger);
+    background: transparent;
+    color: var(--p-danger-text);
+  }
+  .ui-button-danger:hover:enabled {
+    background: var(--p-danger);
+    color: var(--p-on-danger);
+  }
+  .ui-button:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  /* ---- Fields ---- */
+
+  .ui-field {
+    width: 100%;
+    min-width: 0;
+    height: 2rem;
+    padding: 0 0.75rem;
+    border: 1px solid transparent;
+    border-radius: 0.5rem;
+    background-color: var(--p-surface);
+    color: var(--p-fg);
+    font-size: 0.875rem;
+  }
+  select.ui-field {
+    padding-right: 2rem;
+  }
+  textarea.ui-field {
+    height: auto;
+    padding-block: 0.375rem;
+  }
+  .ui-field::placeholder {
+    color: var(--p-muted);
+    opacity: 1;
+  }
+  .ui-field:focus-visible {
+    outline: 2px solid var(--p-accent);
+    outline-offset: 0;
+  }
+  .ui-field[aria-invalid] {
+    border-color: var(--p-danger);
+  }
+  .ui-labelled {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .ui-error,
+  .ui-editing-errors td,
+  .ui-problem {
+    color: var(--p-danger-text);
+  }
+  .ui-error:empty {
+    display: none;
+  }
+  .ui-problem {
+    padding: 0.625rem 0.75rem;
+    border: 1px solid var(--p-danger);
+    border-radius: 0.5rem;
+  }
+
+  /* ---- List ---- */
+
+  .ui-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .ui-filters .ui-field {
+    width: auto;
+  }
+  .ui-filters input.ui-field {
+    flex: 0 1 18rem;
+  }
+  .ui-count {
+    margin-left: auto;
+  }
+
+  .ui-table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  .ui-table th {
+    position: sticky;
+    top: -1rem; /* over the padding of .app-main-scroll */
+    z-index: 1;
+    height: 2rem;
+    padding: 0 0.75rem;
+    background: var(--p-bg);
+    box-shadow: inset 0 -1px 0 var(--p-hairline);
+    color: var(--p-muted);
+    font-weight: 400;
+    text-align: left;
+    white-space: nowrap;
+  }
+  .ui-table td {
+    height: 2.25rem;
+    padding: 0 0.75rem;
+    overflow-wrap: anywhere;
+  }
+  .ui-table .ui-number {
+    text-align: right;
+    white-space: nowrap;
+  }
+  .ui-table td:first-child {
+    border-radius: 0.375rem 0 0 0.375rem;
+    font-weight: 500;
+  }
+  .ui-table td:last-child {
+    border-radius: 0 0.375rem 0.375rem 0;
+  }
+  .ui-table tbody tr:hover,
+  .ui-table tbody tr:focus-within {
+    background: var(--p-surface);
+  }
+  .ui-opens {
+    cursor: pointer;
+  }
+  .ui-row-actions {
+    width: 1%;
+  }
+  .ui-row-actions > div {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+  }
+  /* Every row keeps the height its buttons need, so showing them moves nothing. */
+  tr:not(.ui-editing):not(:hover):not(:focus-within) > .ui-row-actions > div {
+    opacity: 0;
+  }
+  .ui-table tbody .ui-editing,
+  .ui-table tbody .ui-editing-errors {
+    background: var(--p-surface);
+  }
+  .ui-editing td {
+    height: 3rem;
+    padding: 0 0.25rem;
+  }
+  .ui-editing .ui-field {
+    background-color: var(--p-bg);
+    border-color: var(--p-hairline);
+  }
+  .ui-editing .ui-field-number {
+    text-align: right;
+  }
+  .ui-editing-errors td:empty {
+    display: none;
+  }
+
+  @container main (max-width: 56rem) {
+    .ui-hide-medium {
+      display: none;
+    }
+  }
+  @container main (max-width: 44rem) {
+    .ui-hide-narrow {
+      display: none;
+    }
+  }
+
+  .ui-empty {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 1.5rem;
+    border-radius: 0.75rem;
+    background: var(--p-surface);
+  }
+
+  /* ---- Item ---- */
+
+  .ui-details {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+    align-items: start;
+    gap: 1.25rem;
+  }
+  .ui-section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+  .ui-section > header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 2rem;
+  }
+  .ui-section h2 {
+    margin: 0;
+    color: var(--p-muted);
+    font-weight: 600;
+  }
+  .ui-facts {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.5rem 1rem;
+    margin: 0;
+    padding: 0.75rem 1rem;
+    border-radius: 0.75rem;
+    background: var(--p-surface);
+  }
+  .ui-facts dd {
+    margin: 0;
+    text-align: right;
+    overflow-wrap: anywhere;
+  }
+  .ui-item form {
+    display: contents;
+  }
+  .ui-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    max-width: 36rem;
+  }
+  .ui-remove {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    max-width: 36rem;
+    margin-top: 1rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--p-hairline);
+  }
+
+  /* ---- States ---- */
+
+  .ui-state-done {
+    color: var(--p-success-text);
+  }
+  .ui-state-waiting {
+    color: var(--p-warning-text);
+  }
+  .ui-state-failed {
+    color: var(--p-danger-text);
+  }
+  .ui-state-busy {
+    color: var(--p-muted);
+  }
+}

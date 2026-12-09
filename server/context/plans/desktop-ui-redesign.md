@@ -226,7 +226,7 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
   - Verify: headless: visit a view five times, one click fires one action.
   - Completed: 2026-12-09. `lib/address.ts`, `router.ts`. Converted lists keep their search and filters through T04's list state.
   - Evidence: Headless run: six visits to Stores and one click give one request; receipts, ingredients, stores and transactions open by address; back and forward work. The list's scroll position is checked with the shared list page in T04.
-- [ ] T04: `Build the shared parts` (status:todo)
+- [ ] T04: `Build the shared parts` (status:built, waiting for the user's review)
   - Scope: In: list page, item page, form, in-place row, field, buttons, state label, empty list,
     "Edit on the phone"; keyboard, narrow-width and unsaved-change behavior; room for
     the drawer. Out: converting views, the drawer itself.
@@ -234,6 +234,11 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
   - Done when: a test page shows every part, with one large and one small item, and the
     user has tried it. **Stop here for review.**
   - Verify: unit tests for previous/next and unsaved changes; headless check.
+  - Built: 2026-12-09. `src/ui/` (`listPage`, `itemPage`, `form`, `parts`), `styles/parts.css`,
+    `lib/leave.ts`. The test page is `#/parts` in a development build only (`ui/demo.ts`).
+  - Evidence: 20 unit tests; 35 checks in a live browser (opening, going back to the same
+    scroll position and filters, previous/next, errors, a failed save, unsaved changes, in-place rows);
+    no overflow at 1440 px with a 380 px drawer, at 800 px, and at 125% zoom.
 - [ ] T05: `Regroup the sidebar` (status:todo)
   - Scope: In: one list of pages that gives groups, names and titles (Statements
     and Simulations are titled "Maia" today); open groups; counts of work waiting
@@ -315,7 +320,7 @@ result before and after.
   - Done when: the entry is valid and the app opens at a size that fits a list page.
   - Verify: `desktop-file-validate`; `nix build .#maia-desktop`.
 - [ ] T22: `Validate and clean up` (status:todo)
-  - Scope: In: remove the old color names, unused styles and helpers; run every
+  - Scope: In: remove the old color names, unused styles and helpers, and `ui/demo.ts`; run every
     acceptance check; replace `ui-rebuild/shell-and-screens.md` with a current
     description of the shell, the standard and the palettes; rewrite
     `desktop/README.md`, which still describes browser storage; update `context-map.md`.

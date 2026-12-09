@@ -1,4 +1,5 @@
 import { formatAddress, parseAddress, type Address } from "./lib/address";
+import { hasUnsaved, mayLeave } from "./lib/leave";
 import { routeAtom, type ViewId } from "./lib/stores";
 
 export interface ViewModule {
@@ -24,9 +25,25 @@ export function startRouter(outlet: HTMLElement, routes: Record<ViewId, ViewModu
   /** Where each list was scrolled to when one of its items was opened. */
   const scrolledTo = new Map<ViewId, number>();
 
-  const apply = (): void => {
+  let asking = false;
+
+  const onAddress = async (): Promise<void> => {
     const next = parseAddress(window.location.hash, views) ?? { view: "dashboard", item: null };
     if (current && formatAddress(current) === formatAddress(next)) return;
+    if (current && hasUnsaved()) {
+      // Stay while asking, and go only on a yes.
+      window.history.replaceState(null, "", formatAddress(current));
+      if (asking) return;
+      asking = true;
+      const leave = await mayLeave();
+      asking = false;
+      if (leave) window.location.hash = formatAddress(next);
+      return;
+    }
+    open(next);
+  };
+
+  const open = (next: Address): void => {
     const previous = current;
     if (previous && previous.item === null) scrolledTo.set(previous.view, outlet.scrollTop);
     current = next;
@@ -46,8 +63,8 @@ export function startRouter(outlet: HTMLElement, routes: Record<ViewId, ViewModu
     if (backToList) restoreScroll(outlet, root, scrolledTo.get(next.view) ?? 0);
   };
 
-  window.addEventListener("hashchange", apply);
-  apply();
+  window.addEventListener("hashchange", () => void onAddress());
+  void onAddress();
 }
 
 /** Scrolls back to `top` as soon as the list is long enough, which can take a

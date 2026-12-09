@@ -61,6 +61,7 @@ function openDialog(
     document.body.appendChild(root);
   }
   root.innerHTML = "";
+  const before = document.activeElement as HTMLElement | null;
   const dialog = el(`
     <dialog class="modal modal-open">
       <div class="modal-box ${choices.length ? "max-w-lg" : "max-w-sm"}">
@@ -68,8 +69,8 @@ function openDialog(
         <p class="py-4 text-sm text-ink-400"></p>
         <div class="max-h-72 space-y-2 overflow-auto" data-x="choices"></div>
         <div class="modal-action">
-          <button class="btn btn-ghost btn-sm" data-x="cancel">Cancel</button>
-          <button class="btn ${kind} btn-sm" data-x="confirm"></button>
+          <button class="ui-button" data-x="cancel">Cancel</button>
+          <button class="ui-button ${kind === "btn-error" ? "ui-button-danger" : "ui-button-main"}" data-x="confirm"></button>
         </div>
       </div>
       <form method="dialog" class="modal-backdrop"><button>close</button></form>
@@ -93,6 +94,7 @@ function openDialog(
   return new Promise((resolve) => {
     const done = (v: string[] | null) => {
       dialog.remove();
+      before?.focus();
       document.removeEventListener("keydown", onKey, true);
       resolve(v);
     };

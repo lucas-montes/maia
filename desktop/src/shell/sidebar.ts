@@ -12,6 +12,7 @@ interface NavItem {
 
 const TOP_LEVEL: NavItem[] = [
   { view: "dashboard", label: "Dashboard", icon: "gauge" },
+  ...(import.meta.env.DEV ? [{ view: "parts" as ViewId, label: "Parts (development)", icon: "beaker" }] : []),
 ];
 
 const GROUPS: { name: string; icon: string; items: NavItem[] }[] = [

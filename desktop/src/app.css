@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./styles/tokens.css";
+@import "./styles/parts.css";
 
 @plugin "daisyui" {
   themes: false;
@@ -125,7 +126,7 @@
      account footer) ---- */
 
   .app-body {
-    @apply grid h-screen min-h-0 grid-cols-[auto_1fr];
+    @apply grid h-screen min-h-0 grid-cols-[auto_minmax(0,1fr)_auto];
   }
 
   .app-sidebar {
