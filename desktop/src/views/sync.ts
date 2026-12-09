@@ -1,124 +1,82 @@
 import QRCode from "qrcode";
-import { api } from "../lib/api";
-import { escapeHtml, setHtml } from "../lib/dom";
-import { refreshIcons } from "../lib/icons";
+import { api, type SyncInfo } from "../lib/api";
+import { el, escapeHtml } from "../lib/dom";
 import { syncAtom } from "../lib/stores";
-import { panelClose, panelOpen } from "./shared";
+import { button, errorText, notice, problem, section, stateLabel } from "../ui/parts";
 
 /** The JSON a phone scans to pair with this server. */
 function pairingPayload(url: string, apiKey: string): string {
   return JSON.stringify({ url, apiKey, version: 1 });
 }
 
-/** Sync — server status plus the QR a phone scans to pair. Refreshes the
-    status every 10 seconds while mounted. */
+const REFRESH_MS = 10_000;
+
+/** Sync: whether the server answers, and what a phone needs to pair with it. */
 export function mount(root: HTMLElement): () => void {
-  root.innerHTML = `<div data-slot="content"></div>`;
-  const content = root.querySelector("[data-slot='content']") as HTMLElement;
+  const view = el(`
+    <div class="ui-page">
+      <header class="ui-head"><h1>Sync</h1>${button({ label: "Refresh", action: "refresh" })}</header>
+      <div data-slot="problem"></div>
+      <div class="ui-details"></div>
+    </div>`);
+  root.replaceChildren(view);
+  let drawn = "";
+  let copies: Record<string, string> = {};
 
-  const render = (): void => {
-    const s = syncAtom.get();
-    const info = s.info;
-    const isListening = info?.isListening ?? false;
-    const lanUrl = info?.lanUrl || info?.localUrl || "";
-    const apiKey = info?.apiKey || "";
-    const payload = pairingPayload(lanUrl, apiKey);
-    const lanIp = info?.lanIp || "";
+  const render = async (info: SyncInfo | null): Promise<void> => {
+    // Read every few seconds: redrawn only when something changed.
+    const key = JSON.stringify(info);
+    if (!info || key === drawn) return;
+    drawn = key;
+    const url = info.lanUrl || info.localUrl;
+    const payload = pairingPayload(url, info.apiKey);
+    copies = { address: url, key: info.apiKey, payload };
+    const qr = info.apiKey ? await QRCode.toDataURL(payload, { width: 180, margin: 1 }).catch(() => "") : "";
+    if (drawn !== key) return;
 
-    setHtml(
-      content,
-      `
-      ${panelOpen("Sync", "Pair a phone with this machine")}
-        <div class="flex items-start justify-between gap-4">
-          <div></div>
-          <button class="btn btn-secondary btn-sm shrink-0" data-action="sync-refresh"><i data-lucide="refresh-cw" class="h-4 w-4"></i> Refresh</button>
-        </div>
-        <div class="panel p-4">
-          <div class="flex items-center gap-2">
-            <span class="${isListening ? "text-ok-400" : "text-err-400"} text-xl">●</span>
-            <span class="text-sm text-ink-100">${isListening ? "Server running" : "Server not reachable"}</span>
-            <span class="text-xs text-ink-500">port ${info?.port || "?"}</span>
-          </div>
-          ${isListening ? "" : `<p class="mt-2 text-xs text-ink-400">Reading still works — it comes from the database. Saving is not possible until the server is back, because it is the only thing that writes.</p>`}
-        </div>
-
-        <div class="panel p-4">
-          <h3 class="mb-3 text-sm font-medium text-ink-200">Pairing</h3>
-          ${
-            s.qrDataUrl
-              ? `<div class="inline-block rounded-lg bg-white p-2"><img src="${s.qrDataUrl}" alt="Pairing QR" class="h-44 w-44" /></div>`
-              : `<div class="text-xs text-ink-400">No pairing code — the server has not reported an API key yet.</div>`
-          }
-          <div class="mt-3 space-y-1 text-xs text-ink-500 break-all">
-            <div>Address: <code class="rounded bg-surface-800 px-1">${escapeHtml(lanUrl || "—")}</code>
-              <button class="btn btn-ghost btn-xs ml-2" data-action="sync-copy-url">Copy</button></div>
-            <div>API key: <code class="select-all rounded bg-surface-800 px-1">${escapeHtml(apiKey || "—")}</code>
-              <button class="btn btn-ghost btn-xs ml-2" data-action="sync-copy-key">Copy</button></div>
-            <div>Payload: <code class="rounded bg-surface-800 px-1">${escapeHtml(payload)}</code>
-              <button class="btn btn-ghost btn-xs ml-2" data-action="sync-copy-json">Copy JSON</button></div>
-          </div>
-          ${lanIp && lanIp !== "127.0.0.1" ? "" : `<p class="mt-2 text-xs text-warn-400">Showing loopback — connect to Wi-Fi and refresh to get an address the phone can reach.</p>`}
-        </div>
-      ${panelClose}`,
-    );
-    refreshIcons(content);
+    const row = (label: string, name: string): string =>
+      `<dt>${label}</dt><dd>${escapeHtml(copies[name] || "None")} ${copies[name] ? button({ label: "Copy", action: "copy", data: { copy: name } }) : ""}</dd>`;
+    const reachable = info.lanIp && info.lanIp !== "127.0.0.1";
+    view.querySelector(".ui-details")!.innerHTML =
+      section(
+        "Server",
+        `<dl class="ui-facts"><dt>Status</dt><dd>${info.isListening ? stateLabel("done", "Running") : stateLabel("failed", "Does not answer")}</dd><dt>Port</dt><dd>${info.port || "?"}</dd></dl>
+        ${info.isListening ? "" : notice("You can still look at everything. Nothing can be saved until the server is back.")}`,
+      ) +
+      section(
+        "Pair a phone",
+        `${qr ? `<img src="${qr}" alt="Pairing code to scan with the phone" width="180" height="180" style="border-radius: 0.5rem" />` : notice("No pairing code: the server has no API key. Set one in Settings › Server.")}
+        ${reachable ? "" : notice("This address only works on this computer. Connect to the network, then refresh.")}
+        <dl class="ui-facts">${row("Address", "address")}${row("API key", "key")}${row("Both, as JSON", "payload")}</dl>`,
+      );
   };
 
   const load = async (): Promise<void> => {
-    syncAtom.set({ ...syncAtom.get(), status: "loading", message: "" });
+    let failure = "";
     try {
-      const info = await api.syncInfo();
-      syncAtom.set({
-        ...syncAtom.get(),
-        status: "idle",
-        message: "",
-        info: {
-          port: info?.port ?? 0,
-          localUrl: info?.localUrl ?? "",
-          lanUrl: info?.lanUrl ?? "",
-          lanIp: info?.lanIp ?? "",
-          apiKey: info?.apiKey ?? "",
-          isListening: !!info?.isListening,
-        },
-      });
-      const key = syncAtom.get().info?.apiKey ?? "";
-      if (key) {
-        try {
-          const lanUrl = syncAtom.get().info?.lanUrl || syncAtom.get().info?.localUrl || "";
-          const qr = await QRCode.toDataURL(pairingPayload(lanUrl, key), { width: 180, margin: 1 });
-          syncAtom.set({ ...syncAtom.get(), qrDataUrl: qr });
-        } catch {
-          syncAtom.set({ ...syncAtom.get(), qrDataUrl: null });
-        }
-      }
+      syncAtom.set({ ...syncAtom.get(), info: await api.syncInfo() });
     } catch (e) {
-      syncAtom.set({ ...syncAtom.get(), status: "error", message: String(e) });
+      failure = `Could not check the server: ${errorText(e)}`;
     }
+    view.querySelector("[data-slot='problem']")!.innerHTML = problem(failure);
   };
 
-  root.addEventListener("click", (event) => {
-    const target = event.target as HTMLElement;
-    const info = syncAtom.get().info;
-    const lanUrl = (info?.lanUrl || info?.localUrl) ?? "";
-    const apiKey = info?.apiKey ?? "";
-    const copy = (text: string): void => {
-      void navigator.clipboard.writeText(text).catch(() => {});
-    };
-    if (target.closest("[data-action='sync-refresh']")) void load();
-    else if (target.closest("[data-action='sync-copy-json']")) copy(pairingPayload(lanUrl, apiKey));
-    else if (target.closest("[data-action='sync-copy-url']")) copy(lanUrl);
-    else if (target.closest("[data-action='sync-copy-key']")) copy(apiKey);
-    else if (target.closest("[data-action='sync-copy-curl']")) {
-      copy(`curl -s -H "Authorization: Bearer ${apiKey}" ${lanUrl}/health`);
+  view.addEventListener("click", async (event) => {
+    const target = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-action]");
+    if (target?.dataset.action === "refresh") {
+      target.disabled = true;
+      await load();
+      target.disabled = false;
+    } else if (target?.dataset.action === "copy") {
+      await navigator.clipboard.writeText(copies[target.dataset.copy!]);
+      target.textContent = "Copied";
+      window.setTimeout(() => (target.textContent = "Copy"), 2000);
     }
   });
 
-  render();
+  const unsub = syncAtom.subscribe(({ info }) => void render(info));
   void load();
-  // Only the status needs refreshing; the pairing details do not change under
-  // the user, so this is cheap and stops the panel looking stale.
-  const interval = window.setInterval(() => void load(), 10000);
-  const unsub = syncAtom.subscribe(render);
+  const interval = window.setInterval(() => void load(), REFRESH_MS);
   return () => {
     window.clearInterval(interval);
     unsub();

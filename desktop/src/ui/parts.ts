@@ -36,6 +36,21 @@ export function emptyList(title: string, how: string): string {
   return `<div class="ui-empty"><strong>${escapeHtml(title)}</strong><span>${escapeHtml(how)}</span></div>`;
 }
 
+/** Something to know before going on; `html` is HTML. */
+export function notice(html: string): string {
+  return `<div class="ui-notice">${html}</div>`;
+}
+
+/** A page that leads to others: a name, what is set there, and a link. */
+export function linkList(rows: { href: string; title: string; summary: string }[]): string {
+  return `<div class="ui-links">${rows.map((r) => `<a href="${escapeHtml(r.href)}"><strong>${escapeHtml(r.title)}</strong><span>${escapeHtml(r.summary)}</span></a>`).join("")}</div>`;
+}
+
+/** The way back to a list, and where this is. */
+export function path(list: string, href: string, title: string): string {
+  return `<h1 class="ui-path"><a href="${escapeHtml(href)}">${escapeHtml(list)}</a><span aria-hidden="true">/</span><span>${escapeHtml(title)}</span></h1>`;
+}
+
 /** Something went wrong, said where it happened. */
 export function problem(message: string): string {
   return message ? `<div class="ui-problem" role="alert">${escapeHtml(message)}</div>` : "";

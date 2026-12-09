@@ -1,13 +1,19 @@
 import { escapeHtml } from "../lib/dom";
+import { button, type ButtonSpec } from "./parts";
 
 export interface Field {
   name: string;
   label: string;
   /** Shown after the label: "kcal", "g per 100 g". */
   unit?: string;
-  type?: "text" | "number" | "date" | "select" | "textarea";
+  type?: "text" | "number" | "date" | "select" | "textarea" | "password";
   value?: string | number | null;
   required?: boolean;
+  placeholder?: string;
+  /** What the label cannot say, under the field. */
+  hint?: string;
+  /** A button beside the field, handled by the page. */
+  button?: ButtonSpec;
   /** Numbers only: the least that is accepted. */
   min?: number;
   /** Selects only: value and words. */
@@ -64,8 +70,8 @@ function control(f: Field, id: string, named: boolean): string {
     return `<select class="ui-field" ${attributes}>${options.join("")}</select>`;
   }
   if (f.type === "textarea") return `<textarea class="ui-field" rows="4" ${attributes}>${value}</textarea>`;
-  const kind = f.type === "date" ? `type="date"` : f.type === "number" ? `type="text" inputmode="decimal"` : `type="text"`;
-  return `<input class="ui-field${f.type === "number" ? " ui-field-number" : ""}" ${kind} autocomplete="off" value="${value}" ${attributes} />`;
+  const kind = f.type === "date" ? `type="date"` : f.type === "password" ? `type="password" spellcheck="false"` : f.type === "number" ? `type="text" inputmode="decimal"` : `type="text"`;
+  return `<input class="ui-field${f.type === "number" ? " ui-field-number" : ""}" ${kind} autocomplete="off"${f.placeholder ? ` placeholder="${escapeHtml(f.placeholder)}"` : ""} value="${value}" ${attributes} />`;
 }
 
 export function fieldLabel(f: Field): string {
@@ -80,7 +86,8 @@ export function fieldsHtml(fields: Field[]): string {
   return fields
     .map((f, i) => {
       const id = `ui-f${form}-${i}`;
-      return `<div class="ui-labelled"><label for="${id}">${escapeHtml(fieldLabel(f))}</label>${control(f, id, false)}<span class="ui-error" id="${id}-error" data-error="${escapeHtml(f.name)}"></span></div>`;
+      const input = f.button ? `<div class="ui-beside">${control(f, id, false)}${button(f.button)}</div>` : control(f, id, false);
+      return `<div class="ui-labelled"><label for="${id}">${escapeHtml(fieldLabel(f))}</label>${input}${f.hint ? `<span class="ui-note">${escapeHtml(f.hint)}</span>` : ""}<span class="ui-error" id="${id}-error" data-error="${escapeHtml(f.name)}"></span></div>`;
     })
     .join("");
 }

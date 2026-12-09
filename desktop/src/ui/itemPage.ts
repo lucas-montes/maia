@@ -5,7 +5,7 @@ import { confirmDialog } from "../lib/overlay";
 import type { ViewId } from "../lib/stores";
 import { fieldsHtml, rawValues, readValues, showErrors, type Field, type Values } from "./form";
 import { listState, neighbours } from "./listState";
-import { button, emptyList, errorText, phoneNote, problem } from "./parts";
+import { button, emptyList, errorText, path, phoneNote, problem } from "./parts";
 
 export interface ItemPage<T> {
   view: ViewId;
@@ -20,13 +20,19 @@ export interface ItemPage<T> {
   details: (item: T) => string;
   /** Called with the details on screen, for charts and the like. */
   onDetails?: (element: HTMLElement, item: T) => void | (() => void);
-  /** Null on pages the phone manages. */
+  /** HTML between the heading and the details. */
+  above?: () => string;
+  /** Why there is no form, when it is not that the phone manages it. */
+  note?: string;
+  /** Null when the item cannot be changed here. */
   form: null | {
     /** The same fields for a new item (null) and an existing one. */
     fields: (item: T | null) => Field[];
     /** Saves and returns the item's id. */
     save: (values: Values, item: T | null) => Promise<string>;
-    remove?: { label: string; consequence: (item: T) => string; run: (item: T) => Promise<unknown> };
+    /** Called with the form on screen, for the buttons beside its fields. */
+    onForm?: (element: HTMLElement, item: T | null) => void;
+    remove?: { label: string; when?: (item: T) => boolean; consequence: (item: T) => string; run: (item: T) => Promise<unknown> };
   };
 }
 
@@ -42,8 +48,7 @@ export function mountItemPage<T>(root: HTMLElement, id: string, page: ItemPage<T
   const view = el(`<div class="ui-page ui-item"></div>`);
   root.replaceChildren(view);
 
-  const path = (title: string): string =>
-    `<h1 class="ui-path"><a href="${escapeHtml(formatAddress({ view: page.view, item: null }))}">${escapeHtml(page.list)}</a><span aria-hidden="true">/</span><span>${escapeHtml(title)}</span></h1>`;
+  const heading = (title: string): string => path(page.list, formatAddress({ view: page.view, item: null }), title);
 
   const leaveForm = (): void => {
     release?.();
@@ -55,20 +60,20 @@ export function mountItemPage<T>(root: HTMLElement, id: string, page: ItemPage<T
     disposeDetails = undefined;
     leaveForm();
     if (!item) {
-      view.innerHTML = `<header class="ui-head">${path(failure ? "Not loaded" : "Not found")}</header>${failure ? problem(failure) : emptyList(`This ${page.noun} no longer exists`, "It may have been deleted on another device.")}`;
+      view.innerHTML = `<header class="ui-head">${heading(failure ? "Not loaded" : "Not found")}</header>${failure ? problem(failure) : emptyList(`This ${page.noun} no longer exists`, "It may have been deleted on another device.")}`;
       return;
     }
     const { previous, next } = neighbours(listState(page.view).order, id);
     const step = (label: string, to: string | null): string => button({ label, action: "step", disabled: to === null, data: { to: to ?? "" } });
     view.innerHTML = `
       <header class="ui-head">
-        ${path(page.title(item))}
+        ${heading(page.title(item))}
         <div class="ui-actions">
           ${previous || next ? step("Previous", previous) + step("Next", next) : ""}
-          ${page.form ? button({ label: "Edit", kind: "main", action: "edit" }) : phoneNote}
+          ${page.form ? button({ label: "Edit", kind: "main", action: "edit" }) : page.note ? `<span class="ui-note">${escapeHtml(page.note)}</span>` : phoneNote}
         </div>
       </header>
-      ${problem(failure)}
+      ${problem(failure)}${page.above?.() ?? ""}
       <div class="ui-details">${page.details(item)}</div>`;
     disposeDetails = page.onDetails?.(view.querySelector(".ui-details") as HTMLElement, item);
   };
@@ -78,11 +83,11 @@ export function mountItemPage<T>(root: HTMLElement, id: string, page: ItemPage<T
     disposeDetails?.();
     disposeDetails = undefined;
     const fields = page.form.fields(item);
-    const remove = item && page.form.remove;
+    const remove = item && (page.form.remove?.when?.(item) ?? true) ? page.form.remove : null;
     view.innerHTML = `
       <form novalidate>
         <header class="ui-head">
-          ${path(item ? page.title(item) : `New ${page.noun}`)}
+          ${heading(item ? page.title(item) : `New ${page.noun}`)}
           <div class="ui-actions">${button({ label: "Cancel", action: "cancel" })}${button({ label: "Save", kind: "main", submit: true })}</div>
         </header>
         <div data-slot="problem"></div>
@@ -94,6 +99,7 @@ export function mountItemPage<T>(root: HTMLElement, id: string, page: ItemPage<T
     leaveForm();
     release = guardForm(() => JSON.stringify(rawValues(form)) !== before);
     form.querySelector<HTMLElement>(".ui-field")?.focus();
+    page.form.onForm?.(form, item);
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -135,7 +141,7 @@ export function mountItemPage<T>(root: HTMLElement, id: string, page: ItemPage<T
 
   const remove = async (): Promise<void> => {
     const r = page.form?.remove;
-    if (!r || !item || !(await confirmDialog(`${r.label} this ${page.noun}?`, r.consequence(item), r.label))) return;
+    if (!r || !item || !(await confirmDialog(r.label.includes(" ") ? `${r.label}?` : `${r.label} this ${page.noun}?`, r.consequence(item), r.label))) return;
     try {
       await r.run(item);
       if (closed) return;

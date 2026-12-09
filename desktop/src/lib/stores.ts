@@ -137,9 +137,8 @@ export const urlsAtom = atom<ListState<SavedUrl>>(emptyList<SavedUrl>());
 export const syncAtom = atom<
   ListState<any> & {
     info: SyncInfo | null;
-    qrDataUrl: string | null;
   }
->({ items: [], status: "idle", message: "", info: null, qrDataUrl: null });
+>({ items: [], status: "idle", message: "", info: null });
 
 export const workoutsAtom = atom<{
   items: any[];

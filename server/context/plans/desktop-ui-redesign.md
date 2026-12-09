@@ -251,17 +251,21 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
 
 ### 2. Settings
 
-- [ ] T06: `Add Settings › Appearance` (status:todo)
+- [x] T06: `Add Settings › Appearance` (status:done)
   - Scope: In: mode, palette tiles, custom colors, paste base16, reset; read-only
     with a note when Nix manages the file.
   - Dependencies: T02, T04
   - Done when: a palette change recolors the app at once and survives a restart.
   - Verify: headless check; restart the real app.
-- [ ] T07: `Convert the rest of Settings, and Sync` (status:todo)
+  - Completed: 2026-12-09. `views/settings/appearance.ts`. Only colors that differ from the default are saved.
+  - Evidence: Headless run: a palette shows at once, is saved and keeps focus; single colors, paste and reset; a failed save goes back and says why; an open chart takes a new palette. Saving and reading the file is covered by T02's Rust tests; picking a color in the real window is left for the user's review.
+- [x] T07: `Convert the rest of Settings, and Sync` (status:done)
   - Scope: In: their rows in "Pages". Out: which settings exist.
   - Dependencies: T06
   - Done when: both follow "The standard" and AC6 holds for them.
   - Verify: headless check; save, replace and clear a secret against a temporary config.
+  - Completed: 2026-12-09. `views/settings/` has one page per section; `views/sync.ts`. Committed together with T06, whose pages they share.
+  - Evidence: Headless run: generating, saving, testing and clearing secrets send only what changed; unknown sections; Sync with its code and copy buttons. No overflow beside the drawer, at 800 px or at 125% zoom.
 
 ### 3. Overview
 

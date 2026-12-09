@@ -15,6 +15,10 @@
     font-variant-numeric: tabular-nums;
   }
 
+  .ui-page > [data-slot]:empty {
+    display: none;
+  }
+
   .ui-head {
     display: flex;
     flex-wrap: wrap;
@@ -133,6 +137,10 @@
   .ui-problem {
     color: var(--p-danger-text);
   }
+  .ui-beside {
+    display: flex;
+    gap: 0.5rem;
+  }
   .ui-error:empty {
     display: none;
   }
@@ -140,6 +148,43 @@
     padding: 0.625rem 0.75rem;
     border: 1px solid var(--p-danger);
     border-radius: 0.5rem;
+  }
+
+  .ui-notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    padding: 0.625rem 0.75rem;
+    border: 1px solid var(--p-warning);
+    border-radius: 0.5rem;
+  }
+  .ui-links {
+    display: flex;
+    flex-direction: column;
+    border-radius: 0.75rem;
+    background: var(--p-surface);
+    overflow: hidden;
+  }
+  .ui-links a {
+    display: grid;
+    grid-template-columns: 10rem minmax(0, 1fr);
+    gap: 1rem;
+    padding: 0.75rem 1rem;
+  }
+  .ui-links a + a {
+    border-top: 1px solid var(--p-hairline);
+  }
+  .ui-links a:hover,
+  .ui-links a:focus-visible {
+    background: var(--p-surface2);
+  }
+  .ui-links strong {
+    font-weight: 500;
+  }
+  .ui-links span {
+    overflow-wrap: anywhere;
   }
 
   /* ---- List ---- */
@@ -309,6 +354,87 @@
     margin-top: 1rem;
     padding-top: 1rem;
     border-top: 1px solid var(--p-hairline);
+  }
+
+  .ui-facts small {
+    display: block;
+    color: var(--p-muted);
+    font-size: 0.75rem;
+  }
+
+  /* ---- Colors (Settings) ---- */
+
+  .ui-fieldset {
+    display: contents;
+  }
+  .ui-choice[aria-pressed="true"],
+  .ui-tile[aria-pressed="true"] {
+    box-shadow: 0 0 0 2px var(--p-accent);
+  }
+  .ui-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+    gap: 0.75rem;
+  }
+  .ui-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+    padding: 0.75rem;
+    border: 1px solid var(--p-hairline);
+    border-radius: 0.75rem;
+    background: var(--t-bg);
+    color: var(--t-fg);
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+  }
+  .ui-tile > span:last-child {
+    display: flex;
+    gap: 0.25rem;
+    width: 100%;
+    padding: 0.5rem;
+    border-radius: 0.5rem;
+    background: var(--t-surface);
+  }
+  .ui-tile i {
+    width: 0.625rem;
+    height: 0.625rem;
+    border-radius: 0.3125rem;
+  }
+  .ui-tile i:first-child {
+    flex: 1;
+  }
+  .ui-slots {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+    gap: 0.5rem;
+  }
+  .ui-slot {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) 5.5rem;
+    align-items: center;
+    gap: 0.625rem;
+    padding: 0.5rem 0.625rem;
+    border-radius: 0.5rem;
+    background: var(--p-surface);
+  }
+  .ui-slot small {
+    display: block;
+    color: var(--p-muted);
+    font-size: 0.75rem;
+  }
+  .ui-slot input[type="color"] {
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
+    border: 1px solid var(--p-fg);
+    border-radius: 0.25rem;
+    cursor: pointer;
+  }
+  .ui-slot .ui-field {
+    background-color: var(--p-bg);
+    text-align: right;
   }
 
   /* ---- States ---- */
