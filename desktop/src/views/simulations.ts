@@ -43,7 +43,7 @@ export function mount(root: HTMLElement): () => void {
   const listEl = root.querySelector("[data-slot='scenario-list']") as HTMLElement;
   const canvas = root.querySelector("[data-slot='chart']") as HTMLCanvasElement;
   const tableEl = root.querySelector("[data-slot='summary-table']") as HTMLElement;
-  let chart: Chart | null = null;
+  let chart: Chart<any, any, any> | null = null;
 
   /** Color for a selected id, by its position in the selection order — stable
       as long as the selection itself does not change. */

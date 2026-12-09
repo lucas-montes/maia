@@ -21,7 +21,7 @@ export function mount(root: HTMLElement): () => void {
   const statusEl = root.querySelector("[data-slot='status']") as HTMLElement;
   const listEl = root.querySelector("[data-slot='list']") as HTMLElement;
   const canvas = root.querySelector("[data-slot='chart']") as HTMLCanvasElement;
-  let chart: Chart | null = null;
+  let chart: Chart<any, any, any> | null = null;
 
   const renderList = (): void => {
     const b = bodyMetricsAtom.get();

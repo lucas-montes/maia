@@ -2,6 +2,7 @@ import { api, type Exercise } from "../lib/api";
 import { escapeHtml, setHtml } from "../lib/dom";
 import { refreshIcons } from "../lib/icons";
 import { exercisesAtom } from "../lib/stores";
+import { mountExerciseProgress } from "./exerciseProgress";
 import { emptyState, panelClose, panelOpen } from "./shared";
 
 const mediaCache = new Map<string, string | null>();
@@ -77,7 +78,8 @@ function tipsList(sel: Exercise): string {
 
 /** Exercises — searchable catalog with lazy per-item media and a detail pane. */
 export function mount(root: HTMLElement): () => void {
-  root.innerHTML = `<div data-slot="content"></div>`;
+  root.innerHTML = `<div data-slot="content"></div><div data-slot="progress"></div>`;
+  const progress = mountExerciseProgress(root.querySelector("[data-slot='progress']") as HTMLElement);
   const content = root.querySelector("[data-slot='content']") as HTMLElement;
 
   const render = (): void => {
@@ -192,6 +194,9 @@ export function mount(root: HTMLElement): () => void {
   });
 
   void load();
-  const unsub = exercisesAtom.subscribe(render);
-  return unsub;
+  const unsubs = [exercisesAtom.subscribe(render), exercisesAtom.subscribe((s) => progress.show(s.selectedId))];
+  return () => {
+    unsubs.forEach((unsub) => unsub());
+    progress.dispose();
+  };
 }

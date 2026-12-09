@@ -83,7 +83,7 @@ export function mount(root: HTMLElement): () => void {
   /** The symbol whose opening position is being stated; `""` for a new one,
    *  `null` when the form is closed. */
   let openingSymbol: string | null = null;
-  let chart: Chart | null = null;
+  let chart: Chart<any, any, any> | null = null;
   let series: SeriesPoint[] = [];
   let seriesPeriod: Period = "month";
 

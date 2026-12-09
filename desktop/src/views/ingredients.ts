@@ -59,7 +59,7 @@ export function mount(root: HTMLElement): () => void {
   const statusEl = root.querySelector("[data-slot='status']") as HTMLElement;
   const bodyEl = root.querySelector("[data-slot='body']") as HTMLElement;
 
-  let chart: Chart | null = null;
+  let chart: Chart<any, any, any> | null = null;
   // Ephemeral "add price" form state, local to whichever ingredient is open.
   // Not atom-backed: it never needs to survive a view switch.
   let priceFormOpen = false;

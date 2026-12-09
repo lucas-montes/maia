@@ -71,7 +71,7 @@ export function mount(root: HTMLElement): () => void {
   const rollupNoteEl = root.querySelector("[data-slot='rollup-note']") as HTMLElement;
   const bucketSel = root.querySelector("#rollup-bucket") as HTMLSelectElement;
 
-  let rollupChart: Chart | null = null;
+  let rollupChart: Chart<any, any, any> | null = null;
   const costCache = new Map<string, CostEstimate | null>();
 
   const render = (): void => {

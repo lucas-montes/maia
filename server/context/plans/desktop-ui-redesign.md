@@ -96,7 +96,7 @@ phone say "Edit on the phone" where the main button would be.
 | Tasks | Today's tasks by time, then those without a time, then overdue ones | The task |
 | Calories and macros | Last 14 full days as bars; 7-day average of kcal, protein, carbs and fat as numbers; days with nothing logged stay visible as gaps | Meals |
 | Training | Two charts with the same 12 weeks: volume, and calories burned; empty weeks shown | Workouts |
-| Spending | This month added up by day against last month; this month's largest categories | Transactions |
+| Spending | The latest month that has spending, added up by day, against the month before; its largest categories | Transactions |
 
 Volume and calories burned are two charts because they have different units.
 
@@ -280,7 +280,7 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
   - Verify: `cargo test -p maia-read`, with the phone's own energy test cases ported.
   - Completed: 2026-12-09. `maia-read`'s `overview.rs` and the `get_overview` command. A set is completed once it has an actual count, time or distance, and every workout uses the latest body weight, both as on the phone. Spending shows the latest month that has any, because transactions arrive weeks later with a statement.
   - Evidence: 6 tests, with the phone's energy cases among them; on the real database it takes 6 ms, 11 of 12 weeks have training, and 9 workouts contain an exercise without a MET.
-- [ ] T09: `Rebuild the Overview` (status:todo)
+- [x] T09: `Rebuild the Overview` (status:done)
   - Scope: In: the five parts; one chart style using the palette. The exercise and
     account charts leave the Overview here and stay reachable on their current pages
     until T14 and T18 (Accounts has its own chart already; the exercise chart moves to
@@ -288,6 +288,8 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
   - Dependencies: T04, T05, T08
   - Done when: AC5 holds. **Stop here for review.**
   - Verify: headless check with full, little and no data.
+  - Completed: 2026-12-09. `views/dashboard.ts`, `ui/chart.ts` (the one chart style), `lib/overviewText.ts`. Exercise progress moved to the Exercises page; the account chart was already on Accounts. The receipt and statement links open the whole list; filtering them belongs to T10 and T12.
+  - Evidence: 6 wording tests; headless run with full, little and no data, and with a failing read; no overflow at 1440 px, beside the drawer, or at 800 px and 125%; the real app draws it from the real database.
 
 ### 4. Pages
 
