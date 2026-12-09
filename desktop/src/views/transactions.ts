@@ -1,8 +1,8 @@
 import { api, isEnvelopeFailure, unwrapList, type FinanceAccount, type FinanceTransaction } from "../lib/api";
 import { escapeHtml, setHtml } from "../lib/dom";
 import { refreshIcons } from "../lib/icons";
-import { takeFocus } from "../lib/focus";
-import { receiptsAtom, transactionsAtom } from "../lib/stores";
+import { goTo } from "../lib/address";
+import { transactionsAtom } from "../lib/stores";
 import { transactionKind, transactionLabel } from "../lib/transactionLabel";
 import { backToDashboard, panelClose, panelOpen, statusBanner } from "./shared";
 
@@ -28,13 +28,13 @@ const TYPE_BADGE: Record<string, string> = {
  *  by what they did (a trade, a transfer, a dividend), transfers
  *  named with both sides, and amounts that stop announcing `→ X base
  *  (rate 1)` for entries already in the base currency. */
-export function mount(root: HTMLElement): () => void {
+export function mount(root: HTMLElement, item: string | null): () => void {
   let accounts: FinanceAccount[] = [];
   let baseCurrency = "EUR";
   let typeFilter = "";
   let accountFilter = "";
   // A row another view asked to show ("Open" on a receipt's page).
-  let focusId: string | null = takeFocus("transactions");
+  let focusId = item;
 
   root.innerHTML = `
     ${panelOpen("Transactions", "Expenses, income and transfers")}
@@ -168,8 +168,7 @@ export function mount(root: HTMLElement): () => void {
     }
     const open = t.closest<HTMLElement>("[data-action='open-receipt']");
     if (open?.dataset.receipt) {
-      receiptsAtom.set({ ...receiptsAtom.get(), selectedId: open.dataset.receipt });
-      window.location.hash = "#/receipts";
+      goTo("receipts", open.dataset.receipt);
     }
   });
 

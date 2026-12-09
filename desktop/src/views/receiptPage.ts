@@ -10,7 +10,7 @@ import {
   type StoreDetails,
 } from "../lib/api";
 import { escapeHtml, setHtml } from "../lib/dom";
-import { openIn } from "../lib/focus";
+import { goTo } from "../lib/address";
 import { refreshIcons } from "../lib/icons";
 import { toast } from "../lib/overlay";
 import { rankCandidates } from "../lib/receiptCandidates";
@@ -500,7 +500,7 @@ export function mountReceiptPage(slot: HTMLElement, receiptId: string, onChanged
         void pickStore();
         break;
       case "open-store":
-        openIn("stores", d.store!);
+        goTo("stores", d.store!);
         break;
       case "link":
         void linkTo(d.transaction!);
@@ -512,7 +512,7 @@ export function mountReceiptPage(slot: HTMLElement, receiptId: string, onChanged
         void pickTransaction();
         break;
       case "open-transaction":
-        openIn("transactions", d.transaction!);
+        goTo("transactions", d.transaction!);
         break;
       case "unlink":
         void send("Unlinking", "DELETE", path("/transaction"));
@@ -536,12 +536,7 @@ export function mountReceiptPage(slot: HTMLElement, receiptId: string, onChanged
         void send("Unmatching", "DELETE", path(`/lines/${d.line}`));
         break;
       case "open":
-        if (d.view === "ingredients") {
-          ingredientsAtom.set({ ...ingredientsAtom.get(), selectedId: d.id! });
-          window.location.hash = "#/ingredients";
-        } else {
-          openIn(d.view as "stores" | "transactions", d.id!);
-        }
+        goTo(d.view as "ingredients" | "stores" | "transactions", d.id!);
         break;
       case "edit-effect":
         editEffect(d.effect!);

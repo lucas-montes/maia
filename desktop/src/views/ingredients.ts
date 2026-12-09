@@ -1,10 +1,11 @@
 import Chart from "chart.js/auto";
 import { api } from "../lib/api";
 import { axisColors, chartAccent, chartFill } from "../lib/chartTheme";
+import { goTo } from "../lib/address";
 import { escapeHtml, setHtml } from "../lib/dom";
 import { refreshIcons } from "../lib/icons";
 import { toast } from "../lib/overlay";
-import { ingredientsAtom, receiptsAtom, storesAtom } from "../lib/stores";
+import { ingredientsAtom, storesAtom } from "../lib/stores";
 import { isEnvelopeFailure, unwrapList } from "../lib/api";
 import { panelClose, panelOpen, statusBanner } from "./shared";
 
@@ -39,6 +40,10 @@ function costPer100g(p: PriceRow): number | null {
 
 function storeName(stores: any[], id: string): string {
   return stores.find((s) => s.id === id)?.name ?? "Unknown store";
+}
+
+export function show(item: string | null): void {
+  ingredientsAtom.set({ ...ingredientsAtom.get(), selectedId: item });
 }
 
 /** Ingredients — searchable list, add modal, inline rename, and (T03) a
@@ -483,8 +488,7 @@ export function mount(root: HTMLElement): () => void {
   root.addEventListener("click", (event) => {
     const openReceipt = (event.target as HTMLElement).closest<HTMLElement>("[data-action='open-receipt']");
     if (openReceipt?.dataset.receipt) {
-      receiptsAtom.set({ ...receiptsAtom.get(), selectedId: openReceipt.dataset.receipt });
-      window.location.hash = "#/receipts";
+      goTo("receipts", openReceipt.dataset.receipt);
       return;
     }
     const target = event.target as HTMLElement;

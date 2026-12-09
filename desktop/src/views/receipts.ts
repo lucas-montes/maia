@@ -160,6 +160,10 @@ function readingHtml(r: Receipt): string {
 const BUSY_MS = 3000;
 const QUIET_MS = 15_000;
 
+export function show(item: string | null): void {
+  receiptsAtom.set({ ...receiptsAtom.get(), selectedId: item });
+}
+
 /** Receipts — every receipt and how far it got, detail pane with lazily loaded image.
  *  The header carries the import form: pick one or many receipt pictures,
  *  they upload to the server's OCR endpoint and are read and matched there. */
@@ -403,8 +407,6 @@ export function mount(root: HTMLElement): () => void {
     }
   };
 
-  // On the view's own element: the router reuses `root`, so a listener there would
-  // outlive the view and import a folder once per past visit.
   content.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
     const row = target.closest<HTMLElement>("[data-receipt-id]");

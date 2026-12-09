@@ -1,9 +1,9 @@
 import { api, isEnvelopeFailure, unwrapList, type ReceiptEffect, type StoreDetails } from "../lib/api";
 import { escapeHtml, setHtml } from "../lib/dom";
-import { takeFocus } from "../lib/focus";
+import { goTo } from "../lib/address";
 import { refreshIcons } from "../lib/icons";
 import { toast } from "../lib/overlay";
-import { receiptsAtom, storesAtom } from "../lib/stores";
+import { storesAtom } from "../lib/stores";
 import { panelClose, panelOpen, statusBanner } from "./shared";
 
 type StoreRow = StoreDetails & { createdAt: number; receiptCount: number; priceCount: number };
@@ -25,8 +25,8 @@ const FIELDS: [keyof StoreDetails, string][] = [
 /** Stores: what identifies each one (so two shops of a chain in two countries
  *  stay two stores), editable; how many receipts and prices it has; and the
  *  receipts that made or changed it. */
-export function mount(root: HTMLElement): () => void {
-  let selected: string | null = takeFocus("stores");
+export function mount(root: HTMLElement, item: string | null): () => void {
+  let selected = item;
   let origins: ReceiptEffect[] = [];
 
   root.innerHTML = `
@@ -170,8 +170,7 @@ export function mount(root: HTMLElement): () => void {
     }
     const open = t.closest<HTMLElement>("[data-action='open-receipt']");
     if (open?.dataset.receipt) {
-      receiptsAtom.set({ ...receiptsAtom.get(), selectedId: open.dataset.receipt });
-      window.location.hash = "#/receipts";
+      goTo("receipts", open.dataset.receipt);
       return;
     }
     if (!t.closest("[data-action='store-create']")) return;

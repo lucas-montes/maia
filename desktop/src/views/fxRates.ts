@@ -94,8 +94,6 @@ export function mount(root: HTMLElement): () => void {
     ${panelClose}
   `;
 
-  // The router reuses `root` across views, so listeners go on this page's own
-  // element and disappear with it.
   const page = root.firstElementChild as HTMLElement;
   const $ = <T extends HTMLElement>(sel: string) => page.querySelector(sel) as T;
   const codeSel = $<HTMLSelectElement>("#fx-code");

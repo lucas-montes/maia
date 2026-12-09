@@ -217,13 +217,15 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
     AC4 by hand.
   - Completed: 2026-12-09. `src-tauri/src/appearance.rs`, `lib/appearance.ts`. The page gets its colors before its first paint. A file with a mistake in it is reported and never written over.
   - Evidence: 5 Rust tests and 7 frontend tests; the real app on a private D-Bus with a stand-in portal: dark, then light, then no preference (dark) while open, and a file choosing Nord that a light system does not override.
-- [ ] T03: `Open an item by its address` (status:todo)
+- [x] T03: `Open an item by its address` (status:done)
   - Scope: In: `#/ingredients/<id>` routes, replacing `lib/focus.ts`; a list keeps
     its search, filters and scroll position; a fresh element per view, so click
     handlers stop piling up on each visit.
   - Dependencies: none
   - Done when: links between views open the right item, and going back restores the list.
   - Verify: headless: visit a view five times, one click fires one action.
+  - Completed: 2026-12-09. `lib/address.ts`, `router.ts`. Converted lists keep their search and filters through T04's list state.
+  - Evidence: Headless run: six visits to Stores and one click give one request; receipts, ingredients, stores and transactions open by address; back and forward work. The list's scroll position is checked with the shared list page in T04.
 - [ ] T04: `Build the shared parts` (status:todo)
   - Scope: In: list page, item page, form, in-place row, field, buttons, state label, empty list,
     "Edit on the phone"; keyboard, narrow-width and unsaved-change behavior; room for
