@@ -39,9 +39,9 @@ function nowCell(row: ReceiptRow): string {
 }
 
 function nextStep(row: ReceiptRow): ButtonSpec | null {
-  if (row.action === "confirm") return { label: "Confirm", kind: "main", action: "confirm" };
-  if (row.action === "read") return { label: row.stage === "failed" ? "Read again" : "Read", action: "read" };
-  return row.action === "check" ? { label: "Check", action: "check" } : null;
+  if (row.action === "confirm") return { label: "Confirm", kind: "main", action: "confirm", hint: "Everything is matched: lock the receipt as it is and file its picture." };
+  if (row.action === "read") return { label: row.stage === "failed" ? "Read again" : "Read", action: "read", hint: row.stage === "failed" ? "Reading failed. Try again, for a timeout or a model that was busy; the error is under Now." : "Send the picture to the model to read it." };
+  return row.action === "check" ? { label: "Check", action: "check", hint: "Open the receipt to settle what the rules left open." } : null;
 }
 
 /** Every receipt and how far it got. Pictures are sent from here too. */
@@ -83,12 +83,12 @@ export function mountReceiptList(root: HTMLElement): () => void {
     // Tick receipts (shift for a run of them, or every one shown) and read them again.
     bulk: {
       can: canReadAgain,
-      actions: [{ label: "Read again", kind: "main", action: "read" }],
+      actions: [{ label: "Read again", kind: "main", action: "read", hint: "Read every ticked receipt again from scratch, after one question. Use after changing models or for a batch that was misread." }],
       run: (_action, rows) => readAllAgain(rows.map((row) => row.receipt)),
     },
     actions: [
-      { label: "Import a folder", action: "folder" },
-      { label: "Import pictures", kind: "main", action: "pictures" },
+      { label: "Import a folder", action: "folder", hint: "Send every picture in a folder, such as an old phone backup. Pictures already sent are skipped." },
+      { label: "Import pictures", kind: "main", action: "pictures", hint: "Choose receipt pictures on this computer and send them to be read." },
     ],
     onAction: async (action, row, pressed) => {
       if (action === "pictures") {

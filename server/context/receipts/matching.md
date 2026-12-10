@@ -268,11 +268,57 @@ opens a small form, then the match.
   everything" and "History" (effects with Open, Edit and Undo, and each reading
   attempt) take the right side's place. "Confirm and next" goes on to the next
   receipt that needs the user.
+- **Hints:** every button on the list and the page says on hover what it does
+  and when to use it (`ButtonSpec.hint` in `ui/parts.ts`, a `title`). A new
+  button gets one too, and a row in [Buttons](#buttons).
 - **Open** goes to the address of the store, transaction or ingredient
   (`lib/address.ts`).
 - **Back links:** the Stores view edits identifiers and links to the
   receipts behind a store. Transactions and ingredient prices link back to
   their receipt.
+
+## Buttons
+
+What each desktop button does and when to use it. The hover hints say the same.
+
+**Receipt list** (`views/receipts/list.ts`)
+
+| Button | Does | Use it |
+|---|---|---|
+| Import pictures | uploads the chosen pictures; each is read and matched | new receipts on this computer |
+| Import a folder | sends every picture in a folder and its subfolders, skipping ones already sent | an old phone backup |
+| Read / Read again (row) | reads the picture (`POST /:id/parse`) | not read yet, or reading failed (timeout, busy model) |
+| Check (row) | opens the receipt | the rules left something open |
+| Confirm (row) | confirms as is | everything is matched |
+| Read again (bulk) | reads every ticked receipt again, after one question | after changing models, or a misread batch |
+| Tick all N shown / Clear | ticks every row the stage, status and search show / unticks (Escape) | |
+
+**Receipt page, top** (`views/receipts/detail.ts`, `head`)
+
+| Button | Does | Use it |
+|---|---|---|
+| Read | first reading | the picture was stored but never read |
+| Confirm / Confirm and next | locks it, files the picture, then the next one that needs you | shop, lines and payment look right |
+| Reopen | unlocks it, picture back out of the archive | to change a confirmed receipt |
+| Read again | reads from scratch; replaces a correction after asking | wrong in many places |
+| Read with … | `POST /:id/read` with a better model; the new reading is kept only by `keep_better` | lines, total or shop missing |
+| Compare readings | readings side by side, merged field by field and line by line | after a second reading |
+| Save merge / Cancel | saves the merge as a correction / leaves | |
+| Match again | runs the rules for shop, transaction and lines; choices stay | after a statement import, new ingredients or shops |
+| Ask AI | AI proposals for shop, transaction, lines; nothing applied | the rules left things open |
+| Accept all | applies every proposal shown, each undoable | proposals checked |
+| Edit everything | the correction form (shop, date, total, payment, lines) | the model misread |
+| Save / Cancel | saves the correction (prices, dates, shop follow; transaction looked for again) / leaves | |
+| History, N | effects with Open/Edit/Undo, and each reading attempt | to see or undo what the receipt changed |
+| Delete | deletes receipt and picture, transaction stays, chosen effects undone | duplicates, not a receipt |
+
+**Shop** — Choose (pick or create; learned for next time), Change (another shop; the rules won't pick the old one again), Rename (everywhere), Open (the shop's page). Recommendations: Rename to "…" (brand-only name), This is it (`sameStore`), Create it (`newStore`). AI: Accept / Create name.
+
+**Payment** — Search (any expense; amount or day differs), a candidate (link it), Change (another; the old pair is rejected), Unlink (transaction stays), Open, Accept (AI).
+
+**Lines** — the ingredient cell (choose; price recorded, name learned for the shop), a candidate (match by name or code), Edit (the line form). In the line form: Search, New ingredient (create, then match), No ingredient (unmatch, drop price, forget the name), Remove line (out of the reading, price goes), Cancel, Save (price recorded again). AI: Accept / Create name.
+
+**History** — Open (what it changed), Edit (decide again), Undo (remembered, the rules won't redo it), Show/Hide undone.
 
 ## Where the code lives
 

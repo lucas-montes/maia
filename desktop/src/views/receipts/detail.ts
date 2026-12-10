@@ -118,18 +118,18 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     const locked = !!r.confirmedAt;
     const reading = r.uploadStatus === 4;
     const stored = !!(r.remotePath || r.archivedPath);
-    const toggle = (label: string, action: string, on: boolean): ButtonSpec => ({ label, action, ...(on ? { data: { on: "true" } } : {}) });
+    const toggle = (label: string, action: string, on: boolean, hint: string): ButtonSpec => ({ label, action, hint, ...(on ? { data: { on: "true" } } : {}) });
     const main: ButtonSpec[] =
       pane.kind === "all"
-        ? [{ label: "Cancel", action: "cancel" }, { label: "Save", kind: "main", action: "save" }]
+        ? [{ label: "Cancel", action: "cancel", hint: "Leave the form without saving." }, { label: "Save", kind: "main", action: "save", hint: "Save your corrections to the reading. Prices, dates and the shop follow, and the rules look for the transaction again." }]
         : pane.kind === "compare"
-          ? [{ label: "Cancel", action: "cancel" }, { label: "Save merge", kind: "main", action: "save-merge" }]
+          ? [{ label: "Cancel", action: "cancel", hint: "Leave the comparison without saving." }, { label: "Save merge", kind: "main", action: "save-merge", hint: "Save the fields and lines you picked as a correction of the reading." }]
         : locked
-          ? [{ label: "Reopen", action: "reopen" }]
+          ? [{ label: "Reopen", action: "reopen", hint: "Unlock the receipt to change it again. Its picture moves back out of the archive." }]
           : r.parsed
-            ? [{ label: place ? "Confirm and next" : "Confirm", kind: "main", action: "confirm", disabled: reading }]
+            ? [{ label: place ? "Confirm and next" : "Confirm", kind: "main", action: "confirm", disabled: reading, hint: `Use once the shop, lines and payment look right. Locks the receipt and files its picture${place ? ", then opens the next receipt that needs you" : ""}. Reopen undoes it.` }]
             : stored
-              ? [{ label: "Read", kind: "main", action: "read", disabled: reading }]
+              ? [{ label: "Read", kind: "main", action: "read", disabled: reading, hint: "Send the picture to the model to read the shop, date, lines and total." }]
               : [];
     const can = !locked && !reading && !offline;
     return headHtml({
@@ -142,13 +142,20 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
       main,
       view: switchHtml("look", VIEWS, look, "What came in"),
       actions: [
-        ...(r.parsed && can && stored ? [{ label: "Read again", action: "read" }] : []),
-        ...(r.parsed && can && stored && betterModelOffer(page) ? [{ label: betterModelOffer(page)!, action: "read-better" }] : []),
-        ...(r.parsed && can && otherReadings(page) ? [toggle("Compare readings", "compare", pane.kind === "compare")] : []),
-        ...(page?.read && can ? [{ label: "Match again", action: "rematch" }, proposals ? { label: "Accept all", action: "accept-all" } : { label: "Ask AI", action: "assist" }] : []),
-        ...(r.parsed && can ? [toggle("Edit everything", "edit-all", pane.kind === "all")] : []),
-        ...(page ? [toggle(`History, ${changesMade(page.effects)}`, "history", pane.kind === "history")] : []),
-        { label: "Delete", kind: "danger", action: "delete" },
+        ...(r.parsed && can && stored ? [{ label: "Read again", action: "read", hint: "Read the picture again from scratch. Use when the reading looks wrong in many places. It replaces your corrections, after asking." }] : []),
+        ...(r.parsed && can && stored && betterModelOffer(page) ? [{ label: betterModelOffer(page)!, action: "read-better", hint: "Read it with a stronger model. Use when lines, the total or the shop are missing. The new reading replaces the current one only if it misses less and you have not corrected it; otherwise pick from it in Compare readings." }] : []),
+        ...(r.parsed && can && otherReadings(page) ? [toggle("Compare readings", "compare", pane.kind === "compare", "Put every reading side by side and pick the right value field by field and line by line. Use after reading it with another model.")] : []),
+        ...(page?.read && can
+          ? [
+              { label: "Match again", action: "rematch", hint: "Run the rules again for the shop, the transaction and the lines. Use after importing a statement or adding ingredients or shops. Nothing you chose is changed." },
+              proposals
+                ? { label: "Accept all", action: "accept-all", hint: "Apply every AI proposal shown below. Check them first: each one can be undone from History." }
+                : { label: "Ask AI", action: "assist", hint: "Ask the model to propose the shop, the transaction and an ingredient for each line. Use when the rules left things open. Nothing is applied until you accept it." },
+            ]
+          : []),
+        ...(r.parsed && can ? [toggle("Edit everything", "edit-all", pane.kind === "all", "Correct what was read: shop, date, total, payment and every line. Use when the model misread something.")] : []),
+        ...(page ? [toggle(`History, ${changesMade(page.effects)}`, "history", pane.kind === "history", "What this receipt changed (prices, learned names, shops, links), each one to open, edit or undo, and every time it was read.")] : []),
+        { label: "Delete", kind: "danger", action: "delete", hint: "Delete the receipt and its picture, for a duplicate or a picture that isn't a receipt. The transaction stays; you choose which prices and names to undo." },
       ],
     });
   };
@@ -185,23 +192,31 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
   const shopHtml = (reading: Reading): string => {
     const s = page?.store;
     if (!page) return fact("Shop", reading.merchant ?? "Not read", addressLine(reading), "Read", []);
-    const open: ButtonSpec[] = s ? [{ label: "Open", action: "open", data: { view: "stores", id: s.id } }] : [];
-    const actions = locked() ? open : s ? [{ label: "Change", action: "pick-store" }, { label: "Rename", action: "rename" }, ...open] : [{ label: "Choose", action: "pick-store" }];
+    const open: ButtonSpec[] = s ? [{ label: "Open", action: "open", data: { view: "stores", id: s.id }, hint: "Go to this shop's page: its identifiers and every receipt from it." }] : [];
+    const actions = locked()
+      ? open
+      : s
+        ? [
+            { label: "Change", action: "pick-store", hint: "Put the receipt on another shop. Use when the rules chose the wrong one; they won't choose it again for this receipt." },
+            { label: "Rename", action: "rename", hint: "Rename the shop everywhere, not only on this receipt." },
+            ...open,
+          ]
+        : [{ label: "Choose", action: "pick-store", hint: "Pick the shop from your list, or create it from what the receipt says. Later receipts with the same name or tax number find it by themselves." }];
     const hints = locked()
       ? []
       : page.recommendations.map((rec) => {
           const act: ButtonSpec =
             rec.kind === "rename"
-              ? { label: `Rename to “${rec.proposed}”`, action: "rename-to", data: { store: rec.storeId, name: rec.proposed } }
+              ? { label: `Rename to “${rec.proposed}”`, action: "rename-to", data: { store: rec.storeId, name: rec.proposed }, hint: "The shop is named only by its brand; give it the name that tells this country's chain apart." }
               : rec.kind === "sameStore"
-                ? { label: "This is it", action: "store", data: { store: rec.store.id } }
-                : { label: "Create it", action: "create-store", data: { name: rec.proposed } };
+                ? { label: "This is it", action: "store", data: { store: rec.store.id }, hint: "Put the receipt on this shop. Its name is learned, so the next receipt finds it by itself." }
+                : { label: "Create it", action: "create-store", data: { name: rec.proposed }, hint: "No shop fits; create one filled in with what the receipt says about it." };
           return `<small>${escapeHtml(recommendationSentence(rec))}</small>${button(act)}`;
         });
     const p = proposals?.store;
     if (p && !(p.storeId && p.storeId === s?.id)) {
       const name = p.storeId ? (stores.find((x) => x.id === p.storeId)?.name ?? "this shop") : p.newName;
-      hints.push(ai(p.confidence, p.reason, name ? { label: p.storeId ? `Accept ${name}` : `Create ${name}`, action: p.storeId ? "ai-store" : "ai-new-store", data: { store: p.storeId ?? "", name } } : null));
+      hints.push(ai(p.confidence, p.reason, name ? { label: p.storeId ? `Accept ${name}` : `Create ${name}`, action: p.storeId ? "ai-store" : "ai-new-store", data: { store: p.storeId ?? "", name }, hint: "Take the AI's proposal, as if you had chosen it. It can be undone from History." } : null));
     }
     const about = s ? [s.legalName, s.city, s.country, s.taxId ? `${(s.taxIdKind ?? "tax").toUpperCase()} ${s.taxId}` : ""].filter(Boolean).join(", ") : `The receipt says ${reading.merchant ?? "nothing"}`;
     return fact("Shop", s?.name ?? "Not known yet", about, decidedBy(page.storeSource), actions, hints.join(""), !s && !receipt?.confirmedAt);
@@ -213,8 +228,16 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     const linked = page.transactionId;
     // A confirmed receipt without a payment can still be given one.
     const may = receipt?.uploadStatus !== 4 && (!receipt?.confirmedAt || !linked);
-    const open: ButtonSpec[] = linked ? [{ label: "Open", action: "open", data: { view: "transactions", id: linked } }] : [];
-    const actions = !may ? open : linked ? [{ label: "Change", action: "pick-transaction" }, { label: "Unlink", action: "unlink" }, ...open] : [{ label: "Search", action: "pick-transaction" }];
+    const open: ButtonSpec[] = linked ? [{ label: "Open", action: "open", data: { view: "transactions", id: linked }, hint: "Go to the bank transaction this receipt is linked to." }] : [];
+    const actions = !may
+      ? open
+      : linked
+        ? [
+            { label: "Change", action: "pick-transaction", hint: "Link the receipt to another transaction. Use when the rules picked the wrong one; they won't pick it again." },
+            { label: "Unlink", action: "unlink", hint: "Take the link off. The transaction stays. Use for a cash receipt linked by mistake." },
+            ...open,
+          ]
+        : [{ label: "Search", action: "pick-transaction", hint: "Find the transaction yourself among every expense. Use when the amount or day differs, as with a tip or another currency." }];
     const hints = linked || !may
       ? []
       : page.transactionCandidates
@@ -223,10 +246,10 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
           .map((c) => {
             const why = [c.exactAmount ? "same amount" : "", c.cardMatch ? "same card" : "", c.merchantMatch ? "same shop" : ""].filter(Boolean).join(", ");
             const label = `${c.label}, ${new Date(c.date).toLocaleDateString()}, ${money(c.amount, c.currencyCode)}`;
-            return `${button({ label, action: "link", data: { transaction: c.transactionId } })}<small>${escapeHtml([c.accountName, why].filter(Boolean).join(": "))}</small>`;
+            return `${button({ label, action: "link", data: { transaction: c.transactionId }, hint: "Link the receipt to this transaction." })}<small>${escapeHtml([c.accountName, why].filter(Boolean).join(": "))}</small>`;
           });
     const p = proposals?.transaction;
-    if (p?.transactionId && p.transactionId !== linked && may) hints.push(ai(p.confidence, p.reason, { label: "Accept", action: "ai-link", data: { transaction: p.transactionId } }));
+    if (p?.transactionId && p.transactionId !== linked && may) hints.push(ai(p.confidence, p.reason, { label: "Accept", action: "ai-link", data: { transaction: p.transactionId }, hint: "Link the transaction the AI proposes. It can be undone from History." }));
     const label = page.effects.find((e) => e.kind === "transaction_linked" && e.undoneAt === null && e.targetId === linked)?.targetLabel;
     const about = linked ? (how ? `The receipt says ${how}` : "") : "Paid in cash, or its statement is not in yet? Then it can stay open.";
     return fact("Payment", linked ? (label ?? "Linked") : "No transaction yet", about, decidedBy(page.linkSource), actions, hints.join(""), !linked && !receipt?.confirmedAt);
@@ -240,21 +263,21 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     const left = product && !l.matched && !receipt?.confirmedAt;
     const choice = !product
       ? `<span class="rv-quiet">${escapeHtml(l.kind)}</span>`
-      : `<button type="button" class="rv-pick" data-action="pick-ingredient" data-line="${l.line}"${locked() ? " disabled" : ""} aria-label="Ingredient of ${escapeHtml(l.name)}">${escapeHtml(l.matched?.ingredientName ?? (locked() ? "None" : "Choose"))}</button>`;
+      : `<button type="button" class="rv-pick" data-action="pick-ingredient" data-line="${l.line}"${locked() ? " disabled" : ""} aria-label="Ingredient of ${escapeHtml(l.name)}" title="${locked() ? "" : "Choose the ingredient this line is. Its price is recorded, and the name is learned for this shop, so the next receipt matches it by itself."}">${escapeHtml(l.matched?.ingredientName ?? (locked() ? "None" : "Choose"))}</button>`;
     const p = proposals?.lines.find((x) => x.line === l.line);
     let offer = "";
     if (p && !locked() && !(l.matched && l.matched.ingredientId === p.ingredientId)) {
       const name = p.ingredientId ? ((ingredientsAtom.get().items as { id: string; name: string }[]).find((i) => i.id === p.ingredientId)?.name ?? "this one") : p.newIngredientName;
-      offer = ai(p.confidence, p.notAProduct ? `not a product. ${p.reason}` : p.reason, name && !p.notAProduct ? { label: p.ingredientId ? `Accept ${name}` : `Create ${name}`, action: p.ingredientId ? "ai-line" : "ai-new-line", data: { line: String(l.line), ingredient: p.ingredientId ?? "", name } } : null);
+      offer = ai(p.confidence, p.notAProduct ? `not a product. ${p.reason}` : p.reason, name && !p.notAProduct ? { label: p.ingredientId ? `Accept ${name}` : `Create ${name}`, action: p.ingredientId ? "ai-line" : "ai-new-line", data: { line: String(l.line), ingredient: p.ingredientId ?? "", name }, hint: p.ingredientId ? "Match the line to the ingredient the AI proposes and record its price." : "Create the ingredient the AI proposes, then match the line to it." } : null);
     } else if (left && !locked() && l.candidates.length) {
-      offer = l.candidates.slice(0, 3).map((c) => button({ label: c.name, action: "match", data: { line: String(l.line), ingredient: c.id } })).join("");
+      offer = l.candidates.slice(0, 3).map((c) => button({ label: c.name, action: "match", data: { line: String(l.line), ingredient: c.id }, hint: "A likely ingredient by name or code. Match the line to it and record its price." })).join("");
     }
     return `<tr class="${left ? "rv-left" : ""}${product ? "" : " rv-quiet"}">
         <td><strong class="font-medium">${escapeHtml(l.name)}</strong> <span class="rv-quiet">${escapeHtml(quantity(l))}</span>${offer ? `<div class="rv-more">${offer}</div>` : ""}</td>
         <td class="rv-choice">${choice}</td>
         <td class="rv-who rv-hide-narrow">${left ? `<span class="ui-state-waiting">Left</span>` : escapeHtml(decidedBy(l.matched?.source ?? null, true))}</td>
         <td class="ui-number">${escapeHtml(money(l.price, l.currency === readReading(receipt?.parsedJson ?? null)?.currency ? "" : l.currency))}</td>
-        <td class="ui-number">${locked() ? "" : button({ label: "Edit", action: "edit-line", data: { line: String(l.line) } })}</td>
+        <td class="ui-number">${locked() ? "" : button({ label: "Edit", action: "edit-line", data: { line: String(l.line) }, hint: "Correct this line's name, quantity or price, choose its ingredient, or remove it." })}</td>
       </tr>`;
   };
 
@@ -262,11 +285,11 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     const i = form.draft.lines.findIndex((x) => x.from === l.line);
     if (i < 0) return "";
     const line = String(l.line);
-    const choices = l.candidates.slice(0, 3).filter((c) => c.id !== l.matched?.ingredientId).map((c) => button({ label: c.name, action: "match", data: { line, ingredient: c.id } }));
+    const choices = l.candidates.slice(0, 3).filter((c) => c.id !== l.matched?.ingredientId).map((c) => button({ label: c.name, action: "match", data: { line, ingredient: c.id }, hint: "A likely ingredient by name or code. Match the line to it." }));
     return `<tr class="rv-left"><td colspan="5">
         <div class="rv-edit">${lineFields(form.draft, i)}</div>
-        <div class="rv-more"><small>Ingredient: ${escapeHtml(l.matched ? `${l.matched.ingredientName}, ${decidedBy(l.matched.source, true).toLowerCase()}` : "none")}</small>${choices.join("")}${button({ label: "Search", action: "pick-ingredient", data: { line } })}${button({ label: "New ingredient", action: "new-ingredient", data: { line, name: l.name } })}${l.matched ? button({ label: "No ingredient", action: "unmatch", data: { line } }) : ""}
-        <span class="rv-space"></span>${button({ label: "Remove line", kind: "danger", action: "drop-line" })}${button({ label: "Cancel", action: "cancel" })}${button({ label: "Save", kind: "main", action: "save" })}</div>
+        <div class="rv-more"><small>Ingredient: ${escapeHtml(l.matched ? `${l.matched.ingredientName}, ${decidedBy(l.matched.source, true).toLowerCase()}` : "none")}</small>${choices.join("")}${button({ label: "Search", action: "pick-ingredient", data: { line }, hint: "Find the ingredient among all of them." })}${button({ label: "New ingredient", action: "new-ingredient", data: { line, name: l.name }, hint: "The product isn't in your ingredients yet: create it, then match the line to it." })}${l.matched ? button({ label: "No ingredient", action: "unmatch", data: { line }, hint: "Take the ingredient off this line, drop its price and forget the learned name. Use for a wrong match, or a line that isn't food." }) : ""}
+        <span class="rv-space"></span>${button({ label: "Remove line", kind: "danger", action: "drop-line", hint: "Take the line out of the reading, for something the model made up or read twice. Its price goes too." })}${button({ label: "Cancel", action: "cancel", hint: "Close the line without saving." })}${button({ label: "Save", kind: "main", action: "save", hint: "Save the corrected line. A matched line keeps its ingredient and its price is recorded again." })}</div>
         <p class="rv-sum" data-slot="sum" aria-live="polite">${sumHtml(form.draft)}</p>
       </td></tr>`;
   };
@@ -310,8 +333,13 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     const can = e.undoneAt === null && !locked();
     const gone = !e.targetLive && !e.targetTable.endsWith("aliases");
     const actions: ButtonSpec[] = [
-      ...(target ? [{ label: "Open", action: "open", data: { view: target.view, id: target.id } }] : []),
-      ...(can ? [{ label: "Edit", action: "edit-effect", data: { effect: e.id } }, { label: "Undo", action: "undo", data: { effect: e.id } }] : []),
+      ...(target ? [{ label: "Open", action: "open", data: { view: target.view, id: target.id }, hint: "Go to what this changed." }] : []),
+      ...(can
+        ? [
+            { label: "Edit", action: "edit-effect", data: { effect: e.id }, hint: "Change what was decided here, such as another ingredient or transaction." },
+            { label: "Undo", action: "undo", data: { effect: e.id }, hint: "Take this change back. It is remembered, so the rules won't redo it." },
+          ]
+        : []),
     ];
     return `<tr class="${e.undoneAt ? "rv-quiet" : ""}"><td>${e.undoneAt ? `<s>${escapeHtml(effectSentence(e))}</s>` : escapeHtml(effectSentence(e))}${gone ? ` <span class="rv-quiet">(gone)</span>` : ""}</td><td class="rv-who">${escapeHtml([decidedBy(e.source), e.model].filter(Boolean).join(", "))}</td><td><div class="ui-actions" style="justify-content: flex-end">${actions.map(button).join("")}</div></td></tr>`;
   };

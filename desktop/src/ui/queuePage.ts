@@ -141,8 +141,8 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
     const more = matching.filter((id) => !ticked.has(id)).length;
     return [
       `<b>${ticked.size.toLocaleString()} ticked</b>`,
-      more ? `<button type="button" class="ui-button" data-pick-all>Tick all ${matching.length.toLocaleString()} shown</button>` : "",
-      `<button type="button" class="ui-button" data-pick-clear>Clear</button>`,
+      more ? `<button type="button" class="ui-button" data-pick-all title="Tick every row the stage, status and search show, on every page">Tick all ${matching.length.toLocaleString()} shown</button>` : "",
+      `<button type="button" class="ui-button" data-pick-clear title="Untick everything (Escape)">Clear</button>`,
       `<span class="rv-space"></span>`,
       ...bulk.actions.map((a) => button({ ...a, action: undefined, data: { bulk: a.action ?? "" } })),
     ].join("");

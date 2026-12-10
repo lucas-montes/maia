@@ -13,13 +13,15 @@ export interface ButtonSpec {
   disabled?: boolean;
   /** Extra data attributes, such as the row a button belongs to. */
   data?: Record<string, string>;
+  /** What it does and when to use it, shown on hover. */
+  hint?: string;
 }
 
-export function button({ label, kind, action, submit, disabled, data = {} }: ButtonSpec): string {
+export function button({ label, kind, action, submit, disabled, data = {}, hint }: ButtonSpec): string {
   const attributes = Object.entries({ ...(action ? { action } : {}), ...data })
     .map(([name, value]) => ` data-${name}="${escapeHtml(value)}"`)
     .join("");
-  return `<button type="${submit ? "submit" : "button"}" class="ui-button${kind ? ` ui-button-${kind}` : ""}"${attributes}${disabled ? " disabled" : ""}>${escapeHtml(label)}</button>`;
+  return `<button type="${submit ? "submit" : "button"}" class="ui-button${kind ? ` ui-button-${kind}` : ""}"${attributes}${hint ? ` title="${escapeHtml(hint)}"` : ""}${disabled ? " disabled" : ""}>${escapeHtml(label)}</button>`;
 }
 
 /** done: nothing left; waiting: needs the user; failed; busy: in progress. */
