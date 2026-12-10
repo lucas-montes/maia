@@ -239,8 +239,17 @@ opens a small form, then the match.
 
 - **Receipt list** (`views/receipts/list.ts`, `lib/receiptProgress.ts`, on the
   shared `ui/queuePage.ts`): one table with the stages All, Needs you (failed and
-  to review), Being read and Confirmed. Each row shows its steps (uploaded, read,
-  matched, confirmed), what is missing, and a button for the next step. A status
+  to review), Not read (failed), Being read and Confirmed. Each row shows its steps (uploaded, read,
+  matched, confirmed), what is missing, and a button for the next step.
+  **Reading many again:** a row whose picture is stored, not being read and not
+  confirmed (`canReadAgain` in `views/receipts/data.ts`) has a tick box. Shift
+  ticks a run, the header box the page, "Tick all N shown" everything the stage,
+  status and search show; ticks hold across pages, but a row filtered out, gone
+  or being read is unticked (`ui/selection.ts`), and Escape clears them. A bar
+  under the table says how many and offers "Read again": one question (naming
+  how many have corrections), then one `POST /receipt-pictures/:id/parse` per
+  receipt, with a toast of how many were sent. The queue page takes this as its
+  optional `bulk` (which rows, the actions, what runs them). A status
   filter (the last step done, or "Not uploaded") and a click on the steps header
   (ascending, descending, off) narrow and order the rows. The rows
   come from the database and the rest from `GET /receipt-pictures/progress`;

@@ -8,7 +8,7 @@ import { receiptsAtom } from "../../lib/stores";
 import { notice, problem, type ButtonSpec } from "../../ui/parts";
 import { mountQueuePage } from "../../ui/queuePage";
 import { progressHead, progressHtml, reached } from "../../ui/review";
-import { confirmReceipt, loadReceipts, needsUser, readAgain, readingSince } from "./data";
+import { canReadAgain, confirmReceipt, loadReceipts, needsUser, readAgain, readAllAgain, readingSince } from "./data";
 import { importFiles, importFolder } from "./importing";
 
 /** How often the list looks for changes: often while a receipt is being read,
@@ -74,11 +74,18 @@ export function mountReceiptList(root: HTMLElement): () => void {
     ],
     stages: [
       { key: "you", label: "Needs you", state: "waiting", match: needsUser },
+      { key: "failed", label: "Not read", state: "failed", match: (row) => row.stage === "failed" },
       { key: "reading", label: "Being read", state: "busy", match: (row) => row.stage === "waiting" },
       { key: "confirmed", label: "Confirmed", state: "done", match: (row) => row.stage === "confirmed" },
     ],
     status: { names: STEPS, of: rowSteps, none: "Not uploaded" },
     next: nextStep,
+    // Tick receipts (shift for a run of them, or every one shown) and read them again.
+    bulk: {
+      can: canReadAgain,
+      actions: [{ label: "Read again", kind: "main", action: "read" }],
+      run: (_action, rows) => readAllAgain(rows.map((row) => row.receipt)),
+    },
     actions: [
       { label: "Import a folder", action: "folder" },
       { label: "Import pictures", kind: "main", action: "pictures" },

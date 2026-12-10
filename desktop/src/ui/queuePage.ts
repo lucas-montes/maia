@@ -6,6 +6,7 @@ import { reached, type StepState } from "./review";
 import { sortButton, sortRows, wireSort, type SortKey } from "./sort";
 import { pagerHtml, pagerTopHtml, refocus, wirePager } from "./pager";
 import { button, emptyList, errorText, problem, type ButtonSpec } from "./parts";
+import { headState, prune, tick } from "./selection";
 
 /* The list of things that go through steps: like the standard list, with a tab per
    stage, a button on each row for what comes next, and it keeps itself current.
@@ -24,7 +25,7 @@ export interface Stage<T> {
   key: string;
   label: string;
   /** The color of its count. */
-  state?: "waiting" | "busy" | "done";
+  state?: "waiting" | "busy" | "done" | "failed";
   match: (row: T) => boolean;
 }
 
@@ -42,6 +43,13 @@ export interface QueuePage<T> {
   status?: { names: readonly string[]; of: (row: T) => StepState[]; none?: string };
   /** What each row can do next without opening it. */
   next: (row: T) => ButtonSpec | null;
+  /** Rows that can be ticked, and what can be done to every ticked row at once.
+   *  `run` answers true when it did something: the ticks are then cleared. */
+  bulk?: {
+    can: (row: T) => boolean;
+    actions: ButtonSpec[];
+    run: (action: string, rows: T[], button: HTMLButtonElement) => Promise<boolean>;
+  };
   /** The buttons at the top, the main one last. */
   actions: ButtonSpec[];
   /** More choices beside the search, as HTML with `data-choice`. */
@@ -80,6 +88,10 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
   let failure = "";
   let timer = 0;
   let drawn = "";
+  /** Ticked rows, by id, and the last one ticked or unticked, for shift ranges. */
+  const ticked = new Set<string>();
+  let anchor: string | null = null;
+  const bulk = page.bulk;
 
   const view = el(`
     <div class="ui-page">
@@ -88,9 +100,10 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
       <div class="ui-filters"><div class="rv-stages" data-slot="stages" role="group" aria-label="Stage"></div><span class="rv-space"></span>${page.extra ?? ""}${statusHtml(page.status, state.filters.status ?? "")}<input class="ui-field" type="search" placeholder="Search" aria-label="Search ${escapeHtml(page.many)}" data-slot="search" /><div data-slot="pager-top"></div></div>
       <div data-slot="problem"></div>
       <table class="ui-table rv-queue">
-        <thead><tr>${page.columns.map((c, i) => `<th scope="col" class="${c.className ?? ""}">${c.sort ? sortButton(String(i), c.title) : c.title}</th>`).join("")}<th><span class="sr-only">Next step</span></th></tr></thead>
+        <thead><tr>${bulk ? `<th class="rv-tick"><input type="checkbox" class="ui-check" data-pick-page aria-label="Tick every ${escapeHtml(page.many)} on this page" /></th>` : ""}${page.columns.map((c, i) => `<th scope="col" class="${c.className ?? ""}">${c.sort ? sortButton(String(i), c.title) : c.title}</th>`).join("")}<th><span class="sr-only">Next step</span></th></tr></thead>
         <tbody></tbody>
       </table>
+      <div class="rv-ticked" data-slot="ticked" hidden></div>
       <div data-slot="pager"></div>
       <div data-slot="empty"></div>
     </div>`);
@@ -110,12 +123,36 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
 
   const rowHtml = (row: T): string => {
     const id = page.id(row);
+    const pick = !bulk
+      ? ""
+      : `<td class="rv-tick">${bulk.can(row) ? `<input type="checkbox" class="ui-check" data-pick aria-label="Tick ${escapeHtml(page.text(row).slice(0, 60))}"${ticked.has(id) ? " checked" : ""} />` : ""}</td>`;
     const cells = page.columns.map((c, i) => {
       const html = c.cell(row);
       return `<td class="${c.className ?? ""}">${i === 0 ? `<a href="${escapeHtml(formatAddress({ view: page.view, item: id }))}">${html}</a>` : html}</td>`;
     });
     const next = page.next(row);
-    return `<tr data-id="${escapeHtml(id)}" class="ui-opens">${cells.join("")}<td class="rv-next">${next ? button(next) : ""}</td></tr>`;
+    return `<tr data-id="${escapeHtml(id)}" class="ui-opens">${pick}${cells.join("")}<td class="rv-next">${next ? button(next) : ""}</td></tr>`;
+  };
+
+  /** How many are ticked, what can be done to them, and a way to tick every one
+   *  the stage, status and search show. `matching`: those, in order. */
+  const tickedBar = (matching: string[]): string => {
+    if (!bulk || ticked.size === 0) return "";
+    const more = matching.filter((id) => !ticked.has(id)).length;
+    return [
+      `<b>${ticked.size.toLocaleString()} ticked</b>`,
+      more ? `<button type="button" class="ui-button" data-pick-all>Tick all ${matching.length.toLocaleString()} shown</button>` : "",
+      `<button type="button" class="ui-button" data-pick-clear>Clear</button>`,
+      `<span class="rv-space"></span>`,
+      ...bulk.actions.map((a) => button({ ...a, action: undefined, data: { bulk: a.action ?? "" } })),
+    ].join("");
+  };
+
+  const pickRow = (id: string, on: boolean, range: boolean): void => {
+    const order = bulk ? (state.rows ?? []).filter(bulk.can).map(page.id) : [];
+    const shownOrder = state.order.filter((each) => order.includes(each));
+    anchor = tick(ticked, shownOrder, id, on, anchor, range);
+    render();
   };
 
   const render = (): void => {
@@ -133,13 +170,30 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
     // becomes the last one there is.
     const { page: at, pages, shown } = pageOf(rows, state.page, state.size);
     state.page = at;
+    // Only what the stage, status and search show stays ticked, on any page: a row
+    // that went, was filtered away, or can no longer be acted on (being read now)
+    // is unticked, so an action never reaches a row out of sight.
+    const can = bulk ? rows.filter(bulk.can).map(page.id) : [];
+    if (bulk && state.rows) prune(ticked, new Set(can));
     const html = shown.map(rowHtml).join("");
+    const tickedHtml = bulk ? tickedBar(can) : "";
+    const head = view.querySelector<HTMLInputElement>("[data-pick-page]");
+    if (head && bulk) {
+      const onPage = shown.filter(bulk.can).map(page.id);
+      const said = headState(ticked, onPage);
+      head.checked = said === "all";
+      head.indeterminate = said === "some";
+      head.disabled = onPage.length === 0;
+    }
     const pager = pagerHtml(at, pages, rows.length, state.size, PAGE_SIZES) + pagerTopHtml(at, pages);
     pageCount = pages;
     // It looks for changes by itself: leave the page alone when there are none,
     // and keep the focus where it was when there are.
-    if (stages + html + pager === drawn && body.childElementCount) return;
-    drawn = stages + html + pager;
+    if (stages + html + pager + tickedHtml === drawn && body.childElementCount) return;
+    drawn = stages + html + pager + tickedHtml;
+    const bar = slot("ticked");
+    bar.innerHTML = tickedHtml;
+    bar.hidden = !tickedHtml;
     const focus = focusMark(view);
     slot("stages").innerHTML = stages;
     body.innerHTML = html;
@@ -205,6 +259,7 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
 
   view.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
+    if (bulk && onTicks(target, event.shiftKey)) return;
     const tab = target.closest<HTMLElement>("[data-stage]");
     if (tab) {
       state.filters.stage = tab.dataset.stage ?? "";
@@ -219,9 +274,64 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
     else if (row && !target.closest("a") && !window.getSelection()?.toString()) goTo(page.view, page.id(row));
   });
 
+  /** The tick boxes and the bar under the table; true when the click was theirs. */
+  const onTicks = (target: HTMLElement, shift: boolean): boolean => {
+    if (!bulk) return false;
+    const cell = target.closest<HTMLElement>("td.rv-tick");
+    if (cell) {
+      const box = cell.querySelector<HTMLInputElement>("[data-pick]");
+      const id = cell.closest<HTMLElement>("tr[data-id]")?.dataset.id;
+      // A click beside the box ticks it too; on the box the browser already has.
+      if (box && id) pickRow(id, target === box ? box.checked : !box.checked, shift);
+      return true;
+    }
+    if (target.matches("[data-pick-page]")) {
+      const on = (target as HTMLInputElement).checked;
+      const { shown } = pageOf(state.order, state.page, state.size);
+      const can = new Set((state.rows ?? []).filter(bulk.can).map(page.id));
+      for (const id of shown) if (can.has(id)) tick(ticked, [], id, on, null, false);
+      anchor = null;
+      render();
+      return true;
+    }
+    if (target.closest("th.rv-tick")) return true;
+    if (target.closest("[data-pick-all]")) {
+      const can = new Set((state.rows ?? []).filter(bulk.can).map(page.id));
+      for (const id of state.order) if (can.has(id)) ticked.add(id);
+      render();
+      return true;
+    }
+    if (target.closest("[data-pick-clear]")) {
+      ticked.clear();
+      anchor = null;
+      render();
+      return true;
+    }
+    const pressed = target.closest<HTMLButtonElement>("[data-bulk]");
+    if (!pressed) return false;
+    const rows = (state.rows ?? []).filter((r) => ticked.has(page.id(r)));
+    pressed.disabled = true;
+    void bulk.run(pressed.dataset.bulk!, rows, pressed).then(async (done) => {
+      if (closed) return;
+      if (done) {
+        ticked.clear();
+        anchor = null;
+        await reload();
+      } else pressed.disabled = false;
+    });
+    return true;
+  };
+
   view.addEventListener("keydown", (event) => {
+    // Escape lets go of every tick.
+    if (event.key === "Escape" && ticked.size && !event.defaultPrevented) {
+      ticked.clear();
+      anchor = null;
+      render();
+      return;
+    }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const links = [...body.querySelectorAll<HTMLElement>("td:first-child a")];
+    const links = [...body.querySelectorAll<HTMLElement>("tr > td > a")];
     const at = links.indexOf(event.target as HTMLElement);
     if (at < 0 && event.target !== search) return;
     event.preventDefault();
@@ -264,5 +374,6 @@ function focusMark(view: HTMLElement): string | null {
   }
   const id = e.closest<HTMLElement>("tr[data-id]")?.dataset.id;
   if (!id) return null;
+  if (e.dataset.pick !== undefined) return `tr[data-id='${CSS.escape(id)}'] [data-pick]`;
   return `tr[data-id='${CSS.escape(id)}'] ${e.dataset.action ? `[data-action='${CSS.escape(e.dataset.action)}']` : "a"}`;
 }

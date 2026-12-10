@@ -52,6 +52,36 @@
     width: 1%;
     text-align: right;
   }
+  /* Tick boxes: the whole cell ticks, so a quick run down the column is easy. */
+  .rv-queue .rv-tick {
+    width: 2.25rem;
+    padding-right: 0;
+    cursor: pointer;
+  }
+  .rv-queue .rv-tick .ui-check {
+    vertical-align: middle;
+  }
+  .rv-queue .rv-tick + td {
+    font-weight: 500;
+  }
+  /* What is ticked and what can be done to it, kept in view under a long page. */
+  .rv-ticked {
+    position: sticky;
+    bottom: 0.75rem;
+    z-index: 2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--p-line);
+    border-radius: 0.5rem;
+    background: var(--p-raise);
+    box-shadow: var(--shadow-maia-raised);
+  }
+  .rv-ticked[hidden] {
+    display: none;
+  }
   .rv-progress {
     display: flex;
     align-items: center;

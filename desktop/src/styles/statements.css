@@ -1,11 +1,5 @@
 /* A file's page: the account rows in its table, and room for the raw JSON. */
 @layer components {
-  .ui-check {
-    width: 1rem;
-    height: 1rem;
-    accent-color: var(--p-accent);
-    cursor: pointer;
-  }
   .st-entries td:first-child,
   .st-entries th:first-child {
     width: 2rem;

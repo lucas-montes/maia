@@ -74,6 +74,38 @@ export async function readAgain(r: Receipt): Promise<boolean> {
   }
 }
 
+/** A receipt the model can read again: its picture is stored, it is not being
+ *  read, and it is not confirmed (the server refuses those). */
+export const canReadAgain = (row: ReceiptRow): boolean =>
+  !row.receipt.confirmedAt && row.receipt.uploadStatus !== 4 && !!(row.receipt.remotePath || row.receipt.archivedPath);
+
+/** Sends many pictures to the model again, after one question. The server reads
+ *  a few at a time; the list shows each one's turn. */
+export async function readAllAgain(receipts: Receipt[]): Promise<boolean> {
+  if (receipts.length === 1) return readAgain(receipts[0]);
+  const corrected = receipts.filter((r) => r.corrected).length;
+  const read = receipts.filter((r) => r.parsed).length;
+  const words = [
+    "Each picture goes to the model again; the server reads a few at a time.",
+    corrected ? `${corrected} ${corrected === 1 ? "has" : "have"} your corrections, which the new reading replaces.` : "",
+    read ? `${read === receipts.length ? "Those" : `The ${read}`} already read keep their reading if the new one fails.` : "",
+  ];
+  if (!(await confirmDialog(`Read ${receipts.length} receipts again?`, words.filter(Boolean).join(" "), "Read again"))) return false;
+  const failed: string[] = [];
+  for (const r of receipts) {
+    try {
+      const res = await api.reparseReceipt(r.id);
+      if (!res.success) failed.push(res.error ?? "no answer");
+    } catch (e) {
+      failed.push(e instanceof Error ? e.message : String(e));
+    }
+  }
+  const sent = receipts.length - failed.length;
+  if (failed.length) toast(`${sent} sent to be read again; ${failed.length} not: ${[...new Set(failed)].join("; ")}`, "err");
+  else toast(`${sent} receipts sent to be read again`, "ok");
+  return sent > 0;
+}
+
 /** Deletes a receipt, after asking which of its changes go with it. */
 export async function deleteReceipt(id: string): Promise<boolean> {
   const failed = "Not deleted";
