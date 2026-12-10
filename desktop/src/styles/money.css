@@ -499,6 +499,22 @@
   .money-switch [aria-pressed="true"] {
     background: var(--p-surface2);
   }
+  /* A page's figures, switches and chart, above its table. */
+  .money-above {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+  .money-above > .money-switch {
+    align-self: flex-start;
+  }
+  .money-chart-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+  }
   .money-scroll {
     overflow-x: auto;
   }

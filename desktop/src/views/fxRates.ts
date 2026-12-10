@@ -1,275 +1,194 @@
-import { api, isEnvelopeFailure, type FxRate, type FxRateCode } from "../lib/api";
-import { escapeHtml, setHtml, todayStr } from "../lib/dom";
-import { refreshIcons } from "../lib/icons";
-import { fxRatesAtom } from "../lib/stores";
-import { panelClose, panelOpen, statusBanner } from "./shared";
+import { api, isEnvelopeFailure, type FxRate } from "../lib/api";
+import { escapeHtml } from "../lib/dom";
+import { signed } from "../lib/money";
+import { datedLine, type DrawnChart } from "../ui/chart";
+import { mountListPage } from "../ui/listPage";
+import { listState } from "../ui/listState";
 
-const PAGE_SIZE = 100;
+/* Exchange rates: one currency at a time (canvas Round 12 A). What it is worth
+   now and how it moved, a chart, then every rate in pages, newest first. Rates
+   come only from the server's ECB fetch (server/src/fx.rs), so none are added here. */
 
-type Filters = ReturnType<typeof fxRatesAtom.get>["filters"];
+const DAY_MS = 86_400_000;
+const RANGES = [
+  ["30d", "30 days", 30],
+  ["1y", "12 months", 365],
+  ["all", "All", null],
+] as const;
+type Range = (typeof RANGES)[number][0];
 
-/** `YYYY-MM-DD` for `days` before today, in local time like `todayStr`. */
-function daysAgo(days: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - days);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+export interface Rate extends FxRate {
+  /** Noon of its day, local time. */
+  day: number;
+  /** Against the rate before it, in percent; null for the oldest. */
+  change: number | null;
 }
 
-function formatRate(n: number): string {
-  if (!Number.isFinite(n) || n === 0) return "–";
-  return n.toLocaleString(undefined, { maximumSignificantDigits: 6 });
+// Kept while the app is open.
+let chosen: string | null = null;
+let range: Range = "1y";
+// What the last load found.
+let codes: string[] = [];
+let base = "EUR";
+/** The currency and base the columns were named for. */
+let named = "";
+/** Names the columns again once a load finds another currency or base. */
+let rename: () => void = () => {};
+
+const dayOf = (iso: string): number => new Date(`${iso}T12:00:00`).getTime();
+const dayText = (ms: number): string => new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+
+/** A rate as people read one: five figures, "0.85712", "162.35". */
+export function rateText(n: number): string {
+  return Number.isFinite(n) && n > 0 ? n.toLocaleString(undefined, { minimumSignificantDigits: 5, maximumSignificantDigits: 5 }) : "–";
 }
 
-/**
- * FX rates: a flat history against the deployment's base currency, filtered
- * by currency, date range and source, loaded a page at a time.
- */
-export function mount(root: HTMLElement): () => void {
-  const f0 = fxRatesAtom.get().filters;
-  root.innerHTML = `
-    ${panelOpen("FX rates", "Daily rates against your base currency", "panel-fit")}
-      <div class="flex flex-wrap items-end gap-2">
-        <label class="flex flex-col gap-1 text-xs">Currency
-          <select id="fx-code" class="select select-bordered select-sm min-w-[9rem]">
-            <option value="">All currencies</option>
-            ${f0.code ? `<option value="${escapeHtml(f0.code)}" selected>${escapeHtml(f0.code)}</option>` : ""}
-          </select>
-        </label>
-        <label class="flex flex-col gap-1 text-xs">From
-          <input id="fx-from" type="date" value="${escapeHtml(f0.from)}" class="input input-bordered input-sm" />
-        </label>
-        <label class="flex flex-col gap-1 text-xs">To
-          <input id="fx-to" type="date" value="${escapeHtml(f0.to)}" class="input input-bordered input-sm" />
-        </label>
-        <label class="flex flex-col gap-1 text-xs">Source
-          <select id="fx-source" class="select select-bordered select-sm">
-            <option value="">All</option>
-            <option value="auto">Fetched</option>
-            <option value="manual">Manual</option>
-          </select>
-        </label>
-        <div class="join">
-          <button type="button" class="join-item btn btn-sm" data-preset="30">30 days</button>
-          <button type="button" class="join-item btn btn-sm" data-preset="365">1 year</button>
-          <button type="button" class="join-item btn btn-sm" data-preset="all">All time</button>
-        </div>
-        <button type="button" class="btn btn-ghost btn-sm" data-action="fx-clear">Clear</button>
-      </div>
+export function percentText(n: number): string {
+  return `${signed(n, (x) => Math.abs(x).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 }))}%`;
+}
 
-      <div data-slot="status"></div>
-      <div class="min-h-0 flex-1 overflow-auto rounded-box border border-base-300" data-slot="scroll">
-        <table class="table table-sm table-pin-rows w-full">
-          <thead><tr>
-            <th>Date</th>
-            <th>Currency</th>
-            <th class="text-right" data-slot="rate-head">Rate</th>
-            <th class="text-right" data-slot="inverse-head">Inverse</th>
-            <th>Source</th>
-          </tr></thead>
-          <tbody data-slot="rows"></tbody>
-        </table>
-        <div class="p-2 text-center" data-slot="more"></div>
-      </div>
-
-      <details class="collapse collapse-arrow bg-base-200 border border-base-300">
-        <summary class="collapse-title text-sm font-medium">Add a manual rate</summary>
-        <div class="collapse-content">
-          <form class="flex flex-wrap items-end gap-2" data-slot="add-form">
-            <label class="flex flex-col gap-1 text-xs">Currency
-              <input id="fx-add-code" maxlength="3" placeholder="USD" autocomplete="off"
-                     class="input input-bordered input-sm w-20 uppercase" list="fx-code-options" />
-              <datalist id="fx-code-options"></datalist>
-            </label>
-            <label class="flex flex-col gap-1 text-xs"><span>Rate (1 unit in <span data-slot="add-base">base</span>)</span>
-              <input id="fx-add-rate" type="number" step="any" min="0" placeholder="0.92" class="input input-bordered input-sm w-32" />
-            </label>
-            <label class="flex flex-col gap-1 text-xs">Date
-              <input id="fx-add-date" type="date" value="${todayStr()}" class="input input-bordered input-sm" />
-            </label>
-            <button type="submit" class="btn btn-primary btn-sm">Add rate</button>
-            <div class="w-full" data-slot="add-status"></div>
-          </form>
-        </div>
-      </details>
-    ${panelClose}
-  `;
-
-  const page = root.firstElementChild as HTMLElement;
-  const $ = <T extends HTMLElement>(sel: string) => page.querySelector(sel) as T;
-  const codeSel = $<HTMLSelectElement>("#fx-code");
-  const fromIn = $<HTMLInputElement>("#fx-from");
-  const toIn = $<HTMLInputElement>("#fx-to");
-  const sourceSel = $<HTMLSelectElement>("#fx-source");
-  const statusEl = $("[data-slot='status']");
-  const rowsEl = $("[data-slot='rows']");
-  const moreEl = $("[data-slot='more']");
-  const scrollEl = $("[data-slot='scroll']");
-  const addStatus = $("[data-slot='add-status']");
-  sourceSel.value = f0.source;
-
-  let base = "";
-  let items: FxRate[] = [];
-  let hasMore = false;
-  // Bumped on every new query so a slow response for old filters is dropped.
-  let generation = 0;
-  let debounce: number | null = null;
-
-  const filters = (): Filters => ({
-    code: codeSel.value,
-    from: fromIn.value,
-    to: toIn.value,
-    source: sourceSel.value as Filters["source"],
+/** Newest first, each with its change from the one before it. */
+export function withChanges(items: FxRate[]): Rate[] {
+  const rows = [...items].sort((a, b) => b.rateDate.localeCompare(a.rateDate));
+  return rows.map((r, i) => {
+    const before = rows[i + 1];
+    return { ...r, day: dayOf(r.rateDate), change: before ? (r.rateToBase / before.rateToBase - 1) * 100 : null };
   });
+}
 
-  const renderRows = (): void => {
-    setHtml(
-      rowsEl,
-      items
-        .map(
-          (x) => `<tr>
-            <td class="tabular-nums">${escapeHtml(x.rateDate)}</td>
-            <td class="font-medium">${escapeHtml(x.code)}</td>
-            <td class="text-right tabular-nums">${formatRate(x.rateToBase)}</td>
-            <td class="text-right tabular-nums text-base-content/60">${formatRate(1 / x.rateToBase)}</td>
-            <td><span class="badge badge-sm ${x.manual ? "badge-warning" : "badge-ghost"}">${x.manual ? "manual" : "fetched"}</span></td>
-          </tr>`,
-        )
-        .join("") ||
-        `<tr><td colspan="5" class="p-4 text-center text-base-content/60">No rates match these filters</td></tr>`,
-    );
-    setHtml(
-      moreEl,
-      hasMore ? `<button type="button" class="btn btn-sm" data-action="fx-more">Load ${PAGE_SIZE} more</button>` : "",
-    );
-    if (base) {
-      setHtml($("[data-slot='rate-head']"), `1 unit in ${escapeHtml(base)}`);
-      setHtml($("[data-slot='inverse-head']"), `1 ${escapeHtml(base)} in unit`);
-    }
+/** The latest rate on or before `day`, from rows newest first. */
+export function rateOn(rows: Rate[], day: number): Rate | null {
+  return rows.find((r) => r.day <= day) ?? null;
+}
+
+async function loadRates(): Promise<Rate[]> {
+  const listed = await api.listFxRateCodes();
+  const failure = isEnvelopeFailure(listed);
+  if (failure || !listed.data) throw new Error(failure ?? "no answer");
+  base = listed.data.base;
+  codes = listed.data.codes.map((c) => c.code);
+  if (!chosen || !codes.includes(chosen)) chosen = codes[0] ?? null;
+  if (`${chosen}|${base}` !== named) queueMicrotask(rename);
+  if (!chosen) return [];
+  const items: FxRate[] = [];
+  for (;;) {
+    const res = await api.listFxRates({ code: chosen, limit: 500, offset: items.length });
+    const wrong = isEnvelopeFailure(res);
+    if (wrong || !res.data) throw new Error(wrong ?? "no answer");
+    items.push(...res.data.items);
+    if (!res.data.hasMore) break;
+  }
+  return withChanges(items);
+}
+
+function switchHtml(label: string, data: string, options: [string, string][], on: string): string {
+  return `<div class="money-switch" role="group" aria-label="${label}">${options.map(([key, words]) => `<button type="button" data-${data}="${escapeHtml(key)}" aria-pressed="${key === on}">${escapeHtml(words)}</button>`).join("")}</div>`;
+}
+
+function aboveHtml(rows: Rate[]): string {
+  const code = chosen ?? "";
+  const pick = codes.length > 1 ? switchHtml("Currency", "code", codes.map((c) => [c, c]), code) : "";
+  const now = rows[0];
+  if (!now) return pick ? `<div class="money-above">${pick}</div>` : "";
+  const change = (days: number): string => {
+    const then = rateOn(rows, now.day - days * DAY_MS);
+    return then && then !== now ? percentText((now.rateToBase / then.rateToBase - 1) * 100) : "–";
   };
+  const oldest = rows[rows.length - 1];
+  return `<div class="money-above">${pick}
+    <div class="money-figures">
+      <div><small>1 ${escapeHtml(code)} on ${escapeHtml(dayText(now.day))}</small><p><strong>${rateText(now.rateToBase)}</strong> <span class="ui-note">${escapeHtml(base)}</span></p></div>
+      <div><small>1 ${escapeHtml(base)}</small><p><b>${rateText(1 / now.rateToBase)}</b> <span class="ui-note">${escapeHtml(code)}</span></p></div>
+      <div><small>In 30 days</small><b>${change(30)}</b></div>
+      <div><small>In 12 months</small><b>${change(365)}</b></div>
+    </div>
+    <div class="money-chart-head">
+      ${switchHtml("Period", "range", RANGES.map(([key, words]) => [key, words]), range)}
+      <small class="ui-note" data-slot="span"></small>
+    </div>
+    <div class="ui-chart money-line"><canvas role="img" aria-label="1 ${escapeHtml(code)} in ${escapeHtml(base)} over time"></canvas></div>
+    <p class="ui-note">The server fetches the ECB's rate for every currency a transaction, statement or price uses, back to the oldest one: ${escapeHtml(code)} since ${escapeHtml(dayText(oldest.day))}.</p></div>`;
+}
 
-  const load = async (append: boolean): Promise<void> => {
-    const gen = ++generation;
-    const f = filters();
-    if (!append) fxRatesAtom.set({ filters: f });
-    setHtml(statusEl, statusBanner({ status: "loading", message: "" }));
-    try {
-      const res = await api.listFxRates({ ...f, limit: PAGE_SIZE, offset: append ? items.length : 0 });
-      if (gen !== generation) return;
-      const failure = isEnvelopeFailure(res);
-      if (failure || !res.data) {
-        setHtml(statusEl, statusBanner({ status: "error", message: failure ?? "No data" }));
-        return;
-      }
-      setHtml(statusEl, "");
-      base = res.data.base;
-      items = append ? [...items, ...res.data.items] : res.data.items;
-      hasMore = res.data.hasMore;
-      if (!append) scrollEl.scrollTop = 0;
-      renderRows();
-    } catch (e) {
-      if (gen === generation) setHtml(statusEl, statusBanner({ status: "error", message: String(e) }));
-    }
+function mountAbove(element: HTMLElement, rows: Rate[], again: () => void): () => void {
+  const canvas = element.querySelector("canvas");
+  let chart: DrawnChart | null = null;
+  const draw = (): void => {
+    chart?.destroy();
+    chart = null;
+    if (!canvas || !rows.length) return;
+    const to = Date.now();
+    const days = RANGES.find(([key]) => key === range)![2];
+    const from = days === null ? rows[rows.length - 1].day : to - days * DAY_MS;
+    const shown = rows.filter((r) => r.day >= from).reverse();
+    const span = element.querySelector<HTMLElement>("[data-slot='span']");
+    if (span) span.textContent = shown.length ? `Low ${rateText(Math.min(...shown.map((r) => r.rateToBase)))} · high ${rateText(Math.max(...shown.map((r) => r.rateToBase)))}` : "No rates in this period";
+    chart = datedLine(canvas, {
+      points: shown.map((r) => ({ date: r.day, value: r.rateToBase, words: `${rateText(r.rateToBase)} ${base}` })),
+      from,
+      to,
+      format: (v) => v.toLocaleString(undefined, { maximumFractionDigits: 3 }),
+      dots: false,
+    });
   };
-
-  const reload = (): void => {
-    if (debounce !== null) window.clearTimeout(debounce);
-    debounce = window.setTimeout(() => {
-      debounce = null;
-      void load(false);
-    }, 200);
-  };
-
-  const loadCodes = async (): Promise<void> => {
-    try {
-      const res = await api.listFxRateCodes();
-      if (isEnvelopeFailure(res) || !res.data) return;
-      const codes: FxRateCode[] = res.data.codes;
-      base = res.data.base;
-      setHtml($("[data-slot='add-base']"), escapeHtml(base));
-      const selected = codeSel.value || fxRatesAtom.get().filters.code;
-      codeSel.innerHTML =
-        `<option value="">All currencies</option>` +
-        codes
-          .map((c) => `<option value="${escapeHtml(c.code)}">${escapeHtml(c.code)} (${c.count})</option>`)
-          .join("");
-      // Keep a remembered filter even if that currency has no rows any more,
-      // so the select never silently shows "All" while the list is filtered.
-      if (selected && !codes.some((c) => c.code === selected)) {
-        codeSel.insertAdjacentHTML("beforeend", `<option value="${escapeHtml(selected)}">${escapeHtml(selected)} (0)</option>`);
-      }
-      codeSel.value = selected;
-      $("#fx-code-options").innerHTML = codes.map((c) => `<option value="${escapeHtml(c.code)}"></option>`).join("");
-    } catch {
-      // The list still works unfiltered; the currency dropdown just stays at "All".
-    }
-  };
-
-  const onChange = (event: Event): void => {
-    const t = event.target as HTMLElement;
-    if (t === codeSel || t === sourceSel || t === fromIn || t === toIn) reload();
-  };
-  page.addEventListener("change", onChange);
-  // Typing a date fires `input` before `change`; only a complete date reloads.
-  page.addEventListener("input", (event) => {
-    const t = event.target as HTMLInputElement;
-    if ((t === fromIn || t === toIn) && (t.value === "" || /^\d{4}-\d{2}-\d{2}$/.test(t.value))) reload();
-  });
-
-  page.addEventListener("click", (event) => {
+  const click = (event: Event): void => {
     const target = event.target as HTMLElement;
-    const preset = target.closest<HTMLElement>("[data-preset]")?.dataset.preset;
-    if (preset) {
-      fromIn.value = preset === "all" ? "" : daysAgo(Number(preset));
-      toIn.value = "";
-      reload();
-      return;
+    const code = target.closest<HTMLElement>("[data-code]")?.dataset.code;
+    const to = target.closest<HTMLElement>("[data-range]")?.dataset.range as Range | undefined;
+    if (code && code !== chosen) {
+      chosen = code;
+      again();
+    } else if (to) {
+      range = to;
+      for (const b of element.querySelectorAll<HTMLElement>("[data-range]")) b.setAttribute("aria-pressed", String(b.dataset.range === to));
+      draw();
     }
-    if (target.closest("[data-action='fx-clear']")) {
-      codeSel.value = "";
-      sourceSel.value = "";
-      fromIn.value = "";
-      toIn.value = "";
-      reload();
-      return;
-    }
-    if (target.closest("[data-action='fx-more']")) {
-      void load(true);
-    }
-  });
-
-  $<HTMLFormElement>("[data-slot='add-form']").addEventListener("submit", (event) => {
-    event.preventDefault();
-    const codeIn = $<HTMLInputElement>("#fx-add-code");
-    const rateIn = $<HTMLInputElement>("#fx-add-rate");
-    const dateIn = $<HTMLInputElement>("#fx-add-date");
-    const code = codeIn.value.trim().toUpperCase();
-    const rate = parseFloat(rateIn.value);
-    const date = dateIn.value || todayStr();
-    const fail = (message: string) => setHtml(addStatus, statusBanner({ status: "error", message }));
-    if (!/^[A-Z]{3}$/.test(code)) return fail("Currency must be a 3-letter code, e.g. USD");
-    if (code === base) return fail(`${code} is the base currency`);
-    if (!(rate > 0)) return fail("Rate must be a number above 0");
-    setHtml(addStatus, statusBanner({ status: "saving", message: "" }));
-    api
-      .createFxRate({ code, baseCode: base, rateDate: date, rateToBase: rate })
-      .then((res) => {
-        const failure = isEnvelopeFailure(res);
-        if (failure) return fail(failure);
-        setHtml(addStatus, statusBanner({ status: "saved", message: `Added ${code} for ${date}` }));
-        codeIn.value = "";
-        rateIn.value = "";
-        void loadCodes();
-        void load(false);
-      })
-      .catch((e) => fail(String(e)));
-  });
-
-  void loadCodes();
-  void load(false);
-  refreshIcons(page);
-
+  };
+  element.addEventListener("click", click);
+  draw();
   return () => {
-    generation++;
-    if (debounce !== null) window.clearTimeout(debounce);
+    element.removeEventListener("click", click);
+    chart?.destroy();
+  };
+}
+
+export function mount(root: HTMLElement): () => void {
+  let dispose = (): void => {};
+  const show = (): void => {
+    dispose();
+    named = `${chosen}|${base}`;
+    rename = show;
+    dispose = mountListPage<Rate>(root, {
+      view: "fxRates",
+      title: "Exchange rates",
+      noun: ["rate", "rates"],
+      id: (r) => `${r.code}@${r.rateDate}`,
+      load: loadRates,
+      above: { html: aboveHtml, mount: (element, rows) => mountAbove(element, rows, again) },
+      text: () => "",
+      search: false,
+      opens: false,
+      columns: [
+        { title: "Date", sort: (r) => r.rateDate, cell: (r) => escapeHtml(dayText(r.day)) },
+        { title: `1 ${chosen ?? "unit"} in ${base}`, number: true, sort: (r) => r.rateToBase, cell: (r) => rateText(r.rateToBase) },
+        { title: `1 ${base} in ${chosen ?? "unit"}`, number: true, hide: "narrow", sort: (r) => 1 / r.rateToBase, cell: (r) => `<span class="ui-note">${rateText(1 / r.rateToBase)}</span>` },
+        { title: "From the rate before", number: true, hide: "medium", sort: (r) => r.change, cell: (r) => `<span class="ui-note">${r.change === null ? "–" : percentText(r.change)}</span>` },
+      ],
+      countNote: (rows) => (rows.length ? `newest first, since ${dayText(rows[rows.length - 1].day)}` : ""),
+      empty: { title: "No exchange rates yet", how: "The server fetches them from the ECB for each currency your transactions, statements and prices use." },
+      create: null,
+      note: "Fetched by the server",
+    });
+  };
+  const again = (): void => {
+    // The rows on hand are another currency's: none until the new ones load.
+    listState("fxRates").rows = null;
+    listState("fxRates").page = 0;
+    show();
+  };
+  show();
+  return () => {
+    rename = () => {};
+    dispose();
   };
 }
