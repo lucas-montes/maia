@@ -1,8 +1,5 @@
-//! The refresh tokens, in `accounts.json` beside the secrets overlay.
-//!
-//! A file of their own because only the server writes it: the desktop rewrites
-//! the overlay whole, and could drop a token renewed in between. They are not in
-//! the database because that is copied around, as snapshots and backups.
+//! The refresh tokens, in `mail_tokens.json` beside the database. Not in the
+//! database itself, because that is copied around as snapshots and backups.
 
 use std::{
     collections::BTreeMap,

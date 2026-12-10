@@ -83,7 +83,7 @@ pub(crate) struct AppearanceData {
 // ---- The file ----
 
 fn file_path() -> PathBuf {
-    maia_read::config::overlay_config_path().with_file_name("appearance.json")
+    maia_read::config::user_config_dir().join("appearance.json")
 }
 
 fn load(path: &Path) -> Result<Appearance, String> {

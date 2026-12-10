@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { customColors } from "../../lib/appearance";
 import { DEFAULT_BASE16 } from "../../lib/palettes";
 import { changedSlots } from "./appearance";
-import { checkClientId, mailSummary } from "./mailAccounts";
+import { mailSummary } from "./mailAccounts";
 import { providerLabel } from "./providers";
 import type { Data } from "./rows";
 import { brokenModels } from "./sections";
@@ -27,15 +27,6 @@ describe("providerLabel", () => {
   ] as const)("%s at %s is %s", (provider, baseUrl, label) => {
     expect(providerLabel({ provider, baseUrl, model: "m" })).toBe(label);
   });
-});
-
-describe("checkClientId", () => {
-  it.each([
-    ["google", "123-abc_d.apps.googleusercontent.com", true],
-    ["google", "GOCSPX-secret", false],
-    ["microsoft", "1A2b3c4d-1111-2222-3333-444455556666", true],
-    ["microsoft", "me@example.com", false],
-  ] as const)("%s %s", (provider, id, fine) => expect(checkClientId(provider, id) === null).toBe(fine));
 });
 
 describe("mailSummary", () => {

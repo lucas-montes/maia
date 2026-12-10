@@ -71,7 +71,7 @@ fn create_trees(state: &AppState) -> anyhow::Result<()> {
     }
     // Files dropped directly in the dump root have no source folder; this is
     // where they are parked.
-    std::fs::create_dir_all(state.config.statements_failed_dir().join(UNKNOWN))
+    std::fs::create_dir_all(state.config.statements.failed.join(UNKNOWN))
         .map_err(|error| anyhow::anyhow!("creating the unknown parking folder: {error}"))?;
     Ok(())
 }
@@ -81,11 +81,11 @@ fn create_trees(state: &AppState) -> anyhow::Result<()> {
 /// cannot make the service re-ingest its own moves.
 fn lifecycle_roots(state: &AppState) -> [PathBuf; 5] {
     [
-        state.config.statements_dump_dir(),
-        state.config.statements_staged_dir(),
-        state.config.statements_parsed_dir(),
-        state.config.statements_discarded_dir(),
-        state.config.statements_failed_dir(),
+        state.config.statements.dump.clone(),
+        state.config.statements.staged.clone(),
+        state.config.statements.parsed.clone(),
+        state.config.statements.discarded.clone(),
+        state.config.statements.failed.clone(),
     ]
 }
 
@@ -93,7 +93,7 @@ fn lifecycle_roots(state: &AppState) -> [PathBuf; 5] {
 /// message per event (`None` means "rescan everything", usually a queue
 /// overflow). The watcher degrades to sweep-only when inotify is unavailable.
 fn start_inotify(state: &AppState) -> Option<UnboundedReceiver<Option<PathBuf>>> {
-    let dump = state.config.statements_dump_dir();
+    let dump = state.config.statements.dump.clone();
     let mut dirs: Vec<PathBuf> = SourceId::all()
         .iter()
         .map(|source| dump.join(source.as_str()))
@@ -118,7 +118,9 @@ fn start_inotify(state: &AppState) -> Option<UnboundedReceiver<Option<PathBuf>>>
     // ever downgrades itself to the sweep.
     let intake = state
         .config
-        .statements_intake_dir()
+        .statements
+        .intake
+        .clone()
         .filter(|intake| intake.is_dir());
 
     let (sender, receiver) = unbounded_channel::<Option<PathBuf>>();
@@ -248,7 +250,7 @@ pub async fn scan_folder(state: &AppState) -> Vec<anyhow::Result<Vec<SaveOutcome
     // Intake feeds the dump tree, so it drains first and this one pass picks
     // up what it moved.
     drain_intake(state);
-    let dump = state.config.statements_dump_dir();
+    let dump = state.config.statements.dump.clone();
     let entries = match std::fs::read_dir(&dump) {
         Ok(entries) => entries,
         Err(error) => {
@@ -371,10 +373,10 @@ pub(crate) enum Destination {
 
 fn destination_root(state: &AppState, destination: Destination) -> PathBuf {
     match destination {
-        Destination::Staged => state.config.statements_staged_dir(),
-        Destination::Parsed => state.config.statements_parsed_dir(),
-        Destination::Discarded => state.config.statements_discarded_dir(),
-        Destination::Failed => state.config.statements_failed_dir(),
+        Destination::Staged => state.config.statements.staged.clone(),
+        Destination::Parsed => state.config.statements.parsed.clone(),
+        Destination::Discarded => state.config.statements.discarded.clone(),
+        Destination::Failed => state.config.statements.failed.clone(),
     }
 }
 
@@ -489,7 +491,7 @@ fn write_failure_log(source: &str, original: &Path, target: &Path, message: &str
 /// state directory, so [`move_file`]'s `EXDEV` copy-then-unlink fallback is
 /// the normal path here rather than the exotic one.
 pub fn drain_intake(state: &AppState) -> usize {
-    let Some(intake) = state.config.statements_intake_dir() else {
+    let Some(intake) = state.config.statements.intake.clone() else {
         return 0;
     };
     let Ok(entries) = std::fs::read_dir(&intake) else {
@@ -497,7 +499,7 @@ pub fn drain_intake(state: &AppState) -> usize {
         // have created it yet.
         return 0;
     };
-    let dump = state.config.statements_dump_dir();
+    let dump = state.config.statements.dump.clone();
     let mut moved = 0usize;
     for entry in entries.flatten() {
         let path = entry.path();
@@ -754,22 +756,17 @@ mod tests {
         }
 
         fn state(&self, db: crate::db::DbPool) -> AppState {
-            let config = Config::from_values(
-                serde_json::json!({
-                    "statements": {
-                        "dump_dir": self.dump.display().to_string(),
-                        "staged_dir": self.staged.display().to_string(),
-                        "parsed_dir": self.parsed.display().to_string(),
-                        "discarded_dir": self.discarded.display().to_string(),
-                        "failed_dir": self.failed.display().to_string(),
-                    }
-                })
-                .as_object()
-                .unwrap()
-                .clone(),
-                serde_json::Map::new(),
-            );
-            AppState::new(config, db)
+            AppState::new(self.config(), db)
+        }
+
+        fn config(&self) -> Config {
+            let mut config = Config::default();
+            config.statements.dump = self.dump.clone();
+            config.statements.staged = self.staged.clone();
+            config.statements.parsed = self.parsed.clone();
+            config.statements.discarded = self.discarded.clone();
+            config.statements.failed = self.failed.clone();
+            config
         }
     }
 
@@ -1305,23 +1302,8 @@ mod tests {
 
     /// An [`AppState`] whose intake folder is `<tmp>/intake`.
     fn with_intake(lifecycle: &TempLifecycle, intake: &Path) -> AppState {
-        let config = Config::from_values(
-            serde_json::json!({
-                "statements": {
-                    "dump_dir": lifecycle.dump.display().to_string(),
-                    "staged_dir": lifecycle.staged.display().to_string(),
-                    "parsed_dir": lifecycle.parsed.display().to_string(),
-                    "discarded_dir": lifecycle.discarded.display().to_string(),
-                    "failed_dir": lifecycle.failed.display().to_string(),
-                    // Deployment-owned, like the roots beside it.
-                    "intake_dir": intake.display().to_string(),
-                }
-            })
-            .as_object()
-            .unwrap()
-            .clone(),
-            serde_json::Map::new(),
-        );
+        let mut config = lifecycle.config();
+        config.statements.intake = Some(intake.to_path_buf());
         AppState::new(config, crate::db::init_memory().unwrap())
     }
 

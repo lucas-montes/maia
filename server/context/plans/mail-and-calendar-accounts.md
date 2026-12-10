@@ -51,8 +51,7 @@ Graph, sending needs a separate `Mail.Send`, which is not requested.
 - **The server listens on the LAN.** All mail and account routes, callback
   included, accept loopback peers only, so the phone's sync key cannot reach mail.
 - **Tokens never enter the database, the logs or the desktop.** They live in
-  `accounts.json` (0600) beside the overlay, written only by the server. Not in
-  the overlay: the desktop writes that too, and `update_overlay` has no lock.
+  `<dataDir>/mail_tokens.json` (0600), written only by the server.
 - **Provider first.** A change calls the provider, then stores what it returned.
   A failed call changes nothing locally. There is no offline write queue.
 - The new tables are server-only; the phone sync contract does not change.
@@ -89,8 +88,8 @@ signs in through `/common`, which refuses a personal-only app.
     `GET /mail-accounts`, `POST /mail-accounts/connect` (answers with the address to
     open), `DELETE /mail-accounts/:id`, and the callback, `GET /accounts/callback`.
     Every later mail route goes in that file's `routes()`, which is loopback only.
-  - Client ids come from the overlay, read on each use, so no restart:
-    `accounts.google.{client_id, client_secret}`, `accounts.microsoft.client_id`.
+  - Client ids come from the secrets file, read at start (`simple-config`):
+    `mail.google.{client_id, client_secret}`, `mail.microsoft.client_id`.
   - Evidence (2026-12-09): 14 tests against a fake provider (reused, expired and
     unknown `state`, a LAN peer, a missing permission, token rotation, two callers
     at once, `invalid_grant`, disconnect, file mode); the real binary gives the right
@@ -101,9 +100,10 @@ signs in through `/common`, which refuses a personal-only app.
 
 - [ ] T03: Accounts in Settings (status:in_progress, only the real sign-ins are left)
   - Built: Settings > Mail accounts (`desktop/src/views/settings/mailAccounts.ts`):
-    client ids and secret, Connect, Reconnect, Disconnect, state, last sync and
-    error. It looks for the new account every 2 s while a sign-in is under way, and
-    whenever the window gets the focus back. Saving a client asks for no restart.
+    whether the client ids and secret are set (read-only since `simple-config`),
+    Connect, Reconnect, Disconnect, state, last sync and error. It looks for the new
+    account every 2 s while a sign-in is under way, and whenever the window gets the
+    focus back.
   - Evidence (2026-12-09): cargo, vitest and tsc pass, including one test that the
     server reads the clients where the desktop writes them; the page driven in
     headless chromium (wrong id, save, connect, arrival, reconnect, disconnect,

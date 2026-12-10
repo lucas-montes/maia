@@ -1,4 +1,4 @@
-import type { MailAccounts, MailProvider, SecretsPatch, SettingsData, SyncInfo } from "../../lib/api";
+import type { MailAccounts, MailProvider, SettingsData, SyncInfo } from "../../lib/api";
 import { escapeHtml } from "../../lib/dom";
 import { button, type ButtonSpec, type State } from "../../ui/parts";
 
@@ -12,8 +12,6 @@ export interface Data {
 
 /** What is going on on the page. */
 export interface Ui {
-  /** The id of the secret being typed. */
-  editing: string | null;
   /** The sync key is readable. */
   keyShown: boolean;
   /** How testing each model went. */
@@ -34,36 +32,25 @@ export interface Section {
   title: string;
   lead: string;
   status: (d: Data) => Status;
-  /** Every secret that is entered in this section. */
-  secrets?: (d: Data) => Secret[];
   html: (d: Data, ui: Ui) => string;
 }
 
 export interface Secret {
-  id: string;
   label: string;
   /** Under the label. */
   sub?: string;
+  /** Where it goes in the secrets file, e.g. `models.gemini-flash`. */
+  key: string;
   isSet: boolean;
   /** Works without one, so a missing one is nothing to point out. */
   optional?: boolean;
   /** Under the value. */
   hint?: string;
-  /** More buttons, before Add or Replace. */
   buttons?: ButtonSpec[];
-  /** Instead of "Saved". */
+  /** Instead of "Set". */
   value?: string;
-  /** Beside the field while it is open. */
-  editButtons?: ButtonSpec[];
   /** The model this is the key of. */
   model?: string;
-  /** Can be read while typing: an ID is no secret. */
-  plain?: boolean;
-  check?: (text: string) => string | null;
-  patch: (text: string) => SecretsPatch;
-  /** The server reads it when it needs it, so no restart is asked for. It may
-   *  also stay empty: only a service someone uses has to be registered. */
-  live?: boolean;
 }
 
 /** A titled part of a section: what it is on the left, its rows beside it. */
@@ -107,19 +94,18 @@ function result(model: string | undefined, ui: Ui): string {
   return `<small class="ui-state-${state}" data-result="${escapeHtml(model)}" aria-live="polite">${escapeHtml(words)}</small>`;
 }
 
-/** Whether a secret is saved; Add or Replace turns the row into its field. */
+/** Whether a secret is set, and where it goes in the secrets file. */
 export function secretRow(s: Secret, ui: Ui): string {
-  const id = escapeHtml(s.id);
-  const name = `<span>${escapeHtml(s.label)}${small(s.sub)}</span>`;
-  if (ui.editing === s.id) {
-    return `<form class="set-row" data-secret="${id}" novalidate>${name}
-      <span><input class="ui-field" name="secret" type="${s.plain ? "text" : "password"}" autocomplete="off" spellcheck="false" aria-label="${escapeHtml(s.label)}" aria-describedby="secret-error" placeholder="${s.isSet ? "Paste the new one" : "Paste it here"}" /><span class="ui-error" id="secret-error" role="alert"></span>${result(s.model, ui)}</span>
-      <span class="ui-actions">${(s.editButtons ?? []).map(button).join("")}${button({ label: "Cancel", action: "cancel" })}${button({ label: "Save", kind: "main", submit: true })}</span></form>`;
-  }
   const [words, state]: [string, State | ""] = s.isSet
-    ? [s.value ?? (s.model ? "Key saved" : "Saved"), s.value ? "" : "done"]
-    : [s.model ? (s.optional ? "No key needed" : "No key") : "Not set", s.optional || s.live ? "busy" : "waiting"];
-  return `<div class="set-row" data-secret="${id}">${name}
-    <span><span${state ? ` class="ui-state-${state}"` : ""}>${escapeHtml(words)}</span>${small(s.hint)}${result(s.model, ui)}</span>
-    <span class="ui-actions">${(s.buttons ?? []).map(button).join("")}${button({ label: s.isSet ? "Replace" : "Add", kind: s.isSet || s.optional || s.live ? undefined : "main", action: "edit", data: { secret: s.id } })}</span></div>`;
+    ? [s.value ?? "Set", s.value ? "" : "done"]
+    : [s.model && s.optional ? "No key needed" : "Not set", s.optional ? "busy" : "waiting"];
+  const hint = [s.hint, `In the secrets file: ${s.key}`].filter(Boolean).join(". ");
+  return `<div class="set-row"><span>${escapeHtml(s.label)}${small(s.sub)}</span>
+    <span><span${state ? ` class="ui-state-${state}"` : ""}>${escapeHtml(words)}</span>${small(hint)}${result(s.model, ui)}</span>
+    <span class="ui-actions">${(s.buttons ?? []).map(button).join("")}</span></div>`;
+}
+
+/** Where the secrets are, and how a change to them takes effect. */
+export function secretsNote(d: Data): string {
+  return `<p class="set-foot">Secrets are read from ${escapeHtml(d.settings.secretsFile)}. Edit it, then run sudo systemctl restart maia and reopen this app.</p>`;
 }

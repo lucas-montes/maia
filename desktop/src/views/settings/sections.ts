@@ -1,30 +1,27 @@
-import type { SecretFlags, TaskName } from "../../lib/api";
+import type { TaskName } from "../../lib/api";
 import { escapeHtml } from "../../lib/dom";
 import { pairingProblem, serverUrl } from "../../lib/pairing";
 import { when } from "../../lib/syncText";
-import { button, emptyList, notice } from "../../ui/parts";
+import { emptyList } from "../../ui/parts";
 import { mail } from "./mailAccounts";
 import { providerLabel } from "./providers";
-import { nixNote, nixRow, option, row, secretRow, strip, type Data, type Secret, type Section, type Ui } from "./rows";
+import { nixNote, nixRow, option, row, secretRow, secretsNote, strip, type Data, type Secret, type Section, type Ui } from "./rows";
 
 // ---- Sync ----
 
-const syncKey = (d: Data, ui?: Ui): Secret => {
-  const { secrets } = d.settings;
+const syncKey = (d: Data, ui: Ui): Secret => {
   const key = d.sync?.apiKey ?? "";
   return {
-    id: "syncApiKey",
     label: "API key",
-    isSet: secrets.syncApiKey || secrets.syncApiKeyFromNix,
-    value: key ? (ui?.keyShown ? key : "••••••••••••") : undefined,
+    key: "sync_api_key",
+    isSet: d.settings.secrets.syncApiKey,
+    value: key ? (ui.keyShown ? key : "••••••••••••") : undefined,
     buttons: key
       ? [
-          { label: ui?.keyShown ? "Hide" : "Show", action: "show-key" },
+          { label: ui.keyShown ? "Hide" : "Show", action: "show-key" },
           { label: "Copy", action: "copy", data: { copy: "key" } },
         ]
       : [],
-    editButtons: [{ label: "Generate", action: "generate" }],
-    patch: (syncApiKey) => ({ syncApiKey }),
   };
 };
 
@@ -34,10 +31,9 @@ const sync: Section = {
   status: ({ sync: info, settings: { secrets } }) => {
     if (!info) return { words: "" };
     if (!info.isListening) return { words: "Server is down", state: "failed" };
-    if (!secrets.syncApiKey && !secrets.syncApiKeyFromNix) return { words: "No API key", state: "waiting" };
+    if (!secrets.syncApiKey) return { words: "No API key", state: "waiting" };
     return { words: info.times?.phone ? `Phone: ${when(info.times.phone)}` : `Running on port ${info.port}` };
   },
-  secrets: (d) => [syncKey(d)],
   html: (d, ui) => {
     const { sync: info, settings } = d;
     const e = settings.effective;
@@ -46,9 +42,6 @@ const sync: Section = {
     const phone = info?.times?.phone;
     const stuck = info && pairingProblem(info);
     return (
-      (settings.secrets.syncApiKeyFromNix
-        ? notice("The running key still comes from an older Nix configuration, and the next rebuild drops it. Save it here first, or a new one, then pair the phone again.")
-        : "") +
       strip(
         "Pair a phone",
         "In maia on the phone, open Sync and scan this. It holds the address and the key.",
@@ -74,7 +67,8 @@ const sync: Section = {
           nixRow("Port", e.port ?? info?.port, "port") +
           nixRow("Firewall", firewall, "openFirewall"),
       ) +
-      nixNote
+      nixNote +
+      secretsNote(d)
     );
   },
 };
@@ -93,19 +87,16 @@ const needsKey = (provider: string): boolean => !["Ollama (local)", "OpenAI-comp
 const modelSecrets = ({ settings }: Data): Secret[] =>
   Object.entries(settings.effective.models ?? {}).map(([id, m]) => {
     const provider = providerLabel(m);
-    const test = { label: "Test", action: "test", data: { model: id } };
     const isSet = settings.secrets.models[id] ?? false;
     return {
-      id: `model:${id}`,
       label: id,
       sub: provider,
+      key: `models.${id}`,
       isSet,
       optional: !needsKey(provider),
       hint: [m.model, m.vision ? "reads images" : "text only", m.baseUrl && /custom|compatible/.test(provider) ? m.baseUrl : ""].filter(Boolean).join(", "),
       model: id,
-      buttons: isSet || !needsKey(provider) ? [test] : [],
-      editButtons: [test],
-      patch: (key) => ({ models: { [id]: key } }),
+      buttons: isSet || !needsKey(provider) ? [{ label: "Test", action: "test", data: { model: id } }] : [],
     };
   });
 
@@ -128,10 +119,9 @@ const modelsSection: Section = {
     if (broken.length) return { words: broken.length === 1 ? `${broken[0]} cannot be used yet` : `${broken.length} cannot be used yet`, state: "waiting" };
     return { words: n === 0 ? "None" : n === 1 ? "1 model" : `${n} models` };
   },
-  secrets: modelSecrets,
   html: (d, ui) => {
     const all = modelSecrets(d);
-    if (!all.length) return emptyList("No models", "Declare them in Nix, under services.maia.models. Their keys are saved here.");
+    if (!all.length) return emptyList("No models", "Declare them in Nix, under services.maia.models, and put their keys in the secrets file.");
     const declared = new Set(all.map((s) => s.label));
     const broken = brokenModels(d);
     const jobs = TASKS.map(({ id, label }) => {
@@ -142,8 +132,9 @@ const modelsSection: Section = {
     });
     return (
       strip("What they do", "Tried from left to right until one answers. Reading receipts needs models that read images.", jobs.join("")) +
-      strip("Models", "Declared in Nix. Only their keys are saved here.", all.map((s) => secretRow(s, ui)).join("")) +
-      nixNote
+      strip("Models", "Declared in Nix. Their keys are in the secrets file.", all.map((s) => secretRow(s, ui)).join("")) +
+      nixNote +
+      secretsNote(d)
     );
   },
 };
@@ -151,11 +142,9 @@ const modelsSection: Section = {
 // ---- Money imports ----
 
 const t212Secrets = ({ settings: { secrets } }: Data): Secret[] => [
-  { id: "trading212Key", label: "API key", isSet: secrets.trading212Key, patch: (trading212Key) => ({ trading212Key }) },
-  { id: "trading212Secret", label: "API secret", isSet: secrets.trading212Secret, patch: (trading212Secret) => ({ trading212Secret }) },
+  { label: "API key", key: "trading212.api_key", isSet: secrets.trading212Key },
+  { label: "API secret", key: "trading212.api_secret", isSet: secrets.trading212Secret },
 ];
-
-const hasAny = (s: SecretFlags): boolean => s.trading212Key || s.trading212Secret;
 
 const money: Section = {
   title: "Money imports",
@@ -166,9 +155,8 @@ const money: Section = {
     if (info?.times?.trading212.error) return { words: "Trading 212 failed", state: "failed" };
     return { words: "Trading 212 is on" };
   },
-  secrets: t212Secrets,
   html: (d, ui) => {
-    const { effective: e, secrets } = d.settings;
+    const { effective: e } = d.settings;
     const on = e.trading212?.enable ?? false;
     const feed = d.sync?.times?.trading212;
     // Off, a missing key is nothing to act on.
@@ -183,8 +171,7 @@ const money: Section = {
           last +
           nixRow("Read the account", on ? "Yes" : "No", "trading212.enable") +
           nixRow("Environment", environment && environment[0].toUpperCase() + environment.slice(1), "trading212.environment") +
-          nixRow("Look back", lookbackDays && `${lookbackDays} days`, "trading212.lookbackDays") +
-          (hasAny(secrets) ? `<div class="ui-actions set-more">${button({ label: "Clear the credentials", kind: "danger", action: "clear-trading212" })}</div>` : ""),
+          nixRow("Look back", lookbackDays && `${lookbackDays} days`, "trading212.lookbackDays"),
       ) +
       strip(
         "Statements",
@@ -193,7 +180,8 @@ const money: Section = {
           nixRow("Statements folder", e.statementsRoot, "statementsRoot", "Holds the dump, staged, parsed, discarded and failed folders") +
           nixRow("Base currency", e.baseCurrency, "baseCurrency"),
       ) +
-      nixNote
+      nixNote +
+      secretsNote(d)
     );
   },
 };
@@ -205,7 +193,7 @@ export const storage = (appearanceFile: () => string): Section => ({
   title: "Storage",
   lead: "Where everything is kept",
   status: ({ settings }) => ({ words: settings.effective.dataDir ?? "Module default" }),
-  html: ({ settings: { effective: e, overlayFile } }) =>
+  html: ({ settings: { effective: e, secretsFile } }) =>
     strip("Data", "", nixRow("Data folder", e.dataDir, "dataDir") + nixRow("Database", e.database, "dataDir")) +
     strip(
       "Files",
@@ -215,7 +203,7 @@ export const storage = (appearanceFile: () => string): Section => ({
         nixRow("Exercise media", e.mediaDir, "mediaDir") +
         nixRow("First exercises", e.seedDir ?? "Off", "seedDir", "Only read when there are no exercises yet"),
     ) +
-    strip("Saved from this app", "", (appearanceFile() ? row({ label: "Colors", value: appearanceFile() }) : "") + row({ label: "Keys", value: overlayFile })) +
+    strip("Yours", "", nixRow("Secrets", secretsFile, "secretsFile", "Edited by hand") + (appearanceFile() ? row({ label: "Colors", value: appearanceFile(), hint: "Saved from this app" }) : "")) +
     nixNote,
 });
 

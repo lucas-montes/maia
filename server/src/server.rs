@@ -71,7 +71,7 @@ impl AppState {
             .user_agent("maia")
             .build()
             .unwrap_or_default();
-        let accounts = Arc::new(crate::mail_accounts::Accounts::new(config.overlay_file.clone()));
+        let accounts = Arc::new(crate::mail_accounts::Accounts::new(config.mail.clone(), config.mail_tokens_file.clone()));
         Self {
             config: Arc::new(config),
             db,
@@ -209,7 +209,7 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/statement-feeds/settings",
             // Read-only: feed behaviour comes from the Nix settings and the
-            // credentials are written by the desktop app into the overlay.
+            // credentials are in the secrets file.
             get(crate::handlers::statements::get_feed_settings),
         )
         .route(
@@ -351,7 +351,7 @@ fn seed_exercises_if_empty(conn: &rusqlite::Connection, config: &Config) {
         // can take a while on a first boot. Say so, or a service that is merely
         // slow to start is indistinguishable from one that failed to.
         tracing::info!(seed = %dir.display(), "seeding exercise catalogue");
-        let media = config.media_dir();
+        let media = &config.media_dir;
         let _ = crate::seed::seed_exercises_to(
             conn,
             &dir.join("parsed"),

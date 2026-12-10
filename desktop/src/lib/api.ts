@@ -520,8 +520,9 @@ export interface NixSettings {
 
 /** What `read_settings` returns. */
 export interface SettingsData {
-  overlayFile: string;
-  /** What is running: the rendered /etc/maia/config.json. */
+  /** The hand-edited file the secrets are in. */
+  secretsFile: string;
+  /** The rendered /etc/maia/config.json. */
   effective: NixSettings & { dataDir?: string | null; database?: string };
   secrets: SecretFlags;
 }
@@ -529,24 +530,12 @@ export interface SettingsData {
 /** Which secrets are set. Values never cross the bridge. */
 export interface SecretFlags {
   syncApiKey: boolean;
-  syncApiKeyFromNix: boolean;
   models: Record<string, boolean>;
   trading212Key: boolean;
   trading212Secret: boolean;
   googleClientId: boolean;
   googleClientSecret: boolean;
   microsoftClientId: boolean;
-}
-
-/** Absent keeps, `null` clears, a string replaces. */
-export interface SecretsPatch {
-  syncApiKey?: string | null;
-  models?: Record<string, string | null>;
-  trading212Key?: string | null;
-  trading212Secret?: string | null;
-  googleClientId?: string | null;
-  googleClientSecret?: string | null;
-  microsoftClientId?: string | null;
 }
 
 export type MailProvider = "google" | "microsoft";
@@ -569,10 +558,6 @@ export interface MailAccounts {
 
 export interface ModelProbe {
   id: string;
-  provider: string;
-  baseUrl?: string | null;
-  model: string;
-  apiKey?: string;
 }
 
 export interface SavedUrl {
@@ -978,8 +963,6 @@ export const api = {
     invoke<Envelope<AppearanceData>>("save_appearance", { appearance }),
 
   readSettings: () => invoke<Envelope<SettingsData>>("read_settings"),
-
-  saveSecrets: (patch: SecretsPatch) => invoke<Envelope<SecretFlags>>("save_secrets", { patch }),
 
   testModel: (probe: ModelProbe) =>
     invoke<Envelope<{ ok: boolean; latencyMs: number; error?: string }>>("test_model", { probe }),

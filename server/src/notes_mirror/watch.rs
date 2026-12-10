@@ -172,13 +172,8 @@ mod tests {
     }
 
     fn state_for(notes_dir: &std::path::Path, db: crate::db::DbPool) -> AppState {
-        let config = Config::from_values(
-            serde_json::json!({ "notes_dir": notes_dir.display().to_string() })
-                .as_object()
-                .unwrap()
-                .clone(),
-            serde_json::Map::new(),
-        );
+        let mut config = Config::default();
+        config.notes_dir = Some(notes_dir.to_path_buf());
         AppState::new(config, db)
     }
 

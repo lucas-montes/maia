@@ -920,7 +920,7 @@ mod tests {
     async fn the_statement_list_counts_the_entries_that_failed() {
         let pool = crate::db::init_memory().unwrap();
         let state = AppState::new(
-            crate::config::Config::from_values(serde_json::Map::new(), serde_json::Map::new()),
+            crate::config::Config::from_parts(Default::default(), Default::default()),
             pool.clone(),
         );
         let id = stage(

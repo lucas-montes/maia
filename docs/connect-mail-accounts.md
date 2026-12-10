@@ -3,7 +3,7 @@
 maia needs its own registration with Google and Microsoft before you can sign in.
 You do this once per provider. You can set up only one of them.
 
-You end up with three values to paste into maia:
+You end up with three values to put in maia's secrets file:
 
 - Google client ID
 - Google client secret
@@ -70,9 +70,16 @@ asks for them when you sign in.
 
 On the computer the maia server runs on:
 
-1. In the desktop app, open **Settings > Mail accounts**. Under "maia's registration",
-   press **Add** beside each value you have, paste it and save. No restart is needed.
-2. Press **Connect Google** or **Connect Outlook**. Your browser opens.
+1. Add the values you have to `~/.config/maia/secrets.json`, then run
+   `sudo systemctl restart maia` and reopen the desktop app:
+
+   ```json
+   "mail": {
+     "google": { "client_id": "....apps.googleusercontent.com", "client_secret": "..." },
+     "microsoft": { "client_id": "1a2b3c4d-..." }
+   }
+   ```
+2. In the desktop app, open **Settings > Mail accounts** and press **Connect Google** or **Connect Outlook**. Your browser opens.
 3. Sign in and accept **every** permission. Google lets you untick them one by one, and
    maia cannot work with only some.
 4. The browser says "Connected", and the account appears in maia.

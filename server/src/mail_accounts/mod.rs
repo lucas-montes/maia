@@ -23,6 +23,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::{db, server::AppState};
+use maia_read::config::MailSecrets;
 use provider::{Client, Endpoints, Provider};
 use tokens::TokenFile;
 
@@ -36,10 +37,9 @@ const SIGN_IN_TIME: Duration = Duration::from_secs(10 * 60);
 const RENEW_BEFORE: Duration = Duration::from_secs(2 * 60);
 
 pub struct Accounts {
-    /// Where maia's client ids are. `None` without a secrets overlay, and then
-    /// no account can be connected.
-    overlay: Option<PathBuf>,
-    tokens: Option<TokenFile>,
+    /// maia's registrations, from the secrets file.
+    clients: MailSecrets,
+    tokens: TokenFile,
     endpoints: HashMap<Provider, Endpoints>,
     /// Sign-ins under way, by their `state`.
     pending: Mutex<HashMap<String, Pending>>,
@@ -84,14 +84,14 @@ struct TokenAnswer {
 }
 
 impl Accounts {
-    pub fn new(overlay: Option<PathBuf>) -> Self {
-        Self::with_endpoints(overlay, Provider::ALL.into_iter().map(|p| (p, p.endpoints())).collect())
+    pub fn new(clients: MailSecrets, tokens: PathBuf) -> Self {
+        Self::with_endpoints(clients, tokens, Provider::ALL.into_iter().map(|p| (p, p.endpoints())).collect())
     }
 
-    pub fn with_endpoints(overlay: Option<PathBuf>, endpoints: HashMap<Provider, Endpoints>) -> Self {
+    pub fn with_endpoints(clients: MailSecrets, tokens: PathBuf, endpoints: HashMap<Provider, Endpoints>) -> Self {
         Self {
-            tokens: overlay.as_ref().map(|path| TokenFile::new(path.with_file_name("accounts.json"))),
-            overlay,
+            clients,
+            tokens: TokenFile::new(tokens),
             endpoints,
             pending: Mutex::default(),
             slots: Mutex::default(),
@@ -99,11 +99,11 @@ impl Accounts {
     }
 
     pub fn client(&self, provider: Provider) -> Option<Client> {
-        Client::load(self.overlay.as_deref()?, provider)
+        Client::from_secrets(&self.clients, provider)
     }
 
     fn tokens(&self) -> anyhow::Result<&TokenFile> {
-        self.tokens.as_ref().context("the server has no secrets file to keep a sign-in in")
+        Ok(&self.tokens)
     }
 
     fn slot(&self, account: &str) -> Slot {

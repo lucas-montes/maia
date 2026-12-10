@@ -1,6 +1,5 @@
 //! What differs between Google and Microsoft when signing in.
 
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -121,8 +120,8 @@ impl Provider {
     }
 }
 
-/// maia's own registration with a provider, from the secrets overlay:
-/// `accounts.google.{client_id, client_secret}` and `accounts.microsoft.client_id`.
+/// maia's own registration with a provider, from the secrets file:
+/// `mail.google.{client_id, client_secret}` and `mail.microsoft.client_id`.
 #[derive(Clone)]
 pub struct Client {
     pub id: String,
@@ -131,14 +130,15 @@ pub struct Client {
 }
 
 impl Client {
-    /// Read on every use rather than at start, so saving it in Settings is enough.
-    pub fn load(overlay: &Path, provider: Provider) -> Option<Self> {
-        let body: Value = serde_json::from_slice(&std::fs::read(overlay).ok()?).ok()?;
-        let client = body.get("accounts")?.get(provider.as_str())?;
-        let text = |name: &str| client.get(name)?.as_str().map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
+    pub fn from_secrets(secrets: &maia_read::config::MailSecrets, provider: Provider) -> Option<Self> {
+        let client = match provider {
+            Provider::Google => secrets.google.as_ref(),
+            Provider::Microsoft => secrets.microsoft.as_ref(),
+        }?;
+        let text = |v: &str| Some(v.trim()).filter(|v| !v.is_empty()).map(str::to_owned);
         Some(Self {
-            id: text("client_id")?,
-            secret: if provider == Provider::Google { text("client_secret") } else { None },
+            id: text(&client.client_id)?,
+            secret: if provider == Provider::Google { client.client_secret.as_deref().and_then(text) } else { None },
         })
     }
 }

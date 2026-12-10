@@ -161,7 +161,7 @@ fn file_away(state: &AppState, id: &str, row: &Row, now: i64) -> Result<Option<F
         return Ok(None);
     };
     // One folder per receipt, and the name `image_file` looks for.
-    let folder = state.config.archive_dir().join(id);
+    let folder = state.config.archive_dir.join(id);
     let ext = from.extension().map_or_else(|| "jpg".into(), |e| e.to_string_lossy());
     let filed = Filed { to: folder.join(format!("receipt.{ext}")), from: from.clone(), folder };
     std::fs::create_dir_all(&filed.folder).map_err(|e| internal(format!("cannot create the archive folder: {e}")))?;

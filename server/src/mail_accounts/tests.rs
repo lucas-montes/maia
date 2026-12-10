@@ -65,6 +65,12 @@ async fn serve(router: Router) -> SocketAddr {
 
 impl Setup {
     async fn new() -> Self {
+        Self::with_clients(json!({ "google": { "client_id": "gid", "client_secret": "gsecret" },
+                                   "microsoft": { "client_id": "mid", "client_secret": "never sent" } }))
+        .await
+    }
+
+    async fn with_clients(clients: Value) -> Self {
         let fake = Fake::default();
         fake.0.lock().unwrap().expires_in = 3600;
         let provider = Router::new()
@@ -93,12 +99,9 @@ impl Setup {
 
         let dir = std::env::temp_dir().join(format!("maia-accounts-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        let overlay = dir.join("config.json");
-        let clients = json!({ "accounts": { "google": { "client_id": "gid", "client_secret": "gsecret" },
-                                            "microsoft": { "client_id": "mid", "client_secret": "never sent" } } });
-        std::fs::write(&overlay, clients.to_string()).unwrap();
+        let clients = serde_json::from_value(clients).unwrap();
         let mut app = AppState::new(Config::new(":memory:".into(), "key".into()), db::init_memory().unwrap());
-        app.accounts = Arc::new(Accounts::with_endpoints(Some(overlay), endpoints));
+        app.accounts = Arc::new(Accounts::with_endpoints(clients, dir.join("mail_tokens.json"), endpoints));
         let base = format!("http://{}", serve(create_router(app.clone())).await);
         Self { app, fake, base, dir }
     }
@@ -203,7 +206,7 @@ async fn a_refused_or_partial_sign_in_connects_nothing() {
     s.answer_next(400, json!({ "error": "<b>bad</b>" }));
     let (status, page) = s.come_back(&[("state", &sent["state"]), ("code", "x")]).await;
     assert!(status == 400 && !page.contains("<b>"), "{page}");
-    assert!(s.accounts().is_empty() && !s.dir.join("accounts.json").exists());
+    assert!(s.accounts().is_empty() && !s.dir.join("mail_tokens.json").exists());
 }
 
 #[tokio::test]
@@ -290,7 +293,7 @@ async fn the_token_file_is_private_and_a_broken_one_is_left_alone() {
     use std::os::unix::fs::PermissionsExt;
     let s = Setup::new().await;
     let id = s.connect("google").await;
-    let path = s.dir.join("accounts.json");
+    let path = s.dir.join("mail_tokens.json");
     assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
 
     std::fs::write(&path, "{ \"secret").unwrap();
@@ -323,8 +326,7 @@ async fn the_key_is_needed_and_the_network_is_kept_out() {
 
 #[tokio::test]
 async fn without_a_client_id_there_is_nothing_to_open() {
-    let s = Setup::new().await;
-    std::fs::write(s.dir.join("config.json"), "{}").unwrap();
+    let s = Setup::with_clients(json!({})).await;
     let client = reqwest::Client::new();
     let answer = client
         .post(format!("{}/mail-accounts/connect", s.base))

@@ -129,7 +129,7 @@ static FALLBACK_SYNC_CONFIG: OnceLock<SyncConfig> = OnceLock::new();
 /// point: it used to be read back from a bind that silently failed whenever the
 /// service already held the port, which left the pairing QR showing port 0.
 fn sync_config() -> &'static SyncConfig {
-    match SyncConfig::shared(None) {
+    match SyncConfig::shared() {
         Ok(cfg) => cfg,
         Err(e) => {
             eprintln!("failed to load sync config: {e}");
@@ -327,7 +327,7 @@ fn urlencoding_path(id: &str) -> String {
 /// The note's Markdown file in the notes folder, found by the id's first eight
 /// characters that end its name; None when there is no folder or no file yet.
 fn find_note_file(id: &str) -> Option<PathBuf> {
-    let dir = maia_read::Config::shared(None).ok()?.notes_dir.clone()?;
+    let dir = maia_read::Config::shared().ok()?.notes_dir.clone()?;
     let end = format!("-{}.md", id.chars().take(8).collect::<String>());
     std::fs::read_dir(dir)
         .ok()?
@@ -1364,7 +1364,7 @@ fn add_statement_files(source: String, files: Vec<StatementDrop>) -> CommandResu
     };
     use base64::Engine as _;
     let engine = base64::engine::general_purpose::STANDARD;
-    let dump_root = sync_config().statements_dump_dir();
+    let dump_root = sync_config().statements.dump.clone();
     let mut placed = Vec::new();
     for file in files {
         let bytes = match engine.decode(file.data.as_bytes()) {
@@ -1877,7 +1877,7 @@ fn read_ingredient_for_push(state: &tauri::State<AppState>, id: &str) -> Option<
 /// Defaults to EUR -- same fallback `Config::base_currency` itself uses --
 /// rather than failing a read command outright when the config cannot load.
 fn base_currency() -> String {
-    maia_read::Config::shared(None)
+    maia_read::Config::shared()
         .map(|c| c.base_currency.clone())
         .unwrap_or_else(|_| "EUR".to_string())
 }
@@ -2328,7 +2328,7 @@ fn exercise_media_file(id: &str, extension: &str) -> Result<std::path::PathBuf, 
     if !safe {
         return Err("Invalid media id".into());
     }
-    Ok(sync_config().media_dir().join(format!("{id}.{extension}")))
+    Ok(sync_config().media_dir.join(format!("{id}.{extension}")))
 }
 
 /// Reads an exercise's picture as a data URL, or null when it has none.
@@ -2407,7 +2407,6 @@ pub fn run() {
             appearance::read_appearance,
             appearance::save_appearance,
             settings::read_settings,
-            settings::save_secrets,
             settings::test_model,
             get_sync_port,
             get_sync_url,

@@ -995,9 +995,7 @@ mod tests {
             ).unwrap();
         }
 
-        let config = crate::Config::default()
-            .with_db_path(db_path)
-            .with_archive_dir(Some(dir.join("receipts_archive")));
+        let config = crate::Config { db_path, archive_dir: dir.join("receipts_archive"), ..crate::Config::default() };
         (dir, pool, config)
     }
 

@@ -2,7 +2,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type Envelope, type MailAccount, type MailAccounts, type MailProvider } from "../../lib/api";
 import { MAIL_NAMES, when } from "../../lib/syncText";
 import { button, notice, type ButtonSpec, type State } from "../../ui/parts";
-import { row, secretRow, strip, type Data, type Secret, type Section } from "./rows";
+import { row, secretRow, secretsNote, strip, type Data, type Secret, type Section } from "./rows";
 
 /** How often to look while a sign-in is under way, and for how long: the server
  *  gives it 10 minutes. */
@@ -24,12 +24,6 @@ export function mailSummary(accounts: MailAccount[]): string {
   return accounts.map((a) => a.address).join(", ") || "None connected";
 }
 
-/** Both IDs sit beside others that look right, so a wrong one is worth catching. */
-export function checkClientId(provider: MailProvider, text: string): string | null {
-  if (provider === "google") return /^[\w-]+\.apps\.googleusercontent\.com$/.test(text) ? null : "It ends in .apps.googleusercontent.com";
-  return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(text) ? null : "It looks like 1a2b3c4d-0000-0000-0000-000000000000";
-}
-
 /** As the server says, or as last saved while it does not answer. */
 const accountsOf = (d: Data): MailAccount[] | null => d.mail?.accounts ?? d.sync?.times?.mail ?? null;
 
@@ -46,9 +40,9 @@ function accountRow(a: MailAccount): string {
 }
 
 const registration = ({ settings: { secrets } }: Data): Secret[] => [
-  { id: "googleClientId", label: "Google client ID", isSet: secrets.googleClientId, plain: true, live: true, check: (t) => checkClientId("google", t), patch: (googleClientId) => ({ googleClientId }) },
-  { id: "googleClientSecret", label: "Google client secret", isSet: secrets.googleClientSecret, live: true, patch: (googleClientSecret) => ({ googleClientSecret }) },
-  { id: "microsoftClientId", label: "Microsoft client ID", isSet: secrets.microsoftClientId, plain: true, live: true, check: (t) => checkClientId("microsoft", t), patch: (microsoftClientId) => ({ microsoftClientId }) },
+  { label: "Google client ID", key: "mail.google.client_id", isSet: secrets.googleClientId, optional: true },
+  { label: "Google client secret", key: "mail.google.client_secret", isSet: secrets.googleClientSecret, optional: true },
+  { label: "Microsoft client ID", key: "mail.microsoft.client_id", isSet: secrets.microsoftClientId, optional: true },
 ];
 
 /** Settings › Mail accounts. */
@@ -60,7 +54,6 @@ export const mail: Section = {
     if (!accounts) return { words: "" };
     return { words: mailSummary(accounts), state: accounts.some((a) => a.status === "reconnect") ? "waiting" : undefined };
   },
-  secrets: registration,
   html: (d, ui) => {
     const ready = d.mail?.ready ?? { google: false, microsoft: false };
     const connect = (p: MailProvider): string => button({ label: `Connect ${MAIL_NAMES[p]}`, action: "connect", disabled: !ready[p], data: { provider: p } });
@@ -70,13 +63,14 @@ export const mail: Section = {
       strip(
         "Accounts",
         "Disconnecting deletes nothing from the account itself.",
-        `${(accountsOf(d) ?? []).map(accountRow).join("")}<div class="ui-actions set-more">${connect("google")}${connect("microsoft")}</div>${missing ? "<small>A service can be connected once its client ID is saved below.</small>" : ""}`,
+        `${(accountsOf(d) ?? []).map(accountRow).join("")}<div class="ui-actions set-more">${connect("google")}${connect("microsoft")}</div>${missing ? "<small>A service can be connected once its client ID is in the secrets file.</small>" : ""}`,
       ) +
       strip(
         "maia's registration",
         "What lets maia ask for a sign-in; docs/connect-mail-accounts.md says where to get it. Changing an ID signs its accounts out.",
         registration(d).map((s) => secretRow(s, ui)).join(""),
-      )
+      ) +
+      secretsNote(d)
     );
   },
 };

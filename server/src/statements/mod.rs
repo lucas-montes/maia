@@ -371,7 +371,7 @@ fn persist_raw(
     hash: &str,
     docs: &[RawDocument],
 ) -> Option<String> {
-    let root = state.config.statements_store_dir();
+    let root = state.config.statements.store.clone();
     let dir = root.join(source.as_str());
     if let Err(error) = std::fs::create_dir_all(&dir) {
         tracing::warn!(path = %dir.display(), %error, "cannot create statement store");

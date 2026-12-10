@@ -38,7 +38,7 @@ impl Trading212Source {
         }
         if feed.api_key.trim().is_empty() || feed.api_secret.trim().is_empty() {
             anyhow::bail!(
-                "Trading 212 credentials are missing; set them in the desktop Settings overlay"
+                "Trading 212 credentials are missing; set `trading212.api_key` and `trading212.api_secret` in the secrets file"
             );
         }
         let base_url = match feed.environment.as_str() {

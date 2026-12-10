@@ -429,7 +429,7 @@ mod tests {
 
     fn state() -> AppState {
         AppState::new(
-            Config::from_values(serde_json::Map::new(), serde_json::Map::new()),
+            Config::from_parts(Default::default(), Default::default()),
             crate::db::init_memory().unwrap(),
         )
     }

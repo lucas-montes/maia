@@ -18,11 +18,9 @@
   #     owns and sandboxes it.
   #   - Files the user drops in or browses (statement exports and their
   #     lifecycle) live under the user's XDG data home.
-  #   - Secrets (the sync key, model keys, feed credentials) live in the
-  #     per-user overlay under the XDG config home, written by the desktop
-  #     Settings screen -- never in this module, so never in the Nix store.
-  overlayDir = "${cfg.xdg.configHome}/maia";
-  overlayFile = "${overlayDir}/config.json";
+  #   - Secrets (the sync key, model keys, feed and mail credentials) live in
+  #     `secretsFile`, edited by hand -- never in this module, so never in the
+  #     Nix store. Only its path is rendered.
 
   # systemd only manages state directories under /var/lib; anywhere else the
   # directory is created by tmpfiles and granted with ReadWritePaths instead.
@@ -43,7 +41,6 @@
   writableDirs =
     lib.optional (stateDirName == null) cfg.dataDir
     ++ lib.filter (path: !(insideDataDir path)) [cfg.notesDir cfg.archiveDir]
-    ++ lib.optional (cfg.xdg.configHome != null) overlayDir
     ++ lib.optionals (cfg.statementsRoot != null) ([cfg.statementsRoot] ++ statementDirs)
     ++ lib.optional (cfg.statementsIntakeDir != null) cfg.statementsIntakeDir;
 
@@ -55,7 +52,7 @@
     {
       database = "${cfg.dataDir}/maia.db";
       bind_addr = "0.0.0.0:${toString cfg.port}";
-      # Not read by the server; rendered so Settings can show the live value.
+      # Not read by the server; rendered so Settings can show it.
       open_firewall = cfg.openFirewall;
       media_dir = cfg.mediaDir;
       notes_dir = cfg.notesDir;
@@ -68,7 +65,7 @@
       # path, so the unit does not depend on what happens to be on PATH.
       pdftotext_bin = "${pkgs.poppler-utils}/bin/pdftotext";
       # Model endpoints and which tasks use them. Keys are not here: they are
-      # joined in from the overlay by model id.
+      # read from the secrets file by model id.
       models = mapAttrs (_: model: {
         inherit (model) provider model vision;
         base_url = model.baseUrl;
@@ -78,34 +75,24 @@
         receipt_matching = cfg.tasks.receiptMatching;
         statement_extraction = cfg.tasks.statementExtraction;
       };
+      trading212 = {
+        enabled = cfg.trading212.enable;
+        environment = cfg.trading212.environment;
+        lookback_days = cfg.trading212.lookbackDays;
+      };
+      # The statement lifecycle lives under `root` (dump, staged, parsed,
+      # discarded, failed). Unset only when there is no home to hang it on; the
+      # server then falls back to the XDG default under its own HOME.
       statements =
-        {
-          feeds.trading212 = {
-            enabled = cfg.trading212.enable;
-            environment = cfg.trading212.environment;
-            lookback_days = cfg.trading212.lookbackDays;
-          };
-        }
-        # Lifecycle dirs for dropped statements. A parsed file moves through
-        # these by itself: staged while its entries await review, parsed once
-        # they are imported, discarded once they are dismissed. Unset only when
-        # there is no home to hang them on; the server then falls back to the
-        # XDG default under its own HOME.
-        // optionalAttrs (cfg.statementsRoot != null) {
-          dump_dir = "${cfg.statementsRoot}/dump";
-          staged_dir = "${cfg.statementsRoot}/staged";
-          parsed_dir = "${cfg.statementsRoot}/parsed";
-          discarded_dir = "${cfg.statementsRoot}/discarded";
-          failed_dir = "${cfg.statementsRoot}/failed";
+        optionalAttrs (cfg.statementsRoot != null) {
+          root = cfg.statementsRoot;
         }
         // optionalAttrs (cfg.statementsIntakeDir != null) {
           intake_dir = cfg.statementsIntakeDir;
         };
     }
-    // optionalAttrs (cfg.xdg.configHome != null) {
-      # The service has no XDG environment of its own, so it is told where the
-      # overlay is rather than guessing from HOME.
-      overlay_file = overlayFile;
+    // optionalAttrs (cfg.secretsFile != null) {
+      secrets_file = cfg.secretsFile;
     }
     // optionalAttrs (cfg.seedDir != null) {
       seed_dir = cfg.seedDir;
@@ -155,17 +142,20 @@ in {
   in [
     (removed "apiKey" ''
       The sync API key is a secret and no longer goes through Nix (it ended up
-      in the world-readable /etc/maia/config.json and the store). Set it in the
-      desktop app: Settings -> Server, which writes the per-user overlay.'')
+      in the world-readable /etc/maia/config.json and the store). Set
+      `sync_api_key` in `services.maia.secretsFile`.'')
     (removed "modelApiKey" ''
       Model keys are secrets and no longer go through Nix. Declare models with
       `services.maia.models`, assign them with `services.maia.tasks`, and set
-      each key in the desktop app: Settings -> Models.'')
+      each key under `models.<id>` in `services.maia.secretsFile`.'')
     (removed "modelName" ''
       Replaced by `services.maia.models.<id>.model` plus `services.maia.tasks`.'')
     (removed "sourceDir" ''
       Only the exercise media was read from the checkout. Set
       `services.maia.mediaDir` to `<checkout>/exercise_media` instead.'')
+    (lib.mkRemovedOptionModule ["services" "maia" "xdg" "configHome"] ''
+      Secrets are no longer kept in an overlay the desktop app writes. Set
+      `services.maia.secretsFile` (default ~/.config/maia/secrets.json).'')
   ];
 
   options.services.maia = {
@@ -191,15 +181,32 @@ in {
           home-manager's `config.xdg.dataHome` if yours is elsewhere.
         '';
       };
-      configHome = mkOption {
-        type = types.nullOr types.str;
-        default =
-          if userHome != null
-          then "${userHome}/.config"
-          else null;
-        defaultText = "\${home}/.config";
-        description = "The service user's XDG config home, which holds the secrets overlay `maia/config.json`.";
-      };
+    };
+
+    secretsFile = mkOption {
+      type = types.nullOr types.str;
+      # A string rather than `types.path`: a path value would be copied into
+      # the Nix store, which is exactly where secrets must not go.
+      default =
+        if userHome != null
+        then "${userHome}/.config/maia/secrets.json"
+        else null;
+      defaultText = "\${home}/.config/maia/secrets.json";
+      description = ''
+        JSON file holding the secrets, edited by hand and readable by `user`
+        only (chmod 600). Read at start, so a change needs a restart. Every key
+        is optional, but `maia serve` refuses to start without `sync_api_key`:
+
+            {
+              "sync_api_key": "...",
+              "models": { "gemini-flash": "..." },
+              "trading212": { "api_key": "...", "api_secret": "..." },
+              "mail": {
+                "google": { "client_id": "...", "client_secret": "..." },
+                "microsoft": { "client_id": "..." }
+              }
+            }
+      '';
     };
 
     dataDir = mkOption {
@@ -307,8 +314,8 @@ in {
         };
       };
       description = ''
-        Saved model endpoints, by id. Keys are set per id in the desktop
-        Settings screen and kept in the overlay, never here.
+        Model endpoints, by id. Their keys go in `secretsFile` under
+        `models.<id>`, never here.
       '';
     };
 
@@ -372,9 +379,8 @@ in {
         type = types.bool;
         default = false;
         description = ''
-          Poll the Trading 212 history API. Credentials are deliberately not a
-          NixOS option: they live in the per-user overlay and are written by the
-          desktop Settings screen, so they never land in the world-readable
+          Poll the Trading 212 history API. The credentials go in `secretsFile`
+          under `trading212`, so they never land in the world-readable
           /etc/maia/config.json or in the Nix store.
         '';
       };
@@ -450,7 +456,7 @@ in {
     systemd.tmpfiles.rules =
       ["d ${cfg.dataDir} 0755 ${cfg.user} users - -"]
       ++ lib.optional (insideDataDir cfg.mediaDir) "d ${cfg.mediaDir} 0755 ${cfg.user} users - -"
-      ++ map (dir: "d ${dir} ${if dir == overlayDir then "0700" else "0750"} ${cfg.user} users - -")
+      ++ map (dir: "d ${dir} 0750 ${cfg.user} users - -")
       (lib.unique (lib.filter (dir: dir != cfg.dataDir) writableDirs
         ++ lib.filter insideDataDir [cfg.notesDir cfg.archiveDir]));
 
@@ -517,8 +523,7 @@ in {
         # readable. ProtectSystem makes the whole hierarchy read-only apart from
         # the state directory and the paths below.
         ProtectHome = "read-only";
-        # The overlay (which the server rewrites when a secret changes), the
-        # statement lifecycle and intake (which the server empties and fills),
+        # The statement lifecycle and intake (which the server empties and fills),
         # and any state kept outside /var/lib. Without these a write fails with
         # EROFS and only shows up at the next restart.
         ReadWritePaths = writableDirs;

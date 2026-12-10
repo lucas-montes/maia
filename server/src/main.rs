@@ -59,6 +59,13 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         .unwrap_or_else(|| tracing_subscriber::EnvFilter::new("info"));
     tracing_subscriber::fmt().with_env_filter(filter).init();
 
+    if config.api_key.is_empty() {
+        anyhow::bail!(
+            "no sync key: set `sync_api_key` in {}",
+            config.secrets_file.display()
+        );
+    }
+
     let db_path = config.db_path.clone();
     let addr = config.bind_addr.clone();
     let (port, handle) = maia::start_server(config).await?;

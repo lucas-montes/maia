@@ -40,8 +40,8 @@ duplicates.
 **Configuration.** `services.maia.models` (`nix/module.nix`) declares the
 models by id: `provider` (`gemini`, `openai` for any compatible server such as
 Ollama, `openrouter`), `model`, `baseUrl` and `vision`. `services.maia.tasks`
-gives each task an ordered list of those ids. API keys are set in the desktop
-Settings and live in the per-user overlay. The chains are built once, in
+gives each task an ordered list of those ids. API keys are in the hand-edited secrets file
+(`models.<id>`). The chains are built once, in
 `AppState::new`, so a change needs a server restart.
 
 | Task | Used for | When the list is empty |

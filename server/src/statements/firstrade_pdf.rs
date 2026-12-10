@@ -114,7 +114,7 @@ pub async fn extract(state: &AppState, docs: &[RawDocument]) -> Result<Option<Pd
         return Ok(Some(cached));
     }
 
-    let text = pdf_to_text(state.config.pdftotext_bin(), &doc.bytes).await?;
+    let text = pdf_to_text(&state.config.pdftotext_bin, &doc.bytes).await?;
     let mut reading = read_header(&text);
     if reading.period_start.is_none() {
         return Err(SourceError::malformed(
@@ -151,7 +151,7 @@ pub async fn extract(state: &AppState, docs: &[RawDocument]) -> Result<Option<Pd
 fn cache_path(state: &AppState, hash: &str) -> PathBuf {
     state
         .config
-        .statements_store_dir()
+        .statements.store
         .join(SourceId::Firstrade.as_str())
         .join(format!("{hash}.extract.json"))
 }
