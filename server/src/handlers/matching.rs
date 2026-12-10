@@ -134,6 +134,27 @@ pub(super) fn describe(conn: &rusqlite::Connection, e: effects::Effect) -> rusql
     })
 }
 
+/// How a receipt can be read again by a better model: the setting, and the
+/// models of `tasks.receipt_ocr_better` with whether each is available now.
+pub(super) fn escalation(state: &AppState) -> Value {
+    let models: Vec<Value> = state
+        .ocr_better
+        .as_deref()
+        .map(|chain| chain.models())
+        .unwrap_or_default()
+        .iter()
+        .map(|m| {
+            let status = m.status();
+            json!({ "id": m.id(), "model": m.name(), "available": status.available, "state": status.health.state })
+        })
+        .collect();
+    json!({
+        "mode": state.config.receipt_reading.escalate.as_str(),
+        "minMissing": state.config.receipt_reading.min_missing,
+        "models": models,
+    })
+}
+
 /// `GET /receipt-pictures/:id/matching`
 pub async fn get_matching(
     State(state): State<AppState>,
@@ -191,6 +212,14 @@ pub async fn get_matching(
         "corrected": corrected,
         // Run on the current reading, so one older than the checks has them too.
         "checks": reading.as_ref().map(|r| receipt_checks::run(r, chrono::Utc::now().date_naive())).unwrap_or_default(),
+        // What the current reading misses, and whether a better model can
+        // read it again (`POST /receipt-pictures/:id/read`).
+        "completeness": reading.as_ref().map(|r| {
+            let c = crate::receipt_completeness::of(r, chrono::Utc::now().date_naive());
+            let incomplete = c.incomplete(state.config.receipt_reading.min_missing);
+            json!({ "report": c, "incomplete": incomplete })
+        }),
+        "escalation": escalation(&state),
         // Every model call made to read it, without the texts.
         "readings": receipt_readings::list(&conn, &id, false).map_err(internal)?,
         "store": store,
@@ -231,9 +260,16 @@ pub async fn get_progress(State(state): State<AppState>) -> Result<Json<Value>, 
         .ocr_queue
         .reading()
         .into_iter()
-        .map(|(id, ms)| json!({ "id": id, "elapsedMs": ms }))
+        .map(|(id, ms, model)| json!({ "id": id, "elapsedMs": ms, "model": model }))
         .collect();
-    Ok(Json(json!({ "reading": reading, "waiting": state.ocr_queue.waiting(), "review": review })))
+    let waiting_for: serde_json::Map<String, Value> =
+        state.ocr_queue.waiting_for().into_iter().map(|(id, model)| (id, json!(model))).collect();
+    Ok(Json(json!({
+        "reading": reading,
+        "waiting": state.ocr_queue.waiting(),
+        "waitingFor": waiting_for,
+        "review": review,
+    })))
 }
 
 /// What a change to a confirmed receipt is answered with.

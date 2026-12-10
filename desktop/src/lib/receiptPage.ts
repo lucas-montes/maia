@@ -15,6 +15,49 @@ export function failedChecks(checks: ReceiptCheck[] | null | undefined): string[
     .map((c) => `${CHECK_LABELS[c.name] ?? c.name}: ${c.detail}`);
 }
 
+const FIELD_WORDS: Record<string, string> = {
+  merchant: "shop",
+  date: "date",
+  total: "total",
+  currency: "currency",
+  tax_id: "tax number",
+  payment_method: "payment",
+  card_last4: "card digits",
+  address: "address",
+  vat: "VAT",
+  receipt_number: "receipt number",
+  lines: "lines",
+};
+
+/** What the current reading misses, as one sentence; "" when nothing. The
+ *  failed checks are said apart. */
+export function missingSentence(page: MatchingPage | null): string {
+  const report = page?.completeness?.report;
+  if (!report) return "";
+  const words = (keys: string[]): string => keys.map((k) => FIELD_WORDS[k] ?? k.replace(/_/g, " ")).join(", ");
+  const parts = [
+    report.missingKey.length ? `Not read: ${words(report.missingKey)}.` : "",
+    report.missing.length ? `Not on the reading: ${words(report.missing)}.` : "",
+  ].filter(Boolean);
+  if (!parts.length) return "";
+  if (page?.completeness?.incomplete && betterModelOffer(page)) parts.push("A better model may read more.");
+  return parts.join(" ");
+}
+
+/** The label of the button that reads the receipt with a better model, or
+ *  null when none is set up. */
+export function betterModelOffer(page: MatchingPage | null): string | null {
+  const e = page?.escalation;
+  if (!e || e.mode === "off" || !e.models.length) return null;
+  return e.models.length === 1 ? `Read with ${e.models[0].id}` : "Read with a better model";
+}
+
+/** Whether there is another reading to compare the current one with. */
+export function otherReadings(page: MatchingPage | null): boolean {
+  const ok = (page?.readings ?? []).filter((a) => a.outcome === "ok").length;
+  return ok >= 2 || (ok >= 1 && !!page?.corrected);
+}
+
 /** One attempt in short: how it went, how long it took, what it used. */
 export function attemptSummary(a: ReadingAttempt): string {
   const failed = failedChecks(a.checks).length;

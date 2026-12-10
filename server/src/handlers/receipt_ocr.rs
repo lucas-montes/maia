@@ -309,9 +309,14 @@ pub fn resume_unfinished(state: &AppState) {
     }
 }
 
-/// Waits for a free slot, runs the vision parse and records the outcome on the
+/// Waits for a free job slot, reads the picture and records the outcome on the
 /// receipt row. The image is read only once its turn comes, so a long queue
-/// does not hold every picture in memory.
+/// does not hold every picture in memory. Each model call waits for that
+/// model's own slot (`ai::ModelSet`), not this job's.
+///
+/// With `receipt_ocr.escalate = auto`, a reading that misses too much
+/// (`receipt_completeness`) is read again at once with
+/// `tasks.receipt_ocr_better`, and the more complete one is kept.
 ///
 /// Always writes a terminal state, so a client polling `/:id/parse` can never
 /// hang on `parsing` forever.
@@ -327,52 +332,211 @@ async fn run_ocr(
     let place = state.ocr_queue.join(&id);
     // Only a closed semaphore fails, and nothing closes this one.
     let _slot = state.ocr_slots.acquire().await;
-    place.start();
     let now = db::server_time_ms();
     let bytes = match tokio::fs::read(&path).await {
         Ok(bytes) => bytes,
         Err(e) => return record_failure(&db_pool, &id, &format!("cannot read the image: {e}"), now),
     };
-    tracing::info!(id = %id, bytes = bytes.len(), mime = %mime, "starting receipt parse");
+    tracing::info!(id = %id, bytes = bytes.len(), mime = %mime, ?cause, "starting receipt parse");
+    let observe = |model: &str, stage: ai::Stage| place.observe(model, stage);
 
+    let result = read_once(&state, &model, &id, &bytes, &mime, cause, &observe).await;
+    if cause == Cause::Escalate {
+        return keep_better(&db_pool, &id, result);
+    }
+    let generated = match result {
+        Ok(generated) => generated,
+        Err(e) => return record_failure(&db_pool, &id, &e.to_string(), now),
+    };
+    let json_text = serde_json::to_string(&generated.value).unwrap_or_default();
+    let read_by = generated.model.to_string();
+    tracing::info!(id = %id, model = %read_by, fallbacks = generated.attempts.len(), "receipt read");
+    {
+        let conn = db_pool.get().unwrap();
+        let _ = conn.execute(
+            "UPDATE receipts SET parsed = 1, parsed_json = ?1, parse_error = NULL, upload_status = ?2,
+                    updated_at = ?3, parsed_model = ?5, model_json = NULL WHERE id = ?4",
+            rusqlite::params![json_text, UPLOAD_STATUS_UPLOADED, now, id, read_by],
+        );
+        if let Err(e) = crate::matching::after_parse(&conn, &id, now) {
+            tracing::warn!(id = %id, error = %e, "receipt matching after a parse failed");
+        }
+    }
+
+    // Read again by a better model when this reading misses too much.
+    let settings = state.config.receipt_reading;
+    let Some(better) = state.ocr_better.clone() else { return };
+    let missing = crate::receipt_completeness::of(&generated.value, chrono::Utc::now().date_naive());
+    if settings.escalate != maia_read::config::Escalate::Auto || !missing.incomplete(settings.min_missing) {
+        return;
+    }
+    if !mark_parsing(&db_pool, &id) {
+        return;
+    }
+    tracing::info!(id = %id, missing = ?missing, "reading again with a better model");
+    let result = read_once(&state, &better, &id, &bytes, &mime, Cause::Escalate, &observe).await;
+    keep_better(&db_pool, &id, result);
+}
+
+/// One run of [chain] over the picture, with every attempt recorded.
+async fn read_once(
+    state: &AppState,
+    chain: &ai::ModelChain,
+    id: &str,
+    bytes: &[u8],
+    mime: &str,
+    cause: Cause,
+    observe: ai::Observer<'_>,
+) -> Result<ai::Generated<ParsedReceipt>, ai::ChainError> {
     let run = receipt_readings::Run {
-        receipt_id: id.clone(),
+        receipt_id: id.to_string(),
         cause,
         image_bytes: bytes.len(),
-        image_mime: mime.clone(),
+        image_mime: mime.to_string(),
     };
-    let result = model.extract_image_bytes::<ParsedReceipt>(bytes, &mime).await;
-    {
-        // The log of attempts is for later study; losing it must not lose the
-        // reading.
-        let conn = db_pool.get().unwrap();
-        if let Err(e) = receipt_readings::record(&conn, &run, &result, db::server_time_ms()) {
-            tracing::warn!(id = %id, error = %e, "could not record the reading attempts");
-        }
+    let result = chain.extract_image_bytes_observed::<ParsedReceipt>(bytes.to_vec(), mime, observe).await;
+    // The log of attempts is for later study and for comparing readings;
+    // losing it must not lose the reading.
+    let conn = state.db.get().unwrap();
+    if let Err(e) = receipt_readings::record(&conn, &run, &result, db::server_time_ms()) {
+        tracing::warn!(id = %id, error = %e, "could not record the reading attempts");
     }
+    result
+}
 
-    let outcome = match result {
-        Ok(generated) => {
-            let json_text = serde_json::to_string(&generated.value).unwrap_or_default();
-            let read_by = generated.model.to_string();
-            tracing::info!(id = %id, model = %read_by, fallbacks = generated.attempts.len(), "receipt read");
-            let conn = db_pool.get().unwrap();
+/// Sets a receipt that is not confirmed back to `parsing`; false when it is
+/// confirmed (or gone), which leaves it alone.
+fn mark_parsing(db_pool: &db::DbPool, id: &str) -> bool {
+    let conn = db_pool.get().unwrap();
+    conn.execute(
+        "UPDATE receipts SET upload_status = ?1, updated_at = ?2 WHERE id = ?3 AND confirmed_at IS NULL",
+        rusqlite::params![UPLOAD_STATUS_PARSING, db::server_time_ms(), id],
+    )
+    .is_ok_and(|n| n == 1)
+}
+
+/// Ends a read by a better model. Its reading becomes the current one only
+/// when it misses less, and never over a reading the user corrected or a
+/// receipt they confirmed: it stays in `receipt_readings` either way, for
+/// Compare. A failure keeps the reading the receipt had.
+fn keep_better(db_pool: &db::DbPool, id: &str, result: Result<ai::Generated<ParsedReceipt>, ai::ChainError>) {
+    let now = db::server_time_ms();
+    let conn = db_pool.get().unwrap();
+    let current: Option<(Option<String>, bool, bool)> = conn
+        .query_row(
+            "SELECT parsed_json, model_json IS NOT NULL, confirmed_at IS NOT NULL FROM receipts WHERE id = ?1",
+            rusqlite::params![id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .ok();
+    let Some((current_json, corrected, confirmed)) = current else { return };
+    let current: Option<ParsedReceipt> = current_json.as_deref().and_then(|t| serde_json::from_str(t).ok());
+    let generated = match result {
+        Ok(generated) => generated,
+        Err(e) if current.is_none() => return record_failure(db_pool, id, &e.to_string(), now),
+        Err(e) => {
+            tracing::warn!(id = %id, error = %e, "the better models could not read it; the reading stays");
             let _ = conn.execute(
-                "UPDATE receipts SET parsed = 1, parsed_json = ?1, parse_error = NULL, upload_status = ?2,
-                        updated_at = ?3, parsed_model = ?5, model_json = NULL WHERE id = ?4",
-                rusqlite::params![json_text, UPLOAD_STATUS_UPLOADED, now, id, read_by],
+                "UPDATE receipts SET upload_status = ?1, updated_at = ?2 WHERE id = ?3",
+                rusqlite::params![UPLOAD_STATUS_UPLOADED, now, id],
             );
-            if let Err(e) = crate::matching::after_parse(&conn, &id, now) {
-                tracing::warn!(id = %id, error = %e, "receipt matching after a parse failed");
-            }
-            Ok(())
+            return;
         }
-        Err(e) => Err(e.to_string()),
     };
-
-    if let Err(message) = outcome {
-        record_failure(&db_pool, &id, &message, now);
+    let today = chrono::Utc::now().date_naive();
+    let fresh = crate::receipt_completeness::of(&generated.value, today);
+    let replace = !corrected
+        && !confirmed
+        && current.as_ref().is_none_or(|c| fresh.better_than(&crate::receipt_completeness::of(c, today)));
+    tracing::info!(id = %id, model = %generated.model, replace, "read again by a better model");
+    if replace {
+        let json_text = serde_json::to_string(&generated.value).unwrap_or_default();
+        let _ = conn.execute(
+            "UPDATE receipts SET parsed = 1, parsed_json = ?1, parse_error = NULL, upload_status = ?2,
+                    updated_at = ?3, parsed_model = ?5, model_json = NULL WHERE id = ?4",
+            rusqlite::params![json_text, UPLOAD_STATUS_UPLOADED, now, id, generated.model.to_string()],
+        );
+        if let Err(e) = crate::matching::after_parse(&conn, id, now) {
+            tracing::warn!(id = %id, error = %e, "receipt matching after a parse failed");
+        }
+    } else {
+        let _ = conn.execute(
+            "UPDATE receipts SET upload_status = ?1, updated_at = ?2 WHERE id = ?3",
+            rusqlite::params![UPLOAD_STATUS_UPLOADED, now, id],
+        );
     }
+}
+
+/// `POST /receipt-pictures/:id/read {model?}`
+///
+/// Reads the receipt again with a better model: the one named (a vision
+/// model), else the `tasks.receipt_ocr_better` list. The reading is kept in
+/// `receipt_readings` and becomes the current one only when it misses less
+/// (see [`keep_better`]). Same `202` as a re-read.
+pub async fn read_with_better_model(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    body: Option<Json<serde_json::Value>>,
+) -> impl IntoResponse {
+    if !is_safe_id(&id) {
+        return error_response(StatusCode::BAD_REQUEST, "invalid id").into_response();
+    }
+    let wanted = body.as_ref().and_then(|b| b.get("model")).and_then(|m| m.as_str()).map(str::to_string);
+    let chain = match &wanted {
+        Some(model_id) => match state.models.get(model_id) {
+            Some(m) if m.vision() => std::sync::Arc::new(ai::ModelChain::new(vec![m.clone()])),
+            Some(_) => {
+                return error_response(StatusCode::BAD_REQUEST, format!("{model_id} cannot read images"))
+                    .into_response()
+            }
+            None => {
+                return error_response(StatusCode::NOT_FOUND, format!("no model {model_id}")).into_response()
+            }
+        },
+        None => match state.ocr_better.clone() {
+            Some(chain) => chain,
+            None => {
+                return error_response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "no better model: set services.maia.tasks.receiptOcrBetter",
+                )
+                .into_response()
+            }
+        },
+    };
+    let base = db_dir(&state);
+    let stored = {
+        let conn = state.db.get().unwrap();
+        picture_paths(&conn, &id).ok().flatten()
+    };
+    let Some((remote_path, archived_path)) = stored else {
+        return error_response(StatusCode::NOT_FOUND, format!("receipt {id} not found")).into_response();
+    };
+    let Some(path) = image_file(&base, remote_path.as_deref(), archived_path.as_deref()) else {
+        return error_response(StatusCode::NOT_FOUND, "the receipt has no stored image").into_response();
+    };
+    let ext = path.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "jpg".into());
+    let mime = content_type_for_ext(&ext).to_string();
+    let parsing = {
+        let conn = state.db.get().unwrap();
+        conn.query_row("SELECT upload_status FROM receipts WHERE id = ?1", rusqlite::params![id], |r| {
+            r.get::<_, i64>(0)
+        })
+        .ok()
+            == Some(UPLOAD_STATUS_PARSING)
+    };
+    if parsing {
+        return error_response(StatusCode::CONFLICT, "the receipt is being read").into_response();
+    }
+    if !mark_parsing(&state.db, &id) {
+        return error_response(StatusCode::CONFLICT, super::matching::LOCKED).into_response();
+    }
+    tokio::spawn(run_ocr(state, chain, id.clone(), path, mime, Cause::Escalate));
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({ "id": id, "status": "parsing", "server_time": db::server_time_ms() })),
+    )
+        .into_response()
 }
 
 /// A failed re-read keeps the reading it had: `parsed` only drops when there is

@@ -37,6 +37,12 @@ describe("a receipt's row", () => {
     expect(receiptRow(r, null).now).toBe("Waiting to be read");
   });
 
+  test("names the model a receipt is read by or waits for", () => {
+    const r = receipt({ ...unread, uploadStatus: 4 });
+    expect(receiptRow(r, progress({ reading: [{ id: "r1", elapsedMs: 1_000, model: "local" }] })).detail).toBe("By local");
+    expect(receiptRow(r, progress({ waiting: ["r1"], waitingFor: { r1: "pro" } })).detail).toBe("Waiting for pro");
+  });
+
   test("a failure can be read again when its picture is here", () => {
     const failed = { ...unread, uploadStatus: 3, parseError: "no model" };
     expect(receiptRow(receipt(failed), null)).toMatchObject({ stage: "failed", action: "read", detail: "no model" });

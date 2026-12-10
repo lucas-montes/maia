@@ -1,9 +1,9 @@
 # Receipts: from picture to linked transaction
 
 How a receipt picture becomes a reading, which model reads it, what is saved
-about that, and how the result reaches a statement transaction. The matching
-rules in full, with stores, lines and endpoints, are in
-[matching.md](matching.md).
+about that, how a better model reads it again and how readings are compared,
+and how the result reaches a statement transaction. The matching rules in
+full, with stores, lines and endpoints, are in [matching.md](matching.md).
 
 ## The steps
 
@@ -11,20 +11,24 @@ rules in full, with stores, lines and endpoints, are in
 |---|---|---|---|
 | 1 | The picture is uploaded and stored, and the row is set to `parsing` (`202`) | no | `handlers/receipt_ocr.rs` `upload_receipt_picture` |
 | 2 | A background job reads the picture into a `ParsedReceipt` | **yes**, task `receipt_ocr` | `run_ocr`, `ai/src/model.rs` `ModelChain` |
-| 3 | Rules find the store, then the transaction, then price the lines | no | `matching/mod.rs` `run` |
-| 4 | Step 3 runs again for every read receipt after each statement import | no | `handlers/statements.rs` → `matching::run_all` |
-| 5 | "Improve with AI", on demand: proposals for what is still open | **yes**, task `receipt_matching` | `matching/assist.rs` |
+| 3 | If that reading misses too much, the same job reads it again with the better models and keeps the more complete reading | **yes**, task `receipt_ocr_better` | `run_ocr` → `keep_better`, `src/receipt_completeness.rs` |
+| 4 | Rules find the store, then the transaction, then price the lines | no | `matching/mod.rs` `run` |
+| 5 | Step 4 runs again for every read receipt after each statement import | no | `handlers/statements.rs` → `matching::run_all` |
+| 6 | "Improve with AI", on demand: proposals for what is still open | **yes**, task `receipt_matching` | `matching/assist.rs` |
+| 7 | "Compare readings", on demand: the user merges readings field by field and line by line | no | desktop `lib/receiptCompare.ts`, saved through `PUT /reading` |
 
 Automatic matching never calls a model. A model only reads the picture, or
 makes proposals the user has to accept.
 
-**The queue.** Uploads are accepted at once, but only two receipts are read at
-a time (`AppState::ocr_slots`); the others wait on `parsing`. A folder sent in
-one go would otherwise hit the first model's rate limit and fall through to
-the weaker ones. The picture is read from disk when its turn comes. At startup,
-receipts still on `parsing` are queued again (`resume_unfinished`), because
-their jobs died with the last process. `reading_queue.rs` keeps the order in
-memory, so the desktop can show who is being read and who is next.
+**The queue.** Uploads are accepted at once. Up to 16 receipts are worked on at
+a time (`AppState::ocr_slots`), which only bounds the pictures held in memory;
+how many calls go to each model is that model's own limit (below). The picture
+is read from disk when its turn comes. At startup, receipts still on `parsing`
+are queued again (`resume_unfinished`), because their jobs died with the last
+process. `reading_queue.rs` keeps the order in memory, with the model each
+receipt waits for or is being read by, so the desktop list can show "By local"
+or "Waiting for gemini-pro" (`GET /receipt-pictures/progress`: `reading[].model`,
+`waitingFor`).
 
 **Sending a folder.** The desktop's "Import folder"
 (`desktop/src-tauri/src/receipt_folder.rs`) takes every picture in a folder
@@ -39,49 +43,105 @@ duplicates.
 
 **Configuration.** `services.maia.models` (`nix/module.nix`) declares the
 models by id: `provider` (`gemini`, `openai` for any compatible server such as
-Ollama, `openrouter`), `model`, `baseUrl` and `vision`. `services.maia.tasks`
-gives each task an ordered list of those ids. API keys are in the hand-edited secrets file
-(`models.<id>`). The chains are built once, in
-`AppState::new`, so a change needs a server restart.
+Ollama, `openrouter`), `model`, `baseUrl`, `vision`, and optionally
+`maxConcurrent` and `requestsPerMinute`. `services.maia.tasks` gives each task
+an ordered list of those ids. API keys are in the secrets file. The models are
+built once, in `AppState::new`, as one `ai::ModelSet` (`model_health::model_set`),
+and every task's chain is cut from it, so a model's health and call slots are
+shared by all tasks. A change needs a server restart.
 
 | Task | Used for | When the list is empty |
 |---|---|---|
 | `receiptOcr` | reading pictures; only `vision = true` models | upload and "Read again" answer `503` |
+| `receiptOcrBetter` | reading again when the first reading misses too much; vision only | no escalation; `POST /read` without a model answers `503` |
 | `receiptMatching` | "Improve with AI" | that button answers `503`; the rules still run |
 | `statementExtraction` | Firstrade PDFs, unrelated to receipts | |
 
-**Selection is list order, nothing else.** `ModelChain::run` tries the first
-model and stops at the first usable answer. There is no scoring, no comparison
-between models and no choice by receipt type or cost. It moves on to the next
-model after:
+**Selection is list order.** `ModelChain::run` asks the models that are
+available in list order and stops at the first usable answer. A model that is
+cooling down is skipped and asked only after every other model in the run
+failed (the one back soonest first, a refused key last). It moves on to the
+next model after:
 - an API or network error (key, quota, 5xx), or a timeout (90 s for Gemini,
   120 s for OpenAI-compatible servers);
 - an answer that is empty, not JSON, or does not fit `ParsedReceipt`.
 
 An OpenAI-compatible server that answers `400` to `json_schema` is retried
 once with `json_object` and the schema in the prompt, as part of the same
-attempt.
+attempt. "Usable" means it fits the schema, not that it is right; whether it is
+complete enough is step 3.
 
-**Limits.** `ai/src/http.rs` tells two kinds apart from the provider's answer:
+**Calls at once** (`ai::model`, `Shared`). Each model has a fair semaphore of
+`maxConcurrent` slots (default 1 when `baseUrl` is on this machine or the local
+network, `ai::health::is_local`; 4 otherwise) and, with `requestsPerMinute`, a
+sliding 60 s window. A call holds a slot only while the request runs: not while
+waiting out a rate limit, not while the next model is asked. So while one
+receipt is at the remote model, the next one is read locally. A busy model is
+waited for, not skipped: a burst never spills onto the paid models.
 
-| Limit | Reading a picture | "Improve with AI", statement PDFs |
-|---|---|---|
-| **Busy**: too many requests for now | waits as long as the provider asks (15 s if it does not say) and asks the same model once more, then moves on | moves on at once |
-| **Busy for over a minute** | moves on; the model is left for last for that time, at most an hour | the same |
-| **Used up**: the day's quota or the credit | moves on; the model is left for last for an hour | the same |
+**Cool-downs** (`ai/src/health.rs`, table `model_health` since v27, written by
+`src/model_health.rs`). One row per model id, loaded at boot and written on
+every change, so a restart remembers it.
 
-"Left for last" means it goes to the end of the list, so it is still tried if
-every other model fails. Each task remembers this separately, and a restart
-forgets it. While a model is left for last it has no row in
-`receipt_readings`, unless it was reached.
+| Failure | Not asked in turn until |
+|---|---|
+| quota or credit used up (`402`, a per-day `429`) | 1 hour |
+| rate limit asking to wait over 60 s | that wait, at most 1 hour |
+| rate limit of 60 s or less | no cool-down: reading a picture waits it out (slot released) and asks the same model once more; text tasks move on at once |
+| `401`, `403` | `disabled` until the key changes (the row keeps a fingerprint of the refused key, never the key) |
+| `5xx`, `404`, `408`, network error, timeout | 30 s, doubling with each failure in a row, at most 30 min |
+| `400`, empty, incomplete, bad JSON, schema mismatch | no cool-down: about this input. Any answer resets the model to `ok` |
 
-If every model fails, the receipt ends as an error naming each failure.
-Nothing retries it later; "Read again" does.
+`GET /models/health` lists each model's state, last error, `coolingUntil`, calls
+in flight and limits; `POST /models/:id/health/reset` is "Try now". The desktop
+shows both under Settings › Models.
 
-"Usable" means it fits the schema, not that it is right. A wrong total from
-the first model is accepted and the second model is never asked. "Read again"
-starts from the top of the same list; a model cannot be picked for one
-receipt.
+## Reading again with a better model
+
+**Completeness** (`src/receipt_completeness.rs`). A reading misses a *key
+field* when `merchant` is empty, `date` cannot be read, `total` is 0, or
+`currency` is not three letters. Otherwise it counts empty `tax_id`,
+`payment_method`, `address`, `receipt_number`, `vat`, no lines, `card_last4` on
+a card payment, and every failed check. It is *incomplete* when a key field is
+missing or the count reaches `services.maia.receiptOcr.minMissing` (default 3).
+
+**When** (`services.maia.receiptOcr.escalate`):
+
+| Mode | Behaviour |
+|---|---|
+| `auto` (default) | the reading job saves the first reading, runs matching, sets the receipt back to `parsing` and reads it with `receiptOcrBetter` |
+| `button` | only from the receipt page, "Read with …" |
+| `off` | never; the button is hidden |
+
+`POST /receipt-pictures/:id/read {model?}` reads with the named vision model,
+else the `receiptOcrBetter` list (`202`; `409` while it is being read or once it
+is confirmed). Its rows have `cause = 'escalate'`.
+
+**Which reading is current** (`keep_better`): the new one, only when it misses
+fewer key fields, or as many and fewer things in all, and the current reading is
+neither corrected by the user nor confirmed. Otherwise the current one stays.
+Both stay in `receipt_readings` either way. If every better model fails, the
+reading the receipt had stays and the receipt is not marked as an error.
+
+## Comparing readings
+
+The receipt page offers "Compare readings" when there are two `ok` readings, or
+one and a correction. It loads `GET /receipt-pictures/:id/readings`, puts the
+current reading in the first column and every other distinct reading beside it
+(`desktop/src/lib/receiptCompare.ts`):
+- **Fields** that some reading has, one row each; the ones that agree are folded
+  away. Default: the current value, or the first non-empty one.
+- **Lines, VAT rows and discounts** are paired across readings: lines by price
+  and name likeness, VAT by rate, discounts by amount or description. A row only
+  another reading has goes after its neighbour and is left out until picked.
+  Each row: one reading's version, or "Leave out".
+- A running sum of the lines kept less the discounts kept, against the total kept.
+
+"Save merge" sends the merged reading to `PUT /receipt-pictures/:id/reading` as
+a correction, against the current reading as `base`. A line paired with a line
+of the current reading keeps that line's place in `from`, so its ingredient stays
+matched; a line only another reading had is new. The page says how many matched
+lines a merge leaves out before saving.
 
 ## What is saved
 
@@ -92,14 +152,17 @@ receipt.
 | what the model read, when the user corrected it | `receipts.model_json`, since migration v23 |
 | the model that read it | `receipts.parsed_model`, as `<config id> (<provider model>)`, since migration v18 |
 | the last failure, naming every model tried | `receipts.parse_error` |
-| every attempt, with the raw answer, timing and tokens | `receipt_readings`, since migration v21 |
+| every attempt, with the raw answer, timing, tokens and what it missed | `receipt_readings`, since migration v21 (`missing_json` since v27) |
+| each model's cool-down | `model_health`, since migration v27 |
 | who decided the store and the link | `receipts.store_source`, `receipts.link_source`: `auto`, `ai` or `manual` |
 | each change the receipt made | `receipt_effects`, with `before`/`after`, `source`, and `model` for an accepted AI proposal |
 | pairs the user undid | `receipt_rejections` |
 
 The model is shown as "Read by" on the desktop's receipt page. The API returns
 it as `readBy` in `GET /receipt-pictures/:id/matching` and as `model` in
-`GET /receipt-pictures/:id/parse`.
+`GET /receipt-pictures/:id/parse`. The matching page also returns
+`completeness` (`report`, `incomplete`) and `escalation` (`mode`, `minMissing`,
+the better models and whether each is available).
 
 `parsed_json` is the `ParsedReceipt` struct written back out, not the model's
 own text: a key the struct does not know is dropped.
@@ -108,18 +171,18 @@ own text: a key the struct does not know is dropped.
 
 Server-only, migration v21, written by `src/receipt_readings.rs`. One row per
 call, whether its answer was used or not; a model asked again after a rate
-limit has two. "Read again" adds rows and
-never replaces any. `receipts.parsed_json` stays the current reading and the
-only one matching uses. Receipts read before v21 have no rows.
+limit has two. "Read again" and reading with a better model add rows and never
+replace any. `receipts.parsed_json` stays the current reading and the only one
+matching uses. Receipts read before v21 have no rows.
 
 | Column | Meaning |
 |---|---|
-| `run_id`, `position`, `cause` | the read it belongs to, its place in the order tried, and `upload`, `reread` or `resume` |
+| `run_id`, `position`, `cause` | the read it belongs to, its place in the order tried, and `upload`, `reread`, `resume` or `escalate` |
 | `model_id`, `provider`, `model` | the config id, the provider, the provider's model name |
 | `outcome`, `error` | `ok`, or why the answer was not used: `rate_limited`, `quota_exhausted`, `api_error`, `timeout`, `network_error`, `empty`, `incomplete`, `bad_json`, `schema_mismatch` (the error names the field) |
 | `raw_text` | the model's own text, untouched |
-| `parsed_json`, `checks_json` | the reading and its checks at that moment; `ok` rows only |
-| `duration_ms` | the whole call, including a `json_object` retry but not the wait for a rate limit |
+| `parsed_json`, `checks_json`, `missing_json` | the reading, its checks and its completeness at that moment; `ok` rows only (`missing_json` since v27) |
+| `duration_ms` | the whole call, including a `json_object` retry but not the wait for a rate limit or a call slot |
 | `input_tokens`, `output_tokens`, `thought_tokens` | as reported by the provider; output includes thinking |
 | `prompt_hash`, `schema_hash` | fingerprints of `RECEIPT_INSTRUCTION` and the `ParsedReceipt` schema; a new value means the prompt or schema changed |
 | `image_bytes`, `image_mime` | the picture that was sent |
@@ -129,7 +192,7 @@ The receipt page lists the attempts without their texts.
 
 ```sql
 SELECT model_id, outcome, count(*), avg(duration_ms), avg(output_tokens),
-       sum(checks_json LIKE '%"failed"%') AS with_failed_checks
+       avg(json_extract(missing_json, '$.count')) AS avg_missing
   FROM receipt_readings GROUP BY model_id, outcome;
 ```
 
@@ -146,16 +209,19 @@ SELECT model_id, outcome, count(*), avg(duration_ms), avg(output_tokens),
 | `date` | it can be read and is at most a day ahead |
 | `tax_id` | an OIB, SIRET or SIREN has a valid check digit |
 
-The checks only report: a failed one changes neither the reading, the model
-used nor the matching. The receipt page runs them on the current reading, so
-receipts read before v21 have them too, and lists the failed ones under "Check
-this reading".
+A failed check counts toward completeness (step 3) and nothing else: it changes
+neither the reading nor the matching. The receipt page runs them on the current
+reading, so receipts read before v21 have them too, and lists the failed ones
+under "Check this reading".
 
 ## Known gaps
 
-- **A failed check does not try the next model.** That would change which
-  model wins, so it should wait until the checks have proved reliable on real
-  receipts.
+- **Automatic escalation does not compare beyond completeness.** Two readings
+  that miss as much keep the first; the user compares them.
+- **A cool-down is per model, not per task.** A model refused for being too
+  slow on images also rests for text tasks.
+- **"Improve with AI" and statement PDFs** get the shared limits and
+  cool-downs, but no escalation or compare.
 - **AI proposals that were not accepted** are not kept.
 
 ## Where the picture is

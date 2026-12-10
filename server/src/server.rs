@@ -29,7 +29,7 @@ const MAX_STATEMENT_BYTES: usize = 32 * 1024 * 1024;
 const MAX_URL_CONTENT_BYTES: usize = 16 * 1024 * 1024;
 
 /// See [`AppState::ocr_slots`].
-const OCR_AT_ONCE: usize = 2;
+const OCR_AT_ONCE: usize = 16;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -39,9 +39,13 @@ pub struct AppState {
     /// Fallback chain for receipt OCR, `None` when no vision model is assigned.
     /// Handlers check this to report `503` instead of calling a model.
     pub ocr: Option<Arc<ai::ModelChain>>,
-    /// Receipts being read at once; the rest wait their turn. A folder sent in
-    /// one go would otherwise hit the first model's rate limit and fall through
-    /// to the weaker ones.
+    /// Every configured model, built once: each task's chain shares its
+    /// health (cool-downs) and its call slots (`maxConcurrent`).
+    pub models: ai::ModelSet,
+    /// Read a receipt again with these when the first reading misses too much.
+    pub ocr_better: Option<Arc<ai::ModelChain>>,
+    /// Receipt jobs at once. Only bounds the pictures held in memory: how many
+    /// calls each model takes is its own limit (`ai::ModelSet`).
     pub ocr_slots: Arc<tokio::sync::Semaphore>,
     /// Who holds those slots and who waits for one, for the desktop to show.
     pub ocr_queue: crate::reading_queue::ReadingQueue,
@@ -63,9 +67,12 @@ pub struct AppState {
 impl AppState {
     pub fn new(config: Config, db: db::DbPool) -> Self {
         let assigned = |chain: ai::ModelChain| (!chain.is_empty()).then(|| Arc::new(chain));
-        let ocr = assigned(config.receipt_ocr_chain());
-        let matching = assigned(config.receipt_matching_chain());
-        let statement_extraction = assigned(config.statement_extraction_chain());
+        let models = crate::model_health::model_set(&config.models, &db);
+        let chain = |task| assigned(config.task_chain(&models, task));
+        let ocr = chain(maia_read::config::Task::ReceiptOcr);
+        let ocr_better = chain(maia_read::config::Task::ReceiptOcrBetter);
+        let matching = chain(maia_read::config::Task::ReceiptMatching);
+        let statement_extraction = chain(maia_read::config::Task::StatementExtraction);
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(30))
             .user_agent("maia")
@@ -76,7 +83,9 @@ impl AppState {
             config: Arc::new(config),
             db,
             logs: logs::new_buffer(200),
+            models,
             ocr,
+            ocr_better,
             ocr_slots: Arc::new(tokio::sync::Semaphore::new(OCR_AT_ONCE)),
             ocr_queue: Default::default(),
             matching,
@@ -125,6 +134,8 @@ pub fn create_router(state: AppState) -> Router {
         // The server is the only writer of rates (see `crate::fx`); the phone
         // only pulls them. Refresh runs one pull now instead of waiting a tick.
         .route("/fx-rates/refresh", post(crate::fx::refresh))
+        .route("/models/health", get(crate::model_health::list))
+        .route("/models/:id/health/reset", post(crate::model_health::reset))
         .route("/workouts", get(crate::handlers::read::pull_workouts).post(crate::handlers::push::push_workouts))
         .route("/templates", get(crate::handlers::pull::pull_templates).post(crate::handlers::push::push_templates))
         .route("/notes", get(crate::handlers::pull::pull_notes).post(crate::handlers::push::push_notes))
@@ -227,6 +238,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/receipt-pictures/:id/parse", get(crate::handlers::receipt_ocr::get_receipt_parse).post(crate::handlers::receipt_ocr::reparse_receipt_picture))
         .route("/receipt-pictures/:id/picture", get(crate::handlers::receipt_ocr::get_receipt_picture))
         .route("/receipt-pictures/:id/readings", get(crate::handlers::receipt_ocr::get_receipt_readings))
+        .route("/receipt-pictures/:id/read", post(crate::handlers::receipt_ocr::read_with_better_model))
         .route("/receipt-pictures/:id/reading", axum::routing::put(crate::handlers::matching::put_reading))
         .route("/receipt-pictures/:id/confirm", post(crate::handlers::receipt_confirm::confirm_receipt))
         .route("/receipt-pictures/:id/delete", post(crate::handlers::receipt_delete::delete_receipt))

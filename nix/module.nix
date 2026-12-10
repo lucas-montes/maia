@@ -66,14 +66,28 @@
       pdftotext_bin = "${pkgs.poppler-utils}/bin/pdftotext";
       # Model endpoints and which tasks use them. Keys are not here: they are
       # read from the secrets file by model id.
-      models = mapAttrs (_: model: {
-        inherit (model) provider model vision;
-        base_url = model.baseUrl;
-      }) cfg.models;
+      models = mapAttrs (_: model:
+        {
+          inherit (model) provider model vision;
+          base_url = model.baseUrl;
+        }
+        // optionalAttrs (model.maxConcurrent != null) {
+          max_concurrent = model.maxConcurrent;
+        }
+        // optionalAttrs (model.requestsPerMinute != null) {
+          requests_per_minute = model.requestsPerMinute;
+        })
+      cfg.models;
       tasks = {
         receipt_ocr = cfg.tasks.receiptOcr;
+        receipt_ocr_better = cfg.tasks.receiptOcrBetter;
         receipt_matching = cfg.tasks.receiptMatching;
         statement_extraction = cfg.tasks.statementExtraction;
+      };
+      # A reading that misses too much is read again by tasks.receiptOcrBetter.
+      receipt_ocr = {
+        escalate = cfg.receiptOcr.escalate;
+        min_missing = cfg.receiptOcr.minMissing;
       };
       trading212 = {
         enabled = cfg.trading212.enable;
@@ -132,7 +146,22 @@
       vision = mkOption {
         type = types.bool;
         default = false;
-        description = "Whether the model reads images. Only vision models may serve `tasks.receiptOcr`.";
+        description = "Whether the model reads images. Only vision models may serve `tasks.receiptOcr` and `tasks.receiptOcrBetter`.";
+      };
+      maxConcurrent = mkOption {
+        type = types.nullOr types.ints.positive;
+        default = null;
+        defaultText = "1 for an endpoint on this machine or the local network, 4 otherwise";
+        description = ''
+          Calls the model takes at once, shared by every task. A local model
+          shares one GPU: more calls at once make each one slower.
+        '';
+      };
+      requestsPerMinute = mkOption {
+        type = types.nullOr types.ints.positive;
+        default = null;
+        example = 10;
+        description = "Calls the model may start in any 60 seconds, for a free tier's limit. `null` is no limit.";
       };
     };
   });
@@ -331,8 +360,30 @@ in {
       };
     in {
       receiptOcr = task "reading receipt images (vision models only)";
+      receiptOcrBetter = task "reading a receipt again when the first reading misses too much (vision models only)";
       receiptMatching = task "proposing receipt store, transaction and line matches";
       statementExtraction = task "reading activity out of statement PDFs";
+    };
+
+    receiptOcr = {
+      escalate = mkOption {
+        type = types.enum ["auto" "button" "off"];
+        default = "auto";
+        description = ''
+          When a reading misses too much, read the receipt again with
+          `tasks.receiptOcrBetter`: `auto` at once, `button` only from the
+          receipt page, `off` never. Both readings are kept for comparing.
+        '';
+      };
+      minMissing = mkOption {
+        type = types.ints.positive;
+        default = 3;
+        description = ''
+          Empty optional fields (tax id, payment, address, VAT, lines…) and
+          failed checks that make a reading incomplete. A missing total, date,
+          currency or merchant always does.
+        '';
+      };
     };
 
     statementsRoot = mkOption {
@@ -428,6 +479,7 @@ in {
     assertions = let
       tasks = {
         "tasks.receiptOcr" = cfg.tasks.receiptOcr;
+        "tasks.receiptOcrBetter" = cfg.tasks.receiptOcrBetter;
         "tasks.receiptMatching" = cfg.tasks.receiptMatching;
         "tasks.statementExtraction" = cfg.tasks.statementExtraction;
       };
@@ -436,8 +488,8 @@ in {
         (lib.filter (id: !(cfg.models ? ${id})) ids))
       tasks);
       notVision =
-        map (id: "tasks.receiptOcr names `${id}`, which is not a vision model (set models.${id}.vision = true)")
-        (lib.filter (id: cfg.models ? ${id} && !cfg.models.${id}.vision) cfg.tasks.receiptOcr);
+        map (id: "tasks.receiptOcr or receiptOcrBetter names `${id}`, which is not a vision model (set models.${id}.vision = true)")
+        (lib.filter (id: cfg.models ? ${id} && !cfg.models.${id}.vision) (cfg.tasks.receiptOcr ++ cfg.tasks.receiptOcrBetter));
     in
       map (message: {
         assertion = false;

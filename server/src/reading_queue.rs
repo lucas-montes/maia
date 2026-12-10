@@ -1,4 +1,5 @@
-//! Which receipts are being read now, and which wait, in their real order.
+//! Which receipts are being read now, and which wait, in their real order,
+//! with the model each one waits for or is being read by.
 //!
 //! In memory only: it describes jobs of this process. After a restart
 //! `resume_unfinished` queues the unfinished receipts again, which fills it.
@@ -9,7 +10,10 @@ use std::time::Instant;
 struct Job {
     key: u64,
     receipt_id: String,
+    /// When the current model call started; `None` while waiting.
     started: Option<Instant>,
+    /// The model it waits for or is being read by; `None` before its first.
+    model: Option<String>,
 }
 
 #[derive(Default)]
@@ -37,16 +41,17 @@ impl ReadingQueue {
         let mut jobs = self.jobs();
         let key = jobs.next_key;
         jobs.next_key += 1;
-        jobs.list.push(Job { key, receipt_id: receipt_id.to_string(), started: None });
+        jobs.list.push(Job { key, receipt_id: receipt_id.to_string(), started: None, model: None });
         Place { queue: self.clone(), key }
     }
 
-    /// The receipts being read, with how long for in milliseconds.
-    pub fn reading(&self) -> Vec<(String, u64)> {
+    /// The receipts a model is reading, how long for in milliseconds, and
+    /// which model.
+    pub fn reading(&self) -> Vec<(String, u64, Option<String>)> {
         self.jobs()
             .list
             .iter()
-            .filter_map(|j| Some((j.receipt_id.clone(), j.started?.elapsed().as_millis() as u64)))
+            .filter_map(|j| Some((j.receipt_id.clone(), j.started?.elapsed().as_millis() as u64, j.model.clone())))
             .collect()
     }
 
@@ -54,13 +59,24 @@ impl ReadingQueue {
     pub fn waiting(&self) -> Vec<String> {
         self.jobs().list.iter().filter(|j| j.started.is_none()).map(|j| j.receipt_id.clone()).collect()
     }
+
+    /// The waiting receipts that wait for a model's slot, and which model.
+    pub fn waiting_for(&self) -> Vec<(String, String)> {
+        self.jobs()
+            .list
+            .iter()
+            .filter(|j| j.started.is_none())
+            .filter_map(|j| Some((j.receipt_id.clone(), j.model.clone()?)))
+            .collect()
+    }
 }
 
 impl Place {
-    /// Its turn came.
-    pub fn start(&self) {
+    /// The job moved on: it waits for [model], or [model] is reading it.
+    pub fn observe(&self, model: &str, stage: ai::Stage) {
         if let Some(job) = self.queue.jobs().list.iter_mut().find(|j| j.key == self.key) {
-            job.started = Some(Instant::now());
+            job.model = Some(model.to_string());
+            job.started = (stage == ai::Stage::Asking).then(Instant::now);
         }
     }
 }
@@ -80,9 +96,14 @@ mod tests {
         let queue = ReadingQueue::default();
         let (a, b, _c) = (queue.join("a"), queue.join("b"), queue.join("c"));
         assert_eq!(queue.waiting(), ["a", "b", "c"]);
-        a.start();
-        assert_eq!(queue.reading().iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["a"]);
+        a.observe("local", ai::Stage::Asking);
+        b.observe("local", ai::Stage::Waiting);
+        let reading: Vec<_> = queue.reading().into_iter().map(|(id, _, m)| (id, m)).collect();
+        assert_eq!(reading, [("a".to_string(), Some("local".to_string()))]);
         assert_eq!(queue.waiting(), ["b", "c"]);
+        assert_eq!(queue.waiting_for(), [("b".to_string(), "local".to_string())]);
+        a.observe("gemini", ai::Stage::Waiting);
+        assert_eq!(queue.waiting(), ["a", "b", "c"], "a job between two models waits again");
         drop(a);
         assert!(queue.reading().is_empty());
         drop(b);

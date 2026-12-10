@@ -448,6 +448,43 @@
   .rv-sum {
     margin: 0.75rem 0 0;
   }
+  /* Compare readings: one column per reading, the kept value framed. */
+  .rv-compare {
+    table-layout: fixed;
+  }
+  .rv-compare th:first-child {
+    width: 7.5rem;
+  }
+  .rv-compare td {
+    vertical-align: top;
+  }
+  .rv-cell {
+    display: block;
+    width: 100%;
+    padding: 0.25rem 0.5rem;
+    border: 1px solid transparent;
+    border-radius: 0.375rem;
+    color: var(--p-fg);
+    font-size: 0.8125rem;
+    text-align: left;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  .rv-cell:hover:not(:disabled) {
+    background: var(--p-surface);
+  }
+  .rv-cell[aria-pressed="true"] {
+    border-color: var(--p-accent);
+    background: var(--p-surface);
+  }
+  .rv-cell:disabled {
+    color: var(--p-muted);
+    cursor: default;
+  }
+  .rv-compare tr.rv-differs > th {
+    color: var(--p-fg);
+    font-weight: 600;
+  }
   .rv-doc section {
     margin-top: 1.25rem;
   }

@@ -11,12 +11,14 @@ pub mod logs;
 pub mod mail_accounts;
 pub mod matching;
 pub mod met;
+pub mod model_health;
 pub mod notes_mirror;
 pub mod notifier;
 pub mod openapi;
 pub mod openfoodfacts;
 pub use maia_read::pricing;
 pub mod receipt_checks;
+pub mod receipt_completeness;
 pub mod receipt_links;
 pub mod receipt_ocr;
 pub mod receipt_readings;
@@ -2309,6 +2311,8 @@ mod tests {
             model: "qwen2.5vl:7b".into(),
             api_key: String::new(),
             vision: true,
+            max_concurrent: None,
+            requests_per_minute: None,
         }
     }
 
@@ -2338,6 +2342,8 @@ mod tests {
                 model: "gemini-2.5-flash".into(),
                 api_key: "bad".into(),
                 vision: true,
+                max_concurrent: None,
+                requests_per_minute: None,
             }),
             ai::Model::from_spec(&openai_spec("local", openai_url)),
         ]);
@@ -2431,6 +2437,168 @@ mod tests {
         second.abort();
     }
 
+    /// A model that cannot be reached cools down: it is skipped, asked only
+    /// when every other model failed, and a restart remembers it. "Try now"
+    /// puts it back in turn.
+    #[tokio::test]
+    async fn an_unreachable_model_cools_down_and_a_restart_remembers_it() {
+        let down = (axum::http::StatusCode::BAD_GATEWAY, serde_json::json!({"error": {"message": "no upstream"}}));
+        let ok = (axum::http::StatusCode::OK, chat_reply(r#"{"ok": true}"#));
+        let (first_url, first_seen, first) = stub_openai(vec![down, ok.clone()]).await;
+        let (second_url, _, second) = stub_openai(vec![ok]).await;
+        let specs = vec![openai_spec("first", first_url), openai_spec("second", second_url)];
+        let pool = crate::db::init_memory().unwrap();
+        let ids = vec!["first".to_string(), "second".to_string()];
+        let schema = serde_json::json!({"type": "object"});
+
+        let set = crate::model_health::model_set(&specs, &pool);
+        let one = set.chain(&ids, false).generate_json("s", "p", &schema).await.unwrap();
+        assert_eq!((one.model.id.as_str(), one.attempts[0].failure), ("second", ai::Failure::Api));
+        let status = set.get("first").unwrap().status();
+        assert_eq!((status.health.state, status.available), (ai::health::State::Cooling, false));
+        assert_eq!(status.health.cooling_until.unwrap() - status.health.updated_at, 30_000);
+
+        let restarted = crate::model_health::model_set(&specs, &pool);
+        let two = restarted.chain(&ids, false).generate_json("s", "p", &schema).await.unwrap();
+        assert!(two.attempts.is_empty(), "the cooling model was skipped after the restart");
+        assert_eq!(first_seen.lock().unwrap().len(), 1);
+
+        restarted.get("first").unwrap().reset_health();
+        let three = restarted.chain(&ids, false).generate_json("s", "p", &schema).await.unwrap();
+        assert_eq!(three.model.id, "first", "back in turn after Try now");
+        let stored = crate::model_health::load(&pool.get().unwrap()).unwrap();
+        assert_eq!(stored[0].state, ai::health::State::Ok);
+        first.abort();
+        second.abort();
+    }
+
+    /// A refused key turns a model off until the key changes; it is still
+    /// asked when nothing else answers.
+    #[tokio::test]
+    async fn a_refused_key_waits_for_a_new_key() {
+        let refused = (axum::http::StatusCode::UNAUTHORIZED, serde_json::json!({"error": {"message": "bad key"}}));
+        let (url, seen, stub) = stub_openai(vec![refused]).await;
+        let pool = crate::db::init_memory().unwrap();
+        let mut spec = openai_spec("paid", url);
+        spec.api_key = "old".into();
+        let ids = vec!["paid".to_string()];
+        let schema = serde_json::json!({"type": "object"});
+
+        let set = crate::model_health::model_set(std::slice::from_ref(&spec), &pool);
+        assert!(set.chain(&ids, false).generate_json("s", "p", &schema).await.is_err());
+        assert_eq!(set.get("paid").unwrap().status().health.state, ai::health::State::Disabled);
+        assert!(set.chain(&ids, false).generate_json("s", "p", &schema).await.is_err());
+        assert_eq!(seen.lock().unwrap().len(), 2, "alone, it is still the last resort");
+
+        let same_key = crate::model_health::model_set(std::slice::from_ref(&spec), &pool);
+        assert_eq!(same_key.get("paid").unwrap().status().health.state, ai::health::State::Disabled);
+        spec.api_key = "new".into();
+        let new_key = crate::model_health::model_set(&[spec], &pool);
+        assert_eq!(new_key.get("paid").unwrap().status().health.state, ai::health::State::Ok);
+        stub.abort();
+    }
+
+    /// Each model takes its own number of calls at once, shared by every
+    /// chain built from one set, and a slot is held only during the call: a
+    /// receipt falling back to the second model frees the first for the next.
+    #[tokio::test]
+    async fn each_model_takes_its_own_number_of_calls_at_once() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        #[derive(Clone, Default)]
+        struct Load {
+            now: Arc<AtomicUsize>,
+            most: Arc<AtomicUsize>,
+        }
+        async fn answer(
+            axum::extract::State((load, reply, ms)): axum::extract::State<(Load, String, u64)>,
+        ) -> axum::Json<serde_json::Value> {
+            load.most.fetch_max(load.now.fetch_add(1, SeqCst) + 1, SeqCst);
+            tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+            load.now.fetch_sub(1, SeqCst);
+            axum::Json(chat_reply(&reply))
+        }
+        async fn serve(reply: &str, ms: u64) -> (String, Load, tokio::task::JoinHandle<()>) {
+            let load = Load::default();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let app = axum::Router::new().fallback(axum::routing::post(answer)).with_state((load.clone(), reply.to_string(), ms));
+            (format!("http://127.0.0.1:{port}/v1"), load, tokio::spawn(async move { let _ = axum::serve(listener, app).await; }))
+        }
+        // The local model answers something unusable, so every read falls back.
+        let (local_url, local, local_stub) = serve("not json", 80).await;
+        let (remote_url, remote, remote_stub) = serve(r#"{"ok": true}"#, 300).await;
+        let mut remote_spec = openai_spec("remote", remote_url);
+        remote_spec.max_concurrent = Some(4);
+        let specs = vec![openai_spec("local", local_url), remote_spec];
+        assert_eq!(specs[0].effective_max_concurrent(), 1, "a model on this machine takes one call");
+        let set = ai::ModelSet::new(&specs);
+        let ids = vec!["local".to_string(), "remote".to_string()];
+        let (ocr, matching) = (set.chain(&ids, false), set.chain(&ids, false));
+        let schema = serde_json::json!({"type": "object"});
+
+        let started = std::time::Instant::now();
+        let (a, b, c, d) = tokio::join!(
+            ocr.generate_json("s", "p", &schema),
+            matching.generate_json("s", "p", &schema),
+            ocr.generate_json("s", "p", &schema),
+            matching.generate_json("s", "p", &schema),
+        );
+        let answers = [a, b, c, d];
+        let elapsed = started.elapsed();
+        assert!(answers.iter().all(|a| a.as_ref().unwrap().model.id == "remote"));
+        assert_eq!(local.most.load(SeqCst), 1, "one call at a time across both chains");
+        assert!(remote.most.load(SeqCst) >= 2, "the remote model reads several while the local one is busy");
+        // Four local calls one after another (80 ms each), the last remote
+        // call (300 ms) after them: about 620 ms. Holding the local slot
+        // through the fallback would make it 4 × 380.
+        assert!(elapsed < std::time::Duration::from_millis(1000), "{elapsed:?}");
+        local_stub.abort();
+        remote_stub.abort();
+    }
+
+    /// A reading that misses a key field is read again by the better models,
+    /// and the more complete reading becomes the current one; both are kept.
+    #[tokio::test]
+    async fn a_reading_that_misses_too_much_is_read_again_by_a_better_model() {
+        let poor = r#"{"merchant":"Lidl","date":"2026-11-01","total":0,"currency":"EUR","items":[]}"#;
+        let good = r#"{"merchant":"Lidl","date":"2026-11-01","total":1.5,"currency":"EUR","tax_id":"66089976432",
+            "items":[{"name":"Bread","price":1.5,"currency":"EUR"}]}"#;
+        let (local_url, _, local) = stub_openai(vec![(axum::http::StatusCode::OK, chat_reply(poor))]).await;
+        let (better_url, better_seen, better) = stub_openai(vec![(axum::http::StatusCode::OK, chat_reply(good))]).await;
+        let dir = std::env::temp_dir().join(format!("maia-test-escalate-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("receipt_pictures")).unwrap();
+        std::fs::write(dir.join("receipt_pictures/r.jpg"), b"\xff\xd8\xff").unwrap();
+        let mut config = crate::config::Config::new(dir.join("maia.db"), "test-key".to_string());
+        config.models = vec![openai_spec("local", local_url), openai_spec("better", better_url)];
+        config.tasks.receipt_ocr = vec!["local".into()];
+        config.tasks.receipt_ocr_better = vec!["better".into()];
+        let pool = crate::db::init_db(&config.db_path).unwrap();
+        pool.get().unwrap().execute_batch(
+            "INSERT INTO receipts (id, local_path, remote_path, upload_status, parsed, created_at, updated_at, deleted_at) VALUES
+                ('r', '', 'receipt_pictures/r.jpg', 4, 0, 1, 1, NULL);",
+        ).unwrap();
+        crate::handlers::receipt_ocr::resume_unfinished(&crate::AppState::new(config, pool.clone()));
+
+        let row = || -> (i64, Option<String>) {
+            pool.get().unwrap().query_row("SELECT upload_status, parsed_model FROM receipts WHERE id = 'r'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+        };
+        for _ in 0..100 {
+            if row().1.as_deref().is_some_and(|m| m.starts_with("better")) && row().0 != 4 { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        }
+        assert_eq!(row(), (2, Some("better (qwen2.5vl:7b)".to_string())));
+        assert_eq!(better_seen.lock().unwrap().len(), 1);
+        let readings = crate::receipt_readings::list(&pool.get().unwrap(), "r", true).unwrap();
+        let causes: Vec<(&str, &str)> = readings.iter().map(|r| (r.cause.as_str(), r.model_id.as_str())).collect();
+        assert_eq!(causes, [("escalate", "better"), ("resume", "local")], "both readings are kept, newest first");
+        assert_eq!(readings[1].missing.as_ref().unwrap().missing_key, ["total"]);
+        assert!(readings[0].missing.as_ref().unwrap().missing_key.is_empty());
+        local.abort();
+        better.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Receipts a restart cut short are read when the server comes back; ones
     /// that had finished are not.
     #[tokio::test]
@@ -2476,7 +2644,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A folder sent in one go is read a few at a time, and all of it is read.
+    /// A folder sent in one go is read as fast as the model takes calls
+    /// (`max_concurrent`), and all of it is read.
     #[tokio::test]
     async fn receipts_wait_their_turn_to_be_read() {
         use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -2497,7 +2666,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut config = crate::config::Config::new(dir.join("maia.db"), "test-key".to_string())
             .with_bind_addr("127.0.0.1:0");
-        config.models = vec![openai_spec("m", format!("http://127.0.0.1:{stub_port}/v1"))];
+        let mut spec = openai_spec("m", format!("http://127.0.0.1:{stub_port}/v1"));
+        spec.max_concurrent = Some(2);
+        config.models = vec![spec];
         config.tasks.receipt_ocr = vec!["m".into()];
         let pool = crate::db::init_db(&config.db_path).unwrap();
         let (port, server) = crate::server::start_test_server_with_config(config, pool.clone()).await;

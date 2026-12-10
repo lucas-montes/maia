@@ -497,9 +497,12 @@ export interface ModelSettings {
   baseUrl?: string | null;
   model: string;
   vision?: boolean;
+  /** Calls at once; null is the module's default (1 local, 4 remote). */
+  maxConcurrent?: number | null;
+  requestsPerMinute?: number | null;
 }
 
-export type TaskName = "receiptOcr" | "receiptMatching" | "statementExtraction";
+export type TaskName = "receiptOcr" | "receiptOcrBetter" | "receiptMatching" | "statementExtraction";
 
 /** The running non-secret settings, in the module's option vocabulary. They
  *  are set in the NixOS configuration, never from the app. */
@@ -516,6 +519,8 @@ export interface NixSettings {
   trading212?: { enable?: boolean; environment?: "live" | "demo" | string; lookbackDays?: number };
   models?: Record<string, ModelSettings>;
   tasks?: Partial<Record<TaskName, string[]>>;
+  /** When a reading misses too much, read again with `tasks.receiptOcrBetter`. */
+  receiptOcr?: { escalate?: "auto" | "button" | "off"; minMissing?: number };
 }
 
 /** What `read_settings` returns. */
@@ -1018,6 +1023,34 @@ export const api = {
 
   reparseReceipt: (id: string) => invoke<Envelope<Receipt>>("reparse_receipt", { id }),
 
+  /** Reads a receipt again with a better model: [model], else the better list. */
+  readWithBetterModel: (id: string, model?: string) =>
+    invoke<Envelope<{ id: string; status: string }>>("matching_request", {
+      method: "POST",
+      path: `/receipt-pictures/${encodeURIComponent(id)}/read`,
+      body: model ? { model } : {},
+    }),
+
+  /** Every reading of a receipt, with what each model read. */
+  receiptReadings: (id: string) =>
+    invoke<Envelope<{ receiptId: string; readings: ReadingAttempt[] }>>("matching_request", {
+      method: "GET",
+      path: `/receipt-pictures/${encodeURIComponent(id)}/readings`,
+      body: null,
+    }),
+
+  /** Each model's health and load. */
+  modelHealth: () =>
+    invoke<Envelope<{ models: ModelStatus[]; now: number }>>("matching_request", { method: "GET", path: "/models/health", body: null }),
+
+  /** "Try now": forgets a model's cool-down. */
+  resetModelHealth: (id: string) =>
+    invoke<Envelope<ModelStatus>>("matching_request", {
+      method: "POST",
+      path: `/models/${encodeURIComponent(id)}/health/reset`,
+      body: {},
+    }),
+
   /** One task with everything attached to it: the full row, its tags, the
    *  goals and notes linked to it, and the occurrences of a repeating
    *  series. */
@@ -1509,9 +1542,12 @@ export interface ReceiptCheck {
 
 /** `GET /receipt-pictures/progress`. */
 export interface ReceiptProgress {
-  reading: { id: string; elapsedMs: number }[];
+  /** Being read: since when, and by which model (absent from older servers). */
+  reading: { id: string; elapsedMs: number; model?: string | null }[];
   /** Waiting for a turn, next one first. */
   waiting: string[];
+  /** The model each waiting receipt waits for, when it waits for one. */
+  waitingFor?: Record<string, string>;
   /** By receipt id, for each one that was read and is not confirmed. */
   review: Record<string, { failedChecks: ReceiptCheck[]; unmatchedLines: number }>;
 }
@@ -1532,6 +1568,46 @@ export interface ReadingAttempt {
   outputTokens: number | null;
   createdAt: number;
   checks: ReceiptCheck[] | null;
+  /** What it missed when it was read; `ok` rows read since v27. */
+  missing?: Completeness | null;
+  /** The reading itself; only from `GET /receipt-pictures/:id/readings`. */
+  parsed?: Record<string, unknown> | null;
+  rawText?: string | null;
+}
+
+/** What a reading misses (`maia::receipt_completeness`). Field names are the
+ *  reading's keys; `lines` when it has none. */
+export interface Completeness {
+  missingKey: string[];
+  missing: string[];
+  failedChecks: string[];
+  count: number;
+}
+
+/** How a receipt can be read again by a better model. */
+export interface Escalation {
+  mode: "auto" | "button" | "off";
+  minMissing: number;
+  models: { id: string; model: string; available: boolean; state: ModelState }[];
+}
+
+export type ModelState = "ok" | "cooling" | "disabled";
+
+/** One model's health and load (`GET /models/health`). Times are epoch ms. */
+export interface ModelStatus {
+  modelId: string;
+  model: string;
+  tasks: string[];
+  state: ModelState;
+  available: boolean;
+  failure: string | null;
+  lastError: string | null;
+  consecutive: number;
+  coolingUntil: number | null;
+  updatedAt: number;
+  inFlight: number;
+  maxConcurrent: number;
+  requestsPerMinute: number | null;
 }
 
 export interface MatchingPage {
@@ -1544,6 +1620,9 @@ export interface MatchingPage {
   /** Absent from a server older than the checks. */
   checks?: ReceiptCheck[];
   readings?: ReadingAttempt[];
+  /** What the current reading misses; null before it is read. Absent from older servers. */
+  completeness?: { report: Completeness; incomplete: boolean } | null;
+  escalation?: Escalation;
   store: StoreDetails | null;
   storeSource: string | null;
   recommendations: StoreRecommendation[];

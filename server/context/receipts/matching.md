@@ -161,8 +161,10 @@ lines whose price needs one are open again.
 
 `receipts.model_json` (v23) keeps what the model read while the reading is
 corrected, and is NULL when the reading is the model's own. "Read again"
-replaces a correction, after asking. VAT, the address and product codes cannot
-be corrected in the form.
+replaces a correction, after asking; a better model's reading never does. VAT,
+the address and product codes cannot be corrected in the form, but can be taken
+from another reading in "Compare readings", which saves its merge as a correction
+(see [reading.md](reading.md#comparing-readings)).
 
 ## Confirming a receipt
 
@@ -220,20 +222,22 @@ opens a small form, then the match.
 
 | Route | Does |
 |---|---|
-| `GET /receipt-pictures/:id/matching` | the page: reading, `readBy`, checks, reading attempts, store, `storeSource`, recommendations, `transactionId`, `linkSource`, candidates, lines, effects with target labels |
-| `GET /receipt-pictures/progress` | for the desktop's list: who is being read (`reading`, with `elapsedMs`), who waits, in order (`waiting`), and for each receipt to review its failed checks and unmatched product lines (`review`) |
+| `GET /receipt-pictures/:id/matching` | the page: reading, `readBy`, checks, `completeness`, `escalation`, reading attempts, store, `storeSource`, recommendations, `transactionId`, `linkSource`, candidates, lines, effects with target labels |
+| `GET /receipt-pictures/progress` | for the desktop's list: who is being read (`reading`, with `elapsedMs` and `model`), who waits, in order (`waiting`), the model each waits for (`waitingFor`), and for each receipt to review its failed checks and unmatched product lines (`review`) |
 | `POST /receipt-pictures/:id/match`, `POST /receipt-pictures/match` | run the rules on one receipt, or on all |
 | `PUT /receipt-pictures/:id/store {storeId, source?}` / `POST … {name?, source?}` | choose a store, or create one from the reading |
 | `PUT`/`DELETE /receipt-pictures/:id/transaction` | link (`{transactionId, source?}`) or unlink |
 | `PUT`/`DELETE /receipt-pictures/:id/lines/:line` | match a line (`{ingredientId, packageGrams?, sourceUrl?, source?}`), or unmatch it and forget the name |
 | `POST /receipt-pictures/:id/effects/:effect/undo` | undo one effect; `409` when its target changed since |
 | `POST /receipt-pictures/:id/assist` | AI proposals |
-| `PUT /receipt-pictures/:id/reading` | correct what was read |
+| `PUT /receipt-pictures/:id/reading` | correct what was read; also how a merge from "Compare readings" is saved |
+| `POST /receipt-pictures/:id/read {model?}` | read again with a better model ([reading.md](reading.md#reading-again-with-a-better-model)) |
 | `POST /receipt-pictures/:id/confirm`, `/reopen` | lock a checked receipt and file its picture, or unlock it |
 | `POST /receipt-pictures/:id/delete {undo}` | delete the receipt and its picture, and undo the chosen effects |
 | `GET /receipt-pictures/:id/readings` | every attempt at reading it, with the model's raw text |
 | `PUT /stores/:id/name {name, receiptId?}`, `PUT /stores/:id/details` | rename a store (an effect when `receiptId` is given), or edit its identifiers |
 | `GET /receipt-effects?table=&id=` | the receipts that changed a row (back links) |
+| `GET /models/health`, `POST /models/:id/health/reset` | each model's cool-down and load; "Try now" |
 
 ## The desktop
 

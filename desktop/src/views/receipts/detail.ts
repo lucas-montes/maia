@@ -3,7 +3,8 @@ import { api, type AiProposals, type MatchingLine, type MatchingPage, type Recei
 import { el, escapeHtml, formatEpoch } from "../../lib/dom";
 import { guardForm, mayLeave } from "../../lib/leave";
 import { toast } from "../../lib/overlay";
-import { attemptSummary, effectSentence, failedChecks, openTarget, recommendationSentence, splitEffects } from "../../lib/receiptPage";
+import { changed, chosenSum, compare, describe, droppedLines, merged, type Column, type Comparison, type Group } from "../../lib/receiptCompare";
+import { attemptSummary, betterModelOffer, effectSentence, failedChecks, missingSentence, openTarget, otherReadings, recommendationSentence, splitEffects } from "../../lib/receiptPage";
 import { addressLine, readReading, type Reading } from "../../lib/receiptReading";
 import { changesMade, decidedBy, receiptSteps } from "../../lib/receiptSteps";
 import { ingredientsAtom } from "../../lib/stores";
@@ -20,7 +21,12 @@ const VIEWS: [string, string][] = [["picture", "Picture"], ["json", "Raw JSON"],
 const READING_MS = 3000;
 
 /** What the page shows beside the picture. */
-type Pane = { kind: "receipt" } | { kind: "line"; line: number; form: Corrector } | { kind: "all"; form: Corrector } | { kind: "history" };
+type Pane =
+  | { kind: "receipt" }
+  | { kind: "line"; line: number; form: Corrector }
+  | { kind: "all"; form: Corrector }
+  | { kind: "history" }
+  | { kind: "compare"; cmp: Comparison; base: string; showSame: boolean };
 
 /** One receipt, in the paper's own order: what is decided, by whom, and what is left.
  *  The server decides everything (`maia::matching`); this shows it and sends the
@@ -66,15 +72,25 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     renderSource();
     const doc = slot("doc");
     const top = doc.scrollTop;
-    doc.innerHTML = pane.kind === "history" ? historyHtml() : pane.kind === "all" ? readingForm(pane.form.draft) : receiptHtml(receipt);
+    doc.innerHTML =
+      pane.kind === "history"
+        ? historyHtml()
+        : pane.kind === "all"
+          ? readingForm(pane.form.draft)
+          : pane.kind === "compare"
+            ? compareHtml(pane.cmp, pane.showSame)
+            : receiptHtml(receipt);
     doc.scrollTop = top;
   };
 
   const renderNotes = (): void => {
     const checks = receipt?.confirmedAt ? [] : failedChecks(page?.checks);
+    const missing = receipt?.confirmedAt || receipt?.uploadStatus === 4 ? "" : missingSentence(page);
     slot("notes").innerHTML = [
       failure ? problem(failure) : "",
       offline ? problem(`Only what was read is shown, and nothing can be changed: ${offline}`) : "",
+      receipt?.uploadStatus === 4 && page?.readings?.[0]?.cause === "escalate" ? notice("<span>A better model is reading it again; both readings are kept.</span>") : "",
+      missing ? notice(`<span>${escapeHtml(missing)}</span>`) : "",
       checks.length ? notice(`<span>${checks.map(escapeHtml).join("<br>")}</span>`) : "",
       proposals ? notice(`<span>Proposals from ${escapeHtml(proposedBy)}. Nothing changes until you accept one.</span>`) : "",
       busy ? `<small>${escapeHtml(busy)}</small>` : "",
@@ -106,6 +122,8 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     const main: ButtonSpec[] =
       pane.kind === "all"
         ? [{ label: "Cancel", action: "cancel" }, { label: "Save", kind: "main", action: "save" }]
+        : pane.kind === "compare"
+          ? [{ label: "Cancel", action: "cancel" }, { label: "Save merge", kind: "main", action: "save-merge" }]
         : locked
           ? [{ label: "Reopen", action: "reopen" }]
           : r.parsed
@@ -125,6 +143,8 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
       view: switchHtml("look", VIEWS, look, "What came in"),
       actions: [
         ...(r.parsed && can && stored ? [{ label: "Read again", action: "read" }] : []),
+        ...(r.parsed && can && stored && betterModelOffer(page) ? [{ label: betterModelOffer(page)!, action: "read-better" }] : []),
+        ...(r.parsed && can && otherReadings(page) ? [toggle("Compare readings", "compare", pane.kind === "compare")] : []),
         ...(page?.read && can ? [{ label: "Match again", action: "rematch" }, proposals ? { label: "Accept all", action: "accept-all" } : { label: "Ask AI", action: "assist" }] : []),
         ...(r.parsed && can ? [toggle("Edit everything", "edit-all", pane.kind === "all")] : []),
         ...(page ? [toggle(`History, ${changesMade(page.effects)}`, "history", pane.kind === "history")] : []),
@@ -307,6 +327,107 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     return `${section("What this receipt changed", made + back)}${attempts.length ? section("Each time it was read", `<table class="rv-lines"><tbody>${attempts.join("")}</tbody></table>`) : ""}`;
   };
 
+  // ---- Comparing readings ----
+
+  const cellButton = (label: string, picked: boolean, data: Record<string, string>, disabled = false): string =>
+    `<button type="button" class="rv-cell" data-action="${data.action}"${Object.entries(data)
+      .filter(([k]) => k !== "action")
+      .map(([k, v]) => ` data-${k}="${escapeHtml(v)}"`)
+      .join("")} aria-pressed="${picked}"${disabled ? " disabled" : ""}>${escapeHtml(label)}</button>`;
+
+  const compareHead = (cmp: Comparison, first: string, extra = ""): string =>
+    `<thead><tr><th>${escapeHtml(first)}</th>${cmp.columns.map((c) => `<th>${escapeHtml(c.label)}<br><small class="rv-quiet">${escapeHtml(c.note)}</small></th>`).join("")}${extra}</tr></thead>`;
+
+  const groupHtml = (cmp: Comparison, group: Group, title: string): string => {
+    const rows = cmp[group];
+    if (!rows.length) return "";
+    const body = rows
+      .map((row, i) => {
+        const cells = cmp.columns
+          .map((_, col) => {
+            const at = row.cells[col];
+            const raw = at === null ? undefined : (cmp.columns[col].raw[group] as Record<string, unknown>[])[at];
+            return `<td>${raw ? cellButton(describe(group, raw), row.pick === col, { action: "pick-row", group, row: String(i), col: String(col) }) : `<span class="rv-quiet">—</span>`}</td>`;
+          })
+          .join("");
+        const out = cellButton("Leave out", row.pick === null, { action: "pick-row", group, row: String(i), col: "" });
+        return `<tr class="${row.same ? "" : "rv-differs"}"><th>${i + 1}</th>${cells}<td>${out}</td></tr>`;
+      })
+      .join("");
+    return section(title, `<table class="rv-lines rv-compare">${compareHead(cmp, "", "<th><span class=\"sr-only\">Leave out</span></th>")}<tbody>${body}</tbody></table>`);
+  };
+
+  const compareHtml = (cmp: Comparison, showSame: boolean): string => {
+    const shown = cmp.fields.filter((f) => showSame || !f.same);
+    const agree = cmp.fields.length - cmp.fields.filter((f) => !f.same).length;
+    const fieldRows = shown
+      .map((f) => {
+        const cells = f.values
+          .map((v, col) => `<td>${cellButton(v ?? "—", f.pick === col, { action: "pick-field", key: f.key, col: String(col) }, v === null && f.values.some((x) => x !== null))}</td>`)
+          .join("");
+        return `<tr class="${f.same ? "" : "rv-differs"}"><th>${escapeHtml(f.label)}</th>${cells}</tr>`;
+      })
+      .join("");
+    const sameToggle = agree ? `<div class="ui-actions">${button({ label: showSame ? "Hide the fields that agree" : `Show the ${agree} that agree`, action: "show-same" })}</div>` : "";
+    const sum = chosenSum(cmp);
+    const lost = droppedLines(cmp).filter((line) => page?.lines.some((l) => l.line === line && l.matched)).length;
+    const sumText = sum.total === null ? "No total kept" : `Lines kept: ${money(sum.lines)}; total kept: ${money(sum.total)}${sum.agree ? ", they agree" : ", they do not agree"}`;
+    return `
+      <p class="rv-quiet">Pick what to keep from each reading. Saving keeps your choice as a correction of the current reading; the readings themselves stay as they were.</p>
+      ${section("Fields", `<table class="rv-lines rv-compare">${compareHead(cmp, "Field")}<tbody>${fieldRows || `<tr><td colspan="${cmp.columns.length + 1}" class="rv-quiet">Every field agrees.</td></tr>`}</tbody></table>${sameToggle}`)}
+      ${groupHtml(cmp, "items", "Lines")}
+      ${groupHtml(cmp, "vat", "VAT")}
+      ${groupHtml(cmp, "discounts", "Discounts")}
+      <p class="rv-sum" aria-live="polite">${escapeHtml(sumText)}${lost ? `<br><span class="ui-state-waiting">${lost} line${lost === 1 ? "" : "s"} left out had an ingredient; that match goes too.</span>` : ""}</p>`;
+  };
+
+  /** Lays the current reading beside the other models' readings. */
+  const openCompare = async (): Promise<void> => {
+    if (!receipt?.parsedJson || !(await mayLeave())) return;
+    const base = receipt.parsedJson;
+    await during("Loading the readings", async () => {
+      const res = await api.receiptReadings(id);
+      if (!res.success || !res.data) throw new Error(res.error ?? "no answer");
+      const current: Column = { key: "current", label: page?.readBy ?? "Current reading", note: receipt?.corrected ? "current, with your corrections" : "current", raw: JSON.parse(base) };
+      const seen = new Set([JSON.stringify(current.raw)]);
+      const others: Column[] = [];
+      for (const a of res.data.readings) {
+        if (a.outcome !== "ok" || !a.parsed) continue;
+        const text = JSON.stringify(a.parsed);
+        if (seen.has(text)) continue;
+        seen.add(text);
+        others.push({ key: a.id, label: `${a.modelId} (${a.model})`, note: formatEpoch(a.createdAt), raw: a.parsed });
+      }
+      if (!others.length) {
+        toast("Every reading says the same as the current one", "ok");
+        return false;
+      }
+      closeForm();
+      pane = { kind: "compare", cmp: compare([current, ...others]), base, showSame: false };
+      const cmp = pane.cmp;
+      release = guardForm(() => changed(cmp));
+      return false;
+    });
+  };
+
+  const saveMerge = async (): Promise<boolean> => {
+    if (pane.kind !== "compare") return true;
+    const { cmp, base } = pane;
+    if (!changed(cmp)) {
+      closeForm();
+      render();
+      return true;
+    }
+    return during("Saving the merge", async () => {
+      const { reading, from } = merged(cmp);
+      const res = await api.matchingRequest("PUT", at("/reading"), { base, reading, from });
+      if (!res.success) throw new Error(res.error ?? "the server refused");
+      closeForm();
+      await load();
+      return true;
+    });
+  };
+
   // ---- Loading ----
 
   const load = async (): Promise<void> => {
@@ -389,7 +510,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
   const closeForm = (): void => {
     release?.();
     release = null;
-    if (pane.kind === "line" || pane.kind === "all") pane = { kind: "receipt" };
+    if (pane.kind === "line" || pane.kind === "all" || pane.kind === "compare") pane = { kind: "receipt" };
   };
 
   const openForm = async (line: number | null): Promise<void> => {
@@ -513,6 +634,45 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     },
     reopen: async () => (await during("Reopening", () => reopenReceipt(id))) && load(),
     read: async () => receipt && (await during("Sending it to the model", () => readAgain(receipt!))) && ((proposals = null), load()),
+    "read-better": async () => {
+      const sent = await during("Sending it to a better model", async () => {
+        const res = await api.readWithBetterModel(id);
+        if (!res.success) throw new Error(res.error ?? "the server refused");
+        return true;
+      });
+      if (sent) {
+        proposals = null;
+        await load();
+      }
+    },
+    compare: async () => {
+      if (pane.kind === "compare") {
+        if (await mayLeave()) {
+          closeForm();
+          render();
+        }
+        return;
+      }
+      await openCompare();
+    },
+    "pick-field": (d) => {
+      if (pane.kind !== "compare") return;
+      const f = pane.cmp.fields.find((x) => x.key === d.key);
+      if (f) f.pick = Number(d.col);
+      render();
+    },
+    "pick-row": (d) => {
+      if (pane.kind !== "compare") return;
+      const row = pane.cmp[d.group as Group][Number(d.row)];
+      if (row) row.pick = d.col === "" ? null : Number(d.col);
+      render();
+    },
+    "show-same": () => {
+      if (pane.kind !== "compare") return;
+      pane.showSame = !pane.showSame;
+      render();
+    },
+    "save-merge": saveMerge,
     delete: async () => {
       const next = afterThis(id, waitingIds());
       const inQueue = waitingIds().includes(id);

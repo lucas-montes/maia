@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ReadingAttempt, MatchingPage, ReceiptEffect } from "./api";
-import { attemptSummary, beforeConfirming, deletionChoices, failedChecks, folderLeftovers, effectSentence, openItems, openTarget, recommendationSentence, splitEffects } from "./receiptPage";
+import { attemptSummary, beforeConfirming, betterModelOffer, deletionChoices, failedChecks, folderLeftovers, effectSentence, missingSentence, openItems, openTarget, otherReadings, recommendationSentence, splitEffects } from "./receiptPage";
 
 function effect(over: Partial<ReceiptEffect>): ReceiptEffect {
   return {
@@ -147,4 +147,38 @@ test("confirming mentions failed checks first, then what is open", () => {
     checks: [{ name: "date", status: "failed", detail: "2027-01-01 is in the future" }],
   } as unknown as MatchingPage;
   expect(beforeConfirming(page)).toEqual(["Date: 2027-01-01 is in the future", "no store"]);
+});
+
+describe("a reading that misses things", () => {
+  const page = (over: Partial<MatchingPage>): MatchingPage => ({ completeness: null, escalation: undefined, readings: [], ...over }) as MatchingPage;
+  const better = (ids: string[], mode: "auto" | "button" | "off" = "auto") => ({
+    mode,
+    minMissing: 3,
+    models: ids.map((id) => ({ id, model: id, available: true, state: "ok" as const })),
+  });
+  const report = { missingKey: ["total"], missing: ["tax_id", "card_last4"], failedChecks: [], count: 2 };
+
+  test("says what is missing, and that a better model may read more", () => {
+    expect(missingSentence(page({ completeness: { report, incomplete: true }, escalation: better(["pro"]) }))).toBe(
+      "Not read: total. Not on the reading: tax number, card digits. A better model may read more.",
+    );
+    expect(missingSentence(page({ completeness: { report, incomplete: true } }))).toBe("Not read: total. Not on the reading: tax number, card digits.");
+    expect(missingSentence(page({ completeness: { report: { ...report, missingKey: [], missing: [] }, incomplete: false } }))).toBe("");
+    expect(missingSentence(null)).toBe("");
+  });
+
+  test("offers a better model only when one is set up and escalation is on", () => {
+    expect(betterModelOffer(page({ escalation: better(["pro"]) }))).toBe("Read with pro");
+    expect(betterModelOffer(page({ escalation: better(["pro", "router"], "button") }))).toBe("Read with a better model");
+    expect(betterModelOffer(page({ escalation: better(["pro"], "off") }))).toBeNull();
+    expect(betterModelOffer(page({ escalation: better([]) }))).toBeNull();
+  });
+
+  test("compares when there are two readings, or one and a correction", () => {
+    const ok = { outcome: "ok" } as ReadingAttempt;
+    const failed = { outcome: "timeout" } as ReadingAttempt;
+    expect(otherReadings(page({ readings: [ok, failed] }))).toBe(false);
+    expect(otherReadings(page({ readings: [ok, ok] }))).toBe(true);
+    expect(otherReadings(page({ readings: [ok], corrected: true }))).toBe(true);
+  });
 });

@@ -74,10 +74,16 @@ export function receiptRow(r: Receipt, progress: ReceiptProgress | null): Receip
   if (r.uploadStatus === 4) {
     const reading = progress?.reading.find((x) => x.id === r.id);
     if (reading) {
-      return row("waiting", ["done", "now", "todo", "todo"], readingFor(reading.elapsedMs), { elapsedMs: reading.elapsedMs });
+      return row("waiting", ["done", "now", "todo", "todo"], readingFor(reading.elapsedMs), {
+        elapsedMs: reading.elapsedMs,
+        detail: reading.model ? `By ${reading.model}` : "",
+      });
     }
     const place = progress?.waiting.indexOf(r.id) ?? -1;
-    return row("waiting", ["done", "todo", "todo", "todo"], place >= 0 ? `${ordinal(place + 1)} in line` : "Waiting to be read");
+    const model = progress?.waitingFor?.[r.id];
+    return row("waiting", ["done", "todo", "todo", "todo"], place >= 0 ? `${ordinal(place + 1)} in line` : "Waiting to be read", {
+      detail: model ? `Waiting for ${model}` : "",
+    });
   }
   if (!r.parsed) {
     const stored = !!(r.remotePath || r.archivedPath);

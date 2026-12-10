@@ -1,5 +1,5 @@
 import { formatAddress } from "../../lib/address";
-import { api, type MailAccounts, type SettingsData } from "../../lib/api";
+import { api, type MailAccounts, type ModelStatus, type SettingsData } from "../../lib/api";
 import { appearanceAtom, chosenPalette } from "../../lib/appearance";
 import { el, escapeHtml } from "../../lib/dom";
 import { confirmDialog } from "../../lib/overlay";
@@ -27,6 +27,8 @@ const SECTIONS: Record<string, Section | null> = {
 // Kept between visits and sections, so a page is there at once.
 let settings: SettingsData | null = null;
 let accounts: MailAccounts | null = null;
+/** Each model's health; undefined until asked, null when the server did not answer. */
+let health: ModelStatus[] | null | undefined;
 /** A section was chosen in the list, which is drawn anew: keep the focus there. */
 let fromList = false;
 
@@ -67,7 +69,7 @@ export function mount(root: HTMLElement, item: string | null): () => void {
   let drawn = "";
   let listed = "";
 
-  const data = (): Data | null => settings && { settings, sync: syncAtom.get().info, mail: accounts };
+  const data = (): Data | null => settings && { settings, sync: syncAtom.get().info, mail: accounts, health };
   const say = (failure: string): void => {
     slot("problem").innerHTML = problem(failure);
   };
@@ -127,6 +129,15 @@ export function mount(root: HTMLElement, item: string | null): () => void {
     } catch (e) {
       if (!closed && section) say(`Could not read the settings: ${errorText(e)}`);
     }
+  };
+
+  const loadHealth = async (): Promise<void> => {
+    try {
+      health = (await unwrap(api.modelHealth())).models;
+    } catch {
+      health = null;
+    }
+    draw();
   };
 
   const check = async (): Promise<void> => {
@@ -199,6 +210,11 @@ export function mount(root: HTMLElement, item: string | null): () => void {
       await check();
       target.disabled = false;
     } else if (action === "test") await test(model!, target);
+    else if (action === "try-now") {
+      target.disabled = true;
+      await unwrap(api.resetModelHealth(model!));
+      await loadHealth();
+    }
     else if (action === "connect") await signingIn.start(provider as "google" | "microsoft");
     else if (action === "disconnect") await disconnect(account!);
   };
@@ -226,8 +242,10 @@ export function mount(root: HTMLElement, item: string | null): () => void {
   // Back from the browser, whatever happened there.
   const onFocus = (): void => void (section === mail && loadMail());
   window.addEventListener("focus", onFocus);
-  const timer = section === sync ? window.setInterval(() => void check(), CHECK_MS) : 0;
+  const timer =
+    section === sync ? window.setInterval(() => void check(), CHECK_MS) : section === models ? window.setInterval(() => void loadHealth(), CHECK_MS) : 0;
   if (section === sync) void check();
+  if (section === models) void loadHealth();
   const unsubs = [syncAtom.listen(() => draw()), appearanceAtom.listen(() => draw())];
   return () => {
     closed = true;

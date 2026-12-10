@@ -383,7 +383,33 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
             );",
         ),
     ),
+    // Models that failed in a way that repeats are skipped for a while
+    // (`ai::health`), and a restart remembers it (`model_health`). Each
+    // reading records the fields it is missing, to decide whether a better
+    // model reads the receipt again (`receipt_readings.missing_json`).
+    // Server-only. context/plans/multi-model-extraction.md.
+    (27, Step::Guarded(add_model_health)),
 ];
+
+/// v27: `model_health`, `receipt_readings.missing_json`.
+fn add_model_health(conn: &Connection) -> anyhow::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS model_health (
+            model_id TEXT PRIMARY KEY,
+            state TEXT NOT NULL CHECK (state IN ('ok', 'cooling', 'disabled')),
+            failure TEXT,
+            last_error TEXT,
+            consecutive INTEGER NOT NULL DEFAULT 0,
+            cooling_until INTEGER,
+            key_hash TEXT,
+            updated_at INTEGER NOT NULL
+        );",
+    )?;
+    if !column_exists(conn, "receipt_readings", "missing_json")? {
+        conn.execute_batch("ALTER TABLE receipt_readings ADD COLUMN missing_json TEXT")?;
+    }
+    Ok(())
+}
 
 /// v24. Times are epoch milliseconds.
 ///
@@ -584,7 +610,7 @@ fn add_receipt_matching(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 26;
+pub const LATEST_VERSION: i64 = 27;
 
 /// The v1 schema, exactly as it shipped.
 ///

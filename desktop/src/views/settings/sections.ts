@@ -1,8 +1,8 @@
-import type { TaskName } from "../../lib/api";
+import type { ModelStatus, TaskName } from "../../lib/api";
 import { escapeHtml } from "../../lib/dom";
 import { pairingProblem, serverUrl } from "../../lib/pairing";
 import { when } from "../../lib/syncText";
-import { emptyList } from "../../ui/parts";
+import { emptyList, type State } from "../../ui/parts";
 import { mail } from "./mailAccounts";
 import { providerLabel } from "./providers";
 import { nixNote, nixRow, option, row, secretRow, secretsNote, strip, type Data, type Secret, type Section, type Ui } from "./rows";
@@ -77,6 +77,7 @@ const sync: Section = {
 
 const TASKS: { id: TaskName; label: string }[] = [
   { id: "receiptOcr", label: "Read receipts" },
+  { id: "receiptOcrBetter", label: "Read again when much is missing" },
   { id: "receiptMatching", label: "Match receipts" },
   { id: "statementExtraction", label: "Read statements" },
 ];
@@ -94,7 +95,7 @@ const modelSecrets = ({ settings }: Data): Secret[] =>
       key: `models.${id}`,
       isSet,
       optional: !needsKey(provider),
-      hint: [m.model, m.vision ? "reads images" : "text only", m.baseUrl && /custom|compatible/.test(provider) ? m.baseUrl : ""].filter(Boolean).join(", "),
+      hint: [m.model, m.vision ? "reads images" : "text only", m.baseUrl && /custom|compatible/.test(provider) ? m.baseUrl : "", m.maxConcurrent ? `${m.maxConcurrent} calls at once` : "", m.requestsPerMinute ? `${m.requestsPerMinute} a minute` : ""].filter(Boolean).join(", "),
       model: id,
       buttons: isSet || !needsKey(provider) ? [{ label: "Test", action: "test", data: { model: id } }] : [],
     };
@@ -110,6 +111,27 @@ export function brokenModels(d: Data): string[] {
   });
 }
 
+const clock = (ms: number): string => new Date(ms).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+
+/** A model's state right now, in words. */
+export function healthWords(h: ModelStatus): { words: string; state: State; hint: string } {
+  const calls = `${h.inFlight} of ${h.maxConcurrent} call${h.maxConcurrent === 1 ? "" : "s"} at once${h.requestsPerMinute ? `, at most ${h.requestsPerMinute} a minute` : ""}`;
+  const why = [h.failure?.replace(/_/g, " "), h.lastError].filter(Boolean).join(": ");
+  if (h.state === "disabled") return { words: "Key refused: asked only when no other model answers", state: "failed", hint: [why, "A new key in the secrets file brings it back after a restart."].filter(Boolean).join(". ") };
+  if (!h.available && h.coolingUntil) return { words: `Resting until ${clock(h.coolingUntil)}: asked only when no other model answers`, state: "waiting", hint: why };
+  return { words: h.inFlight ? `Reading, ${calls}` : "Ready", state: "done", hint: h.inFlight ? "" : calls };
+}
+
+const healthStrip = (d: Data): string => {
+  if (d.health === undefined) return "";
+  if (d.health === null) return strip("Right now", "", `<p class="ui-state-waiting">The server does not answer.</p>`);
+  const rows = d.health.map((h) => {
+    const { words, state, hint } = healthWords(h);
+    return row({ label: h.modelId, sub: h.model, value: words, state, hint, buttons: h.available ? [] : [{ label: "Try now", action: "try-now", data: { model: h.modelId } }] });
+  });
+  return strip("Right now", "A model that keeps failing rests for a while, longer each time, and a restart remembers it.", rows.join(""));
+};
+
 const modelsSection: Section = {
   title: "Models",
   lead: "They read receipts and statements",
@@ -117,6 +139,8 @@ const modelsSection: Section = {
     const n = modelSecrets(d).length;
     const broken = brokenModels(d);
     if (broken.length) return { words: broken.length === 1 ? `${broken[0]} cannot be used yet` : `${broken.length} cannot be used yet`, state: "waiting" };
+    const resting = (d.health ?? []).filter((h) => !h.available);
+    if (resting.length) return { words: resting.length === 1 ? `${resting[0].modelId} is resting` : `${resting.length} resting`, state: "waiting" };
     return { words: n === 0 ? "None" : n === 1 ? "1 model" : `${n} models` };
   },
   html: (d, ui) => {
@@ -132,6 +156,13 @@ const modelsSection: Section = {
     });
     return (
       strip("What they do", "Tried from left to right until one answers. Reading receipts needs models that read images.", jobs.join("")) +
+      strip(
+        "Reading again",
+        "A reading that misses too much is read again by the models above; both readings are kept for comparing on the receipt's page.",
+        nixRow("When", { auto: "At once", button: "From the receipt's page", off: "Never" }[d.settings.effective.receiptOcr?.escalate ?? "auto"], "receiptOcr.escalate") +
+          nixRow("Too much is", `${d.settings.effective.receiptOcr?.minMissing ?? 3} missing fields or failed checks, or a missing total, date, currency or shop`, "receiptOcr.minMissing"),
+      ) +
+      healthStrip(d) +
       strip("Models", "Declared in Nix. Their keys are in the secrets file.", all.map((s) => secretRow(s, ui)).join("")) +
       nixNote +
       secretsNote(d)

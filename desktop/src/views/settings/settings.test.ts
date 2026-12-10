@@ -5,7 +5,8 @@ import { changedSlots } from "./appearance";
 import { mailSummary } from "./mailAccounts";
 import { providerLabel } from "./providers";
 import type { Data } from "./rows";
-import { brokenModels } from "./sections";
+import type { ModelStatus } from "../../lib/api";
+import { brokenModels, healthWords } from "./sections";
 
 describe("changedSlots", () => {
   it("keeps only what differs from the default, and reads back the same", () => {
@@ -60,4 +61,33 @@ describe("brokenModels", () => {
     expect(brokenModels(data({ flash: true }, ["flash", "local"]))).toEqual([]);
   });
   it("finds one that is not declared", () => expect(brokenModels(data({}, ["gone"]))).toEqual(["gone"]));
+});
+
+describe("model health", () => {
+  const status = (over: Partial<ModelStatus>): ModelStatus => ({
+    modelId: "local",
+    model: "qwen",
+    tasks: ["receiptOcr"],
+    state: "ok",
+    available: true,
+    failure: null,
+    lastError: null,
+    consecutive: 0,
+    coolingUntil: null,
+    updatedAt: 0,
+    inFlight: 0,
+    maxConcurrent: 1,
+    requestsPerMinute: null,
+    ...over,
+  });
+
+  it("says whether a model is ready, busy, resting or off", () => {
+    expect(healthWords(status({}))).toMatchObject({ words: "Ready", state: "done", hint: "0 of 1 call at once" });
+    expect(healthWords(status({ inFlight: 2, maxConcurrent: 4, requestsPerMinute: 10 })).words).toBe("Reading, 2 of 4 calls at once, at most 10 a minute");
+    const resting = healthWords(status({ state: "cooling", available: false, coolingUntil: 1_000, failure: "timeout", lastError: "timed out" }));
+    expect(resting.state).toBe("waiting");
+    expect(resting.words).toMatch(/^Resting until .+: asked only when no other model answers$/);
+    expect(resting.hint).toBe("timeout: timed out");
+    expect(healthWords(status({ state: "disabled", available: false, failure: "api_error", lastError: "401: bad key" })).state).toBe("failed");
+  });
 });

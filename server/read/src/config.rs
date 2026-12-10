@@ -50,6 +50,8 @@ pub struct File {
     pub statements: StatementsFile,
     pub trading212: Trading212File,
     pub fx: FxFile,
+    /// What happens after a receipt is read.
+    pub receipt_ocr: ReceiptOcrFile,
 }
 
 #[derive(Deserialize, Debug)]
@@ -61,6 +63,10 @@ pub struct ModelFile {
     pub model: String,
     #[serde(default)]
     pub vision: bool,
+    /// Calls it takes at once; unset: 1 for a local endpoint, 4 otherwise.
+    pub max_concurrent: Option<usize>,
+    /// Calls it may start in any 60 seconds; unset: no limit.
+    pub requests_per_minute: Option<u32>,
 }
 
 fn gemini() -> String {
@@ -82,6 +88,43 @@ pub struct Trading212File {
     pub enabled: bool,
     pub environment: Option<String>,
     pub lookback_days: Option<i64>,
+}
+
+#[derive(Deserialize, Debug, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReceiptOcrFile {
+    /// `auto` (default), `button` or `off`.
+    pub escalate: Option<String>,
+    pub min_missing: Option<u32>,
+}
+
+/// Whether a reading that misses too much is read again with
+/// `tasks.receipt_ocr_better`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Escalate {
+    /// At once, by the reading job.
+    Auto,
+    /// Only when the user asks, from the receipt page.
+    Button,
+    Off,
+}
+
+impl Escalate {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Escalate::Auto => "auto",
+            Escalate::Button => "button",
+            Escalate::Off => "off",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReceiptReading {
+    pub escalate: Escalate,
+    /// Missing optional fields and failed checks that make a reading
+    /// incomplete. A missing key field always does.
+    pub min_missing: u32,
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -130,6 +173,15 @@ pub struct OAuthClient {
 
 // ---- The configuration, resolved ----
 
+/// The jobs models are given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Task {
+    ReceiptOcr,
+    ReceiptOcrBetter,
+    ReceiptMatching,
+    StatementExtraction,
+}
+
 /// Which saved models serve which task, in fallback order.
 #[derive(Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
@@ -137,6 +189,8 @@ pub struct ModelTasks {
     pub receipt_ocr: Vec<String>,
     pub receipt_matching: Vec<String>,
     pub statement_extraction: Vec<String>,
+    /// Read a receipt again with these when the first reading misses too much.
+    pub receipt_ocr_better: Vec<String>,
 }
 
 /// Trading 212 feed.
@@ -207,6 +261,7 @@ pub struct Config {
     /// Saved models, with their keys. Ordered by id.
     pub models: Vec<ai::ModelSpec>,
     pub tasks: ModelTasks,
+    pub receipt_reading: ReceiptReading,
     /// Exercise images and videos for `GET /media/*`.
     pub media_dir: PathBuf,
     /// Where the exercise catalogue is seeded from on first boot, looked for
@@ -266,6 +321,8 @@ impl Config {
             model: name.into(),
             api_key: key,
             vision: true,
+            max_concurrent: None,
+            requests_per_minute: None,
         });
         self.tasks.receipt_ocr.push(id.clone());
         self.tasks.receipt_matching.push(id.clone());
@@ -340,6 +397,8 @@ impl Config {
                     base_url: m.base_url.filter(|u| !u.trim().is_empty()),
                     model: m.model,
                     vision: m.vision,
+                    max_concurrent: m.max_concurrent,
+                    requests_per_minute: m.requests_per_minute,
                 })
             })
             .collect();
@@ -371,6 +430,14 @@ impl Config {
             api_key: trimmed(secrets.sync_api_key),
             models,
             tasks: file.tasks,
+            receipt_reading: ReceiptReading {
+                escalate: match file.receipt_ocr.escalate.as_deref() {
+                    Some("button") => Escalate::Button,
+                    Some("off") => Escalate::Off,
+                    _ => Escalate::Auto,
+                },
+                min_missing: file.receipt_ocr.min_missing.unwrap_or(3).max(1),
+            },
             media_dir: file.media_dir.unwrap_or_else(|| beside_db("exercise_media")),
             seed_dir: file.seed_dir,
             notes_dir: file.notes_dir,
@@ -395,38 +462,31 @@ impl Config {
 
     /// The fallback chain for reading receipt images. Only vision models.
     pub fn receipt_ocr_chain(&self) -> ai::ModelChain {
-        self.chain(&self.tasks.receipt_ocr, true)
+        self.task_chain(&ai::ModelSet::new(&self.models), Task::ReceiptOcr)
     }
 
     /// The fallback chain for receipt-to-transaction matching assists.
     pub fn receipt_matching_chain(&self) -> ai::ModelChain {
-        self.chain(&self.tasks.receipt_matching, false)
+        self.task_chain(&ai::ModelSet::new(&self.models), Task::ReceiptMatching)
     }
 
     /// The fallback chain for reading statement activity out of PDF text.
     pub fn statement_extraction_chain(&self) -> ai::ModelChain {
-        self.chain(&self.tasks.statement_extraction, false)
+        self.task_chain(&ai::ModelSet::new(&self.models), Task::StatementExtraction)
     }
 
-    /// Builds a chain from task [ids], skipping (and logging) any id with no
-    /// saved model, and any non-vision model when [vision] is required. The
-    /// Nix module asserts both, so a skip here means a hand-edited file.
-    fn chain(&self, ids: &[String], vision: bool) -> ai::ModelChain {
-        let models = ids
-            .iter()
-            .filter_map(|id| {
-                let Some(spec) = self.models.iter().find(|m| &m.id == id) else {
-                    tracing::warn!(%id, "task names a model that is not configured; skipped");
-                    return None;
-                };
-                if vision && !spec.vision {
-                    tracing::warn!(%id, "model is not vision-capable; skipped for OCR");
-                    return None;
-                }
-                Some(ai::Model::from_spec(spec))
-            })
-            .collect();
-        ai::ModelChain::new(models)
+    /// A task's chain, from the models in [set], so that chains built from one
+    /// set share each model's health and call slots. An id with no saved
+    /// model, or a non-vision model for a reading task, is skipped and logged.
+    /// The Nix module asserts both, so a skip here means a hand-edited file.
+    pub fn task_chain(&self, set: &ai::ModelSet, task: Task) -> ai::ModelChain {
+        let (ids, vision) = match task {
+            Task::ReceiptOcr => (&self.tasks.receipt_ocr, true),
+            Task::ReceiptOcrBetter => (&self.tasks.receipt_ocr_better, true),
+            Task::ReceiptMatching => (&self.tasks.receipt_matching, false),
+            Task::StatementExtraction => (&self.tasks.statement_extraction, false),
+        };
+        set.chain(ids, vision)
     }
 
     /// The port parsed out of `bind_addr`.
@@ -625,6 +685,32 @@ mod tests {
         );
         assert_eq!(chain_ids(cfg.receipt_matching_chain()), ["text-only", "router", "gemini-flash"]);
         assert!(cfg.statement_extraction_chain().is_empty());
+    }
+
+    #[test]
+    fn model_limits_better_models_and_escalation_are_read() {
+        let cfg = Config::from_parts(
+            file(json!({
+                "models": {
+                    "local": { "provider": "openai", "base_url": "http://localhost:11434/v1", "model": "q", "vision": true },
+                    "pro": { "model": "gemini-pro", "vision": true, "max_concurrent": 8, "requests_per_minute": 10 }
+                },
+                "tasks": { "receipt_ocr": ["local"], "receipt_ocr_better": ["pro"] },
+                "receipt_ocr": { "escalate": "button", "min_missing": 0 }
+            })),
+            Secrets::default(),
+        );
+        let by_id = |id: &str| cfg.models.iter().find(|m| m.id == id).unwrap();
+        assert_eq!(by_id("local").effective_max_concurrent(), 1, "a local endpoint takes one call");
+        assert_eq!(by_id("pro").effective_max_concurrent(), 8);
+        assert_eq!(by_id("pro").requests_per_minute, Some(10));
+        let set = ai::ModelSet::new(&cfg.models);
+        let ids = |chain: ai::ModelChain| chain.models().iter().map(|m| m.id().to_string()).collect::<Vec<_>>();
+        assert_eq!(ids(cfg.task_chain(&set, Task::ReceiptOcrBetter)), ["pro"]);
+        assert_eq!(cfg.receipt_reading, ReceiptReading { escalate: Escalate::Button, min_missing: 1 });
+
+        let defaults = Config::from_parts(File::default(), Secrets::default());
+        assert_eq!(defaults.receipt_reading, ReceiptReading { escalate: Escalate::Auto, min_missing: 3 });
     }
 
     #[test]

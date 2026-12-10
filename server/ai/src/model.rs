@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use base64::{Engine as _, engine::general_purpose};
 use serde::de::DeserializeOwned;
 
+use crate::health::{self, Availability, HealthRecord, HealthStore, RateWindow, Verdict};
 use crate::http::Limit;
 use crate::reply::{Failure, Reply, Usage};
 use crate::{google, openai, schema};
@@ -53,6 +54,19 @@ impl ModelError {
             ModelError::Api { limit, .. } => *limit,
             _ => None,
         }
+    }
+
+    fn status(&self) -> Option<u16> {
+        match self {
+            ModelError::Api { status, .. } => Some(*status),
+            ModelError::ReqwestError(e) => e.status().map(|s| s.as_u16()),
+            _ => None,
+        }
+    }
+
+    /// An error that happened here, not at the provider.
+    fn is_local(&self) -> bool {
+        matches!(self, ModelError::Io(_) | ModelError::SerdeError(_))
     }
 }
 
@@ -170,6 +184,27 @@ pub struct ModelSpec {
     pub api_key: String,
     /// Whether it can read images; only these may serve OCR.
     pub vision: bool,
+    /// Calls it takes at once, across every task. `None`: 1 for an endpoint
+    /// on this machine or the local network, 4 otherwise.
+    pub max_concurrent: Option<usize>,
+    /// Calls it may start in any 60 seconds. `None`: no limit.
+    pub requests_per_minute: Option<u32>,
+}
+
+impl ModelSpec {
+    /// The URL calls go to.
+    pub fn effective_base_url(&self) -> String {
+        self.base_url
+            .clone()
+            .filter(|url| !url.trim().is_empty())
+            .unwrap_or_else(|| self.provider.default_base_url().to_string())
+    }
+
+    pub fn effective_max_concurrent(&self) -> usize {
+        self.max_concurrent
+            .unwrap_or(if health::is_local(&self.effective_base_url()) { 1 } else { 4 })
+            .max(1)
+    }
 }
 
 /// Which saved model produced a result, as recorded beside it.
@@ -199,9 +234,63 @@ pub struct Model {
     id: String,
     provider: Provider,
     backend: Backend,
-    /// Until when a chain leaves it for last, after it reported a limit that
-    /// a short wait does not lift. Shared by clones.
-    resting_until: Arc<Mutex<Option<Instant>>>,
+    vision: bool,
+    /// Its health and its call limits. Shared by clones, so every chain built
+    /// from one [`ModelSet`] sees the same state and the same limits.
+    shared: Arc<Shared>,
+}
+
+/// What every clone of a model shares.
+struct Shared {
+    health: Mutex<HealthRecord>,
+    key_hash: String,
+    max_concurrent: usize,
+    permits: tokio::sync::Semaphore,
+    requests_per_minute: Option<u32>,
+    rate: Option<RateWindow>,
+    store: Option<Arc<dyn HealthStore>>,
+}
+
+impl std::fmt::Debug for Shared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Shared")
+            .field("health", &self.health)
+            .field("max_concurrent", &self.max_concurrent)
+            .field("requests_per_minute", &self.requests_per_minute)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Shared {
+    fn new(id: &str, api_key: &str, max_concurrent: usize, requests_per_minute: Option<u32>) -> Self {
+        Self {
+            health: Mutex::new(HealthRecord::ok(id, health::now_ms())),
+            key_hash: health::key_hash(api_key),
+            max_concurrent,
+            permits: tokio::sync::Semaphore::new(max_concurrent),
+            requests_per_minute,
+            rate: requests_per_minute.map(RateWindow::new),
+            store: None,
+        }
+    }
+}
+
+/// A model's health and load, for Settings.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelStatus {
+    #[serde(flatten)]
+    pub health: HealthRecord,
+    /// The state as it applies now: a cool-down that ended reads `ok`.
+    pub available: bool,
+    pub in_flight: usize,
+    pub max_concurrent: usize,
+    pub requests_per_minute: Option<u32>,
+}
+
+/// A permit to call a model, given back when dropped.
+struct Turn<'a> {
+    _permit: tokio::sync::SemaphorePermit<'a>,
 }
 
 /// Default MIME for [`Vllm::extract_image`], which takes only a path.
@@ -244,20 +333,32 @@ impl Model {
     /// A Gemini model with the base URL overridden, which is what tests point
     /// at a local mock.
     pub fn with_base_url(api_key: String, name: String, base_url: String) -> Self {
+        let shared = Arc::new(Shared::new(&name, &api_key, 4, None));
         Self {
             id: name.clone(),
             provider: Provider::Gemini,
             backend: Backend::Gemini(google::Model::with_base_url(api_key, name, base_url)),
-            resting_until: Default::default(),
+            vision: true,
+            shared,
         }
     }
 
+    /// A model of its own: its health is not stored and its limits are not
+    /// shared with any other. Chains that should share them are built from a
+    /// [`ModelSet`].
     pub fn from_spec(spec: &ModelSpec) -> Self {
-        let base_url = spec
-            .base_url
-            .clone()
-            .filter(|url| !url.trim().is_empty())
-            .unwrap_or_else(|| spec.provider.default_base_url().to_string());
+        Self::with_shared(spec, None, None)
+    }
+
+    fn with_shared(spec: &ModelSpec, store: Option<Arc<dyn HealthStore>>, saved: Option<HealthRecord>) -> Self {
+        let base_url = spec.effective_base_url();
+        let mut shared =
+            Shared::new(&spec.id, &spec.api_key, spec.effective_max_concurrent(), spec.requests_per_minute);
+        if let Some(record) = saved {
+            *shared.health.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                health::restored(record, &shared.key_hash, health::now_ms());
+        }
+        shared.store = store;
         let backend = match spec.provider {
             Provider::Gemini => Backend::Gemini(google::Model::with_base_url(
                 spec.api_key.clone(),
@@ -270,7 +371,11 @@ impl Model {
                 base_url,
             )),
         };
-        Self { id: spec.id.clone(), provider: spec.provider, backend, resting_until: Default::default() }
+        Self { id: spec.id.clone(), provider: spec.provider, backend, vision: spec.vision, shared: Arc::new(shared) }
+    }
+
+    pub fn vision(&self) -> bool {
+        self.vision
     }
 
     pub fn id(&self) -> &str {
@@ -285,13 +390,71 @@ impl Model {
         }
     }
 
-    fn is_resting(&self) -> bool {
-        self.resting_until.lock().unwrap().is_some_and(|until| until > Instant::now())
+    fn health(&self) -> std::sync::MutexGuard<'_, HealthRecord> {
+        self.shared.health.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn rest(&self, time: Duration) {
-        tracing::warn!(model = %self.reference(), seconds = time.as_secs(), "model reached its limit; left for last");
-        *self.resting_until.lock().unwrap() = Some(Instant::now() + time);
+    fn availability(&self, now: i64) -> Availability {
+        health::availability(&self.health(), now)
+    }
+
+    /// Its health and load right now.
+    pub fn status(&self) -> ModelStatus {
+        let health = self.health().clone();
+        let available = health::availability(&health, health::now_ms()) == Availability::Ready;
+        ModelStatus {
+            health,
+            available,
+            in_flight: self.shared.max_concurrent - self.shared.permits.available_permits(),
+            max_concurrent: self.shared.max_concurrent,
+            requests_per_minute: self.shared.requests_per_minute,
+        }
+    }
+
+    /// Forgets a cool-down or a refused key: the next chain asks it in turn.
+    pub fn reset_health(&self) {
+        self.set_health(HealthRecord::ok(&self.id, health::now_ms()));
+    }
+
+    fn set_health(&self, record: HealthRecord) {
+        *self.health() = record.clone();
+        if let Some(store) = &self.shared.store {
+            store.save(&record);
+        }
+    }
+
+    /// It answered: whatever cooled it down is over.
+    fn reached(&self) {
+        let fine = {
+            let record = self.health();
+            record.state == health::State::Ok && record.consecutive == 0
+        };
+        if !fine {
+            tracing::info!(model = %self.reference(), "model answers again");
+            self.reset_health();
+        }
+    }
+
+    fn troubled(&self, trouble: health::Trouble, failure: Failure, error: &str) {
+        let record =
+            health::after_trouble(&self.health(), trouble, failure, error, &self.shared.key_hash, health::now_ms());
+        tracing::warn!(
+            model = %self.reference(),
+            state = record.state.as_str(),
+            until = ?record.cooling_until,
+            "model cooled down"
+        );
+        self.set_health(record);
+    }
+
+    /// Waits for a free call slot, and for the per-minute limit.
+    async fn turn(&self) -> Turn<'_> {
+        // Only a closed semaphore fails, and nothing closes this one.
+        let permit = self.shared.permits.acquire().await.expect("model permits are never closed");
+        if let Some(rate) = &self.shared.rate {
+            rate.take().await;
+        }
+        Turn { _permit: permit }
     }
 
     pub fn reference(&self) -> ModelRef {
@@ -414,13 +577,23 @@ impl std::fmt::Display for ChainError {
 
 impl std::error::Error for ChainError {}
 
+
 /// The longest limit an image waits out.
 const MAX_WAIT: Duration = Duration::from_secs(60);
 /// How long to wait when the provider does not say.
 const DEFAULT_WAIT: Duration = Duration::from_secs(15);
-/// How long a used-up model is left for last. Quotas reset at times providers
-/// do not report, so it is asked again now and then.
-const REST: Duration = Duration::from_secs(60 * 60);
+
+/// Where a chain is with one model, for a queue to show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    /// Waiting for one of the model's call slots.
+    Waiting,
+    /// The call is under way.
+    Asking,
+}
+
+/// Told the model id and the stage each time a chain moves on.
+pub type Observer<'a> = &'a (dyn Fn(&str, Stage) + Send + Sync);
 
 /// An ordered fallback list for one task.
 ///
@@ -429,11 +602,15 @@ const REST: Duration = Duration::from_secs(60 * 60);
 /// answer that is empty or does not fit the schema — because each of those is
 /// specific to the model that gave it, and the next one may well succeed.
 ///
-/// Limits get two exceptions. Reading an image waits out a short one and asks
-/// the same model once more, since nobody is watching and the next model may
-/// read worse. And a model whose quota is used up goes to the end of the list
-/// for a while: still there if every other model fails, but no longer asked
-/// first each time.
+/// A model that is cooling down (see [`crate::health`]) is skipped, and asked
+/// only after every other model failed: the one that recovers soonest first,
+/// a model with a refused key last.
+///
+/// Reading an image waits out a short rate limit and asks the same model once
+/// more, since nobody is watching and the next model may read worse.
+///
+/// Each call holds one of the model's slots, and only while the request runs:
+/// not while waiting out a limit, not while the next model is asked.
 #[derive(Debug, Clone, Default)]
 pub struct ModelChain {
     models: Vec<Model>,
@@ -457,8 +634,19 @@ impl ModelChain {
         bytes: Vec<u8>,
         mime: &str,
     ) -> Result<Generated<T>, ChainError> {
+        self.extract_image_bytes_observed(bytes, mime, &|_, _| {}).await
+    }
+
+    /// [`ModelChain::extract_image_bytes`], telling [observer] which model it
+    /// waits for or asks.
+    pub async fn extract_image_bytes_observed<T: DeserializeOwned + StructuredOutput>(
+        &self,
+        bytes: Vec<u8>,
+        mime: &str,
+        observer: Observer<'_>,
+    ) -> Result<Generated<T>, ChainError> {
         let bytes = &bytes;
-        self.run(MAX_WAIT, |model| model.ask_image(bytes, mime, T::to_schema())).await
+        self.run(MAX_WAIT, observer, |model| model.ask_image(bytes, mime, T::to_schema())).await
     }
 
     pub async fn generate_json(
@@ -468,13 +656,28 @@ impl ModelChain {
         schema: &serde_json::Value,
     ) -> Result<Generated<serde_json::Value>, ChainError> {
         // Someone may be waiting for this one: fall back rather than wait.
-        self.run(Duration::ZERO, |model| {
+        self.run(Duration::ZERO, &|_, _| {}, |model| {
             model.ask_text(system.to_string(), prompt.to_string(), schema.clone())
         })
         .await
     }
 
-    async fn run<'a, T, F, Fut>(&'a self, max_wait: Duration, ask: F) -> Result<Generated<T>, ChainError>
+    /// The models in the order they are asked now: those ready in list order,
+    /// then those cooling down, soonest back first, then those disabled.
+    fn order(&self) -> Vec<&Model> {
+        let now = health::now_ms();
+        let mut order: Vec<(Availability, usize, &Model)> =
+            self.models.iter().enumerate().map(|(i, m)| (m.availability(now), i, m)).collect();
+        order.sort_by_key(|(availability, i, _)| (*availability, *i));
+        order.into_iter().map(|(_, _, m)| m).collect()
+    }
+
+    async fn run<'a, T, F, Fut>(
+        &'a self,
+        max_wait: Duration,
+        observer: Observer<'_>,
+        ask: F,
+    ) -> Result<Generated<T>, ChainError>
     where
         T: DeserializeOwned,
         F: Fn(&'a Model) -> Fut,
@@ -483,13 +686,16 @@ impl ModelChain {
         if self.models.is_empty() {
             return Err(ChainError::Empty);
         }
-        let (resting, ready): (Vec<&Model>, Vec<&Model>) = self.models.iter().partition(|m| m.is_resting());
-        let mut queue: VecDeque<&Model> = ready.into_iter().chain(resting).collect();
+        let mut queue: VecDeque<&Model> = self.order().into();
         let mut attempts = Vec::new();
         let mut waited = false;
         while let Some(model) = queue.pop_front() {
+            observer(model.id(), Stage::Waiting);
+            let turn = model.turn().await;
+            observer(model.id(), Stage::Asking);
             let started = Instant::now();
             let replied = ask(model).await;
+            drop(turn);
             let mut call = Call {
                 provider: model.provider,
                 raw_text: None,
@@ -499,6 +705,7 @@ impl ModelChain {
             let mut limit = None;
             let (failure, error) = match replied {
                 Ok(reply) => {
+                    model.reached();
                     let decoded = reply.decode();
                     call.usage = reply.usage;
                     call.raw_text = reply.text;
@@ -513,28 +720,86 @@ impl ModelChain {
                 }
                 Err(e) => {
                     limit = e.limit();
-                    (e.failure(), e.to_string())
+                    let failure = e.failure();
+                    let error = e.to_string();
+                    if !e.is_local() {
+                        match health::verdict(failure, e.status(), limit, MAX_WAIT) {
+                            Verdict::Reachable => model.reached(),
+                            Verdict::Trouble(trouble) => model.troubled(trouble, failure, &error),
+                            Verdict::Unknown => {}
+                        }
+                    }
+                    (failure, error)
                 }
             };
             tracing::warn!(model = %model.reference(), %error, "model failed");
             attempts.push(Attempt { model: model.reference(), failure, error, call });
 
             let retried = std::mem::take(&mut waited);
-            match limit {
-                Some(Limit::Exhausted) => model.rest(REST),
-                Some(Limit::Busy(Some(wait))) if wait > MAX_WAIT => model.rest(wait.min(REST)),
-                Some(Limit::Busy(wait)) if !retried => {
-                    let wait = wait.unwrap_or(DEFAULT_WAIT);
-                    if wait <= max_wait {
-                        tracing::info!(model = %model.reference(), seconds = wait.as_secs_f64(), "waiting out a rate limit");
-                        tokio::time::sleep(wait).await;
-                        queue.push_front(model);
-                        waited = true;
-                    }
+            if let Some(Limit::Busy(wait)) = limit {
+                let wait = wait.unwrap_or(DEFAULT_WAIT);
+                if !retried && wait <= max_wait {
+                    tracing::info!(model = %model.reference(), seconds = wait.as_secs_f64(), "waiting out a rate limit");
+                    tokio::time::sleep(wait).await;
+                    queue.push_front(model);
+                    waited = true;
                 }
-                _ => {}
             }
         }
         Err(ChainError::AllFailed(attempts))
+    }
+}
+
+/// Every configured model, built once, so every task's chain shares one
+/// health record and one set of call slots per model.
+#[derive(Debug, Clone, Default)]
+pub struct ModelSet {
+    models: Vec<Model>,
+}
+
+impl ModelSet {
+    /// Models without a store: health is kept in memory only.
+    pub fn new(specs: &[ModelSpec]) -> Self {
+        Self { models: specs.iter().map(Model::from_spec).collect() }
+    }
+
+    /// Models whose health is restored from [saved] and kept in [store].
+    pub fn with_store(specs: &[ModelSpec], store: Arc<dyn HealthStore>, saved: Vec<HealthRecord>) -> Self {
+        let models = specs
+            .iter()
+            .map(|spec| {
+                let record = saved.iter().find(|r| r.model_id == spec.id).cloned();
+                Model::with_shared(spec, Some(store.clone()), record)
+            })
+            .collect();
+        Self { models }
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Model> {
+        self.models.iter().find(|m| m.id == id)
+    }
+
+    pub fn models(&self) -> &[Model] {
+        &self.models
+    }
+
+    /// The chain for task [ids], skipping (and logging) an id with no model,
+    /// and a model that cannot read images when [vision] is required.
+    pub fn chain(&self, ids: &[String], vision: bool) -> ModelChain {
+        let models = ids
+            .iter()
+            .filter_map(|id| {
+                let Some(model) = self.get(id) else {
+                    tracing::warn!(%id, "task names a model that is not configured; skipped");
+                    return None;
+                };
+                if vision && !model.vision {
+                    tracing::warn!(%id, "model is not vision-capable; skipped for OCR");
+                    return None;
+                }
+                Some(model.clone())
+            })
+            .collect();
+        ModelChain::new(models)
     }
 }

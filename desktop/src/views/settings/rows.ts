@@ -1,4 +1,4 @@
-import type { MailAccounts, MailProvider, SettingsData, SyncInfo } from "../../lib/api";
+import type { MailAccounts, MailProvider, ModelStatus, SettingsData, SyncInfo } from "../../lib/api";
 import { escapeHtml } from "../../lib/dom";
 import { button, type ButtonSpec, type State } from "../../ui/parts";
 
@@ -8,6 +8,8 @@ export interface Data {
   sync: SyncInfo | null;
   /** Null when the server did not answer. */
   mail: MailAccounts | null;
+  /** Each model's health and load; null when the server did not answer. */
+  health?: ModelStatus[] | null;
 }
 
 /** What is going on on the page. */

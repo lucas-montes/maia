@@ -47,6 +47,8 @@ fn effective(cfg: &Config) -> Value {
                     "baseUrl": m.base_url.clone().unwrap_or_else(|| m.provider.default_base_url().to_string()),
                     "model": m.model,
                     "vision": m.vision,
+                    "maxConcurrent": m.max_concurrent,
+                    "requestsPerMinute": m.requests_per_minute,
                 }),
             )
         })
@@ -72,8 +74,13 @@ fn effective(cfg: &Config) -> Value {
         "models": models,
         "tasks": {
             "receiptOcr": cfg.tasks.receipt_ocr,
+            "receiptOcrBetter": cfg.tasks.receipt_ocr_better,
             "receiptMatching": cfg.tasks.receipt_matching,
             "statementExtraction": cfg.tasks.statement_extraction,
+        },
+        "receiptOcr": {
+            "escalate": cfg.receipt_reading.escalate.as_str(),
+            "minMissing": cfg.receipt_reading.min_missing,
         },
     })
 }
