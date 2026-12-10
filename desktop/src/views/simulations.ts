@@ -1,652 +1,414 @@
-import Chart from "chart.js/auto";
-import { api } from "../lib/api";
-import type { CategoryOverride, FinanceScenario, ScenarioAssumptions } from "../lib/api";
-import { isEnvelopeFailure } from "../lib/api";
-import { axisColors, seriesColor, seriesVariable } from "../lib/chartTheme";
-import { escapeHtml, setHtml } from "../lib/dom";
-import { refreshIcons } from "../lib/icons";
-import { confirmDialog, toast } from "../lib/overlay";
-import { BASELINE_PSEUDO_ID, simulationsAtom } from "../lib/stores";
-import { panelClose, panelOpen, statusBanner } from "./shared";
+import { api, isEnvelopeFailure, type FinanceBaseline, type FinanceScenario, type ScenarioAssumptions } from "../lib/api";
+import { escapeHtml } from "../lib/dom";
+import { signed, whole } from "../lib/money";
+import { describe, noChange, project, spendingIn, type Run } from "../lib/simulation";
+import { pathsChart, type DrawnChart } from "../ui/chart";
+import { parseNumber, type Field } from "../ui/form";
+import { mountItemPage } from "../ui/itemPage";
+import { mountListPage } from "../ui/listPage";
+import { listState } from "../ui/listState";
+import { button, facts } from "../ui/parts";
+import { sortButton, wireTableSorts } from "../ui/sort";
 
-/**
- * Simulations — named "what if" scenarios projected forward from the real
- * transaction history, overlaid on one chart plus a summary table.
- *
- * All writes go through the server (see `handlers::finance_scenarios`); this
- * view only ever reads via `api.*` and never touches SQLite directly.
- */
+/* Simulations (canvas Round 12 A): the usual month, one chart with "no change"
+   and every scenario, and the scenarios under it. A scenario opens as its own
+   page; Edit turns its left column into the form, and the figures, chart and
+   spending beside it follow what is typed. */
 
-function fmtMoney(v: number): string {
-  return v.toLocaleString(undefined, { maximumFractionDigits: 0 });
+const WINDOWS = [6, 12, 24];
+const COLORS = 5;
+
+// Kept while the app is open.
+let windowMonths = 12;
+const hidden = new Set<string>();
+let base = "";
+
+interface Loaded {
+  usual: FinanceBaseline;
+  scenarios: FinanceScenario[];
 }
 
-export function mount(root: HTMLElement): () => void {
-  root.innerHTML = `
-    ${panelOpen("Simulations", "Project net worth forward from real transaction history, under a scenario's assumptions", "panel-fit")}
-      <div data-slot="status"></div>
-      <div class="rounded-lg border border-surface-800 bg-base-100 p-3 text-xs text-ink-400" data-slot="baseline-info"></div>
-      <div class="flex items-center justify-between gap-2">
-        <div class="text-xs font-semibold uppercase tracking-widest text-ink-400">Scenarios</div>
-        <button class="btn btn-success btn-sm" data-action="scenario-new">+ New Scenario</button>
-      </div>
-      <div class="space-y-2" data-slot="scenario-list"></div>
-      <div class="rounded border border-surface-800 bg-base-100 p-3">
-        <canvas data-slot="chart" height="140"></canvas>
-      </div>
-      <div class="overflow-auto" data-slot="summary-table"></div>
-    ${panelClose}
-  `;
+async function envelope<T>(call: Promise<{ success: boolean; data?: T | null; error?: string | null }>): Promise<T> {
+  const res = await call;
+  const failure = isEnvelopeFailure(res);
+  if (failure || res.data == null) throw new Error(failure ?? "no answer");
+  return res.data;
+}
 
-  const statusEl = root.querySelector("[data-slot='status']") as HTMLElement;
-  const baselineInfoEl = root.querySelector("[data-slot='baseline-info']") as HTMLElement;
-  const listEl = root.querySelector("[data-slot='scenario-list']") as HTMLElement;
-  const canvas = root.querySelector("[data-slot='chart']") as HTMLCanvasElement;
-  const tableEl = root.querySelector("[data-slot='summary-table']") as HTMLElement;
-  let chart: Chart<any, any, any> | null = null;
+async function load(): Promise<Loaded> {
+  const [usual, list, currency] = await Promise.all([
+    envelope(api.getFinanceBaseline(windowMonths)),
+    envelope(api.listFinanceScenarios()),
+    base ? Promise.resolve(base) : envelope(api.getBaseCurrency()).catch(() => ""),
+  ]);
+  base = currency;
+  return { usual, scenarios: list.items ?? [] };
+}
 
-  /** Color for a selected id, by its position in the selection order — stable
-      as long as the selection itself does not change. */
-  function seriesIndex(id: string): number {
-    return Math.max(0, simulationsAtom.get().selectedIds.indexOf(id));
-  }
+/** The color of a scenario: the same on the list and on its page. */
+const colorOf = (scenarios: FinanceScenario[], id: string): number => Math.max(0, scenarios.findIndex((s) => s.id === id)) % COLORS;
+const swatch = (color: number): string => `var(--p-data-${color + 1})`;
+const unit = (): string => (base ? ` <span class="ui-note">${escapeHtml(base)}</span>` : "");
+const last = <T>(list: T[]): T | undefined => list[list.length - 1];
+const signedWhole = (v: number): string => `${v < 0 ? "−" : ""}${whole(v)}`;
+const months = (n: number): string => `${n} month${n === 1 ? "" : "s"}`;
 
-  function scenarioById(id: string): FinanceScenario | undefined {
-    return simulationsAtom.get().items.find((s) => s.id === id);
-  }
+/** The longest scenario, at least two years: how far "no change" is drawn. */
+const span = (scenarios: FinanceScenario[]): number => Math.max(24, ...scenarios.map((s) => s.assumptions.horizonMonths));
 
-  function labelFor(id: string): string {
-    if (id === BASELINE_PSEUDO_ID) return "Baseline (no changes)";
-    return scenarioById(id)?.name ?? "(deleted scenario)";
-  }
+// ---- The list ----
 
-  function assumptionsSummary(a: ScenarioAssumptions): string {
-    const bits = [`${a.horizonMonths}mo horizon`];
-    if (a.incomeDeltaMonthly) bits.push(`income ${a.incomeDeltaMonthly > 0 ? "+" : ""}${fmtMoney(a.incomeDeltaMonthly)}/mo`);
-    if (a.categoryOverrides.length) bits.push(`${a.categoryOverrides.length} category override${a.categoryOverrides.length > 1 ? "s" : ""}`);
-    if (a.inflationAnnualPct) bits.push(`inflation ${a.inflationAnnualPct}%/yr`);
-    if (a.investmentReturnAnnualPct) bits.push(`return ${a.investmentReturnAnnualPct}%/yr`);
-    return bits.join(" · ");
-  }
+interface Row extends FinanceScenario {
+  run: Run;
+  /** Against no change at the same month. */
+  against: number;
+  color: number;
+}
 
-  // ---- Baseline info strip ----
+let loaded: Loaded | null = null;
+let noChangeRun: Run | null = null;
 
-  function renderBaselineInfo(): void {
-    const s = simulationsAtom.get();
-    if (!s.baseline) {
-      setHtml(baselineInfoEl, `Loading baseline…`);
-      return;
-    }
-    const b = s.baseline;
-    setHtml(
-      baselineInfoEl,
-      `
-      <div class="flex flex-wrap items-center gap-3">
-        <span>Baseline window:
-          <input type="number" min="1" max="60" value="${s.windowMonths}" data-action="window-months" class="input input-bordered input-xs w-16 text-center" /> months
-        </span>
-        <span class="text-ink-500">·</span>
-        <span>avg income <b class="text-ink-200">€${fmtMoney(b.monthlyIncome)}</b>/mo</span>
-        <span class="text-ink-500">·</span>
-        <span>avg expense <b class="text-ink-200">€${fmtMoney(b.totalMonthlyExpense)}</b>/mo</span>
-        <span class="text-ink-500">·</span>
-        <span>current net worth <b class="text-ink-200">€${fmtMoney(b.currentNetWorth)}</b></span>
-      </div>
-      <p class="mt-1 text-ink-500">A short window can skew the average — widen it if your history is thin or seasonal.</p>
-      `,
-    );
-  }
+function usualHtml(usual: FinanceBaseline): string {
+  const aside = usual.monthlyIncome - usual.totalMonthlyExpense;
+  return `<div class="money-figures">
+    <div><small>Net worth today</small><p><strong>${whole(usual.currentNetWorth)}</strong>${unit()}</p></div>
+    <div><small>Comes in, a month</small><b>${whole(usual.monthlyIncome)}</b></div>
+    <div><small>Goes out, a month</small><b>${whole(usual.totalMonthlyExpense)}</b></div>
+    <div><small>Put aside, a month</small><b>${signed(aside)}</b></div>
+  </div>`;
+}
 
-  // ---- Scenario list ----
+function aboveHtml(): string {
+  if (!loaded) return "";
+  const choose = `<label class="money-window">Your usual month, from the last <select class="ui-field" data-slot="window">${WINDOWS.map((n) => `<option value="${n}"${n === windowMonths ? " selected" : ""}>${n} months</option>`).join("")}</select></label>`;
+  return `<div class="money-above">
+    ${choose}
+    ${usualHtml(loaded.usual)}
+    <div class="ui-chart money-paths"><canvas role="img" aria-label="Net worth over the months ahead: no change and each scenario shown"></canvas></div>
+    <div class="ui-key"><span><i class="money-dashed"></i>No change: your usual month, kept as it is, ends at ${whole(last(noChangeRun!.netWorth)!)} in ${months(noChangeRun!.spent.length)}</span></div>
+    <p class="ui-note">A scenario starts from your usual month and changes what it says. Prices rise each month by its inflation, except the amounts it sets; savings earn its return.</p>
+  </div>`;
+}
 
-  function renderList(): void {
-    const s = simulationsAtom.get();
-    setHtml(statusEl, statusBanner(s));
-    const baselineRow = `
-      <label class="flex items-center gap-3 rounded-lg border border-surface-800 px-3 py-2">
-        <input type="checkbox" class="checkbox checkbox-sm" data-action="toggle-select" data-id="${BASELINE_PSEUDO_ID}" ${s.selectedIds.includes(BASELINE_PSEUDO_ID) ? "checked" : ""} />
-        <span class="h-2.5 w-2.5 shrink-0 rounded-full" style="background:${s.selectedIds.includes(BASELINE_PSEUDO_ID) ? seriesVariable(seriesIndex(BASELINE_PSEUDO_ID)) : "transparent"}; border:1px dashed var(--p-line);"></span>
-        <div class="min-w-0 flex-1">
-          <div class="text-sm font-medium text-ink-100">Baseline (no changes)</div>
-          <div class="text-xs text-ink-500">Projects today's averages forward unmodified — the reference line.</div>
-        </div>
-      </label>`;
-    const rows = s.items
-      .map((it) => {
-        const selected = s.selectedIds.includes(it.id);
-        return `
-        <div class="flex items-center gap-3 rounded-lg border border-surface-800 px-3 py-2">
-          <input type="checkbox" class="checkbox checkbox-sm" data-action="toggle-select" data-id="${escapeHtml(it.id)}" ${selected ? "checked" : ""} />
-          <span class="h-2.5 w-2.5 shrink-0 rounded-full" style="background:${selected ? seriesVariable(seriesIndex(it.id)) : "transparent"}; border:1px solid var(--p-line);"></span>
-          <div class="min-w-0 flex-1">
-            <div class="truncate text-sm font-medium text-ink-100">${escapeHtml(it.name)}</div>
-            <div class="truncate text-xs text-ink-500">${escapeHtml(assumptionsSummary(it.assumptions))}</div>
-          </div>
-          <div class="flex shrink-0 gap-2">
-            <button class="btn btn-ghost btn-xs" data-action="scenario-edit" data-id="${escapeHtml(it.id)}">Edit</button>
-            <button class="btn btn-ghost btn-xs text-err-400" data-action="scenario-delete" data-id="${escapeHtml(it.id)}">Delete</button>
-          </div>
-        </div>`;
-      })
-      .join("");
-    setHtml(listEl, baselineRow + rows || baselineRow);
-    refreshIcons(listEl);
-    renderEditor();
-  }
-
-  // ---- Chart ----
-
-  function renderChart(): void {
-    const s = simulationsAtom.get();
-    const ids = s.selectedIds.filter((id) => id === BASELINE_PSEUDO_ID || scenarioById(id));
-    const datasets = ids
-      .map((id) => {
-        const p = s.projections[id];
-        if (!p) return null;
-        return {
-          label: labelFor(id),
-          data: p.series.map((pt) => pt.netWorth),
-          borderColor: seriesColor(seriesIndex(id)),
-          backgroundColor: seriesColor(seriesIndex(id)),
-          borderWidth: 2,
-          borderDash: id === BASELINE_PSEUDO_ID ? [6, 4] : undefined,
-          pointRadius: 0,
-          pointHoverRadius: 4,
-          tension: 0.2,
-          fill: false,
-        };
-      })
-      .filter((d): d is NonNullable<typeof d> => d !== null);
-    const maxLen = Math.max(0, ...datasets.map((d) => d.data.length));
-    const labels = Array.from({ length: maxLen }, (_, i) => String(i));
-
-    if (chart) {
-      chart.data.labels = labels;
-      chart.data.datasets = datasets as any;
-      chart.update();
-      return;
-    }
-    chart = new Chart(canvas, {
-      type: "line",
-      data: { labels, datasets: datasets as any },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        interaction: { mode: "index", intersect: false },
-        plugins: {
-          legend: { display: true, position: "bottom" },
-          tooltip: {
-            callbacks: {
-              label: (ctx) => ` ${ctx.dataset.label}: €${fmtMoney(ctx.parsed.y ?? 0)}`,
-            },
-          },
-        },
-        scales: {
-          x: {
-            title: { display: true, text: "Month" },
-            ...axisColors,
-          },
-          y: {
-            title: { display: true, text: "Net worth" },
-            ...axisColors,
-          },
-        },
-      },
-    });
-  }
-
-  // ---- Summary table ----
-
-  function renderTable(): void {
-    const s = simulationsAtom.get();
-    const ids = s.selectedIds.filter((id) => id === BASELINE_PSEUDO_ID || scenarioById(id));
-    const rows = ids
-      .map((id) => {
-        const p = s.projections[id];
-        if (!p) return "";
-        const sum = p.summary;
-        return `
-        <tr>
-          <td class="flex items-center gap-2">
-            <span class="h-2.5 w-2.5 shrink-0 rounded-full" style="background:${seriesVariable(seriesIndex(id))}"></span>
-            ${escapeHtml(labelFor(id))}
-          </td>
-          <td class="text-right">€${fmtMoney(sum.endingNetWorth)}</td>
-          <td class="text-right ${sum.totalNetSaved >= 0 ? "text-ok-400" : "text-err-400"}">${sum.totalNetSaved >= 0 ? "+" : ""}€${fmtMoney(sum.totalNetSaved)}</td>
-          <td class="text-right">€${fmtMoney(sum.finalMonthlyExpenseTotal)}/mo</td>
-        </tr>`;
-      })
-      .join("");
-    setHtml(
-      tableEl,
-      `
-      <table class="table table-sm">
-        <thead>
-          <tr>
-            <th>Scenario</th>
-            <th class="text-right">Ending net worth</th>
-            <th class="text-right">Total net saved</th>
-            <th class="text-right">Final monthly expense</th>
-          </tr>
-        </thead>
-        <tbody>${rows || `<tr><td colspan="4" class="text-xs text-ink-400">Select a scenario above to see its numbers.</td></tr>`}</tbody>
-      </table>`,
-    );
-  }
-
-  function renderAll(): void {
-    renderBaselineInfo();
-    renderList();
-    renderChart();
-    renderTable();
-  }
-
-  // ---- Editor modal ----
-
-  let editorKey = "";
-  /** Only rebuild the override rows when their count changes (add/remove) —
-      rebuilding on every keystroke of an amount/category input would destroy
-      the input the user is actively typing into, the same focus trap
-      `foods.ts` avoids for its ingredient rows. */
-  let lastOverridesCount = -1;
-
-  function draftRowsHtml(overrides: CategoryOverride[]): string {
-    return (
-      overrides
-        .map(
-          (o, idx) => `
-        <div class="flex items-center gap-2" data-row="${idx}">
-          <input type="text" placeholder="Category (exact match)" value="${escapeHtml(o.category)}" data-action="override-category" data-idx="${idx}" class="input input-bordered input-sm flex-1" />
-          <input type="number" step="any" value="${o.monthlyAmount}" data-action="override-amount" data-idx="${idx}" class="input input-bordered input-sm w-28" />
-          <span class="text-xs text-ink-500">/mo</span>
-          <button class="btn btn-ghost btn-xs text-err-400" data-action="override-remove" data-idx="${idx}">Remove</button>
-        </div>`,
-        )
-        .join("") || `<div class="text-xs text-ink-400">No category overrides yet.</div>`
-    );
-  }
-
-  function baselineCategoryChips(): string {
-    const categories = simulationsAtom.get().baseline?.categoryMonthly ?? [];
-    if (!categories.length) return "";
-    return `<datalist id="sim-baseline-categories">${categories
-      .map((c) => `<option value="${escapeHtml(c.category)}"></option>`)
-      .join("")}</datalist>`;
-  }
-
-  function buildEditorSkeleton(modalRoot: HTMLElement, editing: FinanceScenario | null): void {
-    const s = simulationsAtom.get();
-    const categories = s.baseline?.categoryMonthly ?? [];
-    lastOverridesCount = -1;
-    modalRoot.innerHTML = `
-      <dialog class="modal modal-open" id="sim-editor-modal">
-        <div class="modal-box flex max-h-[90vh] max-w-2xl flex-col overflow-hidden">
-          <div class="flex items-center justify-between border-b border-surface-800 pb-4">
-            <h3 class="font-semibold text-ink-100">${editing ? "Edit" : "New"} Scenario</h3>
-            <button class="btn btn-ghost btn-sm" data-action="sim-close" aria-label="Close">✕</button>
-          </div>
-          <div class="min-h-0 flex-1 space-y-5 overflow-auto py-4">
-            <div>
-              <label class="field-label">Name</label>
-              <input id="sim-name" placeholder="e.g. Move to Lisbon" value="${escapeHtml(s.editingName)}" class="input input-bordered w-full" />
-            </div>
-            <div class="grid grid-cols-2 gap-4">
-              <div>
-                <label class="field-label">Horizon (months)</label>
-                <input id="sim-horizon" type="number" min="1" max="600" value="${escapeHtml(s.editingHorizonMonths)}" class="input input-bordered w-full" />
-              </div>
-              <div>
-                <label class="field-label">Income change (monthly)</label>
-                <input id="sim-income-delta" type="number" step="any" value="${escapeHtml(s.editingIncomeDeltaMonthly)}" class="input input-bordered w-full" />
-              </div>
-              <div>
-                <label class="field-label">Inflation (%/year)</label>
-                <input id="sim-inflation" type="number" step="any" value="${escapeHtml(s.editingInflationAnnualPct)}" class="input input-bordered w-full" />
-                <p class="mt-1 text-xs text-ink-500">Compounds against categories not overridden below.</p>
-              </div>
-              <div>
-                <label class="field-label">Investment return (%/year)</label>
-                <input id="sim-return" type="number" step="any" value="${escapeHtml(s.editingInvestmentReturnAnnualPct)}" class="input input-bordered w-full" />
-                <p class="mt-1 text-xs text-ink-500">Compounds against the running net worth balance.</p>
-              </div>
-            </div>
-            <div>
-              <div class="mb-2 flex items-center justify-between">
-                <div class="text-xs font-semibold uppercase tracking-widest text-ink-400">Category overrides</div>
-                <button class="btn btn-ghost btn-xs" data-action="override-add">+ Add</button>
-              </div>
-              <p class="mb-2 text-xs text-ink-500">Replaces that category's baseline monthly amount outright (e.g. "rent" becomes €1200). Category names must match exactly.</p>
-              ${categories.length ? `<p class="mb-2 text-xs text-ink-500">Current baseline: ${categories.map((c) => `<span class="chip">${escapeHtml(c.category)} €${fmtMoney(c.monthlyAmount)}/mo</span>`).join(" ")}</p>` : ""}
-              <div class="space-y-2" data-slot="override-rows"></div>
-              ${baselineCategoryChips()}
-            </div>
-          </div>
-          <div class="modal-action border-t border-surface-800 pt-4">
-            <button class="btn btn-success btn-sm" data-action="sim-save">Save Scenario</button>
-          </div>
-        </div>
-        <form method="dialog" class="modal-backdrop"><button>close</button></form>
-      </dialog>`;
-    updateEditorSections(modalRoot);
-    refreshIcons(modalRoot);
-    (modalRoot.querySelector("#sim-name") as HTMLInputElement | null)?.focus();
-  }
-
-  function updateEditorSections(modalRoot: HTMLElement): void {
-    const s = simulationsAtom.get();
-    const count = s.editingCategoryOverrides.length;
-    if (count === lastOverridesCount) return;
-    lastOverridesCount = count;
-    const rowsEl = modalRoot.querySelector("[data-slot='override-rows']");
-    if (!rowsEl) return;
-    setHtml(rowsEl as HTMLElement, draftRowsHtml(s.editingCategoryOverrides));
-    rowsEl.querySelectorAll("input[data-action='override-category']").forEach((input) => {
-      input.setAttribute("list", "sim-baseline-categories");
-    });
-  }
-
-  function renderEditor(): void {
-    const s = simulationsAtom.get();
-    const modalRoot = document.getElementById("modal-root");
-    if (!s.editorOpen || !modalRoot) {
-      if (modalRoot && modalRoot.firstElementChild?.id === "sim-editor-modal") {
-        modalRoot.replaceChildren();
-        editorKey = "";
-      }
-      return;
-    }
-    const editing = s.editingId ? scenarioById(s.editingId) ?? null : null;
-    const key = s.editingId ?? "new";
-    if (key !== editorKey) {
-      editorKey = key;
-      buildEditorSkeleton(modalRoot, editing);
-    } else {
-      updateEditorSections(modalRoot);
-    }
-  }
-
-  function closeEditor(): void {
-    simulationsAtom.set({
-      ...simulationsAtom.get(),
-      editorOpen: false,
-      editingId: null,
-      editingName: "",
-      editingHorizonMonths: "24",
-      editingIncomeDeltaMonthly: "0",
-      editingInflationAnnualPct: "0",
-      editingInvestmentReturnAnnualPct: "0",
-      editingCategoryOverrides: [],
-    });
-  }
-
-  function openEditorFor(scenario: FinanceScenario | null): void {
-    const a = scenario?.assumptions;
-    simulationsAtom.set({
-      ...simulationsAtom.get(),
-      editorOpen: true,
-      editingId: scenario?.id ?? null,
-      editingName: scenario?.name ?? "",
-      editingHorizonMonths: String(a?.horizonMonths ?? 24),
-      editingIncomeDeltaMonthly: String(a?.incomeDeltaMonthly ?? 0),
-      editingInflationAnnualPct: String(a?.inflationAnnualPct ?? 0),
-      editingInvestmentReturnAnnualPct: String(a?.investmentReturnAnnualPct ?? 0),
-      editingCategoryOverrides: a ? a.categoryOverrides.map((o) => ({ ...o })) : [],
-    });
-  }
-
-  // ---- Data loading ----
-
-  async function loadBaseline(): Promise<void> {
-    const windowMonths = simulationsAtom.get().windowMonths;
-    try {
-      const res = await api.getFinanceBaseline(windowMonths);
-      if (isEnvelopeFailure(res)) return;
-      const data = (res as { data?: unknown }).data;
-      simulationsAtom.set({ ...simulationsAtom.get(), baseline: data as any });
-    } catch {
-      // The projections below will surface the error status; the info strip
-      // just stays on its "Loading…" placeholder.
-    }
-  }
-
-  async function loadScenarios(): Promise<void> {
-    simulationsAtom.set({ ...simulationsAtom.get(), status: "loading", message: "" });
-    try {
-      const res = await api.listFinanceScenarios();
-      const failure = isEnvelopeFailure(res);
-      if (failure) {
-        simulationsAtom.set({ ...simulationsAtom.get(), status: "error", message: failure });
-        return;
-      }
-      const data = (res as { data?: { items?: FinanceScenario[] } }).data;
-      simulationsAtom.set({ ...simulationsAtom.get(), items: data?.items ?? [], status: "idle", message: "" });
-    } catch (e) {
-      simulationsAtom.set({ ...simulationsAtom.get(), status: "error", message: String(e) });
-    }
-  }
-
-  async function loadProjections(): Promise<void> {
-    const s = simulationsAtom.get();
-    const windowMonths = s.windowMonths;
-    const next: typeof s.projections = {};
-    await Promise.all(
-      s.selectedIds.map(async (id) => {
-        const scenario = id === BASELINE_PSEUDO_ID ? null : scenarioById(id);
-        if (id !== BASELINE_PSEUDO_ID && !scenario) return;
-        try {
-          const res =
-            id === BASELINE_PSEUDO_ID
-              ? await api.projectFinanceScenario({
-                  assumptions: {
-                    horizonMonths: longestSelectedHorizon(),
-                    incomeDeltaMonthly: 0,
-                    categoryOverrides: [],
-                    inflationAnnualPct: 0,
-                    investmentReturnAnnualPct: 0,
-                  },
-                  windowMonths,
-                })
-              : await api.projectFinanceScenario({ scenarioId: id, windowMonths });
-          if (isEnvelopeFailure(res)) return;
-          const data = (res as { data?: { projection?: typeof next[string] } }).data;
-          if (data?.projection) next[id] = data.projection;
-        } catch {
-          // Leave this id's projection missing; it just won't draw a line.
-        }
-      }),
-    );
-    simulationsAtom.set({ ...simulationsAtom.get(), projections: next });
-    renderAll();
-  }
-
-  function longestSelectedHorizon(): number {
-    const s = simulationsAtom.get();
-    const horizons = s.selectedIds
-      .map((id) => scenarioById(id)?.assumptions.horizonMonths)
-      .filter((h): h is number => typeof h === "number");
-    return Math.max(24, ...horizons);
-  }
-
-  function save(): void {
-    const s = simulationsAtom.get();
-    const name = s.editingName.trim();
-    if (!name) {
-      toast("Please enter a name", "err");
-      return;
-    }
-    const horizonMonths = Number.parseInt(s.editingHorizonMonths, 10);
-    if (!Number.isFinite(horizonMonths) || horizonMonths <= 0) {
-      toast("Horizon must be a positive number of months", "err");
-      return;
-    }
-    const incomeDeltaMonthly = Number.parseFloat(s.editingIncomeDeltaMonthly) || 0;
-    const inflationAnnualPct = Number.parseFloat(s.editingInflationAnnualPct) || 0;
-    const investmentReturnAnnualPct = Number.parseFloat(s.editingInvestmentReturnAnnualPct) || 0;
-    const categoryOverrides = s.editingCategoryOverrides.filter((o) => o.category.trim());
-    const assumptions: ScenarioAssumptions = {
-      horizonMonths,
-      incomeDeltaMonthly,
-      categoryOverrides,
-      inflationAnnualPct,
-      investmentReturnAnnualPct,
-    };
-    const call = s.editingId
-      ? api.updateFinanceScenario({ id: s.editingId, name, assumptions })
-      : api.createFinanceScenario({ name, assumptions });
-    call
-      .then((res) => {
-        if (isEnvelopeFailure(res)) {
-          toast(`Could not save: ${(res as { error?: string }).error || "unknown error"}`, "err");
-          return;
-        }
-        closeEditor();
-        void loadScenarios().then(() => void loadProjections());
-      })
-      .catch((e) => toast(`Could not save: ${e}`, "err"));
-  }
-
-  // ---- Events ----
-
-  root.addEventListener("click", (event) => {
-    const target = event.target as HTMLElement;
-
-    if (target.closest("[data-action='scenario-new']")) {
-      openEditorFor(null);
-      return;
-    }
-
-    const toggle = target.closest<HTMLElement>("[data-action='toggle-select']");
-    if (toggle?.dataset.id) {
-      const id = toggle.dataset.id;
-      const s = simulationsAtom.get();
-      const selectedIds = s.selectedIds.includes(id)
-        ? s.selectedIds.filter((x) => x !== id)
-        : [...s.selectedIds, id];
-      simulationsAtom.set({ ...s, selectedIds });
-      void loadProjections();
-      return;
-    }
-
-    const edit = target.closest<HTMLElement>("[data-action='scenario-edit']");
-    if (edit?.dataset.id) {
-      openEditorFor(scenarioById(edit.dataset.id) ?? null);
-      return;
-    }
-
-    const del = target.closest<HTMLElement>("[data-action='scenario-delete']");
-    if (del?.dataset.id) {
-      const id = del.dataset.id;
-      const scenario = scenarioById(id);
-      void confirmDialog("Delete scenario?", `Delete "${scenario?.name ?? id}"? This can't be undone.`).then((ok) => {
-        if (!ok) return;
-        api
-          .deleteFinanceScenario(id)
-          .then(() => {
-            const s = simulationsAtom.get();
-            simulationsAtom.set({ ...s, selectedIds: s.selectedIds.filter((x) => x !== id) });
-            void loadScenarios().then(() => void loadProjections());
-          })
-          .catch((e) => toast(`Could not delete: ${e}`, "err"));
-      });
-      return;
-    }
-  });
-
-  // The editor modal lives in the global overlay root.
-  document.getElementById("modal-root")?.addEventListener("click", (event) => {
-    const target = event.target as HTMLElement;
-    const editor = document.getElementById("sim-editor-modal");
-    if (!editor) return;
-
-    if (target.closest("[data-action='sim-close']") || target.closest(".modal-backdrop")) {
-      closeEditor();
-      return;
-    }
-    if (target.closest("[data-action='override-add']")) {
-      const s = simulationsAtom.get();
-      simulationsAtom.set({ ...s, editingCategoryOverrides: [...s.editingCategoryOverrides, { category: "", monthlyAmount: 0 }] });
-      return;
-    }
-    const remove = target.closest<HTMLElement>("[data-action='override-remove']");
-    if (remove?.dataset.idx) {
-      const idx = Number.parseInt(remove.dataset.idx, 10);
-      const s = simulationsAtom.get();
-      simulationsAtom.set({ ...s, editingCategoryOverrides: s.editingCategoryOverrides.filter((_, i) => i !== idx) });
-      return;
-    }
-    if (target.closest("[data-action='sim-save']")) save();
-  });
-
-  document.addEventListener("input", (event) => {
-    const target = event.target as HTMLElement;
-    if (!target.isConnected) return;
-    const s = simulationsAtom.get();
-    if (target.id === "sim-name") {
-      simulationsAtom.set({ ...s, editingName: (target as HTMLInputElement).value });
-      return;
-    }
-    if (target.id === "sim-horizon") {
-      simulationsAtom.set({ ...s, editingHorizonMonths: (target as HTMLInputElement).value });
-      return;
-    }
-    if (target.id === "sim-income-delta") {
-      simulationsAtom.set({ ...s, editingIncomeDeltaMonthly: (target as HTMLInputElement).value });
-      return;
-    }
-    if (target.id === "sim-inflation") {
-      simulationsAtom.set({ ...s, editingInflationAnnualPct: (target as HTMLInputElement).value });
-      return;
-    }
-    if (target.id === "sim-return") {
-      simulationsAtom.set({ ...s, editingInvestmentReturnAnnualPct: (target as HTMLInputElement).value });
-      return;
-    }
-    const cat = target.closest<HTMLElement>("[data-action='override-category']");
-    if (cat?.dataset.idx) {
-      const idx = Number.parseInt(cat.dataset.idx, 10);
-      const value = (target as HTMLInputElement).value;
-      simulationsAtom.set({
-        ...s,
-        editingCategoryOverrides: s.editingCategoryOverrides.map((o, i) => (i === idx ? { ...o, category: value } : o)),
-      });
-      return;
-    }
-    const amt = target.closest<HTMLElement>("[data-action='override-amount']");
-    if (amt?.dataset.idx) {
-      const idx = Number.parseInt(amt.dataset.idx, 10);
-      const parsed = Number.parseFloat((target as HTMLInputElement).value);
-      simulationsAtom.set({
-        ...s,
-        editingCategoryOverrides: s.editingCategoryOverrides.map((o, i) => (i === idx ? { ...o, monthlyAmount: Number.isNaN(parsed) ? 0 : parsed } : o)),
-      });
-    }
-  });
-
-  // `change` rather than `input`: the baseline info strip re-renders on
-  // every state update, which would wipe this field's focus mid-keystroke if
-  // it reacted to every character typed instead of to the committed value.
-  document.addEventListener("change", (event) => {
-    const target = event.target as HTMLElement;
-    if (!target.isConnected || target.dataset.action !== "window-months") return;
-    const months = Number.parseInt((target as HTMLInputElement).value, 10);
-    if (Number.isFinite(months) && months > 0) {
-      simulationsAtom.set({ ...simulationsAtom.get(), windowMonths: months });
-      void loadBaseline().then(() => void loadProjections());
-    }
-  });
-
-  const onKey = (e: KeyboardEvent): void => {
-    if (e.key !== "Escape") return;
-    if (simulationsAtom.get().editorOpen) closeEditor();
-  };
-  document.addEventListener("keydown", onKey);
-
-  void loadBaseline().then(() => void loadScenarios().then(() => void loadProjections()));
-  const unsub = simulationsAtom.subscribe(renderAll);
-  return () => {
-    document.removeEventListener("keydown", onKey);
+function mountAbove(element: HTMLElement, rows: Row[], again: () => void): () => void {
+  const canvas = element.querySelector("canvas");
+  const page = element.parentElement as HTMLElement;
+  let chart: DrawnChart | null = null;
+  const draw = (): void => {
     chart?.destroy();
-    chart = null;
-    unsub();
+    if (!canvas || !noChangeRun) return;
+    chart = pathsChart(canvas, {
+      base: { name: "No change", values: noChangeRun.netWorth },
+      series: rows.filter((r) => !hidden.has(r.id)).map((r) => ({ name: r.name, values: r.run.netWorth, color: r.color })),
+      format: signedWhole,
+    });
+  };
+  const click = (event: Event): void => {
+    const toggle = (event.target as HTMLElement).closest<HTMLElement>("[data-action='show']");
+    const id = toggle?.closest<HTMLElement>("tr[data-id]")?.dataset.id;
+    if (!toggle || !id) return;
+    if (hidden.has(id)) hidden.delete(id);
+    else hidden.add(id);
+    toggle.setAttribute("aria-pressed", String(!hidden.has(id)));
+    draw();
+  };
+  const change = (event: Event): void => {
+    const select = event.target as HTMLSelectElement;
+    if (select.dataset.slot !== "window") return;
+    windowMonths = Number(select.value);
+    again();
+  };
+  page.addEventListener("click", click);
+  element.addEventListener("change", change);
+  draw();
+  return () => {
+    page.removeEventListener("click", click);
+    element.removeEventListener("change", change);
+    chart?.destroy();
   };
 }
+
+function mountList(root: HTMLElement): () => void {
+  let dispose = (): void => {};
+  const show = (): void => {
+    dispose();
+    dispose = mountListPage<Row>(root, {
+      view: "simulations",
+      title: "Simulations",
+      noun: ["scenario", "scenarios"],
+      id: (r) => r.id,
+      load: async () => {
+        loaded = await load();
+        const { usual, scenarios } = loaded;
+        noChangeRun = project(usual, noChange(span(scenarios)));
+        return scenarios.map((s) => {
+          const run = project(usual, s.assumptions);
+          const end = run.netWorth.length - 1;
+          return { ...s, run, against: run.netWorth[end] - noChangeRun!.netWorth[end], color: colorOf(scenarios, s.id) };
+        });
+      },
+      above: { html: aboveHtml, mount: (element, rows) => mountAbove(element, rows, again) },
+      text: (r) => `${r.name} ${describe(r.assumptions)}`,
+      columns: [
+        { title: "Scenario", sort: (r) => r.name, cell: (r) => `<span class="money-named"><i style="background: ${swatch(r.color)}"></i>${escapeHtml(r.name)}</span>` },
+        { title: "What it changes", hide: "medium", cell: (r) => `<span class="ui-note">${escapeHtml(describe(r.assumptions))}</span>` },
+        { title: "Months", number: true, hide: "narrow", sort: (r) => r.assumptions.horizonMonths, cell: (r) => `<span class="ui-note">${r.assumptions.horizonMonths}</span>` },
+        { title: "Net worth at the end", number: true, sort: (r) => last(r.run.netWorth)!, cell: (r) => whole(last(r.run.netWorth)!) },
+        { title: "Against no change", number: true, sort: (r) => r.against, cell: (r) => signed(r.against) },
+        { title: "Spent at the end, a month", number: true, hide: "narrow", sort: (r) => last(r.run.spent) ?? null, cell: (r) => `<span class="ui-note">${r.run.spent.length ? whole(last(r.run.spent)!) : "–"}</span>` },
+        {
+          title: "On the chart",
+          cell: (r) => `<button type="button" class="money-show" data-action="show" aria-pressed="${!hidden.has(r.id)}" aria-label="Show ${escapeHtml(r.name)} on the chart" style="--swatch: ${swatch(r.color)}"><i></i></button>`,
+        },
+      ],
+      empty: { title: "No scenarios yet", how: "A scenario changes your usual month: what you earn, how prices rise, what a category costs. New scenario makes one." },
+      create: "New scenario",
+    });
+  };
+  const again = (): void => {
+    listState("simulations").rows = null;
+    show();
+  };
+  show();
+  return () => dispose();
+}
+
+// ---- A scenario ----
+
+interface Scenario {
+  scenario: FinanceScenario;
+  loaded: Loaded;
+}
+
+/** The right side of a scenario's page: what it comes to against no change. */
+function outcomeHtml(): string {
+  return `<section class="money-rest" aria-label="What it comes to" data-slot="outcome"></section>`;
+}
+
+function showOutcome(element: HTMLElement, usual: FinanceBaseline, a: ScenarioAssumptions, name: string, color: number): () => void {
+  const run = project(usual, a);
+  const none = project(usual, noChange(a.horizonMonths));
+  const end = run.netWorth.length - 1;
+  const first = run.spent[0];
+  const final = last(run.spent);
+  const now = spendingIn(usual, noChange(1), 1);
+  const then = end ? spendingIn(usual, a, end) : [];
+  const nowOf = new Map(now.map((c) => [c.category, c.amount]));
+  const total = (list: { amount: number }[]): number => list.reduce((s, c) => s + c.amount, 0);
+  const cell = (v: number | null, html: string, note = false): string => `<td class="ui-number" data-v="${v ?? ""}">${note ? `<span class="ui-note">${html}</span>` : html}</td>`;
+  element.innerHTML = `
+    <div class="money-figures">
+      <div><small>Net worth in ${months(end)}</small><p><strong>${whole(run.netWorth[end])}</strong>${unit()}</p></div>
+      <div><small>Against no change</small><b>${signed(run.netWorth[end] - none.netWorth[end])}</b></div>
+      ${first === undefined ? "" : `<div><small>Put aside, first month</small><b>${signed(run.income - first)}</b></div><div><small>Put aside, last month</small><b>${signed(run.income - final!)}</b></div>`}
+    </div>
+    <section class="money-section">
+      <div class="ui-chart money-paths"><canvas role="img" aria-label="Net worth over ${months(end)}: ${escapeHtml(name)} ends at ${whole(run.netWorth[end])}, no change at ${whole(none.netWorth[end])}"></canvas></div>
+      <div class="ui-key"><span><i style="background: ${swatch(color)}"></i>${escapeHtml(name || "This scenario")}</span><span><i class="money-dashed"></i>No change</span></div>
+    </section>
+    ${
+      end
+        ? `<section class="money-section"><header><h2>A month's spending</h2></header>
+      <div class="money-scroll"><table class="ui-table" data-sorts="scenario-spending">
+        <thead><tr><th scope="col">${sortButton("0", "Category")}</th><th scope="col" class="ui-number">${sortButton("1", "Now")}</th><th scope="col" class="ui-number">${sortButton("2", `In ${months(end)}`)}</th><th scope="col" class="ui-number">${sortButton("3", "Change")}</th></tr></thead>
+        <tbody>${then
+          .map((c) => {
+            const before = nowOf.get(c.category) ?? null;
+            return `<tr><td data-v="${escapeHtml(c.category)}">${escapeHtml(c.category)}${c.set ? ` <span class="ui-note">set</span>` : ""}</td>${cell(before, before === null ? "–" : whole(before), true)}${cell(c.amount, whole(c.amount))}${cell(before === null ? null : c.amount - before, before === null ? "new" : signed(c.amount - before), true)}</tr>`;
+          })
+          .join("")}</tbody>
+        <tfoot><tr><td>All</td><td class="ui-number">${whole(total(now))}</td><td class="ui-number">${whole(total(then))}</td><td class="ui-number">${signed(total(then) - total(now))}</td></tr></tfoot>
+      </table></div></section>`
+        : ""
+    }`;
+  const canvas = element.querySelector("canvas")!;
+  const chart = pathsChart(canvas, { base: { name: "No change", values: none.netWorth }, series: [{ name: name || "This scenario", values: run.netWorth, color }], format: signedWhole });
+  const unsort = wireTableSorts(element);
+  return () => {
+    chart.destroy();
+    unsort();
+  };
+}
+
+function aboutHtml({ scenario: s, loaded: l }: Scenario): string {
+  const a = s.assumptions;
+  const now = new Map(l.usual.categoryMonthly.map((c) => [c.category, c.monthlyAmount]));
+  const pct = (n: number, words: string): string => (n ? `${n > 0 ? "+" : "−"}${Math.abs(n).toLocaleString()}% a year` : words);
+  return `<section class="money-about" aria-label="What it changes">
+    <div><h2>What it changes</h2>${facts([
+      ["For", months(a.horizonMonths)],
+      ["Income", a.incomeDeltaMonthly ? `${whole(a.incomeDeltaMonthly)} ${a.incomeDeltaMonthly > 0 ? "more" : "less"} a month` : "As usual"],
+      ["Prices", pct(a.inflationAnnualPct, "Stay as they are")],
+      ["Savings earn", pct(a.investmentReturnAnnualPct, "Nothing")],
+    ])}</div>
+    <div><h2>Spending it sets</h2>${
+      a.categoryOverrides.length
+        ? `<dl class="ui-facts">${a.categoryOverrides.map((o) => `<dt>${escapeHtml(o.category)}</dt><dd>${whole(o.monthlyAmount)} a month <small>${now.has(o.category) ? `now ${whole(now.get(o.category)!)}` : "new"}</small></dd>`).join("")}</dl>`
+        : `<p class="ui-note">None: every category follows prices.</p>`
+    }</div>
+    <p class="ui-note">Starts from your usual month of the last ${windowMonths} months.</p>
+  </section>`;
+}
+
+/** The categories a scenario sets, as rows of the form. */
+function setsHtml(sets: { category: string; monthlyAmount: number | string }[], categories: string[]): string {
+  return sets
+    .map((o, i) => {
+      const names = categories.includes(o.category) || !o.category ? categories : [o.category, ...categories];
+      return `<div class="money-set">
+        <select class="ui-field" name="set-category-${i}" aria-label="Category">${["", ...names].map((c) => `<option value="${escapeHtml(c)}"${c === o.category ? " selected" : ""}>${escapeHtml(c || "Choose a category")}</option>`).join("")}</select>
+        <input class="ui-field ui-field-number" type="text" inputmode="decimal" autocomplete="off" name="set-amount-${i}" aria-label="${escapeHtml(o.category || "Amount")}, a month" value="${escapeHtml(String(o.monthlyAmount))}" />
+        ${button({ label: "Remove", action: "unset", data: { at: String(i) } })}
+      </div>`;
+    })
+    .join("");
+}
+
+/** The categories as typed; `strict` says what is wrong instead of skipping it. */
+function readSets(form: HTMLElement, strict: boolean): ScenarioAssumptions["categoryOverrides"] {
+  const out: ScenarioAssumptions["categoryOverrides"] = [];
+  for (const row of form.querySelectorAll<HTMLElement>(".money-set")) {
+    const category = row.querySelector<HTMLSelectElement>("select")!.value;
+    const amount = parseNumber(row.querySelector<HTMLInputElement>("input")!.value);
+    if (!category || amount === null || amount < 0) {
+      if (strict) throw new Error(!category ? "choose a category for each amount, or remove it" : `enter what ${category} costs a month, 0 or more`);
+      continue;
+    }
+    if (out.some((o) => o.category === category)) {
+      if (strict) throw new Error(`${category} is set twice`);
+      continue;
+    }
+    out.push({ category, monthlyAmount: amount });
+  }
+  return out;
+}
+
+/** The form's numbers as typed, for the outcome beside it; what does not read yet counts as nothing. */
+function draft(form: HTMLElement): ScenarioAssumptions {
+  const n = (name: string): number => parseNumber(form.querySelector<HTMLInputElement>(`[name='${name}']`)?.value ?? "") ?? 0;
+  return {
+    horizonMonths: Math.min(600, Math.max(1, Math.floor(n("months")) || 1)),
+    incomeDeltaMonthly: n("income"),
+    inflationAnnualPct: n("prices"),
+    investmentReturnAnnualPct: n("savings"),
+    categoryOverrides: readSets(form, false),
+  };
+}
+
+function fields(s: Scenario | null): Field[] {
+  const a = s?.scenario.assumptions;
+  return [
+    { name: "name", label: "Name", required: true, value: s?.scenario.name.replace(/\s+/g, " ") ?? "", placeholder: "Move to Lisbon" },
+    { name: "months", label: "Months", type: "number", required: true, min: 1, value: a?.horizonMonths ?? 24, check: (t) => (/^\d+$/.test(t.trim()) && Number(t) <= 600 ? null : "Enter whole months, up to 600") },
+    { name: "income", label: "Income change", unit: "a month", type: "number", value: a?.incomeDeltaMonthly ?? 0, hint: "Less with a minus: −200" },
+    { name: "prices", label: "Prices rise", unit: "% a year", type: "number", value: a?.inflationAnnualPct ?? 0 },
+    { name: "savings", label: "Savings earn", unit: "% a year", type: "number", value: a?.investmentReturnAnnualPct ?? 0 },
+  ];
+}
+
+function mountScenario(root: HTMLElement, id: string): () => void {
+  let current: Scenario | null = null;
+  return mountItemPage<Scenario>(root, id, {
+    view: "simulations",
+    list: "Simulations",
+    noun: "scenario",
+    load: async (id) => {
+      const l = await load();
+      const scenario = l.scenarios.find((s) => s.id === id);
+      current = scenario ? { scenario, loaded: l } : null;
+      return current;
+    },
+    title: (s) => s.scenario.name,
+    details: (s) => `<div class="money-account">${aboutHtml(s)}${outcomeHtml()}</div>`,
+    onDetails: (element, s) => showOutcome(element.querySelector("[data-slot='outcome']")!, s.loaded.usual, s.scenario.assumptions, s.scenario.name, colorOf(s.loaded.scenarios, s.scenario.id)),
+    form: {
+      fields: (s) => fields(s),
+      onForm: (form, s) => void editScenario(form, s),
+      save: async (values, s) => {
+        const form = root.querySelector("form") as HTMLElement;
+        const assumptions: ScenarioAssumptions = {
+          horizonMonths: Number(values.months),
+          incomeDeltaMonthly: Number(values.income ?? 0),
+          inflationAnnualPct: Number(values.prices ?? 0),
+          investmentReturnAnnualPct: Number(values.savings ?? 0),
+          categoryOverrides: readSets(form, true),
+        };
+        const name = String(values.name);
+        const saved = await envelope(s ? api.updateFinanceScenario({ id: s.scenario.id, name, assumptions }) : api.createFinanceScenario({ name, assumptions }));
+        return saved.id;
+      },
+      remove: {
+        label: "Delete scenario",
+        consequence: () => "Only the scenario goes. Your transactions and accounts stay as they are.",
+        run: (s) => envelope(api.deleteFinanceScenario(s.scenario.id)),
+      },
+    },
+  });
+
+  /** Puts the form beside what it comes to, which follows each change. */
+  async function editScenario(form: HTMLElement, s: Scenario | null): Promise<void> {
+    const fieldsEl = form.querySelector(".ui-form") as HTMLElement;
+    const layout = document.createElement("div");
+    layout.className = "money-account money-editing";
+    layout.innerHTML = `<section class="money-about" aria-label="What it changes"></section>${outcomeHtml()}`;
+    fieldsEl.before(layout);
+    const about = layout.firstElementChild as HTMLElement;
+    const sets = document.createElement("div");
+    sets.className = "money-sets";
+    sets.innerHTML = `<h2>Spending it sets</h2><p class="ui-note">A category set here stays at this amount every month; the rest follow prices.</p><div data-slot="sets"></div>`;
+    about.append(fieldsEl, sets);
+    const outcome = layout.querySelector<HTMLElement>("[data-slot='outcome']")!;
+    let l: Loaded;
+    try {
+      l = s?.loaded ?? current?.loaded ?? (await load());
+    } catch {
+      outcome.innerHTML = `<p class="ui-note">Your usual month did not load, so what this comes to cannot be shown.</p>`;
+      return;
+    }
+    if (!form.isConnected) return;
+    const categories = [...l.usual.categoryMonthly].sort((a, b) => b.monthlyAmount - a.monthlyAmount).map((c) => c.category);
+    const list = sets.querySelector<HTMLElement>("[data-slot='sets']")!;
+    const rows = (): { category: string; monthlyAmount: string }[] =>
+      [...list.querySelectorAll<HTMLElement>(".money-set")].map((r) => ({ category: r.querySelector("select")!.value, monthlyAmount: r.querySelector("input")!.value }));
+    const drawSets = (values: { category: string; monthlyAmount: number | string }[]): void => {
+      list.innerHTML = setsHtml(values, categories) + button({ label: "Add a category", action: "set" });
+    };
+    drawSets(s?.scenario.assumptions.categoryOverrides ?? []);
+    const color = s ? colorOf(l.scenarios, s.scenario.id) : l.scenarios.length % COLORS;
+    let undraw = (): void => {};
+    const redraw = (): void => {
+      undraw();
+      undraw = showOutcome(outcome, l.usual, draft(form), form.querySelector<HTMLInputElement>("[name='name']")!.value.trim(), color);
+    };
+    let pending = 0;
+    form.addEventListener("input", () => {
+      window.clearTimeout(pending);
+      pending = window.setTimeout(redraw, 120);
+    });
+    form.addEventListener("change", redraw);
+    list.addEventListener("click", (event) => {
+      const action = (event.target as HTMLElement).closest<HTMLElement>("[data-action]");
+      if (action?.dataset.action === "set") {
+        const used = new Set(rows().map((r) => r.category));
+        drawSets([...rows(), { category: categories.find((c) => !used.has(c)) ?? "", monthlyAmount: "" }]);
+        list.querySelector<HTMLElement>(".money-set:last-of-type input")?.focus();
+      } else if (action?.dataset.action === "unset") {
+        drawSets(rows().filter((_, i) => i !== Number(action.dataset.at)));
+        redraw();
+      }
+    });
+    // The form goes when it is saved or left; the outcome's chart with it.
+    new MutationObserver((_, watch) => {
+      if (form.isConnected) return;
+      watch.disconnect();
+      window.clearTimeout(pending);
+      undraw();
+    }).observe(root, { childList: true, subtree: true });
+    redraw();
+  }
+}
+
+export function mount(root: HTMLElement, item: string | null): () => void {
+  return item === null ? mountList(root) : mountScenario(root, item);
+}
+

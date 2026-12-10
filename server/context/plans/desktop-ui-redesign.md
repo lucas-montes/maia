@@ -45,6 +45,7 @@ details pane on Ingredients (D5) and the choice of Overview charts (D6).
 | D18 | Food pages | **decided** (round 11, 2026-12-09): Meals = round 11 A: today's kcal, the usual day, today's protein and this week's spend, calories per day (14 days) and spend per week (12 weeks), then every meal by day with each day's totals; a meal's page shows its foods with their share of the calories and cost; logged on the phone. Recipes, Ingredients, Prices and Stores as drawn in round 11: per 100 g of the finished dish and its cost per 100 g; an ingredient's prices by store as a chart, added in their own row; prices ranked per 100 g of a nutrient; a store's details beside its receipts and its latest prices. A cost that leaves out unpriced foods says "≥"; one with none priced is "–" |
 | D16 | Library pages | **decided** (round 9, 2026-12-09): Notes = A, a table; a note opens as its own page with Read / Write / Both (Markdown beside how it reads), its tags and voice clips, saved through the server, which rewrites its Markdown file. Links: in place; opening a link never marks it read, a Mark read / Mark unread button does; the list starts on "Not read". A link's tags stay loose words, apart from Tags. Tags: in place, renamed and colored, never deleted from the desktop |
 | D19 | Columns order the rows | **decided** (2026-12-09): a table's column names are buttons: pressed once the rows go up, again down, a third time back to the list's own order (▲/▼ beside the name, `aria-sort`). Rows with nothing to order by go last either way. Ordering goes back to page 1, holds while the app runs, and the list's groups (days, weeks) are not drawn while it is on; Meals' time then says the day. Receipts and Statements also filter by status, the last step done. Not ordered: trend sparklines, chips, tables whose order is their meaning (a receipt's lines, a statement's entries, sets, recipe parts). |
+| D20 | Exchange rates and Simulations | **decided** (round 12 A, 2026-12-09): Exchange rates = one currency at a time: its latest rate, its change, a chart and every rate in pages; read-only, the server fetches them. Simulations = the usual month, one chart with no change and every scenario, the scenarios under it; a scenario is its own page whose Edit form sits beside what it comes to, which follows each change |
 
 | Group | Pages (current view id) |
 |---|---|
@@ -429,7 +430,26 @@ the built UI in Chromium with a stubbed `invoke`, at 100% and 125% zoom, in a
   `queuePage`'s `status` choice. Exchange rates and Simulations wait for T19. Dependencies: T24
   - Evidence: sort tests; headless: Stores, Meals (groups off, day in the time), Transactions, institutions,
     Receipts' status filter and order.
-- [ ] T19: `Convert Simulations and Exchange rates` (status:todo). Dependencies: T09
+- [ ] T19: `Convert Simulations and Exchange rates` (status:in progress, built 2026-12-09, waiting for the user's review). Dependencies: T09
+  - Built: D20 (canvas Round 12, A for both). Exchange rates (`views/fxRates.ts`): one currency at a time (the
+    switch hides with one currency), the latest rate both ways, change over 30 days and 12 months, a chart
+    (30 days, 12 months, all) with its low and high, then every rate in pages with its change from the rate
+    before. **Read-only:** the server is the only writer of rates since `fx-rates-and-firstrade-pdf` (POST
+    `/fx-rates` answers 405), so the old "Add a manual rate" had been failing; it and the source filter are
+    gone. Simulations (`views/simulations.ts`): the usual month (window 6/12/24 months), one chart of no
+    change and every scenario shown, the scenarios as a table with a toggle per line; a scenario is its own
+    page (what it changes, figures, chart against no change, a month's spending now and at the end). Edit puts
+    the form beside them and they follow what is typed. `lib/simulation.ts` runs the server's projection
+    rules on the page (`ui/chart.ts` `pathsChart`).
+  - Evidence: `lib/simulation.test.ts` (the server's two hand-worked cases); on a copy of the real database,
+    the page's projection equals the server's within 1e-11 (36 months with sets, return and inflation; the
+    real scenario at 6 months); create, update and delete with the page's payloads on a test server; headless:
+    currency switch, periods, ordering, hiding a line, the window, live recompute, the category rows and their
+    errors, create and delete; no overflow at 1440 and 800 px.
+  - Seen in the real data: the usual month counts "Transfer" (712) and "Uncategorized" (1,204) as spending,
+    so every projection falls. That is the server's baseline, not this page.
+  - Left for T22: `simulationsAtom`, `BASELINE_PSEUDO_ID`, `fxRatesAtom`, `seriesColor`, `seriesVariable`,
+    `api.projectFinanceScenario`, and `api.createFxRate` with the `create_fx_rate` command, are unused.
 - [ ] T20: `Convert Calendar and Goals` (status:todo). Dependencies: T04
 
 For each of T10 and T12–T20:

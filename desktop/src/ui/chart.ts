@@ -228,3 +228,38 @@ export function datedLine(canvas: HTMLCanvasElement, c: DatedLine): DrawnChart {
     },
   });
 }
+
+export interface Paths {
+  /** From now (0) on, a value a month. */
+  base: { name: string; values: number[] };
+  /** Each in data color `color`; shorter ones stop early. */
+  series: { name: string; values: number[]; color: number }[];
+  format: (value: number) => string;
+}
+
+/** Lines over the months ahead: the base as a quiet dashed line, the rest in
+ *  their colors over it. The axis names every twelfth month. */
+export function pathsChart(canvas: HTMLCanvasElement, c: Paths): DrawnChart {
+  const months = Math.max(c.base.values.length, ...c.series.map((s) => s.values.length)) - 1;
+  const labels = Array.from({ length: months + 1 }, (_, i) => String(i));
+  const heading = (i: number): string => (i === 0 ? "Today" : `In ${i} month${i === 1 ? "" : "s"}`);
+  const o = options({ labels, format: c.format, heading }, true, false);
+  return new Chart(canvas, {
+    type: "line",
+    data: {
+      labels,
+      datasets: [
+        ...c.series.map((s) => ({ label: s.name, data: s.values, borderColor: dataColor(s.color), backgroundColor: dataColor(s.color), borderWidth: 2.5, pointRadius: 0, pointHoverRadius: 4 })),
+        { label: c.base.name, data: c.base.values, borderColor: chartMuted, backgroundColor: chartMuted, borderWidth: 2, borderDash: [6, 5], pointRadius: 0, pointHoverRadius: 4 },
+      ],
+    },
+    options: {
+      ...o,
+      scales: {
+        ...o.scales,
+        x: { ...o.scales?.x, ticks: { ...axisColors.ticks, maxRotation: 0, autoSkip: false, callback: (_v, i) => (i % 12 === 0 ? (i === 0 ? "Today" : `${i} months`) : null) } },
+        y: { ...o.scales?.y, grace: "8%" },
+      },
+    },
+  });
+}

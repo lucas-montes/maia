@@ -226,6 +226,9 @@ pub struct Projection {
 ///   carried over from the previous month, and that month's net cash flow
 ///   (income minus total expense) is added after growth is applied — i.e.
 ///   money saved during a month has not itself earned a month of return yet.
+///
+/// The desktop runs the same rules in `desktop/src/lib/simulation.ts`, so its
+/// Simulations pages follow every keystroke: change both together.
 pub fn project(baseline: &Baseline, assumptions: &Assumptions, starting_net_worth: f64) -> Projection {
     let inflation_monthly = assumptions.inflation_annual_pct / 100.0 / 12.0;
     let investment_monthly = assumptions.investment_return_annual_pct / 100.0 / 12.0;

@@ -515,6 +515,79 @@
     justify-content: space-between;
     gap: 0.5rem 1rem;
   }
+  /* Simulations: the window, the chart of paths, each scenario's color and
+     whether it is on the chart, and the categories a scenario sets. */
+  .money-window {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--p-muted);
+  }
+  .money-window .ui-field {
+    width: auto;
+  }
+  .money-paths {
+    flex: none;
+    height: 16rem;
+  }
+  .ui-key .money-dashed {
+    width: 1.125rem;
+    height: 0;
+    border-radius: 0;
+    border-top: 2px dashed var(--p-muted);
+  }
+  .money-named {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .money-named i {
+    flex: none;
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 2px;
+  }
+  .money-show {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 0.375rem;
+    cursor: pointer;
+  }
+  .money-show:hover {
+    background: var(--p-surface2);
+  }
+  .money-show i {
+    width: 0.875rem;
+    height: 0.875rem;
+    border: 2px solid var(--swatch);
+    border-radius: 0.25rem;
+  }
+  .money-show[aria-pressed="true"] i {
+    background: var(--swatch);
+  }
+  .money-sets {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .money-set {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 6.5rem auto;
+    gap: 0.5rem;
+  }
+  .money-sets > div {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+  .money-sets .money-set {
+    align-self: stretch;
+  }
   .money-scroll {
     overflow-x: auto;
   }
@@ -555,6 +628,10 @@
     }
     .money-rest {
       order: -1;
+    }
+    /* While editing, the fields come first and what they come to under them. */
+    .money-editing .money-rest {
+      order: 0;
     }
     .money-about {
       padding-right: 0;
