@@ -284,7 +284,7 @@ is applied; accepting one uses the same endpoint as a manual choice with
   pure helpers in `lib/receiptFacts.ts`, `lib/receiptCompare.ts`,
   `lib/receiptCandidates.ts`, `lib/modelChoice.ts`): on top only Previous/Next,
   **Read with local models** (`POST …/read-each`), **Read with better models**
-  (`POST …/read`), **Compare readings · N**, Match again, and Confirm and next
+  (`POST …/read`), **Read with…** (one chosen model, `readWithModel`), **Compare readings · N**, Match again, and Confirm and next
   (Reopen when confirmed, Read when never read). Before a click the page knows,
   from `GET /models/health`, which of each task's models can answer: a better
   model resting (quota used up, rate limited, key refused) is named beside the
@@ -371,6 +371,7 @@ What each desktop button does and when to use it. The hover hints say the same.
 | Previous / Next | the receipt before or after, among those that need you | |
 | Read with local models | `POST /:id/read-each`: each of `tasks.receiptOcr` in turn, every answer kept; the most complete becomes the final unless corrected | first try, and to judge the local models |
 | Read with better models | `POST /:id/read`: the first of `tasks.receiptOcrBetter` that answers; kept only when it misses less; off, with why, when none can answer now | the local readings miss too much |
+| Read with… | a picker of every model of `tasks.receiptOcr` then `tasks.receiptOcrBetter` (`readingModels`), each with its health, how often it read this receipt and which read the final; sends `POST /read-each {ids: [id], models: [chosen]}`, so the answer is kept and becomes the final under the usual rule; a resting model can still be chosen | to try one model, local or better, on its own |
 | Compare readings · N | the final beside each model's reading | after reading with several models |
 | Match again | runs the rules for shop, transaction and lines; choices stay | after a statement import, new ingredients or shops |
 | Confirm / Confirm and next | locks it, files the picture, then the next one that needs you | shop, lines and payment look right |

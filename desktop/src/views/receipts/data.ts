@@ -221,3 +221,18 @@ export async function deleteReceipt(id: string): Promise<boolean> {
     return say(failed, e);
   }
 }
+
+/** Reads one receipt with the one model the user chose, local or better. The
+ *  answer is kept with the others and becomes the final under the usual rule:
+ *  on a first reading, or when it misses less, never over your fixes. */
+export async function readWithModel(r: Receipt, model: string): Promise<boolean> {
+  try {
+    const res = await api.readManyWithEachModel([r.id], [model]);
+    if (!res.success || !res.data) return say(`Not sent to ${model}`, res.error);
+    if (res.data.refused.length) return say(`Not sent to ${model}`, res.data.refused[0].error);
+    toast(`Sent to ${model}`, "ok");
+    return true;
+  } catch (e) {
+    return say(`Not sent to ${model}`, e);
+  }
+}

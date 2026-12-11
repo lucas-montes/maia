@@ -156,7 +156,7 @@ model reads every one, then the next, so a local server loads each model once
 instead of swapping for every receipt. Receipts that can be read move to
 Rereading at once; the rest come back in `refused` with why. Each receipt moves
 on once every model has read it. The desktop's "Read with local models" sends
-this, one receipt or many. In the machine it is
+this, one receipt or many, and "Read with…" sends it with the one model chosen. In the machine it is
 `ReadEach` → Rereading (`Effect::ReadEach`); it never escalates by itself. A server restart in the middle reads it again from the start with the
 first models (`Restart`), not with each one: send it again to compare them.
 

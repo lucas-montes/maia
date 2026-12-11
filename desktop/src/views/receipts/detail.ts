@@ -12,13 +12,13 @@ import { addressLine, readReading, type Reading } from "../../lib/receiptReading
 import { changesMade, decidedBy } from "../../lib/receiptSteps";
 import { listState } from "../../ui/listState";
 import { button, emptyList, errorText, notice, path, problem, type ButtonSpec } from "../../ui/parts";
-import { askFields } from "../../ui/picker";
+import { askFields, pickOne } from "../../ui/picker";
 import { afterThis, jsonHtml, placeIn } from "../../ui/review";
 import { mountZoom } from "../../ui/zoomPan";
 import { chooseReading, compareChanged, compareHtml, startCompare, type CompareState } from "./compareView";
 import { KIND_WORDS, lineFields, startCorrection, sumHtml, type Corrector } from "./correct";
-import { readButtonState } from "../../lib/modelChoice";
-import { confirmReceipt, deleteReceipt, loadReceipts, readAgain, readAllLocal, readingHealth, reopenReceipt, waitingIds } from "./data";
+import { readButtonState, readingModels } from "../../lib/modelChoice";
+import { confirmReceipt, deleteReceipt, loadReceipts, readAgain, readAllLocal, readingHealth, readWithModel, reopenReceipt, waitingIds } from "./data";
 import { money, receiptDay, receiptName } from "./list";
 import { askNewShop, askNotFood, findPayment, loadIngredients, newIngredient, pickIngredient, pickStore, type LineChoice } from "./pickers";
 
@@ -146,6 +146,12 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
                 },
               ]
             : []),
+          {
+            label: "Read with…",
+            action: "read-with",
+            disabled: !can,
+            hint: "Choose the one model that reads it, local or better. Its answer is kept to compare, and becomes the final only if it misses less and you have not fixed anything.",
+          },
           ...(r.parsed ? [{ label: `Compare readings${ok ? ` · ${ok}` : ""}`, action: "compare", disabled: !can, hint: "The final beside each model's reading: take a value across, type it, or edit it as JSON." }] : []),
         ]
       : [];
@@ -761,6 +767,34 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
         return true;
       });
       if (sent) await load();
+    },
+    "read-with": async () => {
+      if (!receipt) return;
+      const h = await readingHealth(true);
+      const picks = h ? readingModels(h) : [];
+      if (!picks.length) return toast("No model reads pictures: set tasks.receiptOcr or tasks.receiptOcrBetter", "err");
+      const attempts = page?.readings ?? [];
+      const picked = await pickOne(
+        "Read with which model?",
+        "Its answer is kept to compare. It becomes the final only if it misses less and you have not fixed anything.",
+        (search) =>
+          picks
+            .filter((m) => m.id.toLowerCase().includes(search.toLowerCase()))
+            .map((m) => {
+              const tries = attempts.filter((a) => a.modelId === m.id);
+              const ok = tries.filter((a) => a.outcome === "ok").length;
+              return {
+                id: m.id,
+                title: m.id,
+                detail: [m.group === "local" ? "Local" : "Better", m.note, tries.length ? `read it ${tries.length}×, ${ok} usable` : ""].filter(Boolean).join(" · "),
+                side: page?.readBy?.startsWith(`${m.id} (`) ? "the final" : undefined,
+                current: page?.readBy?.startsWith(`${m.id} (`),
+              };
+            }),
+        "No model has that name",
+      );
+      if (!picked) return;
+      if (await during(`Sending it to ${picked.id}`, () => readWithModel(receipt!, picked.id))) await load();
     },
     compare: () => openCompare("fields"),
     "edit-json": () => openCompare("json"),

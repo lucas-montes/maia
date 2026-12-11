@@ -61,3 +61,30 @@ export function readButtonState(h: TaskHealth | null, now = Date.now()): { usabl
   if (!h.ready.length) return { usable: false, note: `none can answer now: ${restingWords(h, now)}` };
   return { usable: true, note: `${h.ready.length} of ${h.ids.length} ready; ${restingWords(h, now)}` };
 }
+
+/** One model the user can choose to read a picture with. */
+export interface ModelPick {
+  id: string;
+  /** `local` serves `receiptOcr`; `better` serves `receiptOcrBetter`. */
+  group: "local" | "better";
+  ready: boolean;
+  /** "ready", or why it rests: "quota used up, back in 25 min". */
+  note: string;
+}
+
+/** Every model that reads pictures, local ones first, each once, with whether
+ *  it can answer now. A resting model can still be chosen: it is asked anyway. */
+export function readingModels(h: { local: TaskHealth; better: TaskHealth }, now = Date.now()): ModelPick[] {
+  const seen = new Set<string>();
+  const picks: ModelPick[] = [];
+  for (const [group, t] of [["local", h.local], ["better", h.better]] as const) {
+    for (const id of t.ids) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const rest = t.resting.find((r) => r.id === id);
+      const note = rest ? restingWords({ ids: [id], ready: [], resting: [rest] }, now).slice(id.length + 2) : "ready";
+      picks.push({ id, group, ready: !rest, note });
+    }
+  }
+  return picks;
+}

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ModelStatus } from "./api";
-import { readButtonState, taskHealth } from "./modelChoice";
+import { readButtonState, readingModels, taskHealth } from "./modelChoice";
 
 const now = Date.UTC(2026, 11, 11, 14, 0);
 const model = (modelId: string, tasks: string[], over: Partial<ModelStatus> = {}): ModelStatus => ({
@@ -30,5 +30,16 @@ describe("which models can answer before the click", () => {
     expect(readButtonState(taskHealth(models, "receiptOcr"), now)).toEqual({ usable: true, note: "" });
     expect(readButtonState(taskHealth(models, "statementExtraction"), now)).toEqual({ usable: false, note: "none set up" });
     expect(readButtonState(null)).toEqual({ usable: false, note: "none set up" });
+  });
+});
+
+describe("choosing one model to read with", () => {
+  test("local first, each once, resting ones say why", () => {
+    const both = [...models, model("shared", ["receiptOcr", "receiptOcrBetter"])];
+    const picks = readingModels({ local: taskHealth(both, "receiptOcr"), better: taskHealth(both, "receiptOcrBetter") }, now);
+    expect(picks.map((p) => `${p.group}:${p.id}`)).toEqual(["local:ollama-gemma4", "local:shared", "better:gemini-flash", "better:openrouter-gemma4", "better:openrouter-nemotron"]);
+    expect(picks.find((p) => p.id === "gemini-flash")).toMatchObject({ ready: false, note: "quota used up, back in 25 min" });
+    expect(picks.find((p) => p.id === "openrouter-nemotron")).toMatchObject({ ready: false, note: "key refused" });
+    expect(picks[0]).toMatchObject({ ready: true, note: "ready" });
   });
 });
