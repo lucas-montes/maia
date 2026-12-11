@@ -20,7 +20,7 @@ import { KIND_WORDS, lineFields, startCorrection, sumHtml, type Corrector } from
 import { readButtonState } from "../../lib/modelChoice";
 import { confirmReceipt, deleteReceipt, loadReceipts, readAgain, readAllLocal, readingHealth, reopenReceipt, waitingIds } from "./data";
 import { money, receiptDay, receiptName } from "./list";
-import { askNotFood, findPayment, loadIngredients, newIngredient, pickIngredient, pickStore, type LineChoice } from "./pickers";
+import { askNewShop, askNotFood, findPayment, loadIngredients, newIngredient, pickIngredient, pickStore, type LineChoice } from "./pickers";
 
 const READING_MS = 3000;
 
@@ -212,12 +212,21 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     if (created)
       return block(
         "Shop",
-        value(`New shop: ${created.proposed}`, ["From the receipt:", reading.taxId ? `${(reading.taxIdKind ?? "tax").toUpperCase()} ${reading.taxId}` : "", addressLine(reading), reading.country].filter(Boolean).join(" "), "is-open"),
+        value(`New shop: ${created.proposed}`, `From the receipt: ${[reading.taxId ? `${(reading.taxIdKind ?? "tax").toUpperCase()} ${reading.taxId}` : "", addressLine(reading)].filter(Boolean).join(" · ") || "nothing more"}`, "is-open"),
         [{ label: "Create it", kind: "main", action: "create-store", data: { name: created.proposed }, hint: "A new shop, filled in with what the receipt says about it." }, { label: "It's one I have…", action: "pick-store" }],
         created.conflictsWith ? `<small>${escapeHtml(recommendationSentence(created))}</small>` : "",
         "open",
       );
-    return block("Shop", value("Not known yet", `The receipt says ${reading.merchant ?? "nothing"}`, "is-open"), [{ label: "Choose…", kind: "main", action: "pick-store", hint: "Pick the shop, or create it from what the receipt says." }], "", "open");
+    return block(
+      "Shop",
+      value("Not known yet", `The receipt says ${reading.merchant ?? "nothing"}`, "is-open"),
+      [
+        { label: "Choose…", kind: "main", action: "pick-store", hint: "Pick the shop from your list." },
+        { label: "New shop…", action: "create-store", data: { name: reading.brand ?? reading.merchant ?? "" }, hint: "Create it from what the receipt says: you see and correct every field first." },
+      ],
+      "",
+      "open",
+    );
   };
 
   // -- Date --
@@ -824,12 +833,11 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
       if (store) await chooseStore(store);
     },
     store: (d) => chooseStore(d.store!),
-    "create-store": (d) =>
-      askFields("New shop", "Filled in with what the receipt says about it.", [{ name: "name", label: "Name", value: d.name, required: true }], "Create", async (v) => {
-        const res = await api.matchingRequest("POST", at("/store"), { name: v.name });
-        if (!res.success) throw new Error(res.error ?? "The shop was not created");
-        await load();
-      }),
+    "create-store": async (d) => {
+      const reading = readReading(receipt?.parsedJson ?? null);
+      const shop = await askNewShop(d.name || reading?.brand || reading?.merchant || "", reading);
+      if (shop) await send("Creating the shop", "POST", at("/store"), { name: shop.name, details: shop.details, source: "manual" });
+    },
     enrich: () => {
       const s = page?.store;
       const reading = readReading(receipt?.parsedJson ?? null);

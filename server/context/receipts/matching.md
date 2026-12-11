@@ -229,7 +229,7 @@ is applied; accepting one uses the same endpoint as a manual choice with
 | `GET /receipt-pictures/:id/matching` | the page: reading, `readBy`, checks, `completeness`, `escalation`, reading attempts, store, `storeSource`, recommendations, `transactionId`, `linkSource`, candidates, lines, effects with target labels |
 | `GET /receipt-pictures/progress` | for the desktop's list: who is being read (`reading`, with `elapsedMs` and `model`), who waits, in order (`waiting`), the model each waits for (`waitingFor`), and for each receipt to review its failed checks and unmatched product lines (`review`); for each confirmed receipt that leaves something open, whether it lacks a transaction (never for a cash reading) and how many products are open (`stillOpen`) |
 | `POST /receipt-pictures/:id/match`, `POST /receipt-pictures/match` | run the rules on one receipt, or on all |
-| `PUT /receipt-pictures/:id/store {storeId, source?}` / `POST … {name?, source?}` | choose a store, or create one from the reading |
+| `PUT /receipt-pictures/:id/store {storeId, source?}` / `POST … {name?, details?, source?}` | choose a store, or create one from the reading; `details` (camelCase columns, as `PUT /stores/:id/details`) replace the read identifiers, null or "" leaves one empty; the printed name is learned either way |
 | `PUT`/`DELETE /receipt-pictures/:id/transaction` | link (`{transactionId, source?}`) or unlink |
 | `PUT`/`DELETE /receipt-pictures/:id/lines/:line` | match a line (`{ingredientId, packageGrams?, sourceUrl?, source?}`), or unmatch it and forget the name |
 | `POST /receipt-pictures/:id/effects/:effect/undo` | undo one effect; `409` when its target changed since |
@@ -297,7 +297,11 @@ is applied; accepting one uses the same endpoint as a manual choice with
   - **Shop:** found (who decided, its identifiers; "This receipt knows more" offers
     to fill the store's empty identifiers from the reading, `PUT
     /stores/:id/details`, never overwriting); likely (`sameStore`: "Is it X?");
-    none (`newStore`: "New shop: X" with what the receipt says); a rename hint.
+    none (`newStore`: "New shop: X" with what the receipt says, or "New shop…"); a
+    rename hint. Creating one opens a form with every field it is made with
+    (name, legal name, brand, country, tax number and kind, VAT number, address,
+    postcode, city, website), filled in from the reading, to correct or clear
+    first; what it shows is what the store gets (`askNewShop`).
   - **Date:** red with why when it is after the picture came in, long before it,
     or its check failed, and a "Use <day>" fix for a misread year
     (`dateDoubt`). Change fixes the day. Fixes are corrections (`PUT …/reading`).

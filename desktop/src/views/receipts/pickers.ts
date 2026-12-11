@@ -5,6 +5,7 @@ import type { Reading } from "../../lib/receiptReading";
 import { ingredientsAtom } from "../../lib/stores";
 import { transactionLabel } from "../../lib/transactionLabel";
 import { matches } from "../../ui/listState";
+import type { Field } from "../../ui/form";
 import { button } from "../../ui/parts";
 import { askFields, openDialog, pickOne, type PickMore } from "../../ui/picker";
 import { money } from "./list";
@@ -165,6 +166,46 @@ export async function pickIngredient(line: MatchingLine, more: PickMore[] = [], 
   if (!picked) return null;
   if (picked.id.startsWith("@")) return { other: picked.id.slice(1) };
   return { id: picked.id, ...(picked.extra ? { packageGrams: picked.extra } : {}) };
+}
+
+/** What a new shop is made with: its name, and every identifier it gets, as
+ *  the `details` of `POST /receipt-pictures/:id/store`. */
+export interface NewShop {
+  name: string;
+  details: Record<string, string | null>;
+}
+
+/** The new shop's name and identifiers, filled in from the receipt, to check
+ *  and correct before it is made; null when closed. What is shown is what the
+ *  shop gets: a field left empty stays empty. */
+export async function askNewShop(proposed: string, r: Reading | null): Promise<NewShop | null> {
+  let made: NewShop | null = null;
+  const text = (name: string, label: string, value: string | null | undefined, hint?: string): Field => ({ name, label, value: value ?? "", ...(hint ? { hint } : {}) });
+  const country = r?.country && r.country.trim().length === 2 ? r.country.trim().toUpperCase() : "";
+  const fields: Field[] = [
+    { name: "name", label: "Name", value: proposed, required: true, hint: "How it shows in Maia: the chain and its country, like Lidl Hrvatska." },
+    text("legalName", "Legal name", r?.merchant, "As printed. The name on this receipt is learned either way, so the next one finds the shop."),
+    text("brand", "Brand", r?.brand),
+    { name: "country", label: "Country", value: country, hint: "Two letters, like HR or FR.", check: (t) => (!t || /^[A-Za-z]{2}$/.test(t.trim()) ? null : "Two letters") },
+    text("taxId", "Tax number", r?.taxId),
+    { name: "taxIdKind", label: "Kind of number", type: "select", value: r?.taxIdKind ?? "", options: [["", "Not printed"], ["oib", "OIB"], ["siret", "SIRET"], ["siren", "SIREN"], ["vat", "VAT"], ["other", "Other"]] },
+    text("vatNumber", "VAT number", r?.vatNumber),
+    text("address", "Address", r?.address),
+    text("postcode", "Postcode", r?.postcode),
+    text("city", "City", r?.city),
+    text("website", "Website", r?.website),
+  ];
+  await askFields("New shop", "Everything below is what the shop is created with, filled in from the receipt. Correct or clear any of it.", fields, "Create the shop", async (v) => {
+    const value = (k: string): string | null => {
+      const t = String(v[k] ?? "").trim();
+      return t || null;
+    };
+    made = {
+      name: String(v.name).trim(),
+      details: Object.fromEntries(["legalName", "brand", "country", "taxId", "taxIdKind", "vatNumber", "address", "postcode", "city", "website"].map((k) => [k, value(k)])),
+    };
+  });
+  return made;
 }
 
 /** The categories a product that is not food can have. */

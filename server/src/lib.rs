@@ -1617,6 +1617,65 @@ mod tests {
         handle.abort();
     }
 
+    /// A new store from a receipt takes the identifiers the user checked in
+    /// place of the read ones; one left empty stays empty.
+    #[tokio::test]
+    async fn a_new_store_takes_the_details_the_user_checked() {
+        let (_dir, pool, port, handle) = delete_fixture("new-store-details").await;
+        pool.get()
+            .unwrap()
+            .execute_batch(
+                "UPDATE receipts SET store_id = NULL, store_source = NULL WHERE id = 'r2';",
+            )
+            .unwrap();
+        let resp = reqwest::Client::new()
+            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r2/store"))
+            .header("Authorization", "Bearer test-key")
+            .json(&serde_json::json!({
+                "name": "Corner Shop Zagreb",
+                "details": { "address": "Ilica 1", "website": "corner.hr", "taxId": "", "city": null, "country": "hr" }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
+        let conn = pool.get().unwrap();
+        let row: (String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT s.name, s.address, s.website, s.tax_id, s.city, s.country FROM receipts r JOIN stores s ON s.id = r.store_id WHERE r.id = 'r2'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            (
+                "Corner Shop Zagreb".into(),
+                Some("Ilica 1".into()),
+                Some("corner.hr".into()),
+                None,
+                None,
+                Some("HR".into())
+            )
+        );
+        // A column a store does not have is refused, and nothing is created.
+        let resp = reqwest::Client::new()
+            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r1/store"))
+            .header("Authorization", "Bearer test-key")
+            .json(&serde_json::json!({ "name": "X", "details": { "colour": "red" } }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 400);
+        let named: i64 = conn
+            .query_row("SELECT count(*) FROM stores WHERE name = 'X'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(named, 0);
+        handle.abort();
+    }
+
     /// The statement often comes after the receipt was checked: the rules may
     /// still link its transaction, and touch nothing else.
     #[tokio::test]

@@ -443,13 +443,20 @@ pub async fn put_store(
 pub struct NewStore {
     #[serde(default)]
     pub name: Option<String>,
+    /// Identifiers as the user checked them (camelCase columns, as `PUT
+    /// /stores/:id/details`): they replace what the reading would fill; null
+    /// or "" leaves the column empty.
+    #[serde(default)]
+    pub details: Option<serde_json::Map<String, Value>>,
     #[serde(default)]
     pub source: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
 }
 
-/// `POST /receipt-pictures/:id/store` — a new store, built from the reading.
+/// `POST /receipt-pictures/:id/store` — a new store, built from the reading,
+/// with the identifiers the user checked in `details` in place of the read ones.
+/// The printed name is still what the store learns, so the next receipt finds it.
 pub async fn post_store(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -458,11 +465,12 @@ pub async fn post_store(
     let source = decided_by(body.source.as_deref())?;
     let model = proposed_by(source, body.model.as_deref());
     let receipt = id.clone();
+    let details = body.details.clone().map(detail_columns).transpose()?;
     act(state, id, model, move |conn, now| {
         let reading = matching::reading(conn, &receipt)
             .map_err(internal)?
             .ok_or_else(|| bad("the receipt has not been read"))?;
-        stores::create(
+        let store = stores::create(
             conn,
             &receipt,
             &stores::Issuer::of(&reading),
@@ -471,9 +479,38 @@ pub async fn post_store(
             now,
         )
         .map_err(bad)?;
+        if let Some(details) = &details {
+            stores::edit_details(conn, &store, details).map_err(bad)?;
+        }
         Ok(())
     })
     .await
+}
+
+/// A store's identifiers as the desktop sends them (camelCase keys) as
+/// columns; null clears one, as an empty string does.
+fn detail_columns(
+    body: serde_json::Map<String, Value>,
+) -> Result<Vec<(String, Option<String>)>, ApiError> {
+    body.into_iter()
+        .map(|(key, value)| {
+            let column: String = key
+                .chars()
+                .flat_map(|c| {
+                    if c.is_ascii_uppercase() {
+                        vec!['_', c.to_ascii_lowercase()]
+                    } else {
+                        vec![c]
+                    }
+                })
+                .collect();
+            match value {
+                Value::Null => Ok((column, Some(String::new()))),
+                Value::String(s) => Ok((column, Some(s))),
+                other => Err(bad(format!("{key} must be text, not {other}"))),
+            }
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -514,26 +551,7 @@ pub async fn put_store_details(
     Path(store_id): Path<String>,
     Json(body): Json<serde_json::Map<String, Value>>,
 ) -> Result<Json<Value>, ApiError> {
-    let mut details = Vec::new();
-    for (key, value) in body {
-        // The desktop sends camelCase; the columns are snake_case.
-        let column: String = key
-            .chars()
-            .flat_map(|c| {
-                if c.is_ascii_uppercase() {
-                    vec!['_', c.to_ascii_lowercase()]
-                } else {
-                    vec![c]
-                }
-            })
-            .collect();
-        let value = match value {
-            Value::Null => Some(String::new()),
-            Value::String(s) => Some(s),
-            other => return Err(bad(format!("{key} must be text, not {other}"))),
-        };
-        details.push((column, value));
-    }
+    let details = detail_columns(body)?;
     let conn = state.db.get().map_err(internal)?;
     let tx = conn.unchecked_transaction().map_err(internal)?;
     stores::edit_details(&tx, &store_id, &details).map_err(bad)?;
