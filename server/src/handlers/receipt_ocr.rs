@@ -476,6 +476,13 @@ async fn run_job(
         Err(e) => return finish_failed(&state, &id, &format!("cannot read the image: {e}")),
     };
     let observe = |model: &str, stage: ai::Stage| place.observe(model, stage);
+    if let reads::Effect::ReadEach(models) = &first {
+        let result = read_each(&state, models, &id, &bytes, &mime, &observe).await;
+        if let Err(e) = answered(&state, &id, result) {
+            tracing::warn!(id = %id, error = %e, "receipt reading not recorded");
+        }
+        return;
+    }
     let mut effect = first;
     loop {
         let (chain, cause) = match &effect {
@@ -499,7 +506,7 @@ async fn run_job(
                 Cause::Escalate,
             ),
             reads::Effect::ReadWith(None) => (state.ocr_better.clone(), Cause::Escalate),
-            reads::Effect::Apply => return,
+            reads::Effect::Apply | reads::Effect::ReadEach(_) => return,
         };
         let Some(chain) = chain else {
             return finish_failed(&state, &id, "no model can read it");
@@ -551,6 +558,54 @@ async fn read_once(
         .ok()
         .flatten();
     (result, row)
+}
+
+/// Asks each model in turn, one at a time, every attempt recorded, and answers
+/// with the most complete reading of them (the first of equals), or with every
+/// failure when none read it. A model that is not a vision model is skipped.
+async fn read_each(
+    state: &AppState,
+    models: &[String],
+    id: &str,
+    bytes: &[u8],
+    mime: &str,
+    observe: ai::Observer<'_>,
+) -> (
+    Result<ai::Generated<ParsedReceipt>, ai::ChainError>,
+    Option<String>,
+) {
+    let today = chrono::Utc::now().date_naive();
+    let mut best: Option<(
+        ai::Generated<ParsedReceipt>,
+        Option<String>,
+        crate::receipt_completeness::Completeness,
+    )> = None;
+    let mut failures = Vec::new();
+    for model in models {
+        let Some(m) = state.models.get(model).filter(|m| m.vision()) else {
+            continue;
+        };
+        let chain = ai::ModelChain::new(vec![m.clone()]);
+        tracing::info!(id = %id, model = %model, "reading a receipt with each model");
+        match read_once(state, &chain, id, bytes, mime, Cause::Each, observe).await {
+            (Ok(generated), row) => {
+                let complete = crate::receipt_completeness::of(&generated.value, today);
+                if best
+                    .as_ref()
+                    .is_none_or(|(_, _, b)| complete.better_than(b))
+                {
+                    best = Some((generated, row, complete));
+                }
+            }
+            (Err(ai::ChainError::AllFailed(attempts)), _) => failures.extend(attempts),
+            (Err(ai::ChainError::Empty), _) => {}
+        }
+    }
+    match best {
+        Some((generated, row, _)) => (Ok(generated), row),
+        None if failures.is_empty() => (Err(ai::ChainError::Empty), None),
+        None => (Err(ai::ChainError::AllFailed(failures)), None),
+    }
 }
 
 /// Moves the machine on a model's answer. A first reading always becomes
@@ -785,6 +840,76 @@ pub async fn read_with_better_model(
         .into_response()
 }
 
+/// `POST /receipt-pictures/:id/read-each {models?}`
+///
+/// Reads the receipt with each of the named vision models in turn, else each
+/// of `tasks.receipt_ocr`'s, keeping every answer in `receipt_readings` so
+/// they can be compared. The most complete becomes the current reading under
+/// the usual rule: always on a first reading, otherwise only when it misses
+/// less, never over a correction. `202`; `409` while it is being read or once
+/// it is confirmed; `503` with no model to ask.
+pub async fn read_with_each_model(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    body: Option<Json<serde_json::Value>>,
+) -> impl IntoResponse {
+    if !is_safe_id(&id) {
+        return error_response(StatusCode::BAD_REQUEST, "invalid id").into_response();
+    }
+    let named: Option<Vec<String>> = body
+        .as_ref()
+        .and_then(|b| b.get("models"))
+        .and_then(|m| m.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        });
+    let models: Vec<String> = named
+        .unwrap_or_else(|| state.config.tasks.receipt_ocr.clone())
+        .into_iter()
+        .filter(|m| state.models.get(m).is_some_and(|m| m.vision()))
+        .collect();
+    if models.is_empty() {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no model to read it with: set services.maia.tasks.receiptOcr",
+        )
+        .into_response();
+    }
+    let (path, mime) = match stored_picture(&state, &id) {
+        Ok(found) => found,
+        Err(response) => return response,
+    };
+    let moved = {
+        let conn = state.db.get().unwrap();
+        move_receipt(
+            &state,
+            &conn,
+            &id,
+            reads::Event::ReadEach {
+                models: models.clone(),
+            },
+        )
+    };
+    if let Err(e) = moved {
+        return refused(e);
+    }
+    tokio::spawn(run_job(
+        state,
+        id.clone(),
+        path,
+        mime,
+        reads::Effect::ReadEach(models.clone()),
+        Cause::Each,
+    ));
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({ "id": id, "status": "parsing", "models": models, "server_time": db::server_time_ms() })),
+    )
+        .into_response()
+}
+
 /// `GET /receipt-pictures/:id/parse`
 ///
 /// Returns the current parse state. `status` is one of `pending`, `parsing`,
@@ -900,7 +1025,8 @@ pub async fn get_receipt_readings(
                 .into_response();
         }
         Err(e) => {
-            return error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+            return error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+                .into_response();
         }
     }
     match receipt_readings::list(&conn, &id, true) {

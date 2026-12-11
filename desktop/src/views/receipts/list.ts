@@ -8,7 +8,8 @@ import { receiptsAtom } from "../../lib/stores";
 import { notice, problem, type ButtonSpec } from "../../ui/parts";
 import { mountQueuePage } from "../../ui/queuePage";
 import { progressHead, progressHtml, reached } from "../../ui/review";
-import { betterModelLabel, canReadAgain, confirmReceipt, loadReceipts, needsUser, readAgain, readAllAgain, readAllBetter, readingSince } from "./data";
+import { readButtonState } from "../../lib/modelChoice";
+import { betterModelLabel, canReadAgain, confirmReceipt, loadReceipts, needsUser, readAgain, readAllAgain, readAllBetter, readAllLocal, readingHealth, readingSince } from "./data";
 import { importFiles, importFolder } from "./importing";
 
 /** How often the list looks for changes: often while a receipt is being read,
@@ -51,15 +52,20 @@ export function mountReceiptList(root: HTMLElement): () => void {
   // The ticked bar reads this array each time it is drawn, so the better-model
   // button appears once the settings say one is set up.
   const bulkActions: ButtonSpec[] = [
-    { label: "Read again", kind: "main", action: "read", hint: "Read every ticked receipt again from scratch, after one question. Use after changing models or for a batch that was misread." },
+    { label: "Read with local models", kind: "main", action: "read-local", hint: "Each local model reads every ticked receipt, one after the other, and every answer is kept to compare. The most complete becomes the final, unless you fixed it by hand." },
+    { label: "Read again", action: "read", hint: "Read every ticked receipt again from scratch, after one question. Use after changing models or for a batch that was misread." },
   ];
-  void betterModelLabel().then((label) => {
-    if (label)
-      bulkActions.unshift({
-        label,
-        action: "read-better",
-        hint: "Read every ticked receipt that was read already with a stronger model, after one question. Use for a batch with missing lines, totals or shops. Each new reading replaces the current one only if it misses less and you have not corrected it; otherwise pick from it in Compare readings.",
-      });
+  // The better models' button says before a click which of them can answer.
+  void Promise.all([betterModelLabel(), readingHealth()]).then(([label, health]) => {
+    if (!label) return;
+    const { usable, note } = readButtonState(health?.better ?? null);
+    bulkActions.splice(1, 0, {
+      label: usable ? label : `${label} (none ready)`,
+      action: "read-better",
+      disabled: !usable,
+      hint: `Read every ticked receipt that was read already with a stronger model, after one question. Each new reading replaces the current one only if it misses less and you have not corrected it.${note ? ` Now: ${note}.` : ""}`,
+    });
+    list.redraw();
   });
 
   const list = mountQueuePage<ReceiptRow>(root, {
@@ -100,7 +106,7 @@ export function mountReceiptList(root: HTMLElement): () => void {
     bulk: {
       can: canReadAgain,
       actions: bulkActions,
-      run: (action, rows) => (action === "read-better" ? readAllBetter : readAllAgain)(rows.map((row) => row.receipt)),
+      run: (action, rows) => (action === "read-better" ? readAllBetter : action === "read-local" ? readAllLocal : readAllAgain)(rows.map((row) => row.receipt)),
     },
     actions: [
       { label: "Import a folder", action: "folder", hint: "Send every picture in a folder, such as an old phone backup. Pictures already sent are skipped." },

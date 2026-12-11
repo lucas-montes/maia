@@ -128,6 +128,20 @@ current one (`corrected` after a correction). If every better model fails, the
 reading the receipt had stays and the machine rests on it (Settled or
 NeedsReview), not Failed.
 
+## Reading with every local model
+
+`POST /receipt-pictures/:id/read-each {models?}` (`read_with_each_model`) asks
+**each** vision model of `tasks.receiptOcr` (or each one named) in turn, not
+the first that answers, so the cheap models can be compared with each other and
+with the better ones before paying for those. Every attempt is a
+`receipt_readings` row with `cause = 'each'`, failures too. The most complete
+answer (`Completeness::better_than`; the first of equals) is the job's answer
+and becomes current under the same rule as a better model's (above): always on
+a first reading, otherwise only when it misses less, never over a correction.
+`202`; `409` while it is being read or once it is confirmed; `503` with no
+model to ask. It also works on a receipt never read. In the machine it is
+`ReadEach` → Rereading (`Effect::ReadEach`); it never escalates by itself.
+
 ## Comparing readings
 
 The receipt page's Compare (Read ▾, or "Compare with models" over the final

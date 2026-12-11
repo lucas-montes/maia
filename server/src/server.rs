@@ -377,6 +377,10 @@ pub fn create_router(state: AppState) -> Router {
             post(crate::handlers::receipt_ocr::read_with_better_model),
         )
         .route(
+            "/receipt-pictures/:id/read-each",
+            post(crate::handlers::receipt_ocr::read_with_each_model),
+        )
+        .route(
             "/receipt-pictures/:id/reading",
             axum::routing::put(crate::handlers::matching::put_reading),
         )

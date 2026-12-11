@@ -1,4 +1,5 @@
 import { api, type Receipt, type ReceiptProgress } from "../../lib/api";
+import { restingWords, taskHealth, type TaskHealth } from "../../lib/modelChoice";
 import { checklistDialog, confirmDialog, toast } from "../../lib/overlay";
 import { beforeConfirming, deletionChoices } from "../../lib/receiptPage";
 import { paidInCash } from "../../lib/receiptReading";
@@ -151,6 +152,51 @@ export async function readAllBetter(receipts: Receipt[]): Promise<boolean> {
   const sent = read.length - failed.length;
   if (failed.length) toast(`${sent} sent to a better model; ${failed.length} not: ${[...new Set(failed)].join("; ")}`, "err");
   else toast(`${sent} ${sent === 1 ? "receipt" : "receipts"} sent to a better model`, "ok");
+  return sent > 0;
+}
+
+/** The health of the local and the better models, for the buttons that read
+ *  with them; null without the server. Asked again at most every 20 s. */
+let healthAt = 0;
+let health: { local: TaskHealth; better: TaskHealth } | null = null;
+export async function readingHealth(again = false): Promise<{ local: TaskHealth; better: TaskHealth } | null> {
+  if (!again && health && Date.now() - healthAt < 20_000) return health;
+  try {
+    const res = await api.modelHealth();
+    if (!res.success || !res.data) return health;
+    health = { local: taskHealth(res.data.models, "receiptOcr"), better: taskHealth(res.data.models, "receiptOcrBetter") };
+    healthAt = Date.now();
+  } catch {
+    // Keep what was known.
+  }
+  return health;
+}
+
+/** Sends receipts to every local model, each asked in turn and every answer
+ *  kept, after one question unless `ask` is false (one receipt, from its page).
+ *  Receipts being read or confirmed are refused by the server and counted. */
+export async function readAllLocal(receipts: Receipt[], ask = true): Promise<boolean> {
+  const h = await readingHealth(true);
+  const ids = h?.local.ids ?? [];
+  const words = [
+    ids.length ? `Each of ${ids.join(", ")} reads it, one after the other, and every answer is kept to compare.` : "Each local model reads it, and every answer is kept to compare.",
+    "The most complete becomes the final, unless you fixed it by hand.",
+    h?.local.resting.length ? `Resting now: ${restingWords(h.local)}.` : "",
+  ];
+  const title = receipts.length === 1 ? "Read it with every local model?" : `Read ${receipts.length} receipts with every local model?`;
+  if (ask && !(await confirmDialog(title, words.filter(Boolean).join(" "), "Read"))) return false;
+  const failed: string[] = [];
+  for (const r of receipts) {
+    try {
+      const res = await api.readWithEachModel(r.id);
+      if (!res.success) failed.push(res.error ?? "no answer");
+    } catch (e) {
+      failed.push(e instanceof Error ? e.message : String(e));
+    }
+  }
+  const sent = receipts.length - failed.length;
+  if (failed.length) toast(`${sent} sent to the local models; ${failed.length} not: ${[...new Set(failed)].join("; ")}`, "err");
+  else toast(`${sent} ${sent === 1 ? "receipt" : "receipts"} sent to the local models`, "ok");
   return sent > 0;
 }
 

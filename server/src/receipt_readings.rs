@@ -25,6 +25,8 @@ pub enum Cause {
     Resume,
     /// A better model, after a reading that missed too much, or on request.
     Escalate,
+    /// One of several models asked in turn, each answer kept.
+    Each,
 }
 
 impl Cause {
@@ -34,6 +36,7 @@ impl Cause {
             Cause::Reread => "reread",
             Cause::Resume => "resume",
             Cause::Escalate => "escalate",
+            Cause::Each => "each",
         }
     }
 }

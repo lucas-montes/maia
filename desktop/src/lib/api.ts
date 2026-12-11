@@ -1069,6 +1069,15 @@ export const api = {
   reparseReceipt: (id: string) => invoke<Envelope<Receipt>>("reparse_receipt", { id }),
 
   /** Reads a receipt again with a better model: [model], else the better list. */
+  /** Reads it with each local model (`tasks.receiptOcr`), or each named one,
+   *  keeping every answer. */
+  readWithEachModel: (id: string, models?: string[]) =>
+    invoke<Envelope<{ id: string; status: string; models: string[] }>>("matching_request", {
+      method: "POST",
+      path: `/receipt-pictures/${encodeURIComponent(id)}/read-each`,
+      body: models ? { models } : {},
+    }),
+
   readWithBetterModel: (id: string, model?: string) =>
     invoke<Envelope<{ id: string; status: string }>>("matching_request", {
       method: "POST",

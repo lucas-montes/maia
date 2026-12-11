@@ -30,6 +30,10 @@ stateDiagram-v2
   Settled --> Rereading: Reread
   NeedsReview --> Rereading: Reread
   Failed --> Rereading: Reread
+  Settled --> Rereading: ReadEach
+  NeedsReview --> Rereading: ReadEach
+  Failed --> Rereading: ReadEach
+  [*] --> Rereading: ReadEach
   Settled --> Settled: Choose, passes
   NeedsReview --> Settled: Choose, passes
   Settled --> Locked: Lock
@@ -37,7 +41,8 @@ stateDiagram-v2
   Locked --> Settled: Unlock
 ```
 
-Also: `AllFailed` from any reading state goes to Settled, NeedsReview or
+`ReadEach { models }` (receipts' "Read with local models") asks each model in
+turn and answers with the most complete reading. Also: `AllFailed` from any reading state goes to Settled, NeedsReview or
 Failed by the reading the document still has; `Choose` and `Unlock` go to
 NeedsReview when the reading does not pass; `Restart` (any busy state →
 Queued, read from the start) and `Abandon` (any busy state → resting, the

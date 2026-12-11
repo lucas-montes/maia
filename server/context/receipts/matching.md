@@ -236,6 +236,7 @@ is applied; accepting one uses the same endpoint as a manual choice with
 | `POST /receipt-pictures/:id/assist` | AI proposals |
 | `PUT /receipt-pictures/:id/reading` | correct what was read; also how Compare saves the final |
 | `POST /receipt-pictures/:id/read {model?}` | read again with a better model ([reading.md](reading.md#reading-again-with-a-better-model)) |
+| `POST /receipt-pictures/:id/read-each {models?}` | read with each local model, every answer kept ([reading.md](reading.md#reading-with-every-local-model)) |
 | `POST /receipt-pictures/:id/confirm`, `/reopen` | lock a checked receipt and file its picture, or unlock it |
 | `POST /receipt-pictures/:id/delete {undo}` | delete the receipt and its picture, and undo the chosen effects |
 | `GET /receipt-pictures/:id/readings` | every attempt at reading it, with the model's raw text |
@@ -269,15 +270,25 @@ is applied; accepting one uses the same endpoint as a manual choice with
   "Read with a better model": one question, then one `POST /:id/read` per ticked
   receipt already read (unread ones are left out; `readAllBetter`). A status
   filter (the last step done, or "Not uploaded") and a click on the steps header
-  (ascending, descending, off) narrow and order the rows. The rows
+  (ascending, descending, off) narrow and order the rows. The ticked bar also
+  offers **Read with local models** (`readAllLocal`: one question naming the
+  models and any resting, then one `POST …/read-each` per receipt); the better
+  models' button says beforehand which of them can answer, and is off when none
+  can. The rows
   come from the database and the rest from `GET /receipt-pictures/progress`;
   without the server no row is called ready to confirm. It refreshes every 3
   seconds while a receipt is being read, otherwise every 15.
 - **Receipt page** (`views/receipts/detail.ts`, `compareView.ts`, `pickers.ts`;
   pure helpers in `lib/receiptFacts.ts`, `lib/receiptCompare.ts`,
-  `lib/receiptCandidates.ts`): on top only Previous/Next, **Read ▾** (with a
-  better model, again from scratch, compare and merge), Match again, and Confirm
-  and next (Reopen when confirmed, Read when never read). On the left the
+  `lib/receiptCandidates.ts`, `lib/modelChoice.ts`): on top only Previous/Next,
+  **Read with local models** (`POST …/read-each`), **Read with better models**
+  (`POST …/read`), **Compare readings · N**, Match again, and Confirm and next
+  (Reopen when confirmed, Read when never read). Before a click the page knows,
+  from `GET /models/health`, which of each task's models can answer: a better
+  model resting (quota used up, rate limited, key refused) is named beside the
+  button with when it is back, and the button is off when none can answer
+  (`readButtonState`; health asked at most every 20 s, `readingHealth` in
+  `data.ts`). On the left the
   picture and the **final JSON** (the current reading, with the user's fixes),
   each scrolling on its own, with Edit and Compare with models. On the right, as
   blocks:
@@ -340,6 +351,7 @@ What each desktop button does and when to use it. The hover hints say the same.
 | Read / Read again (row) | reads the picture (`POST /:id/parse`) | not read yet, or reading failed (timeout, busy model) |
 | Check (row) | opens the receipt | the rules left something open |
 | Confirm (row) | confirms as is | everything is matched |
+| Read with local models (bulk) | every local model reads each ticked receipt, every answer kept | to compare the cheap models before paying for better ones |
 | Read again (bulk) | reads every ticked receipt again, after one question | after changing models, or a misread batch |
 | Read with a better model (bulk) | reads every ticked receipt already read with `tasks.receiptOcrBetter`; replaces only a reading that misses more and was not corrected | a batch with missing lines, totals or shops |
 | Tick all N shown / Clear | ticks every row the stage, status, issue and search show / unticks (Escape) | |
@@ -349,9 +361,9 @@ What each desktop button does and when to use it. The hover hints say the same.
 | Button | Does | Use it |
 |---|---|---|
 | Previous / Next | the receipt before or after, among those that need you | |
-| Read ▾ → with <model> | `POST /:id/read`; the new reading is kept only by `keep_better` | lines, total or shop missing |
-| Read ▾ → again, from scratch | reads from scratch; replaces a correction after asking | wrong in many places |
-| Read ▾ → compare and merge | the final beside the model readings | after a second reading |
+| Read with local models | `POST /:id/read-each`: each of `tasks.receiptOcr` in turn, every answer kept; the most complete becomes the final unless corrected | first try, and to judge the local models |
+| Read with better models | `POST /:id/read`: the first of `tasks.receiptOcrBetter` that answers; kept only when it misses less; off, with why, when none can answer now | the local readings miss too much |
+| Compare readings · N | the final beside each model's reading | after reading with several models |
 | Match again | runs the rules for shop, transaction and lines; choices stay | after a statement import, new ingredients or shops |
 | Confirm / Confirm and next | locks it, files the picture, then the next one that needs you | shop, lines and payment look right |
 | Reopen | unlocks it, picture back out of the archive | to change a confirmed receipt |

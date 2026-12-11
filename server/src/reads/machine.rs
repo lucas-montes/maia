@@ -14,6 +14,7 @@
 //! Reading | Escalating | Rereading --AllFailed--> Settled | NeedsReview (a reading stays) | Failed (none)
 //! Settled | NeedsReview | Failed --Enqueue------> Queued       (read again from the start)
 //! Settled | NeedsReview | Failed --Reread-------> Rereading    (+ ReadWith model)
+//! (none) | Settled | NeedsReview | Failed --ReadEach--> Rereading (+ ReadEach models)
 //! Settled | NeedsReview --Choose-----------------> Settled | NeedsReview (+ Apply)
 //! Settled | NeedsReview --Lock-------------------> Locked       (a confirmed receipt)
 //! Locked     --Unlock----------------------------> Settled | NeedsReview
@@ -130,6 +131,10 @@ pub enum Event {
     Reread {
         model: Option<String>,
     },
+    /// Read it with each of these models in turn, keeping every answer.
+    ReadEach {
+        models: Vec<String>,
+    },
     /// The user chose a reading, merged several, or corrected one.
     Choose {
         passes: bool,
@@ -156,6 +161,9 @@ pub enum Effect {
     ReadBetter,
     /// Read with this model, or the better list.
     ReadWith(Option<String>),
+    /// Read with each of these models, one after the other; the best answer
+    /// counts as the job's answer.
+    ReadEach(Vec<String>),
     /// Make the chosen reading current and apply it.
     Apply,
 }
@@ -170,7 +178,7 @@ pub struct Refused {
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let what = match &self.event {
-            Event::Enqueue | Event::Reread { .. } => "read it again",
+            Event::Enqueue | Event::Reread { .. } | Event::ReadEach { .. } => "read it again",
             Event::Choose { .. } => "change its reading",
             Event::Lock => "confirm it",
             Event::Unlock { .. } => "reopen it",
@@ -225,6 +233,9 @@ pub fn transition(from: Option<State>, event: Event) -> Result<(State, Vec<Effec
 
         (s, Event::Reread { model }) if resting(s) => {
             (Rereading, vec![Effect::ReadWith(model.clone())])
+        }
+        (s, Event::ReadEach { models }) if s.is_none() || resting(s) => {
+            (Rereading, vec![Effect::ReadEach(models.clone())])
         }
         (Some(Settled | NeedsReview), Event::Choose { passes }) => {
             (State::resting(Some(*passes)), vec![Effect::Apply])
@@ -414,6 +425,35 @@ mod tests {
             "nothing to choose from"
         );
         assert!(transition(Some(Failed), Lock).is_err());
+    }
+
+    #[test]
+    fn reading_with_each_model_is_a_reread_even_never_read() {
+        let each = || ReadEach {
+            models: vec!["a".into(), "b".into()],
+        };
+        for from in [None, Some(Settled), Some(NeedsReview), Some(Failed)] {
+            assert_eq!(
+                transition(from, each()).unwrap(),
+                (
+                    Rereading,
+                    vec![Effect::ReadEach(vec!["a".into(), "b".into()])]
+                )
+            );
+        }
+        for busy in [Queued, Reading, Escalating, Rereading, Locked] {
+            assert!(transition(Some(busy), each()).is_err());
+        }
+        assert_eq!(
+            to(
+                Some(Rereading),
+                Answered {
+                    passes: false,
+                    better: true
+                }
+            ),
+            NeedsReview
+        );
     }
 
     #[test]

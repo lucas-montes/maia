@@ -16,7 +16,8 @@ import { askFields } from "../../ui/picker";
 import { afterThis, jsonHtml, placeIn } from "../../ui/review";
 import { chooseReading, compareChanged, compareHtml, startCompare, type CompareState } from "./compareView";
 import { KIND_WORDS, lineFields, startCorrection, sumHtml, type Corrector } from "./correct";
-import { confirmReceipt, deleteReceipt, loadReceipts, readAgain, reopenReceipt, waitingIds } from "./data";
+import { readButtonState } from "../../lib/modelChoice";
+import { confirmReceipt, deleteReceipt, loadReceipts, readAgain, readAllLocal, readingHealth, reopenReceipt, waitingIds } from "./data";
 import { money, receiptDay, receiptName } from "./list";
 import { askNotFood, findPayment, loadIngredients, newIngredient, pickIngredient, pickStore, type LineChoice } from "./pickers";
 
@@ -42,6 +43,8 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
   let failure = "";
   let closed = false;
   let release: (() => void) | null = null;
+  /** Which local and better models can answer now; null until known. */
+  let health: Awaited<ReturnType<typeof readingHealth>> = null;
 
   const view = el(`
     <div class="rv-page">
@@ -118,22 +121,36 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
             : stored
               ? [{ label: "Read", kind: "main", action: "read", disabled: reading, hint: "Send the picture to the model to read the shop, date, lines and total." }]
               : [];
-    const better = betterModelOffer(page);
-    const readMenu =
-      r.parsed && stored
-        ? `<details class="rv-menu"><summary class="ui-button"${can ? "" : ` aria-disabled="true"`}>Read ▾</summary><div class="rv-menu-list" role="menu">${[
-            better ? menuItem(better.replace(/^Read /, ""), "read-better", "A stronger model. Its reading becomes the final only if it misses less and you have not fixed anything.", !can) : "",
-            menuItem("Again, from scratch", "read", "The same models, from the start. Replaces your fixes, after asking.", !can),
-            menuItem(`Compare and merge readings${page?.readings ? ` · ${page.readings.filter((a) => a.outcome === "ok").length}` : ""}`, "compare", "The final beside each model's reading.", !can),
-          ].join("")}</div></details>`
-        : "";
+    // Which models can answer is known before the click, from their health.
+    const local = readButtonState(health?.local ?? null);
+    const better = betterModelOffer(page) ? readButtonState(health?.better ?? null) : null;
+    const ok = (page?.readings ?? []).filter((x) => x.outcome === "ok").length;
+    const reads: ButtonSpec[] = stored
+      ? [
+          {
+            label: "Read with local models",
+            action: "read-local",
+            disabled: !can || (health !== null && !local.usable),
+            hint: `Each local model (${health?.local.ids.join(", ") || "tasks.receiptOcr"}) reads it in turn, and every answer is kept to compare. The most complete becomes the final, unless you fixed it by hand.${local.note ? ` Now: ${local.note}.` : ""}`,
+          },
+          ...(better && r.parsed
+            ? [
+                {
+                  label: better.usable ? "Read with better models" : "Better models: none ready",
+                  action: "read-better",
+                  disabled: !can || !better.usable,
+                  hint: `The first of ${health?.better.ids.join(", ") || "tasks.receiptOcrBetter"} that answers reads it. Its reading becomes the final only if it misses less and you have not fixed anything.${better.note ? ` Now: ${better.note}.` : ""}`,
+                },
+              ]
+            : []),
+          ...(r.parsed ? [{ label: `Compare readings${ok ? ` · ${ok}` : ""}`, action: "compare", disabled: !can, hint: "The final beside each model's reading: take a value across, type it, or edit it as JSON." }] : []),
+        ]
+      : [];
+    const note = better?.note ? `<small class="rv-model-note" title="${escapeHtml(better.note)}">Better models: ${escapeHtml(better.note)}</small>` : "";
     const rematch = page?.read && can ? button({ label: "Match again", action: "rematch", hint: "Run the rules again for the shop, the payment and the lines. Use after importing a statement or adding ingredients or shops. Nothing you chose is changed." }) : "";
     return `<div class="rv-bar">${path("Receipts", formatAddress({ view: "receipts", item: null }), [receiptName(r), receiptDay(r)].filter(Boolean).join(", "))}<span class="rv-space"></span><small>${escapeHtml(place)}</small>${step("Previous", previous)}${step("Next", next)}</div>
-      <div class="rv-bar rv-tools"><span class="rv-space"></span>${readMenu}${rematch}${main.map(button).join("")}</div>`;
+      <div class="rv-bar rv-tools">${note}<span class="rv-space"></span>${reads.map(button).join("")}${rematch}${main.map(button).join("")}</div>`;
   };
-
-  const menuItem = (label: string, action: string, hint: string, disabled: boolean): string =>
-    `<button type="button" role="menuitem" data-action="${action}"${disabled ? " disabled" : ""}><span>${escapeHtml(label)}</span><small>${escapeHtml(hint)}</small></button>`;
 
   // ---- The receipt ----
 
@@ -502,6 +519,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
       }
       receipt = row.data;
       page = matching.success && matching.data ? whole(matching.data) : null;
+      health = await readingHealth();
       offline = page ? "" : (matching.error ?? "the server does not answer");
     } catch (e) {
       failure = `Could not load the receipt: ${errorText(e)}`;
@@ -728,6 +746,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     },
     reopen: async () => (await during("Reopening", () => reopenReceipt(id))) && load(),
     read: async () => receipt && (await during("Sending it to the model", () => readAgain(receipt!))) && load(),
+    "read-local": async () => receipt && (await during("Sending it to the local models", () => readAllLocal([receipt!], false))) && load(),
     "read-better": async () => {
       const sent = await during("Sending it to a better model", async () => {
         const res = await api.readWithBetterModel(id);
@@ -892,10 +911,6 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
 
   view.addEventListener("click", (event) => {
     const target = (event.target as HTMLElement).closest<HTMLElement>("[data-action]");
-    // A menu closes once one of its choices is taken, or on a click elsewhere.
-    view.querySelectorAll<HTMLDetailsElement>(".rv-menu[open]").forEach((m) => {
-      if (target || !m.contains(event.target as Node)) m.open = false;
-    });
     const action = target?.dataset.action;
     if (!target || !action || (target as HTMLButtonElement).disabled) return;
     if (!busy || ["step", "zoom"].includes(action)) void act[action]?.(target.dataset);

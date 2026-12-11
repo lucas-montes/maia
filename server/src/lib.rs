@@ -3441,6 +3441,112 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Reading with each local model asks every one, keeps every answer, and
+    /// makes the most complete one current; a model that fails is recorded too.
+    #[tokio::test]
+    async fn reading_with_each_model_keeps_every_answer_and_the_best_is_current() {
+        use axum::response::IntoResponse;
+        let poor =
+            r#"{"merchant":"Lidl","date":"2026-11-01","total":0,"currency":"EUR","items":[]}"#;
+        let good = r#"{"merchant":"Lidl","date":"2026-11-01","total":1.5,"currency":"EUR","tax_id":"66089976432",
+            "items":[{"name":"Bread","price":1.5,"currency":"EUR"}]}"#;
+        let (a_url, _, a) = stub_openai(vec![(axum::http::StatusCode::OK, chat_reply(poor))]).await;
+        let (b_url, _, b) = stub_openai(vec![(axum::http::StatusCode::OK, chat_reply(good))]).await;
+        let (c_url, _, c) = stub_openai(vec![(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            serde_json::json!({ "error": "down" }),
+        )])
+        .await;
+        let dir = std::env::temp_dir().join(format!("maia-test-each-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("receipt_pictures")).unwrap();
+        std::fs::write(dir.join("receipt_pictures/r.jpg"), b"\xff\xd8\xff").unwrap();
+        let mut config = crate::config::Config::new(dir.join("maia.db"), "test-key".to_string());
+        config.models = vec![
+            openai_spec("a", a_url),
+            openai_spec("b", b_url),
+            openai_spec("c", c_url),
+        ];
+        config.tasks.receipt_ocr = vec!["a".into(), "b".into(), "c".into()];
+        let pool = crate::db::init_db(&config.db_path).unwrap();
+        pool.get().unwrap().execute_batch(
+            "INSERT INTO receipts (id, local_path, remote_path, upload_status, parsed, created_at, updated_at, deleted_at) VALUES
+                ('r', '', 'receipt_pictures/r.jpg', 2, 0, 1, 1, NULL);",
+        ).unwrap();
+        let state = crate::AppState::new(config, pool.clone());
+        let answer = crate::handlers::receipt_ocr::read_with_each_model(
+            axum::extract::State(state.clone()),
+            axum::extract::Path("r".to_string()),
+            None,
+        )
+        .await
+        .into_response();
+        assert_eq!(answer.status(), axum::http::StatusCode::ACCEPTED);
+
+        let busy = || {
+            crate::reads::load(&pool.get().unwrap(), crate::reads::Kind::Receipt, "r")
+                .unwrap()
+                .is_some_and(|r| r.state.busy())
+        };
+        for _ in 0..200 {
+            if !busy() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        }
+        assert!(!busy());
+        let readings = crate::receipt_readings::list(&pool.get().unwrap(), "r", true).unwrap();
+        let mut seen: Vec<(&str, &str, &str)> = readings
+            .iter()
+            .map(|r| (r.cause.as_str(), r.model_id.as_str(), r.outcome.as_str()))
+            .collect();
+        seen.sort();
+        assert_eq!(seen.len(), 3, "{seen:?}");
+        assert!(seen.iter().all(|(cause, _, _)| *cause == "each"));
+        assert_eq!(seen.iter().filter(|(_, _, o)| *o == "ok").count(), 2);
+        let model: Option<String> = pool
+            .get()
+            .unwrap()
+            .query_row(
+                "SELECT parsed_model FROM receipts WHERE id = 'r'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            model.is_some_and(|m| m.starts_with("b ")),
+            "the most complete is current"
+        );
+        let record = crate::reads::load(&pool.get().unwrap(), crate::reads::Kind::Receipt, "r")
+            .unwrap()
+            .unwrap();
+        let current = readings.iter().find(|r| r.model_id == "b").unwrap();
+        assert_eq!(
+            record.current_reading_id.as_deref(),
+            Some(current.id.as_str())
+        );
+
+        // While it is read, another read is refused.
+        pool.get()
+            .unwrap()
+            .execute(
+                "UPDATE document_reads SET state = 'rereading' WHERE key = 'r'",
+                [],
+            )
+            .unwrap();
+        let again = crate::handlers::receipt_ocr::read_with_each_model(
+            axum::extract::State(state),
+            axum::extract::Path("r".to_string()),
+            None,
+        )
+        .await
+        .into_response();
+        assert_eq!(again.status(), axum::http::StatusCode::CONFLICT);
+        a.abort();
+        b.abort();
+        c.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A statement PDF: the local model's reading does not reconcile, so the
     /// better model reads it too; both answers are kept, the one that adds up
     /// is staged, and the user can stage the other one, or a merge, instead.
