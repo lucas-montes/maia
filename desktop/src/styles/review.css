@@ -329,26 +329,61 @@
   .rv-picture[hidden] {
     display: none;
   }
-  .rv-picture button {
-    cursor: zoom-in;
-  }
   .rv-picture img {
     max-width: 100%;
     border-radius: 0.25rem;
   }
-  .rv-zoom {
-    position: fixed;
-    inset: 0;
-    z-index: 50;
-    padding: 1.5rem;
-    background: rgb(0 0 0 / 0.85);
-    overflow: auto;
-    cursor: zoom-out;
+  /* The picture zooms where it stands (ui/zoomPan.ts): it fills its box's width
+     and moves inside it, the box never scrolls. */
+  .rv-source[data-look="both"] > .rv-picture.ui-zoom {
+    overflow: hidden;
   }
-  .rv-zoom img {
+  .ui-zoom {
+    position: relative;
     display: block;
-    width: min(100%, 60rem);
-    margin: 0 auto;
+    touch-action: none;
+    cursor: grab;
+    user-select: none;
+  }
+  .ui-zoom.is-dragging {
+    cursor: grabbing;
+  }
+  .ui-zoom > img {
+    display: block;
+    width: 100%;
+    max-width: none;
+    transform-origin: 0 0;
+  }
+  .ui-zoom-bar {
+    position: absolute;
+    top: 0.375rem;
+    right: 0.375rem;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 0.125rem;
+    padding: 0.125rem;
+    border-radius: var(--radius-maia-control);
+    background: color-mix(in oklab, var(--p-surface) 88%, transparent);
+    box-shadow: var(--shadow-maia-raised);
+    font-size: 0.75rem;
+    cursor: default;
+  }
+  .ui-zoom-bar button {
+    min-width: 1.75rem;
+    height: 1.75rem;
+    padding: 0 0.375rem;
+    border-radius: var(--radius-maia-control);
+    cursor: pointer;
+  }
+  .ui-zoom-bar button:hover {
+    background: var(--p-surface2);
+  }
+  .ui-zoom-bar span {
+    min-width: 2.75rem;
+    color: var(--p-muted);
+    text-align: center;
+    font-variant-numeric: tabular-nums;
   }
   .rv-json {
     margin: 0;

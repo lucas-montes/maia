@@ -290,7 +290,9 @@ is applied; accepting one uses the same endpoint as a manual choice with
   (`readButtonState`; health asked at most every 20 s, `readingHealth` in
   `data.ts`). On the left the
   picture and the **final JSON** (the current reading, with the user's fixes),
-  each scrolling on its own, with Edit and Compare with models. On the right, as
+  each on its own, with Edit and Compare with models. The picture zooms where it
+  stands (`ui/zoomPan.ts`): the wheel at the pointer, a drag moves it,
+  double-click zooms into a spot, −/+/Fit in its corner; nothing opens over the page. On the right, as
   blocks:
   - **Shop:** found (who decided, its identifiers; "This receipt knows more" offers
     to fill the store's empty identifiers from the reading, `PUT

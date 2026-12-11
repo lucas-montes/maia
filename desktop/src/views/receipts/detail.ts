@@ -14,6 +14,7 @@ import { listState } from "../../ui/listState";
 import { button, emptyList, errorText, notice, path, problem, type ButtonSpec } from "../../ui/parts";
 import { askFields } from "../../ui/picker";
 import { afterThis, jsonHtml, placeIn } from "../../ui/review";
+import { mountZoom } from "../../ui/zoomPan";
 import { chooseReading, compareChanged, compareHtml, startCompare, type CompareState } from "./compareView";
 import { KIND_WORDS, lineFields, startCorrection, sumHtml, type Corrector } from "./correct";
 import { readButtonState } from "../../lib/modelChoice";
@@ -43,6 +44,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
   let failure = "";
   let closed = false;
   let release: (() => void) | null = null;
+  let unzoom: (() => void) | null = null;
   /** Which local and better models can answer now; null until known. */
   let health: Awaited<ReturnType<typeof readingHealth>> = null;
 
@@ -534,7 +536,9 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
       if (!res.success || !res.data) throw new Error(res.error ?? "no picture");
       if (closed) return;
       const src = `data:${res.data.contentType};base64,${res.data.base64}`;
-      box.innerHTML = `<button type="button" data-action="zoom" aria-label="Enlarge the picture"><img src="${src}" alt="The receipt" /></button>`;
+      box.innerHTML = `<img src="${src}" alt="The receipt" />`;
+      // Zoomed where it stands: the wheel at the pointer, a drag to move, Fit to go back.
+      unzoom = mountZoom(box, box.querySelector("img") as HTMLImageElement);
     } catch (e) {
       if (!closed) box.innerHTML = `<small>The picture cannot be shown: ${escapeHtml(errorText(e))}</small>`;
     }
@@ -726,15 +730,6 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
 
   const act: Record<string, (d: DOMStringMap) => unknown> = {
     step: (d) => d.to && goTo("receipts", d.to),
-    zoom: () => {
-      const src = slot("picture").querySelector("img")?.src;
-      if (!src) return;
-      const big = el(`<button type="button" class="rv-zoom" aria-label="Close the picture"><img src="${src}" alt="The receipt" /></button>`);
-      big.addEventListener("click", () => big.remove());
-      big.addEventListener("keydown", (e) => e.key === "Escape" && big.remove());
-      document.body.append(big);
-      big.focus();
-    },
     confirm: async () => {
       const waiting = waitingIds();
       const next = waiting.includes(id) ? afterThis(id, waiting) : null;
@@ -913,7 +908,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     const target = (event.target as HTMLElement).closest<HTMLElement>("[data-action]");
     const action = target?.dataset.action;
     if (!target || !action || (target as HTMLButtonElement).disabled) return;
-    if (!busy || ["step", "zoom"].includes(action)) void act[action]?.(target.dataset);
+    if (!busy || action === "step") void act[action]?.(target.dataset);
   });
   // Typing changes the draft in place, so the field keeps its focus.
   for (const type of ["input", "change"]) {
@@ -957,5 +952,6 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     closed = true;
     window.clearInterval(clock);
     release?.();
+    unzoom?.();
   };
 }
