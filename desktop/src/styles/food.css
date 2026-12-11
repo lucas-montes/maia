@@ -61,6 +61,40 @@
     min-height: 6.5rem;
     height: 6.5rem;
   }
+  /* Meals: the range's calories by macro, read rather than glanced at. */
+  .food-range-chart {
+    margin-top: 0.5rem;
+  }
+  .food-chart-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.25rem 1.5rem;
+    margin-bottom: 0.5rem;
+  }
+  .food-chart-head small {
+    color: var(--p-muted);
+    font-size: 0.75rem;
+  }
+  .food-chart-head .ui-key {
+    margin-top: 0;
+    font-size: 0.75rem;
+  }
+  .ui-key .food-key-line,
+  .ui-key .food-key-dash {
+    width: 1.125rem;
+    height: 0;
+    border-radius: 0;
+    border-top: 2.5px solid var(--p-fg);
+  }
+  .ui-key .food-key-dash {
+    border-top: 1.5px dashed var(--p-muted);
+  }
+  .ui-chart.food-chart-tall {
+    min-height: 13rem;
+    height: 13rem;
+  }
   .food-axis {
     display: flex;
     justify-content: space-between;

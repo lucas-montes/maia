@@ -9,6 +9,8 @@ import { paletteAtom, uiColors } from "./theme";
 export const chartAccent = (): string => paletteAtom.get().accent;
 export const chartFill = (): string => withAlpha(paletteAtom.get().accent, 0.15);
 export const chartMuted = (): string => uiColors(paletteAtom.get()).quiet;
+/** The text color, for the one line that matters most over colored bars. */
+export const chartInk = (): string => paletteAtom.get().fg;
 const chartGrid = (): string => uiColors(paletteAtom.get()).hairline;
 
 /** Data color `index`, and the same one dimmed for what is past. */

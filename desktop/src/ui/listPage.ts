@@ -7,6 +7,7 @@ import { cellField, rawValues, readValues, showErrors, type Field, type Values }
 import { listState, matches, PAGE, PAGE_SIZES, pageOf, setPageSize } from "./listState";
 import { sortButton, sortRows, wireSort, type SortKey } from "./sort";
 import { pagerHtml, pagerTopHtml, wirePager } from "./pager";
+import { DEFAULT_RANGE, parseRange, rangeHtml, wireRange, type DayRange } from "./range";
 import { button, emptyList, errorText, phoneNote, problem, type ButtonSpec } from "./parts";
 
 export interface Column<T> {
@@ -82,7 +83,10 @@ export interface ListPage<T> {
   initialFilters?: Record<string, string>;
   /** Between the title and the search, such as a chart of every row. Drawn each
    *  time the rows load; `mount` gets it on screen and returns its cleanup. */
-  above?: { html: (rows: T[]) => string; mount?: (element: HTMLElement, rows: T[]) => void | (() => void) };
+  above?: { html: (rows: T[], range: DayRange | null) => string; mount?: (element: HTMLElement, rows: T[], range: DayRange | null) => void | (() => void) };
+  /** A range of days under the title that the list, the count and `above`
+   *  follow; `at` is when the row happened. Kept in the filters as `range`. */
+  range?: { at: (row: T) => number };
   /** A page of rows at a time, with the page numbers and how many rows a page
    *  shows (D17). Every list is paged; false draws more while scrolling. */
   paged?: boolean;
@@ -111,6 +115,7 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
         <h1>${escapeHtml(page.title)}</h1>
         ${page.create !== null ? button({ label: page.create, kind: "main", action: "new" }) : page.note ? `<span class="ui-note">${escapeHtml(page.note)}</span>` : phoneNote}
       </header>
+      <div data-slot="range"></div>
       <div data-slot="above"></div>
       <div class="ui-filters">
         <input class="ui-field" type="search" placeholder="Search" aria-label="Search ${escapeHtml(page.noun[1])}" data-slot="search"${page.search === false ? " hidden" : ""} />
@@ -134,18 +139,35 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
 
   // ---- Rows ----
 
+  // ---- Range ----
+
+  const range = (): DayRange | null => {
+    if (!page.range) return null;
+    const times = (state.rows ?? []).map(page.range.at);
+    return parseRange(state.filters.range ?? DEFAULT_RANGE, Date.now(), times.length ? Math.min(...times) : null);
+  };
+  const inRange = (row: T, r: DayRange | null): boolean => !r || !page.range || (page.range.at(row) >= r.from && page.range.at(row) < r.to);
+  // Drawn only when the range or the rows change, so a date field keeps its focus.
+  const drawRange = (): void => {
+    const r = range();
+    if (r) slot("range").innerHTML = rangeHtml(state.filters.range ?? DEFAULT_RANGE, r, Date.now());
+  };
+
   // A chosen order puts the rows out of their groups, so the groups are not drawn.
   const sorted = (): boolean => !!state.filters.sort && !!page.columns[Number(state.filters.sort.split(":")[0])]?.sort;
-  const visible = (): T[] =>
-    sortRows(
+  const visible = (): T[] => {
+    const r = range();
+    return sortRows(
       (state.rows ?? []).filter(
         (row) =>
+          inRange(row, r) &&
           (page.filters ?? []).every((f) => !state.filters[f.name] || f.match(row, state.filters[f.name])) &&
           (!state.search.trim() || matches(page.text(row), state.search.trim())),
       ),
       state.filters.sort ?? "",
       (column) => page.columns[Number(column)]?.sort,
     );
+  };
 
   const rowHtml = (row: T): string => {
     const id = escapeHtml(page.id(row));
@@ -183,9 +205,10 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
     }
     const rows = visible();
     state.order = rows.map(page.id);
-    // A filter without an "all" choice picks which list this is, so the count
-    // is of that list.
-    const total = (state.rows ?? []).filter((row) => (page.filters ?? []).every((f) => f.all !== undefined || !state.filters[f.name] || f.match(row, state.filters[f.name]))).length;
+    // A filter without an "all" choice, and the range, pick which list this is,
+    // so the count is of that list.
+    const r = range();
+    const total = (state.rows ?? []).filter((row) => inRange(row, r) && (page.filters ?? []).every((f) => f.all !== undefined || !state.filters[f.name] || f.match(row, state.filters[f.name]))).length;
     const noun = (n: number): string => `${n.toLocaleString()} ${page.noun[n === 1 ? 0 : 1]}`;
     slot("count").textContent = !state.rows ? "" : rows.length === total ? [noun(total), total ? page.countNote?.(state.rows) : ""].filter(Boolean).join(", ") : `${rows.length.toLocaleString()} of ${noun(total)}`;
 
@@ -213,7 +236,15 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
     slot("problem").innerHTML = problem(failure);
     const blank = state.rows !== null && rows.length === 0 && !editor;
     (view.querySelector("table") as HTMLElement).hidden = blank;
-    slot("empty").innerHTML = !blank ? "" : total === 0 ? emptyList(page.empty.title, page.empty.how) : emptyList("Nothing matches", "Change the search or the filters.");
+    slot("empty").innerHTML = !blank
+      ? ""
+      : state.rows!.length === 0
+        ? emptyList(page.empty.title, page.empty.how)
+        : total === 0 && r
+          ? emptyList(`No ${page.noun[1]} in this range`, "Pick a longer range or other dates.")
+          : total === 0
+            ? emptyList(page.empty.title, page.empty.how)
+            : emptyList("Nothing matches", "Change the search or the filters.");
     more.disconnect();
     const last = body.lastElementChild;
     if (last && !paging && rows.length > state.drawn) more.observe(last);
@@ -224,8 +255,9 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
     if (!page.above || !state.rows) return;
     disposeAbove?.();
     const holder = slot("above");
-    holder.innerHTML = page.above.html(state.rows);
-    disposeAbove = page.above.mount?.(holder, state.rows);
+    const r = range();
+    holder.innerHTML = page.above.html(state.rows, r);
+    disposeAbove = page.above.mount?.(holder, state.rows, r);
   };
 
   // Long lists are drawn as they are scrolled.
@@ -244,6 +276,7 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
       failure = `Could not load the ${page.noun[1]}: ${errorText(e)}`;
     }
     if (closed) return;
+    drawRange();
     showAbove();
     render();
   };
@@ -420,12 +453,27 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
     },
   });
 
+  const unwireRange = page.range
+    ? wireRange(
+        slot("range"),
+        () => range()!,
+        (value) => {
+          state.filters.range = value;
+          drawRange();
+          showAbove();
+          look();
+        },
+      )
+    : () => {};
+
+  drawRange();
   showAbove();
   render();
   void load();
   return () => {
     closed = true;
     unwire();
+    unwireRange();
     disposeAbove?.();
     more.disconnect();
     closeEditor();

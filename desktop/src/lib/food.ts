@@ -107,41 +107,100 @@ export function days(meals: Meal[]): Map<number, Day> {
   return out;
 }
 
-/** Calories of each of the last `count` days, today last; null for a day with
- *  nothing logged. */
-export function caloriesByDay(meals: Meal[], now: number, count: number): { start: number; calories: number | null }[] {
-  const all = days(meals);
-  const today = startOfDay(now);
-  return Array.from({ length: count }, (_, i) => {
-    const start = addDays(today, i - count + 1);
-    return { start, calories: all.get(start)?.calories ?? null };
-  });
+// ---- A range of days ----
+
+const averageOf = (list: Day[]): Macros | null =>
+  list.length
+    ? {
+        calories: list.reduce((s, d) => s + d.calories, 0) / list.length,
+        protein: list.reduce((s, d) => s + d.protein, 0) / list.length,
+        carbs: list.reduce((s, d) => s + d.carbs, 0) / list.length,
+        fat: list.reduce((s, d) => s + d.fat, 0) / list.length,
+      }
+    : null;
+
+/** The logged days from `from` up to, not including, `to`, both midnights. */
+function loggedDays(all: Map<number, Day>, from: number, to: number): { days: number; logged: Day[] } {
+  const logged: Day[] = [];
+  let days = 0;
+  for (let d = from; d < to; d = addDays(d, 1)) {
+    days++;
+    const day = all.get(d);
+    if (day) logged.push(day);
+  }
+  return { days, logged };
 }
 
-/** The average of the logged days among the `count` days before today, or
- *  null when none was logged. Today is left out: it is not over. */
-export function usualCalories(meals: Meal[], now: number, count = 28): number | null {
-  const all = days(meals);
-  const today = startOfDay(now);
-  const logged: number[] = [];
-  for (let i = 1; i <= count; i++) {
-    const day = all.get(addDays(today, -i));
-    if (day) logged.push(day.calories);
-  }
-  return logged.length ? logged.reduce((a, b) => a + b, 0) / logged.length : null;
+export interface RangeSummary {
+  days: number;
+  /** Days with something logged; only these count in the average. */
+  logged: number;
+  meals: number;
+  /** A logged day on average, null when nothing was logged. */
+  average: Macros | null;
+  cost: Cost;
 }
 
-/** What the meals of each of the last `count` weeks cost, this week last. */
-export function spendByWeek(meals: Meal[], now: number, count: number): { start: number; cost: Cost }[] {
-  const thisWeek = startOfWeek(now);
-  const weeks = Array.from({ length: count }, (_, i) => ({ start: addDays(thisWeek, (i - count + 1) * 7), cost: NO_COST }));
-  const first = weeks[0].start;
-  for (const meal of meals) {
-    if (meal.eatenAt < first || meal.eatenAt > now) continue;
-    const week = weeks.find((w) => w.start === startOfWeek(meal.eatenAt));
-    if (week) week.cost = addCost(week.cost, mealCost(meal));
+/** What the days from `from` to `to` add up to. A day with nothing logged is
+ *  left out of the average, never counted as 0. */
+export function rangeSummary(meals: Meal[], from: number, to: number): RangeSummary {
+  const { days: count, logged } = loggedDays(days(meals), from, to);
+  return {
+    days: count,
+    logged: logged.length,
+    meals: logged.reduce((s, d) => s + d.meals, 0),
+    average: averageOf(logged),
+    cost: logged.reduce((c, d) => addCost(c, d.cost), NO_COST),
+  };
+}
+
+/** The average calories of the logged days among the `window` days ending on
+ *  the day that starts at `day`. Today is left out until it is over. Null with
+ *  fewer than `least` logged days, too few to be a trend. */
+export function calorieTrend(all: Map<number, Day>, day: number, now: number, window = 7, least = 4): number | null {
+  const today = startOfDay(now);
+  const last = day >= today ? addDays(today, -1) : day;
+  const { logged } = loggedDays(all, addDays(last, 1 - window), addDays(last, 1));
+  return logged.length >= least ? logged.reduce((s, d) => s + d.calories, 0) / logged.length : null;
+}
+
+/** Past this many days a range is drawn by week. */
+export const DAYS_BY_DAY = 62;
+
+export interface Bucket {
+  /** Midnight of its first day, and of the day after its last. */
+  start: number;
+  end: number;
+  days: number;
+  logged: number;
+  /** A logged day on average; null for a gap. */
+  average: Macros | null;
+  cost: Cost;
+  /** Calories: 7 days for a day, 28 for a week. */
+  trend: number | null;
+}
+
+/** The range by day or by week from Monday; the first and last weeks are cut
+ *  to the range, so they can be short. */
+export function buckets(meals: Meal[], from: number, to: number, now: number, by: "day" | "week"): Bucket[] {
+  const all = days(meals);
+  const out: Bucket[] = [];
+  for (let start = from; start < to; ) {
+    const end = by === "day" ? addDays(start, 1) : Math.min(addDays(startOfWeek(start), 7), to);
+    const { days: count, logged } = loggedDays(all, start, end);
+    const last = addDays(end, -1);
+    out.push({
+      start,
+      end,
+      days: count,
+      logged: logged.length,
+      average: averageOf(logged),
+      cost: logged.reduce((c, d) => addCost(c, d.cost), NO_COST),
+      trend: by === "day" ? calorieTrend(all, last, now) : calorieTrend(all, last, now, 28, 8),
+    });
+    start = end;
   }
-  return weeks;
+  return out;
 }
 
 /** The calories from protein, carbs and fat (4, 4 and 9 kcal a gram). */

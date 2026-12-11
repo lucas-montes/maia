@@ -510,6 +510,22 @@
     background: var(--p-surface2);
   }
 
+  /* A range of days: the presets, two dates for Custom, and what it spans. */
+  .ui-range {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+  }
+  .ui-range label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .ui-range input[type="date"] {
+    width: 9.5rem;
+  }
+
   /* ---- States ---- */
 
   .ui-state-done {

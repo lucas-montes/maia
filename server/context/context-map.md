@@ -45,6 +45,7 @@ deleted once what it built is described in the files above.
 ### Not started
 | Plan | Description |
 |---|---|
+| `energy-and-overview-chart` | The phone syncs its body profile; `maia-read` works out BMR, formula TDEE (BMR × the phone's PAL), observed TDEE and a per-day timeline; the Overview gets one time chart over any range, as lanes on one time axis (eaten and its trend against TDEE, macros, weight, workouts, spending) |
 | `knowledge-base-similarity-search` | A hand-rolled TF-IDF index over notes and captured URLs, a cosine-similarity "find related" feature, a free-text search view, and a desktop knowledge-base screen |
 | `meeting-recording` | A `meetings` table, server-side microphone capture, background transcription through the existing `ai` crate, and a desktop Meetings screen |
 | `remote-backup` | `GET`/`PUT /remote-backup/settings`, a staging-tree assembly, a scheduled upload task, a status endpoint and a desktop Settings section; `rclone` is not currently packaged |
@@ -57,12 +58,14 @@ Dropped or removed on purpose:
 - FTS5, embeddings or a knowledge graph for search: `knowledge-base-similarity-search` keeps
   the goal with a hand-rolled index.
 - Budget tracking and auto-categorization; Monte Carlo scenarios (scenarios are deterministic).
-- The desktop's Experiments and Insights pages (the phone dropped experiments in schema v37; the
-  Insights charts moved to the pages they belong to).
+- The desktop's Experiments page (the phone dropped experiments in schema v37) and the old
+  Insights page's fixed charts, which moved to the pages they belong to. A separate Explore page
+  (explorer or agent view) was proposed and dropped on 2026-12-11: see the Overview chart decision.
 
 ## Decisions
 | Decision | Date | Summary |
 |---|---|---|
+| Data across kinds is read on one Overview chart | 2026-12-11 | No Explore page or agent view: the Overview gets one time chart over any range, lanes on one shared time axis (eaten kcal and its trend against TDEE, macros, weight, workouts, spending), replacing its small charts, and pages keep the charts about their own items (Meals gets a range above its figures, macro charts and a calorie trend). TDEE uses the phone's values: BMR × the phone's PAL, the same figure the phone shows; workout kcal are shown, never added (the PAL covers them); an observed TDEE from intake and the weight trend sits beside it. The Meals part is built (`context/desktop/ui.md`); the Overview chart and TDEE are not (`energy-and-overview-chart`) |
 | Models and pipelines live in the database | 2026-12-11 | `ai_models`, `ai_routes` (fallback routes, two-step OCR → extract), `ai_field_trust`; the server writes them and applies a change without a restart (`AppState::reload_ai`). Nix only seeds models (never overwriting an edit) and, on the first start at v30, the pipelines from `services.maia.tasks`. Keys stay in the secrets file. `receipts/reading.md` |
 | The server is the only writer; reads are a shared crate | 2026-11-28 | `maia-read` holds config and every database read; the desktop opens `maia.db` read-only (`SQLITE_OPEN_READ_ONLY` + `query_only`) and writes through the server's HTTP API. New desktop reads go in `maia-read` |
 | Desktop pages follow one standard; the phone manages some kinds | 2026-12-09 | Every desktop page uses the shared parts in `desktop/src/ui/` (`context/desktop/ui.md`). Templates, goals, repeating tasks, meals and weigh-ins are made on the phone and only shown on the desktop. The right side of the window is kept for an agent chat |

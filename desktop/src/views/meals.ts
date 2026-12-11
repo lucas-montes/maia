@@ -1,20 +1,14 @@
 import type { Meal } from "../lib/api";
 import { escapeHtml } from "../lib/dom";
-import { caloriesByDay, costText, dayTitle, days, DAY_MS, mealCost, mealMacros, spendByWeek, startOfDay, startOfWeek, usualCalories, type Day } from "../lib/food";
-import { glanceBars, type DrawnChart } from "../ui/chart";
+import { buckets, caloriesFrom, costText, dayTitle, days, DAYS_BY_DAY, mealCost, mealMacros, rangeSummary, startOfDay, type Bucket, type Day } from "../lib/food";
+import { glanceBars, stackedBars, type DrawnChart } from "../ui/chart";
 import { mountListPage } from "../ui/listPage";
 import { listState } from "../ui/listState";
-import { baseCurrency, costCell, figures, loadMeals, shortDate, timeOf, whole } from "./foodData";
+import { dayCount, type DayRange } from "../ui/range";
+import { baseCurrency, costCell, figures, loadMeals, MACRO_COLORS, macroSplit, shortDate, timeOf, whole } from "./foodData";
 import { mountMeal } from "./meal";
 
 let currency = "EUR";
-
-
-const PERIODS: [value: string, words: string, days: number][] = [
-  ["30", "Last 30 days", 30],
-  ["84", "Last 12 weeks", 84],
-  ["365", "Last 12 months", 365],
-];
 
 function dayText(m: Meal, all: Map<number, Day>): string {
   const d = all.get(startOfDay(m.eatenAt));
@@ -22,51 +16,111 @@ function dayText(m: Meal, all: Map<number, Day>): string {
   return `${whole(d.calories)} kcal · protein ${whole(d.protein)} g · carbs ${whole(d.carbs)} g · fat ${whole(d.fat)} g · ${costText(d.cost)}${d.cost.priced ? ` ${currency}` : ""}`;
 }
 
-/** Today's figures, the last 14 days of calories and the last 12 weeks of spend. */
-function above(meals: Meal[]): string {
+/** What the range is drawn in: days up to 62 of them, weeks past that. */
+const byOf = (r: DayRange): "day" | "week" => (dayCount(r) > DAYS_BY_DAY ? "week" : "day");
+
+const bucketTitle = (b: Bucket, by: "day" | "week", now: number): string =>
+  by === "day" ? (b.start === startOfDay(now) ? "Today so far" : dayTitle(b.start, now)) : `Week of ${shortDate(b.start)}${b.days < 7 ? `, ${b.days} days of it` : ""}`;
+
+/** The trend's last value against its first, in words. */
+function trendChange(list: Bucket[], r: DayRange): string {
+  const values = list.map((b) => b.trend).filter((v): v is number => v !== null);
+  if (values.length < 2) return "";
+  const change = values[values.length - 1] - values[0];
+  if (Math.abs(change) < 25) return `About the same as on ${shortDate(r.from)}`;
+  return `${change > 0 ? "Up" : "Down"} ${whole(Math.abs(change))} kcal since ${shortDate(r.from)}`;
+}
+
+/** The range's figures, its calories by macro with their trend, where the
+ *  calories come from, and the food spend by week. */
+function above(meals: Meal[], r: DayRange | null): string {
+  if (!r) return "";
   const now = Date.now();
-  const today = days(meals).get(startOfDay(now));
-  const usual = usualCalories(meals, now);
-  const week = spendByWeek(meals, now, 1)[0].cost;
+  const by = byOf(r);
+  const s = rangeSummary(meals, r.from, r.to);
+  const list = buckets(meals, r.from, r.to, now, by);
+  const trend = [...list].reverse().find((b) => b.trend !== null)?.trend ?? null;
+  const avg = s.average;
+  const change = trendChange(list, r);
+  const weeks = buckets(meals, r.from, r.to, now, "week");
+  const lastWeek = weeks[weeks.length - 1];
   return `
     ${figures([
-      ["Today so far", whole(today?.calories ?? 0), "kcal"],
-      ["Usual day, last 4 weeks", usual === null ? "–" : whole(usual), usual === null ? "" : "kcal"],
-      ["Protein today", whole(today?.protein ?? 0), "g"],
-      ["Food spend this week", costText(week), week.priced ? currency : ""],
+      ["Average logged day", avg ? whole(avg.calories) : "–", avg ? "kcal" : ""],
+      [by === "day" ? "Trend, last 7 days" : "Trend, last 4 weeks", trend === null ? "–" : whole(trend), trend === null ? "" : "kcal"],
+      ["Protein", avg ? whole(avg.protein) : "–", avg ? "g a day" : ""],
+      ["Carbs", avg ? whole(avg.carbs) : "–", avg ? "g a day" : ""],
+      ["Fat", avg ? whole(avg.fat) : "–", avg ? "g a day" : ""],
+      ["Food spend", costText(s.cost), s.cost.priced ? currency : ""],
+      ["Days logged", `${s.logged.toLocaleString()} of ${s.days.toLocaleString()}`],
     ])}
+    <div class="food-range-chart">
+      <div class="food-chart-head">
+        <small>${by === "day" ? "Calories per day by macro" : "Calories of the average logged day, by week and macro"}${change ? ` · ${escapeHtml(change)}` : ""}</small>
+        <div class="ui-key">
+          <span><i style="background: ${MACRO_COLORS.protein}"></i>Protein</span>
+          <span><i style="background: ${MACRO_COLORS.carbs}"></i>Carbs</span>
+          <span><i style="background: ${MACRO_COLORS.fat}"></i>Fat</span>
+          <span><i class="food-key-line"></i>Trend</span>
+          <span><i class="food-key-dash"></i>Average</span>
+        </div>
+      </div>
+      <div class="ui-chart food-chart-tall"><canvas data-chart="macros" role="img" aria-label="${escapeHtml(`Calories per ${by} split into protein, carbs and fat, with the trend${avg ? `; average ${whole(avg.calories)} kcal` : ""}`)}"></canvas></div>
+    </div>
     <div class="food-charts">
-      <div><small>Calories per day, last 14 days</small><div class="ui-chart food-chart"><canvas data-chart="calories" role="img" aria-label="Calories per day for the last 14 days"></canvas></div><div class="food-axis"><small>${escapeHtml(shortDate(now - 13 * DAY_MS))}</small><small>Today</small></div></div>
-      <div><small>Food spend per week, last 12 weeks</small><div class="ui-chart food-chart"><canvas data-chart="spend" role="img" aria-label="Food spend per week for the last 12 weeks"></canvas></div><div class="food-axis"><small>Week of ${escapeHtml(shortDate(startOfWeek(now) - 11 * 7 * DAY_MS))}</small><small>This week</small></div></div>
+      <div>${avg ? macroSplit(avg) : `<small>Where the calories came from</small><p class="ui-note">Nothing logged in this range.</p>`}</div>
+      <div><small>Food spend per week</small><div class="ui-chart food-chart"><canvas data-chart="spend" role="img" aria-label="Food spend per week in the range"></canvas></div><div class="food-axis"><small>Week of ${escapeHtml(shortDate(weeks[0].start))}</small><small>${r.to > now ? "This week" : `Week of ${escapeHtml(shortDate(lastWeek.start))}`}</small></div></div>
     </div>`;
 }
 
-function drawCharts(element: HTMLElement, meals: Meal[]): () => void {
+function drawCharts(element: HTMLElement, meals: Meal[], r: DayRange | null): () => void {
+  if (!r) return () => {};
   const now = Date.now();
+  const by = byOf(r);
   const charts: DrawnChart[] = [];
-  const byDay = caloriesByDay(meals, now, 14);
-  const calories = element.querySelector<HTMLCanvasElement>("[data-chart='calories']");
-  if (calories)
+  const list = buckets(meals, r.from, r.to, now, by);
+  const avg = rangeSummary(meals, r.from, r.to).average;
+  const today = list.findIndex((b) => b.start === startOfDay(now));
+  const macros = element.querySelector<HTMLCanvasElement>("[data-chart='macros']");
+  if (macros) {
+    const part = (name: string, key: "protein" | "carbs" | "fat", color: number) => ({
+      name,
+      color,
+      values: list.map((b) => (b.average ? caloriesFrom(b.average)[key] : null)),
+      words: (i: number) => {
+        const a = list[i].average;
+        return a ? `${name}: ${whole(a[key])} g, ${whole(caloriesFrom(a)[key])} kcal` : `${name}: –`;
+      },
+    });
     charts.push(
-      glanceBars(calories, {
-        labels: byDay.map((d) => shortDate(d.start)),
-        values: byDay.map((d) => d.calories),
+      stackedBars(macros, {
+        labels: list.map((b) => shortDate(b.start)),
+        // The same colors as the macro split: protein, carbs, fat.
+        stacks: [part("Protein", "protein", 1), part("Carbs", "carbs", 2), part("Fat", "fat", 0)],
+        line: { name: "Trend", values: list.map((b) => b.trend) },
+        usual: avg?.calories ?? null,
         format: (v) => `${whole(v)} kcal`,
-        heading: (i) => (i === byDay.length - 1 ? "Today so far" : dayTitle(byDay[i].start, now)),
-        color: 0,
-        usual: usualCalories(meals, now),
+        heading: (i) => bucketTitle(list[i], by, now),
+        footer: (i) => {
+          const b = list[i];
+          if (!b.average) return "Nothing logged";
+          const days = by === "week" ? ` · ${b.logged} of ${b.days} days logged` : "";
+          return `${whole(b.average.calories)} kcal${days}`;
+        },
+        faint: by === "day" && today >= 0 ? today : undefined,
       }),
     );
-  const weeks = spendByWeek(meals, now, 12);
+  }
+  const weeks = buckets(meals, r.from, r.to, now, "week");
   const spend = element.querySelector<HTMLCanvasElement>("[data-chart='spend']");
-  const past = weeks.slice(0, -1).filter((w) => w.cost.priced);
+  const past = weeks.filter((w) => w.cost.priced && w.end <= startOfDay(now));
   if (spend)
     charts.push(
       glanceBars(spend, {
         labels: weeks.map((w) => shortDate(w.start)),
         values: weeks.map((w) => (w.cost.priced ? w.cost.total : null)),
         format: (v) => `${v.toFixed(2)} ${currency}`,
-        heading: (i) => `${i === weeks.length - 1 ? "This week" : `Week of ${shortDate(weeks[i].start)}`}${weeks[i].cost.complete ? "" : ", some foods without a price"}`,
+        heading: (i) => `${bucketTitle(weeks[i], "week", now)}${weeks[i].cost.complete ? "" : ", some foods without a price"}`,
         color: 1,
         usual: past.length ? past.reduce((s, w) => s + w.cost.total, 0) / past.length : null,
       }),
@@ -74,7 +128,8 @@ function drawCharts(element: HTMLElement, meals: Meal[]): () => void {
   return () => charts.forEach((c) => c.destroy());
 }
 
-/** Meals: today's figures and charts on top, then every meal by day, a page at a time. */
+/** Meals: a range of days, its figures and charts on top, then its meals by
+ *  day, a page at a time. */
 export function mount(root: HTMLElement, item: string | null): () => void {
   if (item !== null) return mountMeal(root, item);
   let byDay = days([]);
@@ -89,6 +144,7 @@ export function mount(root: HTMLElement, item: string | null): () => void {
       byDay = days(rows);
       return rows;
     },
+    range: { at: (m) => m.eatenAt },
     above: { html: above, mount: drawCharts },
     text: (m) => [m.name ?? "", ...m.foods.map((f) => f.name ?? "")].join(" "),
     columns: [
@@ -108,14 +164,6 @@ export function mount(root: HTMLElement, item: string | null): () => void {
       { title: "Carbs", sort: (m) => mealMacros(m).carbs, cell: (m) => `<span class="ui-note">${whole(mealMacros(m).carbs)}</span>`, number: true, hide: "medium" },
       { title: "Fat", sort: (m) => mealMacros(m).fat, cell: (m) => `<span class="ui-note">${whole(mealMacros(m).fat)}</span>`, number: true, hide: "medium" },
       { title: "Cost", sort: (m) => { const c = mealCost(m); return c.priced ? c.total : null; }, cell: (m) => costCell(mealCost(m)), number: true },
-    ],
-    filters: [
-      {
-        name: "period",
-        all: "All time",
-        options: () => PERIODS.map(([value, words]) => [value, words]),
-        match: (m, value) => m.eatenAt >= startOfDay(Date.now()) - (Number(value) - 1) * DAY_MS,
-      },
     ],
     group: (m) => {
       const start = startOfDay(m.eatenAt);

@@ -1,5 +1,5 @@
 import Chart, { type ChartOptions, type Plugin } from "chart.js/auto";
-import { axisColors, chartAccent, chartFill, chartMuted, dataColor, pastColor } from "../lib/chartTheme";
+import { axisColors, chartAccent, chartFill, chartInk, chartMuted, dataColor, pastColor } from "../lib/chartTheme";
 
 /* The one chart style: thin marks, a few quiet horizontal lines, straight
    segments, and the exact numbers on hover. Put the canvas in a `.ui-chart`,
@@ -236,5 +236,65 @@ export function pathsChart(canvas: HTMLCanvasElement, c: Paths): DrawnChart {
         y: { ...o.scales?.y, grace: "8%" },
       },
     },
+  });
+}
+
+export interface Stacked extends Common {
+  /** Bottom first, each in data color `color`; null leaves a gap. `words` is
+   *  the part on hover. */
+  stacks: { name: string; color: number; values: (number | null)[]; words: (index: number) => string }[];
+  /** A line over the bars in the text color, such as their trend. */
+  line?: { name: string; values: (number | null)[] };
+  /** A dashed line across at this value. */
+  usual?: number | null;
+  /** Under the parts on hover, such as their total. */
+  footer?: (index: number) => string;
+  /** A bar drawn quieter, such as today while it is not over. */
+  faint?: number;
+}
+
+/** Bars made of parts, such as a day's calories from protein, carbs and fat,
+ *  with an optional line over them. The axes are drawn: this chart is read, not
+ *  glanced at. */
+export function stackedBars(canvas: HTMLCanvasElement, c: Stacked): DrawnChart {
+  const o = options(c, true, true);
+  const line = c.line
+    ? [{ type: "line" as const, label: c.line.name, data: c.line.values, borderColor: chartInk, backgroundColor: chartInk, borderWidth: 2.5, pointRadius: 0, pointHoverRadius: 4, stack: "line", order: 0 }]
+    : [];
+  const bars = c.stacks.map((s) => ({
+    type: "bar" as const,
+    label: s.name,
+    data: s.values,
+    backgroundColor: (x: { dataIndex: number }) => (x.dataIndex === c.faint ? pastColor(s.color)() : dataColor(s.color)()),
+    stack: "bars",
+    order: 1,
+    categoryPercentage: 1,
+    barPercentage: 0.8,
+  }));
+  return new Chart(canvas, {
+    type: "bar",
+    data: { labels: c.labels, datasets: [...line, ...bars] as never },
+    options: {
+      ...o,
+      plugins: {
+        ...o.plugins,
+        tooltip: {
+          displayColors: true,
+          callbacks: {
+            title: (items) => (items[0] ? (c.heading?.(items[0].dataIndex) ?? items[0].label) : ""),
+            label: (item) => {
+              const stack = c.stacks.find((s) => s.name === item.dataset.label);
+              return stack ? ` ${stack.words(item.dataIndex)}` : ` ${item.dataset.label}: ${c.format(item.parsed.y ?? 0)}`;
+            },
+            footer: (items) => (items[0] && c.footer ? c.footer(items[0].dataIndex) : ""),
+          },
+        },
+      },
+      scales: {
+        x: { ...o.scales?.x, stacked: true },
+        y: { ...o.scales?.y, stacked: true },
+      },
+    },
+    plugins: [usualLine(c.usual ?? null)],
   });
 }
