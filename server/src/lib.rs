@@ -117,7 +117,9 @@ mod tests {
         assert_eq!(body["overdue"].as_array().unwrap().len(), 1);
         assert_eq!(body["overdue"][0]["id"], "a1");
         assert!(body["dueToday"].as_array().unwrap().is_empty());
-        assert!(body["nextMeeting"].is_null());
+        assert!(body["events"].as_array().unwrap().is_empty());
+        assert!(body["nextEvent"].is_null());
+        assert_eq!(body["waiting"], serde_json::json!({"receiptsToCheck": 0, "receiptsFailed": 0, "statements": 0}));
 
         handle.abort();
     }

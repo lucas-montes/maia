@@ -46,7 +46,7 @@ pub fn counts(conn: &Connection) -> Counts {
 
 /// The same rules as the desktop's lists: `receiptRow` in
 /// `lib/receiptProgress.ts` and "Awaiting approval" on the Statements page.
-fn waiting(conn: &Connection) -> Waiting {
+pub fn waiting(conn: &Connection) -> Waiting {
     let count = |sql: String| -> i64 { conn.query_row(&sql, [], |r| r.get(0)).unwrap_or(0) };
     let open = if column_exists(conn, "receipts", "confirmed_at") { "confirmed_at IS NULL" } else { "1" };
     // Status 4 is in the server's hands, whatever an earlier reading left.

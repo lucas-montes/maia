@@ -1,13 +1,15 @@
 //! `GET /agenda` -- what needs attention right now.
 //!
 //! Waybar's whole integration is one authenticated poll of this endpoint:
-//! overdue and due-today tasks, plus the next upcoming "meeting" (there is no
-//! calendar sync yet, so a time-blocked task -- one with `start_time_minutes`
-//! set -- stands in for it). Nothing here mutates state; the due-task
-//! notifier in [`crate::notifier`] is the only thing that writes
+//! overdue and due-today tasks, today's events and the next one, and the
+//! receipts and statements waiting for the user. An event is a time-blocked
+//! task (`start_time_minutes` set) on its `date`; recurring series are not
+//! expanded here, only rows that exist count. Nothing here mutates state; the
+//! due-task notifier in [`crate::notifier`] is the only thing that writes
 //! `tasks.notified_at`.
 
 use axum::{extract::State, response::IntoResponse, Json};
+use maia_read::dashboard::{waiting, Waiting};
 use rusqlite::Connection;
 use serde::Serialize;
 
@@ -28,22 +30,40 @@ pub struct AgendaTask {
     pub due_time_minutes: Option<i64>,
 }
 
-#[derive(Debug, Serialize, PartialEq)]
-pub struct NextMeeting {
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgendaEvent {
     pub id: String,
     pub title: String,
+    /// Local midnight of its day, epoch ms.
     pub date: i64,
-    #[serde(rename = "startTimeMinutes")]
     pub start_time_minutes: i64,
+    pub end_time_minutes: Option<i64>,
+}
+
+impl AgendaEvent {
+    fn start_ms(&self) -> i64 {
+        self.date + self.start_time_minutes * 60_000
+    }
+
+    /// Without an end time, an event is over once it has started.
+    fn end_ms(&self) -> i64 {
+        self.date + self.end_time_minutes.unwrap_or(self.start_time_minutes) * 60_000
+    }
 }
 
 #[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct AgendaResponse {
     pub overdue: Vec<AgendaTask>,
-    #[serde(rename = "dueToday")]
     pub due_today: Vec<AgendaTask>,
-    #[serde(rename = "nextMeeting")]
-    pub next_meeting: Option<NextMeeting>,
+    /// Today's events that have not ended, by start.
+    pub events: Vec<AgendaEvent>,
+    /// The first event that has not ended, on any day; it may be in progress.
+    pub next_event: Option<AgendaEvent>,
+    /// The Overview's "waiting for you": receipts to check or that failed,
+    /// statements to import.
+    pub waiting: Waiting,
 }
 
 pub async fn get_agenda(State(state): State<AppState>) -> impl IntoResponse {
@@ -123,50 +143,42 @@ pub(crate) fn build_agenda(conn: &Connection, now_ms: i64) -> AgendaResponse {
     overdue.sort_by_key(|t| due_instant_ms(t.due_date, t.due_time_minutes));
     due_today.sort_by_key(|t| due_instant_ms(t.due_date, t.due_time_minutes));
 
-    let next_meeting = find_next_meeting(conn, now_ms);
+    let upcoming = upcoming_events(conn, now_ms);
+    let events = upcoming.iter().filter(|e| e.date >= day_start && e.date < day_end).cloned().collect();
 
     AgendaResponse {
         overdue,
         due_today,
-        next_meeting,
+        events,
+        next_event: upcoming.into_iter().next(),
+        waiting: waiting(conn),
     }
 }
 
-/// Earliest not-done, time-blocked task starting at or after `now_ms`.
-///
-/// Approximates "next meeting" until real calendar sync exists: any task
-/// with `start_time_minutes` set is treated as a meeting-shaped block on its
-/// `date`.
-fn find_next_meeting(conn: &Connection, now_ms: i64) -> Option<NextMeeting> {
+/// Not-done, time-blocked tasks that have not ended at `now_ms`, by start.
+fn upcoming_events(conn: &Connection, now_ms: i64) -> Vec<AgendaEvent> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, title, date, start_time_minutes FROM tasks \
+            "SELECT id, title, date, start_time_minutes, end_time_minutes FROM tasks \
              WHERE start_time_minutes IS NOT NULL AND done = 0 AND deleted_at IS NULL",
         )
         .unwrap();
-    let rows: Vec<(String, String, i64, i64)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
-        .unwrap()
-        .filter_map(|r| r.ok())
-        .collect();
-
-    rows.into_iter()
-        .filter_map(|(id, title, date, start_time_minutes)| {
-            let start = date + start_time_minutes * 60_000;
-            (start >= now_ms).then(|| {
-                (
-                    start,
-                    NextMeeting {
-                        id,
-                        title,
-                        date,
-                        start_time_minutes,
-                    },
-                )
+    let mut events: Vec<AgendaEvent> = stmt
+        .query_map([], |r| {
+            Ok(AgendaEvent {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                date: r.get(2)?,
+                start_time_minutes: r.get(3)?,
+                end_time_minutes: r.get(4)?,
             })
         })
-        .min_by_key(|(start, _)| *start)
-        .map(|(_, meeting)| meeting)
+        .unwrap()
+        .filter_map(|r| r.ok())
+        .filter(|e| e.end_ms() >= now_ms)
+        .collect();
+    events.sort_by_key(AgendaEvent::start_ms);
+    events
 }
 
 #[cfg(test)]
@@ -286,25 +298,42 @@ mod tests {
         let agenda = build_agenda(&conn, 1_800_000_000_000);
         assert!(agenda.overdue.is_empty());
         assert!(agenda.due_today.is_empty());
-        assert!(agenda.next_meeting.is_none());
+        assert!(agenda.events.is_empty());
+        assert!(agenda.next_event.is_none());
+        assert_eq!(agenda.waiting, Waiting::default());
+    }
+
+    fn insert_event(conn: &Connection, id: &str, date: i64, start: i64, end: Option<i64>, done: i64) {
+        insert_task(conn, id, id, None, None, date, Some(start), done);
+        conn.execute("UPDATE tasks SET end_time_minutes = ?2 WHERE id = ?1", params![id, end]).unwrap();
     }
 
     #[test]
-    fn next_meeting_picks_the_earliest_upcoming_time_blocked_task() {
+    fn events_are_todays_not_ended_and_next_event_may_be_in_progress() {
         let conn = conn_with_tasks();
-        let now_ms: i64 = 1_800_000_000_000;
-        let today_start = local_day_start_ms(now_ms);
+        let today_start = local_day_start_ms(1_800_000_000_000);
+        let now_ms = today_start + 13 * 60 * 60 * 1000; // 13:00
 
-        // A past time-blocked task must not be picked.
-        insert_task(&conn, "past", "Already happened", None, None, today_start, Some(0), 0);
-        // Two upcoming candidates; the earlier one wins.
-        insert_task(&conn, "later", "Later meeting", None, None, today_start, Some(20 * 60), 0);
-        insert_task(&conn, "sooner", "Sooner meeting", None, None, today_start, Some(14 * 60), 0);
-        // A done task is never picked even if it is time-blocked and upcoming.
-        insert_task(&conn, "done", "Done meeting", None, None, today_start, Some(10 * 60), 1);
+        // Ended: 9:00-10:00, and 12:00 with no end (over once started).
+        insert_event(&conn, "ended", today_start, 9 * 60, Some(10 * 60), 0);
+        insert_event(&conn, "no-end", today_start, 12 * 60, None, 0);
+        // In progress: 12:30-14:00.
+        insert_event(&conn, "now", today_start, 12 * 60 + 30, Some(14 * 60), 0);
+        // Later today, inserted out of order.
+        insert_event(&conn, "evening", today_start, 20 * 60, None, 0);
+        insert_event(&conn, "afternoon", today_start, 15 * 60, Some(16 * 60), 0);
+        // Done, and tomorrow.
+        insert_event(&conn, "done", today_start, 14 * 60, None, 1);
+        insert_event(&conn, "tomorrow", today_start + DAY_MS, 9 * 60, None, 0);
 
-        let agenda = build_agenda(&conn, today_start + 13 * 60 * 60 * 1000);
-        let meeting = agenda.next_meeting.expect("expected a next meeting");
-        assert_eq!(meeting.id, "sooner");
+        let agenda = build_agenda(&conn, now_ms);
+        let ids: Vec<&str> = agenda.events.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, vec!["now", "afternoon", "evening"]);
+        assert_eq!(agenda.next_event.unwrap().id, "now");
+
+        // Once today's are over, the next event is tomorrow's.
+        let agenda = build_agenda(&conn, today_start + 21 * 60 * 60 * 1000);
+        assert!(agenda.events.is_empty());
+        assert_eq!(agenda.next_event.unwrap().id, "tomorrow");
     }
 }
