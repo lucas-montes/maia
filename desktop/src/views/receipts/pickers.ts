@@ -1,9 +1,12 @@
-import { api, isEnvelopeFailure, unwrapList, type FinanceTransaction, type MatchingLine, type MatchingPage, type StoreDetails } from "../../lib/api";
-import { rankCandidates } from "../../lib/receiptCandidates";
+import { api, isEnvelopeFailure, unwrapList, type FinanceAccount, type FinanceTransaction, type MatchingLine, type MatchingPage, type StoreDetails } from "../../lib/api";
+import { escapeHtml } from "../../lib/dom";
+import { searchPayments, shopWords, type PaymentFilters } from "../../lib/receiptCandidates";
+import type { Reading } from "../../lib/receiptReading";
 import { ingredientsAtom } from "../../lib/stores";
 import { transactionLabel } from "../../lib/transactionLabel";
 import { matches } from "../../ui/listState";
-import { askFields, pickOne } from "../../ui/picker";
+import { button } from "../../ui/parts";
+import { askFields, openDialog, pickOne, type PickMore } from "../../ui/picker";
 import { money } from "./list";
 
 /* Choosing the shop, the payment and the ingredients of a receipt. */
@@ -45,36 +48,102 @@ export async function pickStore(page: MatchingPage): Promise<string | null> {
   return picked?.id ?? null;
 }
 
-export async function pickTransaction(page: MatchingPage): Promise<string | null> {
-  const ledger = await listOf<FinanceTransaction>(api.listTransactions());
-  const label = (t: FinanceTransaction): string => `${transactionLabel(t)} ${t.note ?? ""} ${t.category ?? ""} ${t.accountName ?? ""} ${money(t.amount)}`;
-  // The server's candidates first; a search reaches every transaction.
-  const offered = page.transactionCandidates.filter((c) => !c.rejected).flatMap((c) => ledger.find((t) => t.id === c.transactionId) ?? []);
-  const picked = await pickOne(
-    "Which transaction paid for this receipt?",
-    "The likely ones are shown first. Search to see all of them.",
-    (search) =>
-      (search ? rankCandidates(ledger, { id: page.receiptId, total: null, currency: null, date: Date.now() }, search, label).slice(0, 50) : offered).map((t) => ({
-        id: t.id,
-        title: transactionLabel(t),
-        detail: [t.accountName, new Date(t.date).toLocaleDateString()].filter(Boolean).join(", "),
-        side: money(t.amount, t.currencyCode),
-        current: t.id === page.transactionId,
-      })),
-    "None is likely. Search for it.",
+/** Finds the transaction that paid for the receipt: filters for the amount,
+ *  the days around it, the account and words of its description, and for each
+ *  row why it fits. Rows another receipt holds are shown but cannot be picked. */
+export async function findPayment(page: MatchingPage, reading: Reading | null, receiptDay: number): Promise<string | null> {
+  const [ledger, accounts] = await Promise.all([listOf<FinanceTransaction>(api.listTransactions()), listOf<FinanceAccount>(api.listAccounts())]);
+  const clues = {
+    id: page.receiptId,
+    total: reading?.total ?? null,
+    currency: reading?.currency ?? null,
+    date: receiptDay,
+    shop: shopWords(page.store?.name, page.store?.brand, reading?.merchant, reading?.brand),
+    cardLast4: reading?.cardLast4 ?? null,
+  };
+  const label = (t: FinanceTransaction): string => `${transactionLabel(t)} ${t.note ?? ""} ${t.category ?? ""} ${t.accountName ?? ""}`;
+  const filters: PaymentFilters = { text: "", amount: clues.total === null ? "any" : "near", days: 7, account: "" };
+  const choice = (name: string, options: [string, string][], chosen: string, words: string): string =>
+    `<span class="rv-switch" role="group" aria-label="${escapeHtml(words)}"><small>${escapeHtml(words)}</small>${options.map(([v, w]) => `<button type="button" data-filter="${name}" data-value="${v}" aria-pressed="${v === chosen}">${escapeHtml(w)}</button>`).join("")}</span>`;
+  const said = [reading?.merchant, reading?.total === null || reading?.total === undefined ? "" : money(reading.total, reading.currency), new Date(receiptDay).toLocaleDateString(), reading?.cardLast4 ? `card ·${reading.cardLast4}` : ""].filter(Boolean).join(" · ");
+  const { dialog, close, onCancel } = openDialog(
+    `<header><div><h2>Which payment is this receipt?</h2><p>${escapeHtml(said)}. Loosen the filters until it shows up.</p></div>${button({ label: "Cancel", action: "cancel" })}</header>
+    <div class="rv-pay-filters">
+      <input class="ui-field" type="search" placeholder="Words of the description" aria-label="Words of the description" />
+      <span data-slot="amount"></span><span data-slot="days"></span>
+      <select class="ui-field" aria-label="Account"><option value="">All accounts</option>${accounts.map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.name)}</option>`).join("")}</select>
+    </div>
+    <div class="rv-pay" role="list"></div>
+    <small>Nothing fits? Its statement may not be imported yet: the rules link it when it is. Leaving it open is fine.</small>`,
+    "Find the payment",
   );
-  return picked?.id ?? null;
+  const search = dialog.querySelector("input[type='search']") as HTMLInputElement;
+  const account = dialog.querySelector("select") as HTMLSelectElement;
+  const list = dialog.querySelector(".rv-pay") as HTMLElement;
+  const paint = (): void => {
+    (dialog.querySelector("[data-slot='amount']") as HTMLElement).innerHTML = choice("amount", [["exact", "exact"], ["near", "±1"], ["any", "any"]], filters.amount, "Amount");
+    (dialog.querySelector("[data-slot='days']") as HTMLElement).innerHTML = choice("days", [["7", "±7 days"], ["30", "±30"], ["", "any"]], filters.days === null ? "" : String(filters.days), "Days");
+    const rows = searchPayments(ledger, clues, filters, label).slice(0, 80);
+    list.innerHTML = rows.length
+      ? rows
+          .map(
+            (r) => `<button type="button" role="listitem" data-pick="${escapeHtml(r.t.id)}"${r.taken ? " disabled" : ""}${r.t.id === page.transactionId ? ` aria-current="true"` : ""}>
+              <span>${escapeHtml(new Date(r.t.date).toLocaleDateString(undefined, { day: "numeric", month: "short" }))}</span>
+              <span class="rv-pay-what">${escapeHtml(transactionLabel(r.t))}</span>
+              <span>${escapeHtml(r.t.accountName ?? "")}</span>
+              <span class="ui-number">${escapeHtml(money(r.t.amount, r.t.currencyCode))}</span>
+              <span class="rv-reasons">${r.taken ? "<small>the payment of another receipt</small>" : r.reasons.map((x) => `<span class="${x.good ? "is-good" : ""}">${escapeHtml(x.words)}</span>`).join("")}</span>
+            </button>`,
+          )
+          .join("")
+      : `<p>Nothing with these filters.</p>`;
+  };
+  return new Promise((resolve) => {
+    const done = (id: string | null): void => {
+      close();
+      resolve(id);
+    };
+    onCancel(() => done(null));
+    search.addEventListener("input", () => {
+      filters.text = search.value;
+      paint();
+    });
+    account.addEventListener("change", () => {
+      filters.account = account.value;
+      paint();
+    });
+    dialog.addEventListener("click", (event) => {
+      const target = event.target as HTMLElement;
+      const filter = target.closest<HTMLElement>("[data-filter]");
+      if (filter) {
+        const v = filter.dataset.value ?? "";
+        if (filter.dataset.filter === "amount") filters.amount = v as PaymentFilters["amount"];
+        else filters.days = v ? Number(v) : null;
+        paint();
+        return;
+      }
+      const id = target.closest<HTMLButtonElement>("[data-pick]:enabled")?.dataset.pick;
+      if (id) done(id);
+    });
+    paint();
+    search.focus();
+  });
 }
 
 const WEIGHED = ["kg", "g", "l", "ml"];
 
-export async function pickIngredient(line: MatchingLine): Promise<{ id: string; packageGrams?: number } | null> {
+/** What the ingredient picker answers: an ingredient, or another way to settle the line. */
+export type LineChoice = { id: string; packageGrams?: number } | { other: string };
+
+/** Picks the ingredient a line is. `more` adds other answers, such as a new
+ *  ingredient or not food; `step` says where a walk through the lines is. */
+export async function pickIngredient(line: MatchingLine, more: PickMore[] = [], step = ""): Promise<LineChoice | null> {
   const all = await loadIngredients();
   const likely = new Set(line.candidates.map((c) => c.id));
   const weighed = WEIGHED.includes(line.unit ?? "");
   const picked = await pickOne<number | undefined>(
     `What is “${line.name}”?`,
-    `${money(line.price, line.currency)}. Its price is kept for the ingredient, and the shop learns the name.`,
+    `${step ? `${step}. ` : ""}${money(line.price, line.currency)}. Its price is kept for the ingredient, and the shop learns the name.`,
     (search) =>
       all
         .filter((i) => !i.is_archived && (!search || matches(`${i.name} ${i.brand ?? ""}`, search)))
@@ -91,8 +160,33 @@ export async function pickIngredient(line: MatchingLine): Promise<{ id: string; 
             return grams > 0 ? grams : undefined;
           },
         },
+    more,
   );
-  return picked && { id: picked.id, ...(picked.extra ? { packageGrams: picked.extra } : {}) };
+  if (!picked) return null;
+  if (picked.id.startsWith("@")) return { other: picked.id.slice(1) };
+  return { id: picked.id, ...(picked.extra ? { packageGrams: picked.extra } : {}) };
+}
+
+/** The categories a product that is not food can have. */
+export const NOT_FOOD: [string, string][] = [
+  ["household", "Household"],
+  ["hygiene", "Hygiene"],
+  ["other", "Other"],
+];
+
+/** Asks what kind of thing a product that is not food is; null when closed. */
+export async function askNotFood(name: string): Promise<string | null> {
+  let category: string | null = null;
+  await askFields(
+    "Not food",
+    `“${name}” needs no ingredient. Every line of this product, on every receipt, counts as settled.`,
+    [{ name: "category", label: "It is", type: "select", value: "household", options: NOT_FOOD, required: true }],
+    "Save",
+    async (v) => {
+      category = String(v.category);
+    },
+  );
+  return category;
 }
 
 /** Creates an ingredient from the few values it cannot do without, and returns its id. */

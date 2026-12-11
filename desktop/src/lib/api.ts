@@ -1726,26 +1726,6 @@ export interface MatchingPage {
   effects: ReceiptEffect[];
 }
 
-export interface AiProposals {
-  store: {
-    storeId: string | null;
-    newName: string | null;
-    brand: string | null;
-    country: string | null;
-    confidence: number;
-    reason: string;
-  } | null;
-  transaction: { transactionId: string | null; confidence: number; reason: string } | null;
-  lines: {
-    line: number;
-    ingredientId: string | null;
-    newIngredientName: string | null;
-    notAProduct: boolean;
-    confidence: number;
-    reason: string;
-  }[];
-}
-
 /** One model call made to read a statement PDF (`maia::statement_readings`). */
 export interface StatementReading {
   id: string;

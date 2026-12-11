@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { changed, chosenSum, compare, droppedLines, likeness, merged, pair, type Column } from "./receiptCompare";
+import { describe, expect, it, it as test } from "vitest";
+import { changed, chosenSum, compare, droppedLines, fromJsonText, likeness, merged, pair, withTyped, type Column } from "./receiptCompare";
 
 const item = (name: string, price: number, extra: Record<string, unknown> = {}) => ({ name, price, currency: "EUR", ...extra });
 
@@ -105,5 +105,24 @@ describe("merging", () => {
     expect(changed(cmp)).toBe(false);
     cmp.items[2].pick = 1;
     expect(changed(cmp)).toBe(true);
+  });
+});
+
+describe("fixing the final by hand", () => {
+  test("typed values replace the field; empty clears; numbers stay numbers", () => {
+    expect(withTyped({ total: 1, receipt_number: null, city: "Zagreb" }, { total: "12,85", receipt_number: "4418", city: " " })).toEqual({ reading: { total: 12.85, receipt_number: "4418", city: null } });
+    expect(withTyped({}, { total: "abc" })).toEqual({ error: "Total: “abc” is not a number" });
+  });
+
+  test("JSON text keeps each line on the base line it was", () => {
+    const base = JSON.stringify({ items: [{ name: "KRUH", price: 1.29 }, { name: "JOGURT GRCKI 4OOG", price: 0.99 }, { name: "BANANE", price: 1.71 }] });
+    const text = JSON.stringify({ items: [{ name: "JOGURT GRCKI 400G", price: 0.99 }, { name: "BANANE", price: 1.71 }, { name: "NEW", price: 2 }] });
+    const out = fromJsonText(base, text);
+    expect("from" in out && out.from).toEqual([1, 2, null]);
+  });
+
+  test("says what is wrong with the text", () => {
+    expect(fromJsonText("{}", "{")).toMatchObject({ error: expect.stringContaining("Not JSON") });
+    expect(fromJsonText("{}", "[]")).toEqual({ error: "The reading must be one JSON object" });
   });
 });

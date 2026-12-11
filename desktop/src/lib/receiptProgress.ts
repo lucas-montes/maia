@@ -26,7 +26,24 @@ export interface ReceiptRow {
   ready: boolean;
   /** Confirmed, but still without a transaction or with products to identify. */
   leftOpen: number;
+  /** What is wrong or open, as keys of `ISSUES`, for the Issue filter. */
+  issues: string[];
 }
+
+/** Every issue a row can have, for the Issue filter: failed checks first. */
+export const ISSUES: [key: string, words: string][] = [
+  ["lines_total", "Total is off"],
+  ["line_prices", "Line prices are off"],
+  ["vat", "VAT is off"],
+  ["date", "Date looks wrong"],
+  ["tax_id", "Tax number is wrong"],
+  ["check", "Another check failed"],
+  ["store", "Unknown store"],
+  ["transaction", "No transaction"],
+  ["lines", "Lines unmatched"],
+  ["products", "Products to identify"],
+  ["unread", "Could not be read"],
+];
 
 const CHECK_SHORT: Record<string, string> = {
   lines_total: "Total is off",
@@ -63,6 +80,7 @@ export function receiptRow(r: Receipt, progress: ReceiptProgress | null): Receip
     action: null,
     ready: false,
     leftOpen: 0,
+    issues: [],
     ...more,
   });
 
@@ -84,6 +102,7 @@ export function receiptRow(r: Receipt, progress: ReceiptProgress | null): Receip
       ].join(" · "),
       action: products ? "check" : null,
       leftOpen: open.length,
+      issues: [...(noTransaction ? ["transaction"] : []), ...(products ? ["products"] : [])],
     });
   }
   if (r.uploadStatus === 4) {
@@ -106,6 +125,7 @@ export function receiptRow(r: Receipt, progress: ReceiptProgress | null): Receip
       return row("failed", [stored ? "done" : "bad", stored ? "bad" : "todo", "todo", "todo"], stored ? "Could not be read" : "Upload failed", {
         detail: r.parseError ?? "",
         action: stored ? "read" : null,
+        issues: ["unread"],
       });
     }
     if (stored) return row("waiting", ["done", "todo", "todo", "todo"], "Not read yet", { action: "read" });
@@ -117,6 +137,8 @@ export function receiptRow(r: Receipt, progress: ReceiptProgress | null): Receip
   const review = progress?.review[r.id];
   const failed = review?.failedChecks ?? [];
   const unmatched = review?.unmatchedLines ?? 0;
+  const noStore = !r.storeId;
+  const noTransaction = !r.transactionId && !paidInCash(r.parsedJson);
   const open = [
     ...(r.storeId ? [] : ["Unknown store"]),
     ...(r.transactionId || paidInCash(r.parsedJson) ? [] : ["No transaction"]),
@@ -133,6 +155,7 @@ export function receiptRow(r: Receipt, progress: ReceiptProgress | null): Receip
       detail: [...failedChecks(failed), ...open].join(" · "),
       action: ready ? "confirm" : "check",
       ready,
+      issues: [...failed.map((c) => (CHECK_SHORT[c.name] ? c.name : "check")), ...(noStore ? ["store"] : []), ...(noTransaction ? ["transaction"] : []), ...(unmatched ? ["lines"] : [])],
     },
   );
 }

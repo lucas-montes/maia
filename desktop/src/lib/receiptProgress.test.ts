@@ -86,3 +86,24 @@ test("rows go from what needs you to what is done", () => {
 test("ordinals", () => {
   expect([1, 2, 3, 4, 11, 12, 21, 112].map(ordinal)).toEqual(["1st", "2nd", "3rd", "4th", "11th", "12th", "21st", "112th"]);
 });
+
+describe("a row's issues", () => {
+  test("are the failed checks and what is open, as keys", () => {
+    const row = receiptRow(
+      receipt({ transactionId: null, storeId: null }),
+      progress({ review: { r1: { failedChecks: [{ name: "lines_total", status: "failed", detail: "" }, { name: "odd", status: "failed", detail: "" }], unmatchedLines: 2 } } }),
+    );
+    expect(row.issues).toEqual(["lines_total", "check", "store", "transaction", "lines"]);
+  });
+
+  test("a cash receipt misses no transaction", () => {
+    const cash = JSON.stringify({ merchant: "Lidl", date: "2026-12-01", total: 1, currency: "EUR", payment_method: "cash", items: [] });
+    expect(receiptRow(receipt({ transactionId: null, parsedJson: cash }), progress()).issues).toEqual([]);
+  });
+
+  test("a receipt that could not be read, and a confirmed one left open", () => {
+    expect(receiptRow(receipt({ ...unread, uploadStatus: 3, parseError: "timeout" }), progress()).issues).toEqual(["unread"]);
+    const confirmed = receipt({ confirmedAt: 5, transactionId: null });
+    expect(receiptRow(confirmed, progress({ stillOpen: { r1: { transaction: true, products: 2 } } })).issues).toEqual(["transaction", "products"]);
+  });
+});

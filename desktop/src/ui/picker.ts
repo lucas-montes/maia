@@ -14,7 +14,7 @@ export interface PickRow {
   current?: boolean;
 }
 
-function open(html: string, label: string): { dialog: HTMLElement; close: () => void; onCancel: (f: () => void) => void } {
+export function openDialog(html: string, label: string): { dialog: HTMLElement; close: () => void; onCancel: (f: () => void) => void } {
   const before = document.activeElement as HTMLElement | null;
   const dialog = el(`<dialog class="modal modal-open" aria-label="${escapeHtml(label)}"><div class="modal-box rv-pop">${html}</div></dialog>`);
   let cancelled = (): void => {};
@@ -42,21 +42,32 @@ function open(html: string, label: string): { dialog: HTMLElement; close: () => 
   };
 }
 
+/** A choice offered under the list besides picking a row; picking it answers
+ *  `{ id: "@" + key }`. `key` is also its shortcut, with Alt, when it is one letter. */
+export interface PickMore {
+  key: string;
+  label: string;
+  hint?: string;
+}
+
 /** Lets the user search and choose one; null when they close it. `extra` is HTML
- *  under the search, such as a field that goes with the choice. */
+ *  under the search, such as a field that goes with the choice; `more`, other
+ *  answers than a row (a new one, none at all). */
 export function pickOne<T = string>(
   title: string,
   hint: string,
   rows: (search: string) => PickRow[],
   empty: string,
   extra?: { html: string; read: (dialog: HTMLElement) => T },
+  more: PickMore[] = [],
 ): Promise<{ id: string; extra: T | undefined } | null> {
   return new Promise((resolve) => {
-    const { dialog, close, onCancel } = open(
+    const { dialog, close, onCancel } = openDialog(
       `<header><div><h2>${escapeHtml(title)}</h2><p>${escapeHtml(hint)}</p></div>${button({ label: "Cancel", action: "cancel" })}</header>
       <input class="ui-field" type="search" placeholder="Search" aria-label="Search" />
       ${extra?.html ?? ""}
-      <div class="rv-picks"></div>`,
+      <div class="rv-picks"></div>
+      ${more.length ? `<div class="rv-pick-more">${more.map((m) => `<button type="button" class="ui-button" data-more="${escapeHtml(m.key)}"${m.hint ? ` title="${escapeHtml(m.hint)}"` : ""}>${m.key.length === 1 ? `<kbd>Alt ${escapeHtml(m.key.toUpperCase())}</kbd> ` : ""}${escapeHtml(m.label)}</button>`).join("")}</div>` : ""}`,
       title,
     );
     const search = dialog.querySelector("input[type='search']") as HTMLInputElement;
@@ -75,7 +86,18 @@ export function pickOne<T = string>(
     };
     onCancel(() => done(null));
     search.addEventListener("input", paint);
+    dialog.addEventListener("click", (event) => {
+      const key = (event.target as HTMLElement).closest<HTMLElement>("[data-more]")?.dataset.more;
+      if (key) done({ id: `@${key}`, extra: undefined });
+    });
     dialog.addEventListener("keydown", (event) => {
+      // Alt and the letter, so typing in the search is never taken for one.
+      const letter = event.altKey && more.find((m) => m.key.length === 1 && `Key${m.key.toUpperCase()}` === event.code);
+      if (letter) {
+        event.preventDefault();
+        done({ id: `@${letter.key}`, extra: undefined });
+        return;
+      }
       const picks = [...list.querySelectorAll<HTMLElement>("[data-pick]")];
       const at = picks.indexOf(document.activeElement as HTMLElement);
       if (event.key === "Enter" && event.target === search && picks[0]) {
@@ -98,7 +120,7 @@ export function pickOne<T = string>(
 /** A small form; resolves once `save` took the values, or with false when closed. */
 export function askFields(title: string, hint: string, fields: Field[], label: string, save: (values: Values) => Promise<unknown>): Promise<boolean> {
   return new Promise((resolve) => {
-    const { dialog, close, onCancel } = open(
+    const { dialog, close, onCancel } = openDialog(
       `<form novalidate><header><div><h2>${escapeHtml(title)}</h2><p>${escapeHtml(hint)}</p></div></header>
       <div class="ui-form">${fieldsHtml(fields)}</div><p class="ui-error" data-slot="failed"></p>
       <div class="ui-actions">${button({ label: "Cancel", action: "cancel" })}${button({ label, kind: "main", submit: true })}</div></form>`,

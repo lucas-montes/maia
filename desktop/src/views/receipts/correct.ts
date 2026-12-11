@@ -1,7 +1,6 @@
 import { api } from "../../lib/api";
 import { escapeHtml } from "../../lib/dom";
-import { correctionOf, draftOf, emptyLine, KINDS, sums, UNITS, type Draft } from "../../lib/receiptEdit";
-import { button } from "../../ui/parts";
+import { correctionOf, draftOf, KINDS, sums, UNITS, type Draft } from "../../lib/receiptEdit";
 
 /* Correcting what was read: one line where it stands, or the whole reading. Both are
    the same draft, sent whole; the server works out what follows from it. */
@@ -56,6 +55,9 @@ function select(path: string, value: string, options: [string, string][], label:
 
 const same = (values: string[]): [string, string][] => values.map((v) => [v, v]);
 
+/** What a line is, as the form says it. */
+export const KIND_WORDS: Record<string, string> = { product: "something sold", deposit: "a deposit", bag: "a bag", fee: "a fee", other: "something else" };
+
 /** The fields of line `i` of the draft. */
 export function lineFields(draft: Draft, i: number): string {
   const l = draft.lines[i];
@@ -67,7 +69,7 @@ export function lineFields(draft: Draft, i: number): string {
     input(at("unitPrice"), l.unitPrice, "Unit price") +
     input(at("discount"), l.discount, "Discount") +
     input(at("price"), l.price, "Price") +
-    select(at("kind"), l.kind, same(KINDS), "Kind")
+    select(at("kind"), l.kind, KINDS.map((k): [string, string] => [k, KIND_WORDS[k] ?? k]), "This line is")
   );
 }
 
@@ -77,32 +79,4 @@ export function sumHtml(draft: Draft): string {
   return s.agree
     ? `<span class="ui-state-done">The lines add up to the total, ${s.total.toFixed(2)}</span>`
     : `<span class="ui-state-waiting">The lines make ${s.lines.toFixed(2)}, the total is ${s.total.toFixed(2)}</span>`;
-}
-
-/** The whole reading as a form. Save and Cancel are at the top of the page. */
-export function readingForm(draft: Draft): string {
-  return `<div class="rv-form">
-    <h2>The receipt</h2>
-    <div class="rv-edit">${input("merchant", draft.merchant, "Shop's legal name")}${input("brand", draft.brand, "Brand")}${input("country", draft.country, "Country")}${input("day", draft.day, "Date", "date")}</div>
-    <div class="rv-edit">${input("taxId", draft.taxId, "Tax number")}${select("taxIdKind", draft.taxIdKind, [["", "Not printed"], ["oib", "OIB"], ["siret", "SIRET"], ["siren", "SIREN"], ["vat", "VAT"], ["other", "Other"]], "Kind of number")}</div>
-    <div class="rv-edit">${input("total", draft.total, "Total")}${input("currency", draft.currency, "Currency")}${select("paymentMethod", draft.paymentMethod, [["", "Not printed"], ["card", "Card"], ["cash", "Cash"], ["other", "Other"]], "Paid by")}${input("cardLast4", draft.cardLast4, "Card's last 4 digits")}</div>
-    <h2>Lines</h2>
-    ${draft.lines.map((_, i) => `<div class="rv-edit">${lineFields(draft, i)}${button({ label: "Remove", kind: "danger", action: "remove-line", data: { i: String(i) } })}</div>`).join("")}
-    <div class="ui-actions">${button({ label: "Add a line", action: "add-line" })}</div>
-    <h2>Discounts on the whole receipt</h2>
-    ${draft.discounts.map((d, i) => `<div class="rv-edit">${input(`discounts.${i}.description`, d.description, "Discount")}${input(`discounts.${i}.amount`, d.amount, "Amount taken off")}${button({ label: "Remove", kind: "danger", action: "remove-discount", data: { i: String(i) } })}</div>`).join("")}
-    <div class="ui-actions">${button({ label: "Add a discount", action: "add-discount" })}</div>
-    <p class="rv-sum" data-slot="sum" aria-live="polite">${sumHtml(draft)}</p>
-    <p class="ui-note">Prices, the shop and an automatic payment follow what you change. Your own choices stay.</p>
-  </div>`;
-}
-
-/** The form's own buttons; true when the form has to be drawn again. */
-export function editRows(draft: Draft, action: string, i: number): boolean {
-  if (action === "add-line") draft.lines.push(emptyLine());
-  else if (action === "remove-line") draft.lines.splice(i, 1);
-  else if (action === "add-discount") draft.discounts.push({ description: "", amount: "" });
-  else if (action === "remove-discount") draft.discounts.splice(i, 1);
-  else return false;
-  return true;
 }

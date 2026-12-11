@@ -99,14 +99,20 @@ stored: it is derived on read.
 ## The desktop
 
 - **Products** (`views/products.ts`, Food group): paged list, opens on "Needs
-  you"; filters by state (needs you, linked, ignored), shop and category.
+  you"; filters by state (needs you, could know more, complete, linked,
+  ignored), shop, category and what is missing. A **Missing** column
+  (`productMissing` in `lib/products.ts`) says what it lacks: needed first (a
+  category; an ingredient for food and drink), then nice to know (brand,
+  barcode, package size for food and drink). Products hold no nutrition; an
+  ingredient is only ever made by hand.
 - **Product page** (`views/product.ts`): state and buttons on top (see
   [matching.md](matching.md#buttons)), the product's values, "Printed as", the
   lines it was seen on (linking to their receipts) and "Where each value came
   from". Wording in `lib/products.ts`.
 - **Receipt page:** each line names its product after the printed name ("needs
-  a category", "needs an ingredient", or "product") and links to it. A cash
-  reading says there is no transaction to wait for.
+  a category", "needs an ingredient", or "product") and links to it. A line
+  whose product is not food reads "Not food" and is settled; "Not food" on a
+  line sets the product's category (`PUT /products/:id`).
 - **Receipt list:** confirmed receipts with something open read "Confirmed, 2
   products to identify" or "Confirmed, 2 open" and are under the stage "Still
   open".

@@ -242,3 +242,43 @@ export function changed(cmp: Comparison): boolean {
     )
   );
 }
+
+/** Fields kept as numbers; every other field is text. */
+const NUMERIC = new Set(["subtotal", "total"]);
+
+/** The reading with the values typed into the final, by field key. An empty
+ *  value clears the field; a number field that is not a number is an error. */
+export function withTyped(reading: Raw, typed: Record<string, string>): { reading: Raw } | { error: string } {
+  const out: Raw = { ...reading };
+  for (const [key, value] of Object.entries(typed)) {
+    const t = value.trim();
+    if (!NUMERIC.has(key)) {
+      out[key] = t || null;
+      continue;
+    }
+    const n = Number(t.replace(",", "."));
+    if (t && !Number.isFinite(n)) return { error: `${FIELDS.find(([k]) => k === key)?.[1] ?? key}: “${t}” is not a number` };
+    out[key] = t ? n : null;
+  }
+  return { reading: out };
+}
+
+/** A final reading typed as JSON, as a correction of `base`: each of its lines
+ *  paired with the base line it most likely was, so matched lines keep their
+ *  ingredient. */
+export function fromJsonText(base: string, text: string): { reading: Raw; from: (number | null)[] } | { error: string } {
+  let reading: unknown;
+  try {
+    reading = JSON.parse(text);
+  } catch (e) {
+    return { error: `Not JSON: ${(e as Error).message}` };
+  }
+  if (!reading || typeof reading !== "object" || Array.isArray(reading)) return { error: "The reading must be one JSON object" };
+  const r = reading as Raw;
+  if (r.items !== undefined && !Array.isArray(r.items)) return { error: "“items” must be a list" };
+  const old = list(JSON.parse(base) as Raw, "items");
+  const mine = list(r, "items");
+  const rows = pairRows([old, mine], (a, b) => fit("items", a, b));
+  const from = mine.map((_, j) => rows.find((cells) => cells[1] === j)?.[0] ?? null);
+  return { reading: r, from };
+}

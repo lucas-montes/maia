@@ -15,7 +15,7 @@ full, with stores, lines and endpoints, are in [matching.md](matching.md).
 | 4 | Rules find the store, then the transaction, then price the lines | no | `matching/mod.rs` `run` |
 | 5 | Step 4 runs again for every read receipt after each statement import | no | `handlers/statements.rs` → `matching::run_all` |
 | 6 | "Improve with AI", on demand: proposals for what is still open | **yes**, task `receipt_matching` | `matching/assist.rs` |
-| 7 | "Compare readings", on demand: the user merges readings field by field and line by line | no | desktop `lib/receiptCompare.ts`, saved through `PUT /reading` |
+| 7 | Compare, on demand: the user fixes the final beside one model reading, field by field, line by line, or as JSON | no | desktop `lib/receiptCompare.ts`, saved through `PUT /reading` |
 
 Automatic matching never calls a model. A model only reads the picture, or
 makes proposals the user has to accept.
@@ -130,23 +130,25 @@ NeedsReview), not Failed.
 
 ## Comparing readings
 
-The receipt page offers "Compare readings" when there are two `ok` readings, or
-one and a correction. It loads `GET /receipt-pictures/:id/readings`, puts the
-current reading in the first column and every other distinct reading beside it
-(`desktop/src/lib/receiptCompare.ts`):
-- **Fields** that some reading has, one row each; the ones that agree are folded
-  away. Default: the current value, or the first non-empty one.
-- **Lines, VAT rows and discounts** are paired across readings: lines by price
-  and name likeness, VAT by rate, discounts by amount or description. A row only
-  another reading has goes after its neighbour and is left out until picked.
-  Each row: one reading's version, or "Leave out".
+The receipt page's Compare (Read ▾, or "Compare with models" over the final
+JSON) loads `GET /receipt-pictures/:id/readings` and puts the **final** (the
+current reading, the user's fixes included) beside one model reading, the
+newest `ok` one first, another chosen in a list (`desktop/src/views/receipts/compareView.ts`,
+`lib/receiptCompare.ts`):
+- **Fields** that either has, only those that differ unless asked; each final
+  value can be typed, or the model's taken across with ←.
+- **Lines, VAT rows and discounts** are paired: lines by price and name
+  likeness, VAT by rate, discounts by amount or description. Each differing row
+  can take the model's version (or leave it out, as the model did) or keep the
+  final's.
+- **JSON**: the final as text beside the model's JSON; its lines are paired
+  with the base's by the same likeness to build `from`.
 - A running sum of the lines kept less the discounts kept, against the total kept.
 
-"Save merge" sends the merged reading to `PUT /receipt-pictures/:id/reading` as
-a correction, against the current reading as `base`. A line paired with a line
-of the current reading keeps that line's place in `from`, so its ingredient stays
-matched; a line only another reading had is new. The page says how many matched
-lines a merge leaves out before saving.
+"Save final" sends the result to `PUT /receipt-pictures/:id/reading` as a
+correction, against the final as `base`. A line paired with a line of the
+base keeps that line's place in `from`, so its ingredient stays matched; a
+line the base did not have is new. The page says how many lines it leaves out.
 
 ## What is saved
 

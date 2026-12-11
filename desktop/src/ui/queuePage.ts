@@ -41,6 +41,9 @@ export interface QueuePage<T> {
   /** The steps each row goes through, for the status choice beside the search:
    *  a row's status is the last step it has done. `none` names a row with none. */
   status?: { names: readonly string[]; of: (row: T) => StepState[]; none?: string };
+  /** Keys a row can carry, such as what is wrong with it, for a filter beside the
+   *  search that shows the rows with any of the ticked ones. */
+  issues?: { label: string; names: [key: string, words: string][]; of: (row: T) => string[] };
   /** What each row can do next without opening it. */
   next: (row: T) => ButtonSpec | null;
   /** Rows that can be ticked, and what can be done to every ticked row at once.
@@ -97,7 +100,7 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
     <div class="ui-page">
       <header class="ui-head"><h1>${escapeHtml(page.title)}</h1><div class="ui-actions">${page.actions.map(button).join("")}</div></header>
       <div data-slot="banner"></div>
-      <div class="ui-filters"><div class="rv-stages" data-slot="stages" role="group" aria-label="Stage"></div><span class="rv-space"></span>${page.extra ?? ""}${statusHtml(page.status, state.filters.status ?? "")}<input class="ui-field" type="search" placeholder="Search" aria-label="Search ${escapeHtml(page.many)}" data-slot="search" /><div data-slot="pager-top"></div></div>
+      <div class="ui-filters"><div class="rv-stages" data-slot="stages" role="group" aria-label="Stage"></div><span class="rv-space"></span>${page.extra ?? ""}${issuesHtml(page.issues, chosenIssues(state.filters.issues))}${statusHtml(page.status, state.filters.status ?? "")}<input class="ui-field" type="search" placeholder="Search" aria-label="Search ${escapeHtml(page.many)}" data-slot="search" /><div data-slot="pager-top"></div></div>
       <div data-slot="problem"></div>
       <table class="ui-table rv-queue">
         <thead><tr>${bulk ? `<th class="rv-tick"><input type="checkbox" class="ui-check" data-pick-page aria-label="Tick every ${escapeHtml(page.many)} on this page" /></th>` : ""}${page.columns.map((c, i) => `<th scope="col" class="${c.className ?? ""}">${c.sort ? sortButton(String(i), c.title) : c.title}</th>`).join("")}<th><span class="sr-only">Next step</span></th></tr></thead>
@@ -119,6 +122,11 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
   const statusMatch = (row: T): boolean => {
     const chosen = state.filters.status ?? "";
     return !chosen || !page.status || reached(page.status.of(row)) === Number(chosen);
+  };
+
+  const issueMatch = (row: T): boolean => {
+    const chosen = chosenIssues(state.filters.issues);
+    return !chosen.length || !page.issues || page.issues.of(row).some((k) => chosen.includes(k));
   };
 
   const rowHtml = (row: T): string => {
@@ -158,9 +166,10 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
   const render = (): void => {
     const all = state.rows ?? [];
     const chosen = stage();
-    const rows = ordered(all.filter((r) => (!chosen || chosen.match(r)) && statusMatch(r) && (!state.search.trim() || matches(page.text(r), state.search.trim()))));
+    const rows = ordered(all.filter((r) => (!chosen || chosen.match(r)) && statusMatch(r) && issueMatch(r) && (!state.search.trim() || matches(page.text(r), state.search.trim()))));
     state.order = rows.map(page.id);
     slot("banner").innerHTML = page.banner?.() ?? "";
+    paintIssues(all, chosen);
     slot("problem").innerHTML = problem(failure);
 
     const tab = (key: string, label: string, n: number, color = ""): string =>
@@ -207,6 +216,19 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
     slot("empty").innerHTML = !blank ? "" : all.length === 0 ? emptyList(page.empty.title, page.empty.how) : emptyList("Nothing here", "Choose another stage or status, or change the search.");
   };
 
+  /** The issue filter's counts, among the stage's rows, and what it says when closed. */
+  const paintIssues = (all: T[], chosen: Stage<T> | undefined): void => {
+    if (!page.issues) return;
+    const inStage = all.filter((r) => !chosen || chosen.match(r));
+    const picked = chosenIssues(state.filters.issues);
+    for (const [key] of page.issues.names) {
+      const count = view.querySelector<HTMLElement>(`[data-issue-count='${CSS.escape(key)}']`);
+      if (count) count.textContent = state.rows ? inStage.filter((r) => page.issues!.of(r).includes(key)).length.toLocaleString() : "";
+    }
+    const summary = view.querySelector<HTMLElement>("[data-slot='issues-said']");
+    if (summary) summary.textContent = picked.length ? `${page.issues.label}: ${picked.map((k) => page.issues!.names.find(([n]) => n === k)?.[1] ?? k).join(", ")}` : `${page.issues.label}: any`;
+  };
+
   const reload = async (): Promise<void> => {
     window.clearTimeout(timer);
     try {
@@ -223,6 +245,20 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
 
   view.querySelector("[data-slot='status']")?.addEventListener("change", (event) => {
     state.filters.status = (event.target as HTMLSelectElement).value;
+    state.page = 0;
+    render();
+  });
+
+  view.querySelector("[data-slot='issues']")?.addEventListener("change", (event) => {
+    const box = event.target as HTMLInputElement;
+    const picked = new Set(chosenIssues(state.filters.issues));
+    if (box.dataset.issue === "") picked.clear();
+    else if (box.checked) picked.add(box.dataset.issue!);
+    else picked.delete(box.dataset.issue!);
+    state.filters.issues = [...picked].join(",");
+    view.querySelectorAll<HTMLInputElement>("[data-issue]").forEach((b) => {
+      b.checked = b.dataset.issue === "" ? picked.size === 0 : picked.has(b.dataset.issue!);
+    });
     state.page = 0;
     render();
   });
@@ -256,6 +292,13 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
       render();
     },
   });
+
+  // The issue drop-down closes on a click anywhere else.
+  const closeIssues = (event: MouseEvent): void => {
+    const open = view.querySelector<HTMLDetailsElement>(".rv-issues[open]");
+    if (open && !open.contains(event.target as Node)) open.open = false;
+  };
+  document.addEventListener("click", closeIssues);
 
   view.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
@@ -347,10 +390,23 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
     element: view,
     dispose: () => {
       unwire();
+      document.removeEventListener("click", closeIssues);
       closed = true;
       window.clearTimeout(timer);
     },
   };
+}
+
+function chosenIssues(saved: string | undefined): string[] {
+  return (saved ?? "").split(",").filter(Boolean);
+}
+
+/** A drop-down of tick boxes, one per key, each with how many rows have it. */
+function issuesHtml(issues: QueuePage<never>["issues"], chosen: string[]): string {
+  if (!issues) return "";
+  const box = (key: string, words: string, on: boolean): string =>
+    `<label class="rv-issue"><input type="checkbox" class="ui-check" data-issue="${escapeHtml(key)}"${on ? " checked" : ""} /><span>${escapeHtml(words)}</span>${key ? `<b data-issue-count="${escapeHtml(key)}"></b>` : ""}</label>`;
+  return `<details class="rv-issues" data-slot="issues"><summary class="ui-field" data-slot="issues-said">${escapeHtml(issues.label)}: any</summary><div class="rv-issues-list" role="group" aria-label="${escapeHtml(issues.label)}">${box("", "Any", chosen.length === 0)}${issues.names.map(([k, w]) => box(k, w, chosen.includes(k))).join("")}</div></details>`;
 }
 
 function statusHtml(status: QueuePage<never>["status"], chosen: string): string {

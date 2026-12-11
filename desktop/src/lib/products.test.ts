@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ProductRow } from "./api";
-import { changedFields, factValue, productState, sourceWords } from "./products";
+import { changedFields, factValue, productMissing, productState, sourceWords } from "./products";
 
 const row = (over: Partial<ProductRow> = {}): ProductRow => ({
   id: "p",
@@ -43,5 +43,19 @@ describe("products", () => {
     expect(factValue({ field: "category", value: "household", source: "manual", reference: null, createdAt: 1 })).toBe("Household");
     expect(factValue({ field: "package_grams", value: "1000", source: "manual", reference: null, createdAt: 1 })).toBe("1000 g");
     expect(factValue({ field: "brand", value: null, source: "manual", reference: null, createdAt: 1 })).toBe("cleared");
+  });
+});
+
+describe("what a product lacks", () => {
+  const p = { ignored: false, category: "food", ingredientId: null, brand: null, barcode: null, packageGrams: null };
+  test("food without an ingredient needs one; the rest is nice to know", () => {
+    expect(productMissing(p).map((m) => [m.key, m.needed])).toEqual([["ingredient", true], ["brand", false], ["barcode", false], ["package", false]]);
+  });
+  test("no category is needed; package size only matters for food and drink", () => {
+    expect(productMissing({ ...p, category: null }).map((m) => m.key)).toEqual(["category", "brand", "barcode"]);
+    expect(productMissing({ ...p, category: "household", brand: "Zewa", barcode: "1" })).toEqual([]);
+  });
+  test("an ignored product lacks nothing", () => {
+    expect(productMissing({ ...p, ignored: true })).toEqual([]);
   });
 });

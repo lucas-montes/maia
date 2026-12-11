@@ -1,6 +1,6 @@
 import { api, type ProductRow } from "../lib/api";
 import { escapeHtml } from "../lib/dom";
-import { categoryWords, productState } from "../lib/products";
+import { categoryWords, MISSING_WORDS, productMissing, productState } from "../lib/products";
 import { mountListPage } from "../ui/listPage";
 import { stateLabel } from "../ui/parts";
 import { must, shortDate } from "./foodData";
@@ -12,9 +12,21 @@ export async function loadProducts(): Promise<{ products: ProductRow[]; categori
 
 const STATES: [value: string, words: string, match: (p: ProductRow) => boolean][] = [
   ["open", "Needs you", (p) => p.open],
+  ["more", "Could know more", (p) => !p.open && productMissing(p).length > 0],
+  ["complete", "Complete", (p) => !p.ignored && productMissing(p).length === 0],
   ["linked", "Linked to an ingredient", (p) => p.ingredientId !== null],
   ["ignored", "Ignored", (p) => p.ignored],
 ];
+
+/** What it lacks: what is needed first, in the warning color, then what would be nice to know. */
+function missingCell(p: ProductRow): string {
+  const m = productMissing(p);
+  if (p.ignored) return `<span class="ui-note">–</span>`;
+  if (!m.length) return `<span class="ui-state-done">nothing</span>`;
+  const needed = m.filter((x) => x.needed).map((x) => x.words);
+  const nice = m.filter((x) => !x.needed).map((x) => x.words);
+  return [needed.length ? `<span class="ui-state-waiting">${escapeHtml(needed.join(", "))}</span>` : "", nice.length ? `<span class="ui-note">${escapeHtml(nice.join(", "))}</span>` : ""].filter(Boolean).join(" · ");
+}
 
 /** Products: what shops sell, as their receipts print it, a page at a time.
  *  Opens on the ones that still need a category or an ingredient. */
@@ -32,13 +44,14 @@ export function mount(root: HTMLElement, item: string | null): () => void {
       { title: "Shop", sort: (p) => p.storeName, cell: (p) => `<span class="ui-note">${escapeHtml(p.storeName)}</span>`, hide: "narrow" },
       { title: "Category", sort: (p) => p.category, cell: (p) => `<span class="ui-note">${escapeHtml(categoryWords(p.category))}</span>`, hide: "medium" },
       {
-        title: "Now",
+        title: "Status",
         sort: (p) => productState(p).words,
         cell: (p) => {
           const s = productState(p);
           return stateLabel(s.state, s.words);
         },
       },
+      { title: "Missing", sort: (p) => productMissing(p).reduce((n, m) => n + (m.needed ? 10 : 1), 0), cell: missingCell, hide: "narrow" },
       { title: "Seen", sort: (p) => p.seen, cell: (p) => p.seen.toLocaleString(), number: true },
       {
         title: "Last price",
@@ -56,6 +69,12 @@ export function mount(root: HTMLElement, item: string | null): () => void {
         all: "All shops",
         options: (rows) => [...new Map(rows.map((p) => [p.storeId, p.storeName])).entries()].sort((a, b) => a[1].localeCompare(b[1])),
         match: (p, v) => p.storeId === v,
+      },
+      {
+        name: "missing",
+        all: "Missing: any",
+        options: () => MISSING_WORDS.map(([key, words]): [string, string] => [key, `Missing: ${words}`]),
+        match: (p, v) => productMissing(p).some((m) => m.key === v),
       },
       {
         name: "category",

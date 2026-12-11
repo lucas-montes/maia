@@ -1,7 +1,7 @@
 import { goTo } from "../../lib/address";
 import type { Receipt } from "../../lib/api";
 import { escapeHtml } from "../../lib/dom";
-import { readingFor, STEPS, type ReceiptRow } from "../../lib/receiptProgress";
+import { ISSUES, readingFor, STEPS, type ReceiptRow } from "../../lib/receiptProgress";
 import { readReading } from "../../lib/receiptReading";
 import { rowSteps } from "../../lib/receiptSteps";
 import { receiptsAtom } from "../../lib/stores";
@@ -32,7 +32,7 @@ export function money(n: number, currency: string | null = ""): string {
   return `${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${currency ? ` ${currency}` : ""}`;
 }
 
-function nowCell(row: ReceiptRow): string {
+function statusCell(row: ReceiptRow): string {
   const since = readingSince(row);
   const color = row.stage === "failed" ? "failed" : row.stage === "review" ? (row.ready ? "done" : "waiting") : "busy";
   return `<span class="ui-state-${color}" title="${escapeHtml(row.detail)}"${since === null ? "" : ` data-since="${since}"`}>${escapeHtml(row.now)}</span>`;
@@ -40,7 +40,7 @@ function nowCell(row: ReceiptRow): string {
 
 function nextStep(row: ReceiptRow): ButtonSpec | null {
   if (row.action === "confirm") return { label: "Confirm", kind: "main", action: "confirm", hint: "Everything is matched: lock the receipt as it is and file its picture." };
-  if (row.action === "read") return { label: row.stage === "failed" ? "Read again" : "Read", action: "read", hint: row.stage === "failed" ? "Reading failed. Try again, for a timeout or a model that was busy; the error is under Now." : "Send the picture to the model to read it." };
+  if (row.action === "read") return { label: row.stage === "failed" ? "Read again" : "Read", action: "read", hint: row.stage === "failed" ? "Reading failed. Try again, for a timeout or a model that was busy; the error is under Status." : "Send the picture to the model to read it." };
   return row.action === "check" ? { label: "Check", action: "check", hint: "Open the receipt to settle what the rules left open." } : null;
 }
 
@@ -84,7 +84,7 @@ export function mountReceiptList(root: HTMLElement): () => void {
         },
       },
       { title: progressHead(STEPS), className: "rv-steps-cell", cell: (row) => progressHtml(STEPS, rowSteps(row)), sort: (row) => reached(rowSteps(row)) },
-      { title: "Now", cell: nowCell },
+      { title: "Status", cell: statusCell },
     ],
     stages: [
       { key: "you", label: "Needs you", state: "waiting", match: needsUser },
@@ -94,6 +94,7 @@ export function mountReceiptList(root: HTMLElement): () => void {
       { key: "confirmed", label: "Confirmed", state: "done", match: (row) => row.stage === "confirmed" },
     ],
     status: { names: STEPS, of: rowSteps, none: "Not uploaded" },
+    issues: { label: "Issue", names: ISSUES, of: (row) => row.issues },
     next: nextStep,
     // Tick receipts (shift for a run of them, or every one shown) and read them again.
     bulk: {

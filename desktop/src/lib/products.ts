@@ -64,3 +64,33 @@ export function changedFields(row: ProductRow, values: Record<string, string | n
   }
   return out;
 }
+
+/** Something a product lacks: `needed` before its lines are settled (a
+ *  category; an ingredient for food and drink), otherwise nice to know. */
+export interface Missing {
+  key: "category" | "ingredient" | "brand" | "barcode" | "package";
+  words: string;
+  needed: boolean;
+}
+
+export const MISSING_WORDS: [Missing["key"], string][] = [
+  ["category", "category"],
+  ["ingredient", "ingredient"],
+  ["brand", "brand"],
+  ["barcode", "barcode"],
+  ["package", "package size"],
+];
+
+/** What a product still lacks; nothing for an ignored one. */
+export function productMissing(p: Pick<ProductRow, "ignored" | "category" | "ingredientId" | "brand" | "barcode" | "packageGrams">): Missing[] {
+  if (p.ignored) return [];
+  const food = p.category === "food" || p.category === "drink";
+  const lacks: Record<Missing["key"], boolean> = {
+    category: !p.category,
+    ingredient: food && !p.ingredientId,
+    brand: !p.brand,
+    barcode: !p.barcode,
+    package: food && p.packageGrams === null,
+  };
+  return MISSING_WORDS.filter(([key]) => lacks[key]).map(([key, words]) => ({ key, words, needed: key === "category" || key === "ingredient" }));
+}

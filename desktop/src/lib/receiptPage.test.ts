@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ReadingAttempt, MatchingPage, ReceiptEffect } from "./api";
-import { attemptSummary, beforeConfirming, betterModelOffer, deletionChoices, failedChecks, folderLeftovers, effectSentence, missingSentence, openItems, openTarget, otherReadings, readingNote, recommendationSentence, splitEffects } from "./receiptPage";
+import { attemptSummary, beforeConfirming, betterModelOffer, deletionChoices, failedChecks, folderLeftovers, effectSentence, missingSentence, openItems, openTarget, readingNote, recommendationSentence, splitEffects } from "./receiptPage";
 
 function effect(over: Partial<ReceiptEffect>): ReceiptEffect {
   return {
@@ -172,14 +172,6 @@ describe("a reading that misses things", () => {
     expect(betterModelOffer(page({ escalation: better(["pro", "router"], "button") }))).toBe("Read with a better model");
     expect(betterModelOffer(page({ escalation: better(["pro"], "off") }))).toBeNull();
     expect(betterModelOffer(page({ escalation: better([]) }))).toBeNull();
-  });
-
-  test("compares when there are two readings, or one and a correction", () => {
-    const ok = { outcome: "ok" } as ReadingAttempt;
-    const failed = { outcome: "timeout" } as ReadingAttempt;
-    expect(otherReadings(page({ readings: [ok, failed] }))).toBe(false);
-    expect(otherReadings(page({ readings: [ok, ok] }))).toBe(true);
-    expect(otherReadings(page({ readings: [ok], corrected: true }))).toBe(true);
   });
 });
 

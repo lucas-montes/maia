@@ -38,7 +38,7 @@ Every page follows these rules; the parts that implement them are in `src/ui/`.
 | States | Done, waiting for you, failed, in progress: one color each, always with a word | `stateLabel` in `ui/parts.ts` |
 | Empty | Empty lists say how to fill them; pages the phone manages say "Edit on the phone" | `emptyList`, `phoneNote` |
 | Switch | A few choices side by side (Month/Week/Day) | `.ui-switch` in `styles/parts.css` |
-| Queues | Receipts and Statements: rows with stages and progress, a review page with every button on top, the steps, the picture or file and the raw JSON | `ui/queuePage.ts`, `ui/review.ts` |
+| Queues | Receipts and Statements: rows with stages, progress and an optional Issue filter (tick boxes with counts); a review page with its buttons on top. Statements show the steps and a file/JSON switch; receipts show the picture and the final JSON at once (see `receipts/matching.md#the-desktop`) | `ui/queuePage.ts`, `ui/review.ts` |
 
 ## Colors and appearance
 
@@ -63,7 +63,7 @@ Every page follows these rules; the parts that implement them are in `src/ui/`.
 |---|---|---|
 | Overview | The day as a timeline on the left (overdue and untimed above it); beside it what waits (receipts, statements), food (today's kcal and macros against the 7-day average, 14 days of bars), training (volume and calories burned, 12 weeks), spending (latest month with spending, by day, against the month before) | `views/dashboard.ts`, `maia-read` `overview.rs` |
 | Settings | Sections in a left column, the open one beside: Sync (pairing code, each phone's last sync), Appearance, Mail accounts, Models, Money imports, Storage. Nix values read-only | `views/settings/` |
-| Receipts, Statements | Queues (above). Receipts: confirm, correct in place, match, undo. Statements: one row per dropped file, file page grouped by account | `views/receipts/`, `views/statements/` |
+| Receipts, Statements | Queues (above). Receipts: shop, date, lines, total, payment and details as blocks; a line opened in place; open lines settled one by one; the final JSON compared with each model's reading and fixed by hand. Statements: one row per dropped file, file page grouped by account | `views/receipts/`, `views/statements/` |
 | Calendar | Month grid, week and day; the nearest timed task beside it. A task (event) is an item page that returns to its day; one-off events are created, edited and deleted here, repeating ones only on the phone. Recurrence is expanded on the page (`lib/recurrence.ts`) | `views/calendar.ts`, `views/taskPage.ts` |
 | Goals | Read-only. List by state with progress, latest value, tasks done, end date; a goal's page has progress and its chart, the recorded values, its tasks, notes and workouts. Progress is the latest value recorded by hand, as on the phone (`lib/goals.ts`); the server does not keep where a self-tracking goal reads from, so those show "–" | `views/goals.ts`, `maia-read` `tasks::goals`, `tasks::goal` |
 | Transactions, Accounts | Periods on the left with spent, came in, difference, months and where it went; accounts by what the money holds; institutions in place | `views/transactions.ts`, `views/accounts.ts` |

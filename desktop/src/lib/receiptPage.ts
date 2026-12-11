@@ -69,12 +69,6 @@ export function readingNote(state: ReadState | null | undefined, model: string |
   }
 }
 
-/** Whether there is another reading to compare the current one with. */
-export function otherReadings(page: MatchingPage | null): boolean {
-  const ok = (page?.readings ?? []).filter((a) => a.outcome === "ok").length;
-  return ok >= 2 || (ok >= 1 && !!page?.corrected);
-}
-
 /** One attempt in short: how it went, how long it took, what it used. */
 export function attemptSummary(a: ReadingAttempt): string {
   const failed = failedChecks(a.checks).length;

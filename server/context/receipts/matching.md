@@ -162,10 +162,12 @@ lines whose price needs one are open again.
 
 `receipts.model_json` (v23) keeps what the model read while the reading is
 corrected, and is NULL when the reading is the model's own. "Read again"
-replaces a correction, after asking; a better model's reading never does. VAT,
-the address and product codes cannot be corrected in the form, but can be taken
-from another reading in "Compare readings", which saves its merge as a correction
-(see [reading.md](reading.md#comparing-readings)).
+replaces a correction, after asking; a better model's reading never does. The
+desktop corrects one line, the date, the total or the payment method in place,
+and anything else in Compare: a value typed into the final or taken from a
+model reading, or the final edited as JSON, saved as a correction (see
+[reading.md](reading.md#comparing-readings)). Only the model's own reading is
+kept apart (`model_json`); earlier corrections are not.
 
 ## Confirming a receipt
 
@@ -217,9 +219,8 @@ database, hidden.
 the candidate transactions, the ingredients and the store's learned names. It
 gets back proposals for the store, the transaction and each line, each with a
 confidence and a reason. Proposals naming an unknown id are dropped. Nothing
-is applied: the desktop shows them inline, and accepting one uses the same
-endpoint as a manual choice with `source: "ai"`. Proposing a new ingredient
-opens a small form, then the match.
+is applied; accepting one uses the same endpoint as a manual choice with
+`source: "ai"`. The desktop no longer offers it (2026-12-11).
 
 ## Endpoints
 
@@ -233,7 +234,7 @@ opens a small form, then the match.
 | `PUT`/`DELETE /receipt-pictures/:id/lines/:line` | match a line (`{ingredientId, packageGrams?, sourceUrl?, source?}`), or unmatch it and forget the name |
 | `POST /receipt-pictures/:id/effects/:effect/undo` | undo one effect; `409` when its target changed since |
 | `POST /receipt-pictures/:id/assist` | AI proposals |
-| `PUT /receipt-pictures/:id/reading` | correct what was read; also how a merge from "Compare readings" is saved |
+| `PUT /receipt-pictures/:id/reading` | correct what was read; also how Compare saves the final |
 | `POST /receipt-pictures/:id/read {model?}` | read again with a better model ([reading.md](reading.md#reading-again-with-a-better-model)) |
 | `POST /receipt-pictures/:id/confirm`, `/reopen` | lock a checked receipt and file its picture, or unlock it |
 | `POST /receipt-pictures/:id/delete {undo}` | delete the receipt and its picture, and undo the chosen effects |
@@ -249,11 +250,16 @@ opens a small form, then the match.
   to review), Not read (failed), Being read, Still open (confirmed, but without
   a transaction or with products to identify: "Confirmed, 2 open") and Confirmed. A reading
   that says cash never counts as missing a transaction. Each row shows its steps (uploaded, read,
-  matched, confirmed), what is missing, and a button for the next step.
+  matched, confirmed), its **Status** (what is happening or missing), and a
+  button for the next step. The **Issue** filter (tick boxes with counts, any
+  of them) narrows to receipts with a failed check (total, line prices, VAT,
+  date, tax number, another), an unknown store, no transaction, unmatched lines,
+  products to identify, or a picture that could not be read (`ISSUES`; each row
+  carries its keys).
   **Reading many again:** a row whose picture is stored, not being read and not
   confirmed (`canReadAgain` in `views/receipts/data.ts`) has a tick box. Shift
   ticks a run, the header box the page, "Tick all N shown" everything the stage,
-  status and search show; ticks hold across pages, but a row filtered out, gone
+  status, issue and search show; ticks hold across pages, but a row filtered out, gone
   or being read is unticked (`ui/selection.ts`), and Escape clears them. A bar
   under the table says how many and offers "Read again": one question (naming
   how many have corrections), then one `POST /receipt-pictures/:id/parse` per
@@ -261,30 +267,65 @@ opens a small form, then the match.
   (`tasks.receiptOcrBetter` non-empty, escalation not `off`, read from
   `read_settings` by `betterModelLabel`), the bar also offers "Read with <id>" /
   "Read with a better model": one question, then one `POST /:id/read` per ticked
-  receipt already read (unread ones are left out; `readAllBetter`). The queue page takes this as its
-  optional `bulk` (which rows, the actions, what runs them). A status
+  receipt already read (unread ones are left out; `readAllBetter`). A status
   filter (the last step done, or "Not uploaded") and a click on the steps header
   (ascending, descending, off) narrow and order the rows. The rows
   come from the database and the rest from `GET /receipt-pictures/progress`;
   without the server no row is called ready to confirm. It refreshes every 3
-  seconds while a receipt is being read, otherwise every 15. A store that could be
-  renamed is not counted here, only asked about when confirming.
-- **Receipt page** (`views/receipts/detail.ts`, on the shared `ui/review.ts`):
-  every button is on top. Below it, four steps say what is decided, by whom, and
-  what is left (`lib/receiptSteps.ts`). The picture, the raw JSON or both are on
-  the left (the last choice is remembered). On the right, in the paper's order:
-  shop, date, lines, total, payment. A choice is changed where it stands; "Edit
-  everything" and "History" (effects with Open, Edit and Undo, and each reading
-  attempt) take the right side's place. "Confirm and next" goes on to the next
-  receipt that needs the user.
+  seconds while a receipt is being read, otherwise every 15.
+- **Receipt page** (`views/receipts/detail.ts`, `compareView.ts`, `pickers.ts`;
+  pure helpers in `lib/receiptFacts.ts`, `lib/receiptCompare.ts`,
+  `lib/receiptCandidates.ts`): on top only Previous/Next, **Read ▾** (with a
+  better model, again from scratch, compare and merge), Match again, and Confirm
+  and next (Reopen when confirmed, Read when never read). On the left the
+  picture and the **final JSON** (the current reading, with the user's fixes),
+  each scrolling on its own, with Edit and Compare with models. On the right, as
+  blocks:
+  - **Shop:** found (who decided, its identifiers; "This receipt knows more" offers
+    to fill the store's empty identifiers from the reading, `PUT
+    /stores/:id/details`, never overwriting); likely (`sameStore`: "Is it X?");
+    none (`newStore`: "New shop: X" with what the receipt says); a rename hint.
+  - **Date:** red with why when it is after the picture came in, long before it,
+    or its check failed, and a "Use <day>" fix for a misread year
+    (`dateDoubt`). Change fixes the day. Fixes are corrections (`PUT …/reading`).
+  - **Lines:** printed name, product link, what it is (ingredient and who
+    decided; "X? Yes / Choose…" for a likely one; "Choose…" when nothing was
+    found; "Not food" for a product of another category; the kind for deposits,
+    bags and fees), price, Edit. Edit opens the line in place: as read (name,
+    quantity, unit, prices, "This line is") and what it is (Choose…, New
+    ingredient, Not food, No ingredient), with Remove line, Cancel, Done.
+    "Settle N open lines" walks through only the open ones in the ingredient
+    picker, which also offers New ingredient, Not food and Skip (Alt+N/F/S).
+  - **Total:** printed, the sum of the lines less receipt-wide discounts, and
+    the difference, red when they disagree (`totals`); "Use <sum>" when no total
+    was read.
+  - **Payment:** the method as the receipt says it (Change corrects it) and the
+    transaction apart: linked (Change, Unlink, Open), open ("linked by itself
+    when a statement brings it"; the server's candidates and Search…), or none
+    expected for cash ("Link one anyway…"). Open is never taken for cash.
+    Search… is a dialog with amount (exact, ±1, any), days (±7, ±30, any),
+    account and words; each row says why it fits, and one held by another
+    receipt is shown but cannot be picked (`searchPayments`). A misread date is
+    searched around its likely fix.
+  - **Details:** what else the receipt prints (number, issuer, tax and VAT
+    numbers, address, branch, website, subtotal, VAT, discounts, loyalty) and
+    the file (where the picture is, on the phone, sent, read by, attempts, id),
+    with History (effects with Open, Edit and Undo, and each reading attempt)
+    and Delete.
+  - **Compare** replaces the blocks: the final beside one model reading (newest
+    first, chosen in a list), only what differs; a field is typed into the final
+    or taken across with ←, a line, VAT row or discount taken or kept. A JSON tab
+    edits the final as text beside the model's JSON; its lines are paired with
+    the base's by likeness (`fromJsonText`), so matched lines keep their
+    ingredient. Save final sends `PUT …/reading`.
 - **Hints:** every button on the list and the page says on hover what it does
-  and when to use it (`ButtonSpec.hint` in `ui/parts.ts`, a `title`). A new
-  button gets one too, and a row in [Buttons](#buttons).
+  and when to use it (`ButtonSpec.hint` in `ui/parts.ts`, a `title`).
 - **Open** goes to the address of the store, transaction or ingredient
   (`lib/address.ts`).
 - **Back links:** the Stores view edits identifiers and links to the
   receipts behind a store. Transactions and ingredient prices link back to
   their receipt.
+- The desktop no longer asks the AI (`POST …/assist` has no button).
 
 ## Buttons
 
@@ -301,34 +342,35 @@ What each desktop button does and when to use it. The hover hints say the same.
 | Confirm (row) | confirms as is | everything is matched |
 | Read again (bulk) | reads every ticked receipt again, after one question | after changing models, or a misread batch |
 | Read with a better model (bulk) | reads every ticked receipt already read with `tasks.receiptOcrBetter`; replaces only a reading that misses more and was not corrected | a batch with missing lines, totals or shops |
-| Tick all N shown / Clear | ticks every row the stage, status and search show / unticks (Escape) | |
+| Tick all N shown / Clear | ticks every row the stage, status, issue and search show / unticks (Escape) | |
 
 **Receipt page, top** (`views/receipts/detail.ts`, `head`)
 
 | Button | Does | Use it |
 |---|---|---|
-| Read | first reading | the picture was stored but never read |
+| Previous / Next | the receipt before or after, among those that need you | |
+| Read ▾ → with <model> | `POST /:id/read`; the new reading is kept only by `keep_better` | lines, total or shop missing |
+| Read ▾ → again, from scratch | reads from scratch; replaces a correction after asking | wrong in many places |
+| Read ▾ → compare and merge | the final beside the model readings | after a second reading |
+| Match again | runs the rules for shop, transaction and lines; choices stay | after a statement import, new ingredients or shops |
 | Confirm / Confirm and next | locks it, files the picture, then the next one that needs you | shop, lines and payment look right |
 | Reopen | unlocks it, picture back out of the archive | to change a confirmed receipt |
-| Read again | reads from scratch; replaces a correction after asking | wrong in many places |
-| Read with … | `POST /:id/read` with a better model; the new reading is kept only by `keep_better` | lines, total or shop missing |
-| Compare readings | readings side by side, merged field by field and line by line | after a second reading |
-| Save merge / Cancel | saves the merge as a correction / leaves | |
-| Match again | runs the rules for shop, transaction and lines; choices stay | after a statement import, new ingredients or shops |
-| Ask AI | AI proposals for shop, transaction, lines; nothing applied | the rules left things open |
-| Accept all | applies every proposal shown, each undoable | proposals checked |
-| Edit everything | the correction form (shop, date, total, payment, lines) | the model misread |
-| Save / Cancel | saves the correction (prices, dates, shop follow; transaction looked for again) / leaves | |
-| History, N | effects with Open/Edit/Undo, and each reading attempt | to see or undo what the receipt changed |
-| Delete | deletes receipt and picture, transaction stays, chosen effects undone | duplicates, not a receipt |
+| Read | first reading | the picture was stored but never read |
+| Save final / Cancel | in Compare: saves the final as a correction / leaves | |
 
-**Shop** — Choose (pick or create; learned for next time), Change (another shop; the rules won't pick the old one again), Rename (everywhere), Open (the shop's page). Recommendations: Rename to "…" (brand-only name), This is it (`sameStore`), Create it (`newStore`). AI: Accept / Create name.
+**Final JSON** — Edit (Compare's JSON tab), Compare with models (its Fields tab).
 
-**Payment** — Search (any expense; amount or day differs), a candidate (link it), Change (another; the old pair is rejected), Unlink (transaction stays), Open, Accept (AI).
+**Shop** — Change (another shop; the rules won't pick the old one again), Rename (everywhere), Open, Add to the shop (fill its empty identifiers), Rename to "…" (brand-only name), Yes, X (`sameStore`), Another…, Create it (`newStore`), It's one I have…, Choose….
 
-**Lines** — the ingredient cell (choose; price recorded, the line's product linked to it), a candidate (match by name or code), Edit (the line form). In the line form: Search, New ingredient (create, then match), No ingredient (unmatch, drop price, forget the name), Remove line (out of the reading, price goes), Cancel, Save (price recorded again). AI: Accept / Create name.
+**Date** — Change (a correction), Use <day> (the likely fix).
 
-**History** — Open (what it changed), Edit (decide again), Undo (remembered, the rules won't redo it), Show/Hide undone.
+**Lines** — Yes (the likely ingredient), Choose… (ingredient picker: search, New ingredient, Not food), Edit (the line in place), Settle N open lines. In the line: Choose…, New ingredient (create, then match), Not food (the product's category), No ingredient (unmatch, drop price, forget the name), Remove line, Cancel, Done (price recorded again).
+
+**Total** — Change, Use <sum>.
+
+**Payment** — Change (the method, a correction), Search… / Link one anyway… (the payment search), a candidate (link it), Change (another; the old pair is rejected), Unlink (transaction stays), Open.
+
+**Details** — History · N (effects: Open, Edit, Undo, Show/Hide undone; each reading attempt), Delete receipt.
 
 **Products page** (`views/product.ts`) — Edit (name, brand, barcode, category, package; each a `manual` fact), Look up barcode (Open Food Facts; asks for one when the product has none; name, brand and barcode become `openfoodfacts` facts), Choose / Change ingredient (prices every line it was seen on, confirmed receipts too), New ingredient (filled from the lookup when there was one, then linked), Unlink (its prices go, except edited ones), Merge into… (same shop; this one goes), Ignore / Stop ignoring. On a receipt line, the small link after the name opens its product and says what it still needs.
 
@@ -346,7 +388,7 @@ What each desktop button does and when to use it. The hover hints say the same.
 | AI proposals | `src/matching/assist.rs`, `ai/src/model.rs` (`generate_json`) |
 | endpoints | `src/handlers/matching.rs`, `src/handlers/receipts.rs`, `src/handlers/products.rs` |
 | tables | `src/db.rs` v16 (store identifiers, `store_aliases`, `receipt_rejections`, `receipt_effects`, receipt columns), v17 (`receipt_line_matches`) and v29 (`products`, `product_keys`, `product_sightings`, `product_facts`, replacing v17's `product_aliases`) |
-| desktop | `desktop/src/views/receipts/`, `views/stores.ts`, `views/products.ts`, `views/product.ts`; `lib/products.ts`, `lib/receiptPage.ts`, `receiptSteps.ts`, `receiptProgress.ts`, `receiptReading.ts`, `receiptEdit.ts` |
+| desktop | `desktop/src/views/receipts/`, `views/stores.ts`, `views/products.ts`, `views/product.ts`; `lib/products.ts`, `lib/receiptPage.ts`, `receiptFacts.ts`, `receiptCompare.ts`, `receiptCandidates.ts`, `receiptSteps.ts`, `receiptProgress.ts`, `receiptReading.ts`, `receiptEdit.ts` |
 | phone | mobile `lib/src/budget/services/budget_sync.dart` (`send`) |
 
 See also: [account-tree.md](../statements/account-tree.md),
