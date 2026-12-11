@@ -8,7 +8,7 @@ import { receiptsAtom } from "../../lib/stores";
 import { notice, problem, type ButtonSpec } from "../../ui/parts";
 import { mountQueuePage } from "../../ui/queuePage";
 import { progressHead, progressHtml, reached } from "../../ui/review";
-import { canReadAgain, confirmReceipt, loadReceipts, needsUser, readAgain, readAllAgain, readingSince } from "./data";
+import { betterModelLabel, canReadAgain, confirmReceipt, loadReceipts, needsUser, readAgain, readAllAgain, readAllBetter, readingSince } from "./data";
 import { importFiles, importFolder } from "./importing";
 
 /** How often the list looks for changes: often while a receipt is being read,
@@ -48,6 +48,20 @@ function nextStep(row: ReceiptRow): ButtonSpec | null {
 export function mountReceiptList(root: HTMLElement): () => void {
   const picker = Object.assign(document.createElement("input"), { type: "file", accept: "image/*", multiple: true, hidden: true });
 
+  // The ticked bar reads this array each time it is drawn, so the better-model
+  // button appears once the settings say one is set up.
+  const bulkActions: ButtonSpec[] = [
+    { label: "Read again", kind: "main", action: "read", hint: "Read every ticked receipt again from scratch, after one question. Use after changing models or for a batch that was misread." },
+  ];
+  void betterModelLabel().then((label) => {
+    if (label)
+      bulkActions.unshift({
+        label,
+        action: "read-better",
+        hint: "Read every ticked receipt that was read already with a stronger model, after one question. Use for a batch with missing lines, totals or shops. Each new reading replaces the current one only if it misses less and you have not corrected it; otherwise pick from it in Compare readings.",
+      });
+  });
+
   const list = mountQueuePage<ReceiptRow>(root, {
     view: "receipts",
     title: "Receipts",
@@ -84,8 +98,8 @@ export function mountReceiptList(root: HTMLElement): () => void {
     // Tick receipts (shift for a run of them, or every one shown) and read them again.
     bulk: {
       can: canReadAgain,
-      actions: [{ label: "Read again", kind: "main", action: "read", hint: "Read every ticked receipt again from scratch, after one question. Use after changing models or for a batch that was misread." }],
-      run: (_action, rows) => readAllAgain(rows.map((row) => row.receipt)),
+      actions: bulkActions,
+      run: (action, rows) => (action === "read-better" ? readAllBetter : readAllAgain)(rows.map((row) => row.receipt)),
     },
     actions: [
       { label: "Import a folder", action: "folder", hint: "Send every picture in a folder, such as an old phone backup. Pictures already sent are skipped." },

@@ -257,7 +257,11 @@ opens a small form, then the match.
   or being read is unticked (`ui/selection.ts`), and Escape clears them. A bar
   under the table says how many and offers "Read again": one question (naming
   how many have corrections), then one `POST /receipt-pictures/:id/parse` per
-  receipt, with a toast of how many were sent. The queue page takes this as its
+  receipt, with a toast of how many were sent. When a better model is set up
+  (`tasks.receiptOcrBetter` non-empty, escalation not `off`, read from
+  `read_settings` by `betterModelLabel`), the bar also offers "Read with <id>" /
+  "Read with a better model": one question, then one `POST /:id/read` per ticked
+  receipt already read (unread ones are left out; `readAllBetter`). The queue page takes this as its
   optional `bulk` (which rows, the actions, what runs them). A status
   filter (the last step done, or "Not uploaded") and a click on the steps header
   (ascending, descending, off) narrow and order the rows. The rows
@@ -296,6 +300,7 @@ What each desktop button does and when to use it. The hover hints say the same.
 | Check (row) | opens the receipt | the rules left something open |
 | Confirm (row) | confirms as is | everything is matched |
 | Read again (bulk) | reads every ticked receipt again, after one question | after changing models, or a misread batch |
+| Read with a better model (bulk) | reads every ticked receipt already read with `tasks.receiptOcrBetter`; replaces only a reading that misses more and was not corrected | a batch with missing lines, totals or shops |
 | Tick all N shown / Clear | ticks every row the stage, status and search show / unticks (Escape) | |
 
 **Receipt page, top** (`views/receipts/detail.ts`, `head`)

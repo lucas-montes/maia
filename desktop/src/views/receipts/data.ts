@@ -107,6 +107,53 @@ export async function readAllAgain(receipts: Receipt[]): Promise<boolean> {
   return sent > 0;
 }
 
+/** The label of the button that reads ticked receipts with a better model, or
+ *  null when none is set up: `tasks.receiptOcrBetter` is empty or escalation is
+ *  off. Same rule as the receipt's page. */
+export async function betterModelLabel(): Promise<string | null> {
+  try {
+    const res = await api.readSettings();
+    const s = res.success ? res.data?.effective : null;
+    const models = s?.tasks?.receiptOcrBetter ?? [];
+    if (!s || s.receiptOcr?.escalate === "off" || !models.length) return null;
+    return models.length === 1 ? `Read with ${models[0]}` : "Read with a better model";
+  } catch {
+    return null;
+  }
+}
+
+/** Sends many read receipts to the better models, after one question. Each new
+ *  reading is kept beside the current one and replaces it only when it misses
+ *  less and was not corrected. Receipts never read are skipped: read them first. */
+export async function readAllBetter(receipts: Receipt[]): Promise<boolean> {
+  const read = receipts.filter((r) => r.parsed);
+  const skipped = receipts.length - read.length;
+  if (!read.length) {
+    toast("None of the ticked receipts has been read yet: read them first", "err");
+    return false;
+  }
+  const words = [
+    `Each picture goes to the better model; the server reads a few at a time.`,
+    "A new reading replaces the current one only when it misses less and you have not corrected it; otherwise pick from it in Compare readings.",
+    skipped ? `${skipped} not read yet ${skipped === 1 ? "is" : "are"} left out.` : "",
+  ];
+  const title = read.length === 1 ? "Read it with a better model?" : `Read ${read.length} receipts with a better model?`;
+  if (!(await confirmDialog(title, words.filter(Boolean).join(" "), "Read"))) return false;
+  const failed: string[] = [];
+  for (const r of read) {
+    try {
+      const res = await api.readWithBetterModel(r.id);
+      if (!res.success) failed.push(res.error ?? "no answer");
+    } catch (e) {
+      failed.push(e instanceof Error ? e.message : String(e));
+    }
+  }
+  const sent = read.length - failed.length;
+  if (failed.length) toast(`${sent} sent to a better model; ${failed.length} not: ${[...new Set(failed)].join("; ")}`, "err");
+  else toast(`${sent} ${sent === 1 ? "receipt" : "receipts"} sent to a better model`, "ok");
+  return sent > 0;
+}
+
 /** Deletes a receipt, after asking which of its changes go with it. */
 export async function deleteReceipt(id: string): Promise<boolean> {
   const failed = "Not deleted";
