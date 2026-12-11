@@ -65,6 +65,20 @@ still to come (`context/plans/receipt-reading-pipelines.md`).
   from the database without a restart; models whose specs did not change are
   kept with their slots and health, and work under way keeps the chain it took.
   Two-step routes are stored but not run yet (they are left out of the chain).
+- **Changing them** (`handlers/ai_setup.rs`, from this computer only: a
+  model's address decides where its key is sent). Each change is applied at
+  once (`reload_ai`).
+  - `GET /ai/models`: each model, `keySet` (never the key), the pipelines it
+    is in, and `secretsFile`. `POST` adds one (`origin = user`; `409` when the
+    id exists); `PATCH /ai/models/:id` changes the fields sent (`null` clears
+    one; taking vision from a model a pipeline reads pictures with is `409`);
+    `DELETE` is `409` while a pipeline uses it and takes its field trust with
+    it. `POST /ai/models/:id/test` sends one tiny structured request.
+  - `GET /ai/pipelines`, `GET/PUT /ai/pipelines/:task {routes: [{modelId,
+    ocrModelId?, withPicture?}]}` (task as `receiptOcr` or `receipt_ocr`). A
+    reading task needs vision models, and so do a two-step route's first step
+    and a second step sent the picture; text tasks have no two-step routes.
+  - `GET/PUT /ai/trust/:task {groups: {shop|date|totals|vat|lines: [ids]}}`.
 - The desktop's Settings › Models still shows the config file's models and
   tasks, not the database, until the new Settings page is built.
 

@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use rusqlite::{Connection, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::Task;
 
@@ -46,8 +46,8 @@ impl ModelRow {
 }
 
 /// One way a task can be done, tried in its pipeline's order.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Route {
     /// The model that fills the schema.
     pub model_id: String,
@@ -55,7 +55,12 @@ pub struct Route {
     /// route. `None`: one model reads the picture (or the text) itself.
     pub ocr_model_id: Option<String>,
     /// In a two-step route, whether the second model also gets the picture.
+    #[serde(default = "yes")]
     pub with_picture: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Everything about models the database holds.
@@ -161,4 +166,22 @@ pub fn setting(conn: &Connection, key: &str) -> rusqlite::Result<Option<String>>
         r.get(0)
     })
     .optional()
+}
+
+/// The groups of fields a merge takes from one model each (field trust).
+pub const FIELD_GROUPS: [&str; 5] = ["shop", "date", "totals", "vat", "lines"];
+
+/// [task]'s field trust: for each group, the models in the order they are
+/// trusted. A group nobody set is left out.
+pub fn trust(conn: &Connection, task: Task) -> rusqlite::Result<BTreeMap<String, Vec<String>>> {
+    let mut stmt = conn.prepare(
+        "SELECT field_group, model_id FROM ai_field_trust WHERE task = ?1
+          ORDER BY field_group, position",
+    )?;
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for row in stmt.query_map([task.key()], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))? {
+        let (group, model) = row?;
+        out.entry(group).or_default().push(model);
+    }
+    Ok(out)
 }

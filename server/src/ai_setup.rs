@@ -18,6 +18,7 @@ use maia_read::{
     config::{Config, Task},
 };
 use rusqlite::{Connection, params};
+use serde::Deserialize;
 
 use crate::db;
 
@@ -150,6 +151,348 @@ impl Ai {
     pub fn ids(&self, task: Task) -> Vec<String> {
         self.setup.single_model_ids(task)
     }
+}
+
+// ---- Writes, from Settings (`handlers::ai_setup`) ----
+
+/// Why a change was refused.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// `404`.
+    NotFound(String),
+    /// `409`: it would break something that exists.
+    Conflict(String),
+    /// `400`: the request itself is wrong.
+    Invalid(String),
+}
+
+impl From<rusqlite::Error> for Refusal {
+    fn from(e: rusqlite::Error) -> Self {
+        Refusal::Invalid(format!("database: {e}"))
+    }
+}
+
+/// A model as Settings sends it. On an update, `None` leaves a field as it is
+/// (and `Some(None)` clears a nullable one).
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelInput {
+    pub id: Option<String>,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    pub base_url: Option<Option<String>>,
+    pub vision: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
+    pub max_concurrent: Option<Option<u32>>,
+    #[serde(default, deserialize_with = "present")]
+    pub requests_per_minute: Option<Option<u32>>,
+    pub enabled: Option<bool>,
+}
+
+/// A field that is there, even as `null`, is `Some`: `null` clears it.
+fn present<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    Ok(Some(Option::deserialize(d)?))
+}
+
+fn valid_id(id: &str) -> bool {
+    let mut chars = id.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && id.len() <= 64
+        && chars.all(|c| c.is_ascii_alphanumeric() || "._:-".contains(c))
+}
+
+fn checked(row: &mut ai_setup::ModelRow) -> Result<(), Refusal> {
+    let Some(provider) = ai::Provider::parse(&row.provider) else {
+        return Err(Refusal::Invalid(format!(
+            "unknown provider “{}”: gemini, openai or openrouter",
+            row.provider
+        )));
+    };
+    row.provider = provider.as_str().to_string();
+    row.model = row.model.trim().to_string();
+    if row.model.is_empty() {
+        return Err(Refusal::Invalid("the model name is empty".into()));
+    }
+    row.base_url = row
+        .base_url
+        .take()
+        .map(|u| u.trim().trim_end_matches('/').to_string())
+        .filter(|u| !u.is_empty());
+    if let Some(url) = &row.base_url
+        && !(url.starts_with("http://") || url.starts_with("https://"))
+    {
+        return Err(Refusal::Invalid(format!(
+            "“{url}” is not an http(s) address"
+        )));
+    }
+    Ok(())
+}
+
+/// The pipelines a model is in, by task key.
+fn routes_using(conn: &Connection, id: &str) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT task FROM ai_routes WHERE model_id = ?1 OR ocr_model_id = ?1 ORDER BY task",
+    )?;
+    stmt.query_map([id], |r| r.get(0))?.collect()
+}
+
+/// The pipelines that need [id] to read pictures: a one-model route of a
+/// reading task, the first step of a two-step route, or a second step that
+/// gets the picture.
+fn needs_vision(conn: &Connection, id: &str) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT task FROM ai_routes
+          WHERE ocr_model_id = ?1
+             OR (model_id = ?1 AND ocr_model_id IS NOT NULL AND with_picture = 1)
+             OR (model_id = ?1 AND ocr_model_id IS NULL AND task IN ('receipt_ocr', 'receipt_ocr_better'))
+          ORDER BY task",
+    )?;
+    stmt.query_map([id], |r| r.get(0))?.collect()
+}
+
+/// Adds a model (`origin = user`).
+pub fn add_model(conn: &Connection, input: ModelInput, now: i64) -> Result<String, Refusal> {
+    let id = input.id.unwrap_or_default().trim().to_string();
+    if !valid_id(&id) {
+        return Err(Refusal::Invalid(format!(
+            "“{id}” is not a model id: letters, digits and . _ : -, starting with a letter or digit"
+        )));
+    }
+    let taken: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM ai_models WHERE id = ?1)",
+        [&id],
+        |r| r.get(0),
+    )?;
+    if taken {
+        return Err(Refusal::Conflict(format!("there is already a model {id}")));
+    }
+    let mut row = ai_setup::ModelRow {
+        id: id.clone(),
+        provider: input.provider.unwrap_or_default(),
+        model: input.model.unwrap_or_default(),
+        base_url: input.base_url.flatten(),
+        vision: input.vision.unwrap_or(false),
+        max_concurrent: input.max_concurrent.flatten().map(|n| n.max(1) as usize),
+        requests_per_minute: input.requests_per_minute.flatten().map(|n| n.max(1)),
+        enabled: input.enabled.unwrap_or(true),
+        origin: "user".into(),
+    };
+    checked(&mut row)?;
+    write_model(conn, &row, now, true)?;
+    Ok(id)
+}
+
+/// Changes a model. Taking vision away from a model a pipeline needs to read
+/// pictures is refused, naming the pipelines.
+pub fn update_model(
+    conn: &Connection,
+    id: &str,
+    input: ModelInput,
+    now: i64,
+) -> Result<(), Refusal> {
+    let setup = ai_setup::load(conn)?;
+    let Some(mut row) = setup.models.into_iter().find(|m| m.id == id) else {
+        return Err(Refusal::NotFound(format!("no model {id}")));
+    };
+    if input.id.as_deref().is_some_and(|new| new != id) {
+        return Err(Refusal::Invalid("a model's id cannot change".into()));
+    }
+    if let Some(v) = input.provider {
+        row.provider = v;
+    }
+    if let Some(v) = input.model {
+        row.model = v;
+    }
+    if let Some(v) = input.base_url {
+        row.base_url = v;
+    }
+    if let Some(v) = input.vision {
+        row.vision = v;
+    }
+    if let Some(v) = input.max_concurrent {
+        row.max_concurrent = v.map(|n| n.max(1) as usize);
+    }
+    if let Some(v) = input.requests_per_minute {
+        row.requests_per_minute = v.map(|n| n.max(1));
+    }
+    if let Some(v) = input.enabled {
+        row.enabled = v;
+    }
+    checked(&mut row)?;
+    if !row.vision {
+        let tasks = needs_vision(conn, id)?;
+        if !tasks.is_empty() {
+            return Err(Refusal::Conflict(format!(
+                "{id} reads pictures in {}: take it out of them first",
+                tasks.join(", ")
+            )));
+        }
+    }
+    write_model(conn, &row, now, false)?;
+    Ok(())
+}
+
+fn write_model(
+    conn: &Connection,
+    m: &ai_setup::ModelRow,
+    now: i64,
+    new: bool,
+) -> rusqlite::Result<()> {
+    let sql = if new {
+        "INSERT INTO ai_models
+            (id, provider, model, base_url, vision, max_concurrent, requests_per_minute, enabled,
+             origin, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)"
+    } else {
+        "UPDATE ai_models SET provider = ?2, model = ?3, base_url = ?4, vision = ?5,
+                max_concurrent = ?6, requests_per_minute = ?7, enabled = ?8, updated_at = ?10
+          WHERE id = ?1 AND ?9 = ?9"
+    };
+    conn.execute(
+        sql,
+        params![
+            m.id,
+            m.provider,
+            m.model,
+            m.base_url,
+            m.vision,
+            m.max_concurrent.map(|n| n as i64),
+            m.requests_per_minute.map(i64::from),
+            m.enabled,
+            m.origin,
+            now
+        ],
+    )?;
+    Ok(())
+}
+
+/// Deletes a model no pipeline uses; one that is used is refused, naming the
+/// pipelines. Its field trust goes with it.
+pub fn delete_model(conn: &Connection, id: &str) -> Result<(), Refusal> {
+    let used = routes_using(conn, id)?;
+    if !used.is_empty() {
+        return Err(Refusal::Conflict(format!(
+            "{id} is in the pipelines {}: take it out of them first",
+            used.join(", ")
+        )));
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("DELETE FROM ai_field_trust WHERE model_id = ?1", [id])?;
+    if tx.execute("DELETE FROM ai_models WHERE id = ?1", [id])? == 0 {
+        return Err(Refusal::NotFound(format!("no model {id}")));
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Replaces [task]'s routes. Each model must exist; a reading task's routes
+/// read pictures, so a one-model route there, and the first step of any
+/// two-step route, must be a vision model, and so must a second step that
+/// gets the picture. Text tasks have no picture, so no two-step routes.
+pub fn set_routes(
+    conn: &Connection,
+    task: Task,
+    routes: &[ai_setup::Route],
+) -> Result<(), Refusal> {
+    let setup = ai_setup::load(conn)?;
+    let model = |id: &str| -> Result<&ai_setup::ModelRow, Refusal> {
+        setup
+            .models
+            .iter()
+            .find(|m| m.id == id)
+            .ok_or_else(|| Refusal::Invalid(format!("no model {id}")))
+    };
+    let vision = |id: &str, why: &str| -> Result<(), Refusal> {
+        match model(id)?.vision {
+            true => Ok(()),
+            false => Err(Refusal::Invalid(format!(
+                "{id} cannot read pictures, and {why}"
+            ))),
+        }
+    };
+    for r in routes {
+        match &r.ocr_model_id {
+            None if task.vision() => vision(&r.model_id, "this pipeline reads pictures")?,
+            None => {
+                model(&r.model_id)?;
+            }
+            Some(_) if !task.vision() => {
+                return Err(Refusal::Invalid(
+                    "only a pipeline that reads pictures has two-step routes".into(),
+                ));
+            }
+            Some(ocr) => {
+                vision(ocr, "the first step transcribes the picture")?;
+                if r.with_picture {
+                    vision(&r.model_id, "the second step is sent the picture")?;
+                } else {
+                    model(&r.model_id)?;
+                }
+            }
+        }
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("DELETE FROM ai_routes WHERE task = ?1", [task.key()])?;
+    for (i, r) in routes.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO ai_routes (task, position, model_id, ocr_model_id, with_picture)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                task.key(),
+                i as i64,
+                r.model_id,
+                r.ocr_model_id,
+                r.with_picture
+            ],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Replaces [task]'s field trust: for each group, the models in trusted order.
+pub fn set_trust(
+    conn: &Connection,
+    task: Task,
+    groups: &BTreeMap<String, Vec<String>>,
+) -> Result<(), Refusal> {
+    let setup = ai_setup::load(conn)?;
+    for (group, ids) in groups {
+        if !ai_setup::FIELD_GROUPS.contains(&group.as_str()) {
+            return Err(Refusal::Invalid(format!(
+                "unknown group “{group}”: {}",
+                ai_setup::FIELD_GROUPS.join(", ")
+            )));
+        }
+        for id in ids {
+            if !setup.models.iter().any(|m| &m.id == id) {
+                return Err(Refusal::Invalid(format!("no model {id}")));
+            }
+        }
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("DELETE FROM ai_field_trust WHERE task = ?1", [task.key()])?;
+    for (group, ids) in groups {
+        let mut seen: Vec<&String> = Vec::new();
+        for id in ids {
+            if seen.contains(&id) {
+                continue;
+            }
+            tx.execute(
+                "INSERT INTO ai_field_trust (task, field_group, position, model_id)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![task.key(), group, seen.len() as i64, id],
+            )?;
+            seen.push(id);
+        }
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 #[cfg(test)]

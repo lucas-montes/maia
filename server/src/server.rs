@@ -513,6 +513,7 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route("/backup/latest", get(crate::handlers::backup::get_backup))
         .merge(crate::handlers::mail_accounts::routes())
+        .merge(crate::handlers::ai_setup::routes())
         .route("/media/:id", get(crate::handlers::media::get_media))
         .route("/exercises/:id", get(crate::handlers::media::get_media))
         .layer(middleware::from_fn_with_state(state.clone(), log_requests))

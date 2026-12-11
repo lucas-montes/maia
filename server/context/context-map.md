@@ -39,7 +39,7 @@ deleted once what it built is described in the files above.
 ### In progress
 | Plan | Status | Description |
 |---|---|---|
-| `receipt-reading-pipelines` | T01–T04 of 10 done | An explicit receipt prompt and expanded schema, cleaning each reading (dates day first, misplaced fields), models and pipelines in the database edited from the desktop (fallback routes, OCR → extract, per-field trust) |
+| `receipt-reading-pipelines` | T01–T05 of 10 done | An explicit receipt prompt and expanded schema, cleaning each reading (dates day first, misplaced fields), models and pipelines in the database edited from the desktop (fallback routes, OCR → extract, per-field trust) |
 | `mail-and-calendar-accounts` | T01, T08 and T09 of 11 done; T02 and T03 built but not tried with real accounts | Outlook and Gmail accounts owned by the server: OAuth, mail sync, reading, tagging, trashing, drafts (no sending), with a desktop Mail page. Calendar events are tasks: made on the desktop, or read in from Google and Outlook |
 
 ### Not started

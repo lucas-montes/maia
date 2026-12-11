@@ -1,6 +1,6 @@
 # Plan: receipt-reading-pipelines
 
-**Status:** in progress (approved 2026-12-11; canvas: https://claude.ai/artifact/9xpoeCKVX7eNKrHgv7CW3Y). T01–T04 done; T05 next.
+**Status:** in progress (approved 2026-12-11; canvas: https://claude.ai/artifact/9xpoeCKVX7eNKrHgv7CW3Y). T01–T05 done; T06 next.
 
 ## Change summary
 
@@ -137,13 +137,22 @@ read what can only be changed in Nix with a restart. This plan:
     only seed. Left for T09: the desktop's Settings still reads the config
     file's models and tasks, and `ocrEnabled` there too.
 
-- [ ] T05: Pipeline API (status:open)
+- [x] T05: Pipeline API (status:done)
   - Goal: `GET/POST/PATCH/DELETE /ai/models` (never returns keys; says whether
     a key is set), `GET/PUT /ai/pipelines/:task`, `GET/PUT /ai/trust/:task`,
     `POST /ai/models/:id/test` (one small call). Refuses: a picture step on a
     non-vision model, an unknown id, deleting a model a pipeline uses (409
     names the pipelines).
-  - Verify: `cargo test -p maia`; OpenAPI updated.
+  - Verify: `cargo test -p maia`. (The OpenAPI document lists no handler
+    paths in this codebase, so there is nothing to add there.)
+  - Evidence (2026-12-11): `handlers/ai_setup.rs` (loopback only), writes in
+    `src/ai_setup.rs` (`Refusal` → 404/409/400). Two HTTP tests: add, 409 on a
+    taken id, 400 on an unknown provider, vision rules for one- and two-step
+    routes, a pipeline change seen at once by `/models/health`, `null`
+    clearing `baseUrl`, delete refused while used, field trust groups
+    validated, deduplicated and dropped with their model. `cargo test -p maia
+    -p maia-read`: 424 + 58 passed. A handler must let go of its connection
+    before `reload_ai` (a one-connection pool otherwise waits 30 s).
 
 - [ ] T06: Two-step routes (status:open)
   - Goal: a route `ocr → extract`: the OCR model is asked for the receipt's

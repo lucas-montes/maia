@@ -1,4 +1,5 @@
 pub mod accounts;
+pub mod ai_setup;
 pub mod agenda;
 pub mod backup;
 pub mod finance_scenarios;

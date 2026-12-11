@@ -204,7 +204,9 @@ impl Task {
     }
 
     pub fn parse(key: &str) -> Option<Task> {
-        Task::ALL.into_iter().find(|t| t.key() == key)
+        Task::ALL
+            .into_iter()
+            .find(|t| t.key() == key || t.api_name() == key)
     }
 
     /// Its name in the desktop's JSON, as the Nix module spells it.
