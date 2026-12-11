@@ -81,6 +81,15 @@ waiting out a rate limit, not while the next model is asked. So while one
 receipt is at the remote model, the next one is read locally. A busy model is
 waited for, not skipped: a burst never spills onto the paid models.
 
+**One local server, one call at a time** (`ai::model`, `share_hosts`). Models
+whose `baseUrl` is on this machine or the local network and on the same
+`scheme://host:port` share one more set of slots, as many as the most any of
+them takes (1 unless `maxConcurrent` says more). So two Ollama models are
+never asked at once, and Ollama never loads both side by side. Ollama itself
+runs with one model loaded, one request at a time, an 8k context and a q8 KV
+cache (`~/Projects/fyah/flake.nix`, `ollamaEnv`): a request for another model
+waits for the swap instead of running out of memory.
+
 **Cool-downs** (`ai/src/health.rs`, table `model_health` since v27, written by
 `src/model_health.rs`). One row per model id, loaded at boot and written on
 every change, so a restart remembers it.
@@ -139,7 +148,15 @@ answer (`Completeness::better_than`; the first of equals) is the job's answer
 and becomes current under the same rule as a better model's (above): always on
 a first reading, otherwise only when it misses less, never over a correction.
 `202`; `409` while it is being read or once it is confirmed; `503` with no
-model to ask. It also works on a receipt never read. In the machine it is
+model to ask. It also works on a receipt never read.
+
+`POST /receipt-pictures/read-each {ids, models?}` (`read_many_with_each_model`,
+`run_batch`) does the same for many receipts **model by model**: the first
+model reads every one, then the next, so a local server loads each model once
+instead of swapping for every receipt. Receipts that can be read move to
+Rereading at once; the rest come back in `refused` with why. Each receipt moves
+on once every model has read it. The desktop's "Read with local models" sends
+this, one receipt or many. In the machine it is
 `ReadEach` → Rereading (`Effect::ReadEach`); it never escalates by itself. A server restart in the middle reads it again from the start with the
 first models (`Restart`), not with each one: send it again to compare them.
 

@@ -3340,6 +3340,59 @@ mod tests {
         stub.abort();
     }
 
+    /// Two models on one local server (two Ollama models) are never asked at
+    /// once, so the server never holds both in memory; a remote one is not held.
+    #[tokio::test]
+    async fn models_on_one_local_server_take_turns() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        #[derive(Clone, Default)]
+        struct Load {
+            now: Arc<AtomicUsize>,
+            most: Arc<AtomicUsize>,
+        }
+        async fn answer(
+            axum::extract::State(load): axum::extract::State<Load>,
+        ) -> axum::Json<serde_json::Value> {
+            load.most
+                .fetch_max(load.now.fetch_add(1, SeqCst) + 1, SeqCst);
+            tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+            load.now.fetch_sub(1, SeqCst);
+            axum::Json(chat_reply(r#"{"ok": true}"#))
+        }
+        let load = Load::default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let app = axum::Router::new()
+            .fallback(axum::routing::post(answer))
+            .with_state(load.clone());
+        let stub = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let url = format!("http://127.0.0.1:{port}/v1");
+        let mut b = openai_spec("b", url.clone());
+        b.model = "glm-ocr:latest".into();
+        let set = ai::ModelSet::new(&[openai_spec("a", url), b]);
+        let (a_chain, b_chain) = (
+            set.chain(&["a".to_string()], false),
+            set.chain(&["b".to_string()], false),
+        );
+        let schema = serde_json::json!({"type": "object"});
+        let (w, x, y, z) = tokio::join!(
+            a_chain.generate_json("s", "p", &schema),
+            b_chain.generate_json("s", "p", &schema),
+            a_chain.generate_json("s", "p", &schema),
+            b_chain.generate_json("s", "p", &schema),
+        );
+        assert!([w, x, y, z].iter().all(|r| r.is_ok()));
+        assert_eq!(
+            load.most.load(SeqCst),
+            1,
+            "one call at a time on the server, whichever model"
+        );
+        stub.abort();
+    }
+
     /// Each model takes its own number of calls at once, shared by every
     /// chain built from one set, and a slot is held only during the call: a
     /// receipt falling back to the second model frees the first for the next.
@@ -3518,6 +3571,93 @@ mod tests {
         assert!(refused.unwrap_err().to_string().contains("being read"));
         local.abort();
         better.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Many receipts with each model go model by model, so a local server
+    /// loads each model once; every receipt keeps every model's answer.
+    #[tokio::test]
+    async fn many_receipts_are_read_model_by_model() {
+        use axum::response::IntoResponse;
+        let good = r#"{"merchant":"Lidl","date":"2026-11-01","total":1.5,"currency":"EUR","items":[{"name":"Bread","price":1.5,"currency":"EUR"}]}"#;
+        let (url, seen, stub) =
+            stub_openai(vec![(axum::http::StatusCode::OK, chat_reply(good))]).await;
+        let dir = std::env::temp_dir().join(format!("maia-test-batch-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("receipt_pictures")).unwrap();
+        for id in ["r", "s"] {
+            std::fs::write(
+                dir.join(format!("receipt_pictures/{id}.jpg")),
+                b"\xff\xd8\xff",
+            )
+            .unwrap();
+        }
+        let mut config = crate::config::Config::new(dir.join("maia.db"), "test-key".to_string());
+        let mut glm = openai_spec("glm", url.clone());
+        glm.model = "glm-ocr:latest".into();
+        config.models = vec![openai_spec("gemma", url), glm];
+        config.tasks.receipt_ocr = vec!["gemma".into(), "glm".into()];
+        let pool = crate::db::init_db(&config.db_path).unwrap();
+        pool.get().unwrap().execute_batch(
+            "INSERT INTO receipts (id, local_path, remote_path, upload_status, parsed, created_at, updated_at, deleted_at) VALUES
+                ('r', '', 'receipt_pictures/r.jpg', 2, 0, 1, 1, NULL),
+                ('s', '', 'receipt_pictures/s.jpg', 2, 0, 1, 1, NULL),
+                ('gone', '', NULL, 2, 0, 1, 1, NULL);",
+        ).unwrap();
+        let state = crate::AppState::new(config, pool.clone());
+        let answer = crate::handlers::receipt_ocr::read_many_with_each_model(
+            axum::extract::State(state),
+            axum::Json(serde_json::json!({ "ids": ["r", "s", "gone"] })),
+        )
+        .await
+        .into_response();
+        assert_eq!(answer.status(), axum::http::StatusCode::ACCEPTED);
+        let body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(answer.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(body["accepted"], serde_json::json!(["r", "s"]));
+        assert_eq!(body["refused"][0]["id"], "gone");
+
+        let busy = |id: &str| {
+            crate::reads::load(&pool.get().unwrap(), crate::reads::Kind::Receipt, id)
+                .unwrap()
+                .is_some_and(|r| r.state.busy())
+        };
+        for _ in 0..200 {
+            if !busy("r") && !busy("s") {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        }
+        let asked: Vec<String> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|b| b["model"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(
+            asked,
+            [
+                "qwen2.5vl:7b",
+                "qwen2.5vl:7b",
+                "glm-ocr:latest",
+                "glm-ocr:latest"
+            ],
+            "model by model"
+        );
+        for id in ["r", "s"] {
+            assert!(!busy(id));
+            let readings = crate::receipt_readings::list(&pool.get().unwrap(), id, true).unwrap();
+            assert_eq!(readings.len(), 2, "{id}: one answer per model");
+            assert!(
+                readings
+                    .iter()
+                    .all(|r| r.cause == "each" && r.outcome == "ok")
+            );
+        }
+        stub.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

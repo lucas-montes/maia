@@ -270,6 +270,11 @@ pub struct Model {
     /// Its health and its call limits. Shared by clones, so every chain built
     /// from one [`ModelSet`] sees the same state and the same limits.
     shared: Arc<Shared>,
+    /// One call at a time to the server this model is on, shared by every
+    /// model there: set for a local server (Ollama on this machine or the
+    /// network), so two models are never asked at once and loaded side by
+    /// side in its memory. `None` for a remote provider.
+    host: Option<Arc<tokio::sync::Semaphore>>,
 }
 
 /// What every clone of a model shares.
@@ -328,6 +333,7 @@ pub struct ModelStatus {
 /// A permit to call a model, given back when dropped.
 struct Turn<'a> {
     _permit: tokio::sync::SemaphorePermit<'a>,
+    _host: Option<tokio::sync::SemaphorePermit<'a>>,
 }
 
 /// Default MIME for [`Vllm::extract_image`], which takes only a path.
@@ -380,6 +386,7 @@ impl Model {
             backend: Backend::Gemini(google::Model::with_base_url(api_key, name, base_url)),
             vision: true,
             shared,
+            host: None,
         }
     }
 
@@ -428,6 +435,7 @@ impl Model {
             backend,
             vision: spec.vision,
             shared: Arc::new(shared),
+            host: None,
         }
     }
 
@@ -522,10 +530,18 @@ impl Model {
             .acquire()
             .await
             .expect("model permits are never closed");
+        // Then the server's own slot, which other models on it wait for too.
+        let host = match &self.host {
+            Some(host) => Some(host.acquire().await.expect("host permits are never closed")),
+            None => None,
+        };
         if let Some(rate) = &self.shared.rate {
             rate.take().await;
         }
-        Turn { _permit: permit }
+        Turn {
+            _permit: permit,
+            _host: host,
+        }
     }
 
     pub fn reference(&self) -> ModelRef {
@@ -880,11 +896,57 @@ pub struct ModelSet {
     models: Vec<Model>,
 }
 
+/// The server a URL is on, `scheme://host:port` in lower case: models whose
+/// URLs share it are one server.
+fn origin(base_url: &str) -> String {
+    let (scheme, rest) = base_url.split_once("://").unwrap_or(("http", base_url));
+    let authority = rest.split('/').next().unwrap_or_default();
+    format!(
+        "{}://{}",
+        scheme.to_ascii_lowercase(),
+        authority.to_ascii_lowercase()
+    )
+}
+
+/// Gives the models on one local server one set of slots between them: as
+/// many calls at once as the most any of them takes (1 unless `maxConcurrent`
+/// says more), so an Ollama with two models never runs both at once.
+fn share_hosts(mut models: Vec<Model>, specs: &[ModelSpec]) -> Vec<Model> {
+    let local: Vec<Option<String>> = specs
+        .iter()
+        .map(|spec| {
+            let url = spec.effective_base_url();
+            health::is_local(&url).then(|| origin(&url))
+        })
+        .collect();
+    let mut hosts: Vec<(String, Arc<tokio::sync::Semaphore>)> = Vec::new();
+    for (model, key) in models.iter_mut().zip(&local) {
+        let Some(key) = key else { continue };
+        let host = match hosts.iter().find(|(k, _)| k == key) {
+            Some((_, host)) => host.clone(),
+            None => {
+                let most = specs
+                    .iter()
+                    .zip(&local)
+                    .filter(|(_, k)| k.as_ref() == Some(key))
+                    .map(|(spec, _)| spec.effective_max_concurrent())
+                    .max()
+                    .unwrap_or(1);
+                let host = Arc::new(tokio::sync::Semaphore::new(most));
+                hosts.push((key.clone(), host.clone()));
+                host
+            }
+        };
+        model.host = Some(host);
+    }
+    models
+}
+
 impl ModelSet {
     /// Models without a store: health is kept in memory only.
     pub fn new(specs: &[ModelSpec]) -> Self {
         Self {
-            models: specs.iter().map(Model::from_spec).collect(),
+            models: share_hosts(specs.iter().map(Model::from_spec).collect(), specs),
         }
     }
 
@@ -901,7 +963,9 @@ impl ModelSet {
                 Model::with_shared(spec, Some(store.clone()), record)
             })
             .collect();
-        Self { models }
+        Self {
+            models: share_hosts(models, specs),
+        }
     }
 
     pub fn get(&self, id: &str) -> Option<&Model> {

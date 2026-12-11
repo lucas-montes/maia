@@ -237,6 +237,7 @@ is applied; accepting one uses the same endpoint as a manual choice with
 | `PUT /receipt-pictures/:id/reading` | correct what was read; also how Compare saves the final |
 | `POST /receipt-pictures/:id/read {model?}` | read again with a better model ([reading.md](reading.md#reading-again-with-a-better-model)) |
 | `POST /receipt-pictures/:id/read-each {models?}` | read with each local model, every answer kept ([reading.md](reading.md#reading-with-every-local-model)) |
+| `POST /receipt-pictures/read-each {ids, models?}` | the same for many receipts, model by model; `accepted` and `refused` |
 | `POST /receipt-pictures/:id/confirm`, `/reopen` | lock a checked receipt and file its picture, or unlock it |
 | `POST /receipt-pictures/:id/delete {undo}` | delete the receipt and its picture, and undo the chosen effects |
 | `GET /receipt-pictures/:id/readings` | every attempt at reading it, with the model's raw text |
@@ -272,7 +273,8 @@ is applied; accepting one uses the same endpoint as a manual choice with
   filter (the last step done, or "Not uploaded") and a click on the steps header
   (ascending, descending, off) narrow and order the rows. The ticked bar also
   offers **Read with local models** (`readAllLocal`: one question naming the
-  models and any resting, then one `POST …/read-each` per receipt); the better
+  models and any resting, then one `POST /receipt-pictures/read-each` for all
+  of them, read model by model); the better
   models' button says beforehand which of them can answer, and is off when none
   can. The rows
   come from the database and the rest from `GET /receipt-pictures/progress`;

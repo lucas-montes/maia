@@ -179,22 +179,25 @@ export async function readAllLocal(receipts: Receipt[], ask = true): Promise<boo
   const h = await readingHealth(true);
   const ids = h?.local.ids ?? [];
   const words = [
-    ids.length ? `Each of ${ids.join(", ")} reads it, one after the other, and every answer is kept to compare.` : "Each local model reads it, and every answer is kept to compare.",
+    ids.length ? `Each of ${ids.join(", ")} reads ${receipts.length === 1 ? "it" : "them"}, one model after the other (every receipt with the first, then with the next, so each loads once), and every answer is kept to compare.` : "Each local model reads it, and every answer is kept to compare.",
     "The most complete becomes the final, unless you fixed it by hand.",
     h?.local.resting.length ? `Resting now: ${restingWords(h.local)}.` : "",
   ];
   const title = receipts.length === 1 ? "Read it with every local model?" : `Read ${receipts.length} receipts with every local model?`;
   if (ask && !(await confirmDialog(title, words.filter(Boolean).join(" "), "Read"))) return false;
-  const failed: string[] = [];
-  for (const r of receipts) {
-    try {
-      const res = await api.readWithEachModel(r.id);
-      if (!res.success) failed.push(res.error ?? "no answer");
-    } catch (e) {
-      failed.push(e instanceof Error ? e.message : String(e));
+  // One request for all of them: the server reads them model by model.
+  let sent = 0;
+  let failed: string[] = [];
+  try {
+    const res = await api.readManyWithEachModel(receipts.map((r) => r.id));
+    if (!res.success || !res.data) failed = receipts.map(() => res.error ?? "no answer");
+    else {
+      sent = res.data.accepted.length;
+      failed = res.data.refused.map((x) => x.error);
     }
+  } catch (e) {
+    failed = receipts.map(() => (e instanceof Error ? e.message : String(e)));
   }
-  const sent = receipts.length - failed.length;
   if (failed.length) toast(`${sent} sent to the local models; ${failed.length} not: ${[...new Set(failed)].join("; ")}`, "err");
   else toast(`${sent} ${sent === 1 ? "receipt" : "receipts"} sent to the local models`, "ok");
   return sent > 0;
