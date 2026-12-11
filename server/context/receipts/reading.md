@@ -43,21 +43,37 @@ duplicates.
 
 ## Which model reads it
 
-**Configuration.** `services.maia.models` (`nix/module.nix`) declares the
-models by id: `provider` (`gemini`, `openai` for any compatible server such as
-Ollama, `openrouter`), `model`, `baseUrl`, `vision`, and optionally
-`maxConcurrent` and `requestsPerMinute`. `services.maia.tasks` gives each task
-an ordered list of those ids. API keys are in the secrets file. The models are
-built once, in `AppState::new`, as one `ai::ModelSet` (`model_health::model_set`),
-and every task's chain is cut from it, so a model's health and call slots are
-shared by all tasks. A change needs a server restart.
+**Configuration** (migration v30, `maia_read::ai_setup`, `src/ai_setup.rs`). The
+database holds what runs: `ai_models` (id, `provider`: `gemini`, `openai` for any
+compatible server such as Ollama, `openrouter`; `model`, `base_url`, `vision`,
+`max_concurrent`, `requests_per_minute`, `enabled`, `origin` `nix` or `user`) and
+`ai_routes` (each task's routes in order: one `model_id`, or an `ocr_model_id`
+that transcribes first and a `model_id` that fills the schema, with or without
+the picture). `ai_field_trust` and `ai_settings` are there for the pipeline work
+still to come (`context/plans/receipt-reading-pipelines.md`).
 
-| Task | Used for | When the list is empty |
+- **Seeding.** At start (`AppState::new` → `ai_setup::seed`) every model in
+  `services.maia.models` that the database lacks is added (`origin = nix`); a
+  model already there is never overwritten. The pipelines are seeded from
+  `services.maia.tasks` once, on the first start at v30 (`pipelines_seeded` in
+  `ai_settings`), and the config's `tasks` are ignored after that.
+- **Keys** stay in the secrets file under `models.<id>`, for any model id.
+- **What runs** is one `ai_setup::Ai`: the enabled models built once as an
+  `ai::ModelSet` (`model_health::model_set`) and each task's chain cut from it,
+  so a model's health and call slots are shared by all tasks. Handlers take it
+  with `state.ai()` or `state.chain(task)`. `AppState::reload_ai` builds it again
+  from the database without a restart; models whose specs did not change are
+  kept with their slots and health, and work under way keeps the chain it took.
+  Two-step routes are stored but not run yet (they are left out of the chain).
+- The desktop's Settings › Models still shows the config file's models and
+  tasks, not the database, until the new Settings page is built.
+
+| Pipeline (`ai_routes.task`) | Used for | When it has no usable model |
 |---|---|---|
-| `receiptOcr` | reading pictures; only `vision = true` models | upload and "Read again" answer `503` |
-| `receiptOcrBetter` | reading again when the first reading misses too much; vision only | no escalation; `POST /read` without a model answers `503` |
-| `receiptMatching` | "Improve with AI" | that button answers `503`; the rules still run |
-| `statementExtraction` | Firstrade PDFs, unrelated to receipts | |
+| `receipt_ocr` | reading pictures; only `vision = true` models | upload and "Read again" answer `503` |
+| `receipt_ocr_better` | reading again when the first reading misses too much; vision only | no escalation; `POST /read` without a model answers `503` |
+| `receipt_matching` | "Improve with AI" | that button answers `503`; the rules still run |
+| `statement_extraction` (and `statement_extraction_better`) | Firstrade PDFs, unrelated to receipts | |
 
 **Selection is list order.** `ModelChain::run` asks the models that are
 available in list order and stops at the first usable answer. A model that is
@@ -120,12 +136,12 @@ missing or the count reaches `services.maia.receiptOcr.minMissing` (default 3).
 
 | Mode | Behaviour |
 |---|---|
-| `auto` (default) | the reading job saves the first reading, runs matching, and the machine escalates: the same job reads it with `receiptOcrBetter` |
+| `auto` (default) | the reading job saves the first reading, runs matching, and the machine escalates: the same job reads it with the `receipt_ocr_better` pipeline |
 | `button` | only from the receipt page, "Read with …" |
 | `off` | never; the button is hidden |
 
 `POST /receipt-pictures/:id/read {model?}` reads with the named vision model,
-else the `receiptOcrBetter` list (`202`; `409` while it is being read or once it
+else the `receipt_ocr_better` pipeline (`202`; `409` while it is being read or once it
 is confirmed). Its rows have `cause = 'escalate'`.
 
 **Which reading is current** (`answered`, `machine::keeps`): a first reading
@@ -140,7 +156,7 @@ NeedsReview), not Failed.
 ## Reading with every local model
 
 `POST /receipt-pictures/:id/read-each {models?}` (`read_with_each_model`) asks
-**each** vision model of `tasks.receiptOcr` (or each one named) in turn, not
+**each** vision model of the `receipt_ocr` pipeline (or each one named) in turn, not
 the first that answers, so the cheap models can be compared with each other and
 with the better ones before paying for those. Every attempt is a
 `receipt_readings` row with `cause = 'each'`, failures too. The most complete

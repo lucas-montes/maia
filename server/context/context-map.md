@@ -39,7 +39,7 @@ deleted once what it built is described in the files above.
 ### In progress
 | Plan | Status | Description |
 |---|---|---|
-| `receipt-reading-pipelines` | T01–T03 of 10 done | An explicit receipt prompt and expanded schema, cleaning each reading (dates day first, misplaced fields), models and pipelines in the database edited from the desktop (fallback routes, OCR → extract, per-field trust) |
+| `receipt-reading-pipelines` | T01–T04 of 10 done | An explicit receipt prompt and expanded schema, cleaning each reading (dates day first, misplaced fields), models and pipelines in the database edited from the desktop (fallback routes, OCR → extract, per-field trust) |
 | `mail-and-calendar-accounts` | T01, T08 and T09 of 11 done; T02 and T03 built but not tried with real accounts | Outlook and Gmail accounts owned by the server: OAuth, mail sync, reading, tagging, trashing, drafts (no sending), with a desktop Mail page. Calendar events are tasks: made on the desktop, or read in from Google and Outlook |
 
 ### Not started
@@ -63,6 +63,7 @@ Dropped or removed on purpose:
 ## Decisions
 | Decision | Date | Summary |
 |---|---|---|
+| Models and pipelines live in the database | 2026-12-11 | `ai_models`, `ai_routes` (fallback routes, two-step OCR → extract), `ai_field_trust`; the server writes them and applies a change without a restart (`AppState::reload_ai`). Nix only seeds models (never overwriting an edit) and, on the first start at v30, the pipelines from `services.maia.tasks`. Keys stay in the secrets file. `receipts/reading.md` |
 | The server is the only writer; reads are a shared crate | 2026-11-28 | `maia-read` holds config and every database read; the desktop opens `maia.db` read-only (`SQLITE_OPEN_READ_ONLY` + `query_only`) and writes through the server's HTTP API. New desktop reads go in `maia-read` |
 | Desktop pages follow one standard; the phone manages some kinds | 2026-12-09 | Every desktop page uses the shared parts in `desktop/src/ui/` (`context/desktop/ui.md`). Templates, goals, repeating tasks, meals and weigh-ins are made on the phone and only shown on the desktop. The right side of the window is kept for an agent chat |
 | The phone only reads finance | 2026-11-14 | The phone pulls accounts and transactions and never pushes either. Receipts go the other way: the phone only sends them, makes no draft from one, and drops its copy once the server has parsed it |

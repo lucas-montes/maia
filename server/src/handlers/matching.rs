@@ -146,7 +146,7 @@ pub(super) fn describe(
 /// models of `tasks.receipt_ocr_better` with whether each is available now.
 pub(super) fn escalation(state: &AppState) -> Value {
     let models: Vec<Value> = state
-        .ocr_better
+        .chain(maia_read::config::Task::ReceiptOcrBetter)
         .as_deref()
         .map(|chain| chain.models())
         .unwrap_or_default()
@@ -710,7 +710,7 @@ pub async fn assist(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let Some(models) = state.matching.clone() else {
+    let Some(models) = state.chain(maia_read::config::Task::ReceiptMatching) else {
         return Err(error(
             StatusCode::SERVICE_UNAVAILABLE,
             "no model is assigned to receipt matching: add one in Settings",

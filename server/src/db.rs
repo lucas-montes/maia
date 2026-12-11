@@ -442,7 +442,49 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
     // receipts (`product_sightings`), with where each value came from
     // (`product_facts`). Server-only. context/receipts/products.md.
     (29, Step::Guarded(add_products)),
+    // Models, each task's routes and field trust, edited from the desktop;
+    // Nix only seeds the models. context/receipts/reading.md.
+    (30, Step::Sql(V30_AI_SETUP)),
 ];
+
+/// v30: models and pipelines. `ai_routes.ocr_model_id` makes a two-step route
+/// (transcribe, then fill the schema); `ai_field_trust` orders the models per
+/// group of fields; `ai_settings` holds small values such as whether the
+/// pipelines were seeded.
+const V30_AI_SETUP: &str = "
+CREATE TABLE IF NOT EXISTS ai_models (
+    id TEXT PRIMARY KEY,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    base_url TEXT,
+    vision INTEGER NOT NULL DEFAULT 0,
+    max_concurrent INTEGER,
+    requests_per_minute INTEGER,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    origin TEXT NOT NULL DEFAULT 'user',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ai_routes (
+    task TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    model_id TEXT NOT NULL REFERENCES ai_models(id),
+    ocr_model_id TEXT REFERENCES ai_models(id),
+    with_picture INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (task, position)
+);
+CREATE TABLE IF NOT EXISTS ai_field_trust (
+    task TEXT NOT NULL,
+    field_group TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    model_id TEXT NOT NULL REFERENCES ai_models(id) ON DELETE CASCADE,
+    PRIMARY KEY (task, field_group, position)
+);
+CREATE TABLE IF NOT EXISTS ai_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+";
 
 /// v29: products. Each learned name becomes a product linked to its ingredient
 /// (a code learned from the same receipt for the same ingredient joins it),
@@ -807,7 +849,7 @@ fn add_receipt_matching(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 29;
+pub const LATEST_VERSION: i64 = 30;
 
 /// The v1 schema, exactly as it shipped.
 ///

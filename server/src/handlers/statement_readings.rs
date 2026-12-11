@@ -105,8 +105,14 @@ async fn prepared(
 /// The models that can read a statement, for the page's "Read with …".
 fn models(state: &AppState) -> Vec<Value> {
     let chains = [
-        (&state.statement_extraction, false),
-        (&state.statement_extraction_better, true),
+        (
+            &state.chain(maia_read::config::Task::StatementExtraction),
+            false,
+        ),
+        (
+            &state.chain(maia_read::config::Task::StatementExtractionBetter),
+            true,
+        ),
     ];
     let mut seen = std::collections::HashSet::new();
     chains
@@ -172,15 +178,17 @@ pub async fn read_again(
     let chain = match &wanted {
         Some(model) => {
             let m = state
+                .ai()
                 .models
                 .get(model)
+                .cloned()
                 .ok_or_else(|| error(StatusCode::NOT_FOUND, format!("no model {model}")))?;
             Arc::new(ai::ModelChain::new(vec![m.clone()]))
         }
         None => state
-            .statement_extraction_better
+            .chain(maia_read::config::Task::StatementExtractionBetter)
             .clone()
-            .or_else(|| state.statement_extraction.clone())
+            .or_else(|| state.chain(maia_read::config::Task::StatementExtraction))
             .ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "no model reads statements"))?,
     };
     let (prepared, bytes) = prepared(&state, &file).await?;

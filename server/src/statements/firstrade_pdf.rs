@@ -254,7 +254,7 @@ pub async fn extract(
         .map_err(db_error)?;
         return Ok(Some(prepared.header));
     }
-    let Some(first) = state.statement_extraction.clone() else {
+    let Some(first) = state.chain(maia_read::config::Task::StatementExtraction) else {
         let conn = state.db.get().map_err(db_error)?;
         move_statement(
             state,
@@ -277,7 +277,7 @@ pub async fn extract(
         )?;
         match (
             effects.contains(&reads::Effect::ReadBetter),
-            state.statement_extraction_better.clone(),
+            state.chain(maia_read::config::Task::StatementExtractionBetter),
         ) {
             (true, Some(better)) => {
                 models = better;
@@ -324,7 +324,9 @@ pub fn answer(
             } else {
                 current_problems.as_ref().is_some_and(Vec::is_empty)
             };
-            let better_models = state.statement_extraction_better.is_some();
+            let better_models = state
+                .chain(maia_read::config::Task::StatementExtractionBetter)
+                .is_some();
             (
                 reads::Event::Answered {
                     passes,

@@ -1,6 +1,6 @@
 # Plan: receipt-reading-pipelines
 
-**Status:** in progress (approved 2026-12-11; canvas: https://claude.ai/artifact/9xpoeCKVX7eNKrHgv7CW3Y). T01–T03 done; T04 next.
+**Status:** in progress (approved 2026-12-11; canvas: https://claude.ai/artifact/9xpoeCKVX7eNKrHgv7CW3Y). T01–T04 done; T05 next.
 
 ## Change summary
 
@@ -111,7 +111,7 @@ read what can only be changed in Nix with a restart. This plan:
     printed. Still wrong: 3 of 5 lines do not add up to the total, and no
     tax number was read on any (null rather than garbage). 20–37 s each.
 
-- [ ] T04: Models and pipelines in the database (status:open)
+- [x] T04: Models and pipelines in the database (status:done)
   - Goal: migration with `ai_models` (id, provider, model, base_url, vision,
     max_concurrent, requests_per_minute, enabled, seeded_from_nix),
     `ai_pipelines` (task, position, route: one model, or OCR model → extract
@@ -126,6 +126,16 @@ read what can only be changed in Nix with a restart. This plan:
   - Done when: a DB copy migrates, the seeded pipelines equal today's config,
     and a pipeline change takes effect without a restart.
   - Verify: `cargo test -p maia -p maia-read`; standalone server on a DB copy.
+  - Evidence (2026-12-11): migration v30 (`ai_models`, `ai_routes`,
+    `ai_field_trust`, `ai_settings`); `maia_read::ai_setup`, `src/ai_setup.rs`,
+    `AppState::ai/chain/reload_ai`. `cargo test -p maia -p maia-read` 422 + 58
+    passed, 3 new tests (seeding once, enabled/vision chains, reload without
+    restart). A copy of the live DB went v29 → v30, integrity ok, 243 receipts;
+    the first start seeded 9 models (`nix`) and 4 pipelines equal to
+    `/etc/maia/config.json` (duplicate ids dropped); `/models/health` takes
+    its task list from them. `nix/module.nix`: `models` and `tasks` say they
+    only seed. Left for T09: the desktop's Settings still reads the config
+    file's models and tasks, and `ocrEnabled` there too.
 
 - [ ] T05: Pipeline API (status:open)
   - Goal: `GET/POST/PATCH/DELETE /ai/models` (never returns keys; says whether

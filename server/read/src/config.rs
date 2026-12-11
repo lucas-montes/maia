@@ -183,6 +183,58 @@ pub enum Task {
     StatementExtractionBetter,
 }
 
+impl Task {
+    pub const ALL: [Task; 5] = [
+        Task::ReceiptOcr,
+        Task::ReceiptOcrBetter,
+        Task::ReceiptMatching,
+        Task::StatementExtraction,
+        Task::StatementExtractionBetter,
+    ];
+
+    /// Its name in the database and the API.
+    pub fn key(self) -> &'static str {
+        match self {
+            Task::ReceiptOcr => "receipt_ocr",
+            Task::ReceiptOcrBetter => "receipt_ocr_better",
+            Task::ReceiptMatching => "receipt_matching",
+            Task::StatementExtraction => "statement_extraction",
+            Task::StatementExtractionBetter => "statement_extraction_better",
+        }
+    }
+
+    pub fn parse(key: &str) -> Option<Task> {
+        Task::ALL.into_iter().find(|t| t.key() == key)
+    }
+
+    /// Its name in the desktop's JSON, as the Nix module spells it.
+    pub fn api_name(self) -> &'static str {
+        match self {
+            Task::ReceiptOcr => "receiptOcr",
+            Task::ReceiptOcrBetter => "receiptOcrBetter",
+            Task::ReceiptMatching => "receiptMatching",
+            Task::StatementExtraction => "statementExtraction",
+            Task::StatementExtractionBetter => "statementExtractionBetter",
+        }
+    }
+
+    /// Whether its models must read pictures.
+    pub fn vision(self) -> bool {
+        matches!(self, Task::ReceiptOcr | Task::ReceiptOcrBetter)
+    }
+
+    /// Its seed in the config file's `tasks`.
+    pub fn seed(self, tasks: &ModelTasks) -> &[String] {
+        match self {
+            Task::ReceiptOcr => &tasks.receipt_ocr,
+            Task::ReceiptOcrBetter => &tasks.receipt_ocr_better,
+            Task::ReceiptMatching => &tasks.receipt_matching,
+            Task::StatementExtraction => &tasks.statement_extraction,
+            Task::StatementExtractionBetter => &tasks.statement_extraction_better,
+        }
+    }
+}
+
 /// Which saved models serve which task, in fallback order.
 #[derive(Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
@@ -261,9 +313,14 @@ pub struct Config {
     pub db_path: PathBuf,
     /// Empty when none is set; `maia serve` then refuses to start.
     pub api_key: String,
-    /// Saved models, with their keys. Ordered by id.
+    /// The models the config declares, with their keys. Ordered by id. They
+    /// only seed `ai_models` (`maia_read::ai_setup`), which is what runs.
     pub models: Vec<ai::ModelSpec>,
+    /// Seeds the pipelines (`ai_routes`) on the first start, and nothing after.
     pub tasks: ModelTasks,
+    /// Model id → API key, from the secrets file, for every model the
+    /// database holds.
+    pub model_keys: BTreeMap<String, String>,
     pub receipt_reading: ReceiptReading,
     /// Exercise images and videos for `GET /media/*`.
     pub media_dir: PathBuf,
@@ -451,6 +508,11 @@ impl Config {
                 .bind_addr
                 .unwrap_or_else(|| format!("0.0.0.0:{DEFAULT_PORT}")),
             api_key: trimmed(secrets.sync_api_key),
+            model_keys: secrets
+                .models
+                .iter()
+                .map(|(id, key)| (id.clone(), key.trim().to_string()))
+                .collect(),
             models,
             tasks: file.tasks,
             receipt_reading: ReceiptReading {

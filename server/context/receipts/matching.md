@@ -266,7 +266,7 @@ is applied; accepting one uses the same endpoint as a manual choice with
   under the table says how many and offers "Read again": one question (naming
   how many have corrections), then one `POST /receipt-pictures/:id/parse` per
   receipt, with a toast of how many were sent. When a better model is set up
-  (`tasks.receiptOcrBetter` non-empty, escalation not `off`, read from
+  (the `receipt_ocr_better` pipeline non-empty, escalation not `off`, read from
   `read_settings` by `betterModelLabel`), the bar also offers "Read with <id>" /
   "Read with a better model": one question, then one `POST /:id/read` per ticked
   receipt already read (unread ones are left out; `readAllBetter`). A status
@@ -361,7 +361,7 @@ What each desktop button does and when to use it. The hover hints say the same.
 | Confirm (row) | confirms as is | everything is matched |
 | Read with local models (bulk) | every local model reads each ticked receipt, every answer kept | to compare the cheap models before paying for better ones |
 | Read again (bulk) | reads every ticked receipt again, after one question | after changing models, or a misread batch |
-| Read with a better model (bulk) | reads every ticked receipt already read with `tasks.receiptOcrBetter`; replaces only a reading that misses more and was not corrected | a batch with missing lines, totals or shops |
+| Read with a better model (bulk) | reads every ticked receipt already read with the `receipt_ocr_better` pipeline; replaces only a reading that misses more and was not corrected | a batch with missing lines, totals or shops |
 | Tick all N shown / Clear | ticks every row the stage, status, issue and search show / unticks (Escape) | |
 
 **Receipt page, top** (`views/receipts/detail.ts`, `head`)
@@ -369,9 +369,9 @@ What each desktop button does and when to use it. The hover hints say the same.
 | Button | Does | Use it |
 |---|---|---|
 | Previous / Next | the receipt before or after, among those that need you | |
-| Read with local models | `POST /:id/read-each`: each of `tasks.receiptOcr` in turn, every answer kept; the most complete becomes the final unless corrected | first try, and to judge the local models |
-| Read with better models | `POST /:id/read`: the first of `tasks.receiptOcrBetter` that answers; kept only when it misses less; off, with why, when none can answer now | the local readings miss too much |
-| Read with… | a picker of every model of `tasks.receiptOcr` then `tasks.receiptOcrBetter` (`readingModels`), each with its health, how often it read this receipt and which read the final; sends `POST /read-each {ids: [id], models: [chosen]}`, so the answer is kept and becomes the final under the usual rule; a resting model can still be chosen | to try one model, local or better, on its own |
+| Read with local models | `POST /:id/read-each`: each of the `receipt_ocr` pipeline in turn, every answer kept; the most complete becomes the final unless corrected | first try, and to judge the local models |
+| Read with better models | `POST /:id/read`: the first of the `receipt_ocr_better` pipeline that answers; kept only when it misses less; off, with why, when none can answer now | the local readings miss too much |
+| Read with… | a picker of every model of the `receipt_ocr` pipeline then the `receipt_ocr_better` pipeline (`readingModels`), each with its health, how often it read this receipt and which read the final; sends `POST /read-each {ids: [id], models: [chosen]}`, so the answer is kept and becomes the final under the usual rule; a resting model can still be chosen | to try one model, local or better, on its own |
 | Compare readings · N | the final beside each model's reading | after reading with several models |
 | Match again | runs the rules for shop, transaction and lines; choices stay | after a statement import, new ingredients or shops |
 | Confirm / Confirm and next | locks it, files the picture, then the next one that needs you | shop, lines and payment look right |

@@ -9,6 +9,7 @@
 //! Configuration lives here too, since both sides resolve the same files to
 //! find the database, the port and the API key.
 
+pub mod ai_setup;
 pub mod config;
 pub mod dashboard;
 pub mod exercises;

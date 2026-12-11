@@ -103,36 +103,28 @@ pub fn model_set(specs: &[ai::ModelSpec], pool: &db::DbPool) -> ai::ModelSet {
     ai::ModelSet::with_store(specs, Arc::new(Store(pool.clone())), saved)
 }
 
-/// The tasks each model serves, by id.
-fn tasks_of(state: &AppState, id: &str) -> Vec<&'static str> {
-    let tasks = &state.config.tasks;
-    [
-        ("receiptOcr", &tasks.receipt_ocr),
-        ("receiptOcrBetter", &tasks.receipt_ocr_better),
-        ("receiptMatching", &tasks.receipt_matching),
-        ("statementExtraction", &tasks.statement_extraction),
-        (
-            "statementExtractionBetter",
-            &tasks.statement_extraction_better,
-        ),
-    ]
-    .into_iter()
-    .filter(|(_, ids)| ids.iter().any(|i| i == id))
-    .map(|(name, _)| name)
-    .collect()
+/// The tasks each model has a route in, by their API names.
+fn tasks_of(setup: &maia_read::ai_setup::Setup, id: &str) -> Vec<&'static str> {
+    let named = setup.tasks_of(id);
+    maia_read::config::Task::ALL
+        .into_iter()
+        .filter(|t| named.contains(&t.key()))
+        .map(|t| t.api_name())
+        .collect()
 }
 
 /// `GET /models/health`: each model's state, last error, when it is tried
 /// again, and the calls it has in flight.
 pub async fn list(State(state): State<AppState>) -> Json<Value> {
-    let models: Vec<Value> = state
+    let ai = state.ai();
+    let models: Vec<Value> = ai
         .models
         .models()
         .iter()
         .map(|m| {
             let mut status = serde_json::to_value(m.status()).unwrap_or_default();
             status["model"] = json!(m.name());
-            status["tasks"] = json!(tasks_of(&state, m.id()));
+            status["tasks"] = json!(tasks_of(&ai.setup, m.id()));
             status
         })
         .collect();
@@ -145,7 +137,8 @@ pub async fn reset(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, Json<ErrorBody>)> {
-    let Some(model) = state.models.get(&id) else {
+    let ai = state.ai();
+    let Some(model) = ai.models.get(&id) else {
         return Err((
             StatusCode::NOT_FOUND,
             Json(ErrorBody {

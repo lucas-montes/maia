@@ -84,7 +84,7 @@ pub async fn upload_receipt_picture(
     State(state): State<AppState>,
     mut multipart: Multipart,
 ) -> impl IntoResponse {
-    match &state.ocr {
+    match &state.chain(maia_read::config::Task::ReceiptOcr) {
         Some(_) => {}
         None => {
             return error_response(
@@ -362,7 +362,7 @@ pub async fn reparse_receipt_picture(
     if !is_safe_id(&id) {
         return error_response(StatusCode::BAD_REQUEST, "invalid id").into_response();
     }
-    if state.ocr.is_none() {
+    if state.chain(maia_read::config::Task::ReceiptOcr).is_none() {
         return error_response(
             StatusCode::SERVICE_UNAVAILABLE,
             "ocr not configured: set a model api key on the server",
@@ -403,7 +403,7 @@ pub async fn reparse_receipt_picture(
 /// process ended, from the start. Called once at startup. Without a model
 /// they are left as they are, for a start that has one.
 pub fn resume_unfinished(state: &AppState) {
-    if state.ocr.is_none() {
+    if state.chain(maia_read::config::Task::ReceiptOcr).is_none() {
         return;
     }
     let ids: Vec<String> = {
@@ -494,18 +494,25 @@ async fn run_job(
                 if let Err(e) = started {
                     return tracing::warn!(id = %id, error = %e, "receipt job not started");
                 }
-                (state.ocr.clone(), cause)
+                (state.chain(maia_read::config::Task::ReceiptOcr), cause)
             }
-            reads::Effect::ReadBetter => (state.ocr_better.clone(), Cause::Escalate),
+            reads::Effect::ReadBetter => (
+                state.chain(maia_read::config::Task::ReceiptOcrBetter),
+                Cause::Escalate,
+            ),
             reads::Effect::ReadWith(Some(model)) => (
                 state
+                    .ai()
                     .models
                     .get(model)
                     .filter(|m| m.vision())
                     .map(|m| std::sync::Arc::new(ai::ModelChain::new(vec![m.clone()]))),
                 Cause::Escalate,
             ),
-            reads::Effect::ReadWith(None) => (state.ocr_better.clone(), Cause::Escalate),
+            reads::Effect::ReadWith(None) => (
+                state.chain(maia_read::config::Task::ReceiptOcrBetter),
+                Cause::Escalate,
+            ),
             reads::Effect::Apply | reads::Effect::ReadEach(_) => return,
         };
         let Some(chain) = chain else {
@@ -551,10 +558,9 @@ async fn read_once(
     // Cleaned before anything reads it: the completeness that decides
     // escalation, the record and the current reading all see the same.
     let fixes = match result.as_mut() {
-        Ok(generated) => crate::receipt_normalize::clean(
-            &mut generated.value,
-            chrono::Utc::now().date_naive(),
-        ),
+        Ok(generated) => {
+            crate::receipt_normalize::clean(&mut generated.value, chrono::Utc::now().date_naive())
+        }
         Err(_) => Vec::new(),
     };
     // The log of attempts is for comparing readings; losing it must not lose
@@ -624,6 +630,7 @@ impl Survey {
 /// The model of [id] alone, when it can read images.
 fn vision_chain(state: &AppState, id: &str) -> Option<ai::ModelChain> {
     state
+        .ai()
         .models
         .get(id)
         .filter(|m| m.vision())
@@ -764,7 +771,9 @@ fn answered(
             let settled = if kept { Some(json_text) } else { current };
             let better_models = state.config.receipt_reading.escalate
                 == maia_read::config::Escalate::Auto
-                && state.ocr_better.is_some();
+                && state
+                    .chain(maia_read::config::Task::ReceiptOcrBetter)
+                    .is_some();
             let event = reads::Event::Answered {
                 passes: settled.as_deref().is_some_and(|json| passes(state, json)),
                 better: better_models,
@@ -876,7 +885,7 @@ pub async fn read_with_better_model(
         .and_then(|m| m.as_str())
         .map(str::to_string);
     match &wanted {
-        Some(model_id) => match state.models.get(model_id) {
+        Some(model_id) => match state.ai().models.get(model_id) {
             Some(m) if m.vision() => {}
             Some(_) => {
                 return error_response(
@@ -890,10 +899,13 @@ pub async fn read_with_better_model(
                     .into_response();
             }
         },
-        None if state.ocr_better.is_none() => {
+        None if state
+            .chain(maia_read::config::Task::ReceiptOcrBetter)
+            .is_none() =>
+        {
             return error_response(
                 StatusCode::SERVICE_UNAVAILABLE,
-                "no better model: set services.maia.tasks.receiptOcrBetter",
+                "no better model: add one to the pipeline Read receipts again, in Settings › Models & pipelines",
             )
             .into_response();
         }
@@ -963,14 +975,14 @@ pub async fn read_with_each_model(
                 .collect()
         });
     let models: Vec<String> = named
-        .unwrap_or_else(|| state.config.tasks.receipt_ocr.clone())
+        .unwrap_or_else(|| state.ai().ids(maia_read::config::Task::ReceiptOcr))
         .into_iter()
-        .filter(|m| state.models.get(m).is_some_and(|m| m.vision()))
+        .filter(|m| state.ai().models.get(m).is_some_and(|m| m.vision()))
         .collect();
     if models.is_empty() {
         return error_response(
             StatusCode::SERVICE_UNAVAILABLE,
-            "no model to read it with: set services.maia.tasks.receiptOcr",
+            "no model to read it with: add one to the pipeline Read receipts, in Settings › Models & pipelines",
         )
         .into_response();
     }
@@ -1019,9 +1031,9 @@ fn each_models(state: &AppState, body: Option<&serde_json::Value>) -> Option<Vec
                 .collect()
         });
     let models: Vec<String> = named
-        .unwrap_or_else(|| state.config.tasks.receipt_ocr.clone())
+        .unwrap_or_else(|| state.ai().ids(maia_read::config::Task::ReceiptOcr))
         .into_iter()
-        .filter(|m| state.models.get(m).is_some_and(|m| m.vision()))
+        .filter(|m| state.ai().models.get(m).is_some_and(|m| m.vision()))
         .collect();
     (!models.is_empty()).then_some(models)
 }
@@ -1040,7 +1052,7 @@ pub async fn read_many_with_each_model(
     let Some(models) = each_models(&state, Some(&body)) else {
         return error_response(
             StatusCode::SERVICE_UNAVAILABLE,
-            "no model to read them with: set services.maia.tasks.receiptOcr",
+            "no model to read them with: add one to the pipeline Read receipts, in Settings › Models & pipelines",
         )
         .into_response();
     };

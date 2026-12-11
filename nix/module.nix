@@ -344,8 +344,11 @@ in {
         };
       };
       description = ''
-        Model endpoints, by id. Their keys go in `secretsFile` under
-        `models.<id>`, never here.
+        Model endpoints, by id, added to the database the first time the
+        server sees each one. After that the database is what runs: edit,
+        disable or add models in the desktop's Settings › Models & pipelines;
+        a later change here does not overwrite them. Their keys go in
+        `secretsFile` under `models.<id>`, never here.
       '';
     };
 
@@ -354,9 +357,10 @@ in {
         type = types.listOf types.str;
         default = [];
         description = ''
-          Model ids for ${what}, in fallback order: each is tried until one
-          answers, and the one that did is recorded beside the result. Empty
-          turns the feature off.
+          Seeds the pipeline for ${what} on the server's first start with
+          the database at schema v30, and is ignored after that: pipelines are
+          edited in the desktop's Settings › Models & pipelines. Model ids, in
+          fallback order.
         '';
       };
     in {

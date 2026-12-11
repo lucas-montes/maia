@@ -39,25 +39,14 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub db: db::DbPool,
     pub logs: logs::LogBuffer,
-    /// Fallback chain for receipt OCR, `None` when no vision model is assigned.
-    /// Handlers check this to report `503` instead of calling a model.
-    pub ocr: Option<Arc<ai::ModelChain>>,
-    /// Every configured model, built once: each task's chain shares its
-    /// health (cool-downs) and its call slots (`maxConcurrent`).
-    pub models: ai::ModelSet,
-    /// Read a receipt again with these when the first reading misses too much.
-    pub ocr_better: Option<Arc<ai::ModelChain>>,
+    /// The models and each task's chain, as the database holds them; replaced
+    /// whole by [`AppState::reload_ai`] when Settings changes them.
+    ai: Arc<std::sync::RwLock<Arc<crate::ai_setup::Ai>>>,
     /// Receipt jobs at once. Only bounds the pictures held in memory: how many
     /// calls each model takes is its own limit (`ai::ModelSet`).
     pub ocr_slots: Arc<tokio::sync::Semaphore>,
     /// Who holds those slots and who waits for one, for the desktop to show.
     pub ocr_queue: crate::reading_queue::ReadingQueue,
-    /// Fallback chain for receipt-matching assists.
-    pub matching: Option<Arc<ai::ModelChain>>,
-    /// Fallback chain for reading statement activity out of PDFs.
-    pub statement_extraction: Option<Arc<ai::ModelChain>>,
-    /// Read a statement again with these when its reading does not reconcile.
-    pub statement_extraction_better: Option<Arc<ai::ModelChain>>,
     /// Shared client for statement feeds. One pool of connections across syncs
     /// rather than a new client per request.
     pub http: reqwest::Client,
@@ -71,14 +60,7 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(config: Config, db: db::DbPool) -> Self {
-        let assigned = |chain: ai::ModelChain| (!chain.is_empty()).then(|| Arc::new(chain));
-        let models = crate::model_health::model_set(&config.models, &db);
-        let chain = |task| assigned(config.task_chain(&models, task));
-        let ocr = chain(maia_read::config::Task::ReceiptOcr);
-        let ocr_better = chain(maia_read::config::Task::ReceiptOcrBetter);
-        let matching = chain(maia_read::config::Task::ReceiptMatching);
-        let statement_extraction = chain(maia_read::config::Task::StatementExtraction);
-        let statement_extraction_better = chain(maia_read::config::Task::StatementExtractionBetter);
+        let ai = Self::seeded_ai(&config, &db);
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(30))
             .user_agent("maia")
@@ -92,18 +74,55 @@ impl AppState {
             config: Arc::new(config),
             db,
             logs: logs::new_buffer(200),
-            models,
-            ocr,
-            ocr_better,
+            ai: Arc::new(std::sync::RwLock::new(Arc::new(ai))),
             ocr_slots: Arc::new(tokio::sync::Semaphore::new(OCR_AT_ONCE)),
             ocr_queue: Default::default(),
-            matching,
-            statement_extraction,
-            statement_extraction_better,
             http,
             notes_signatures: crate::notes_mirror::new_signature_map(),
             accounts,
         }
+    }
+
+    /// Seeds the models (and, the first time, the pipelines) from the config,
+    /// then builds what the database holds. A failure leaves no model: the
+    /// server still runs, and reading answers `503`.
+    fn seeded_ai(config: &Config, db: &db::DbPool) -> crate::ai_setup::Ai {
+        let seeded = db
+            .get()
+            .map_err(anyhow::Error::from)
+            .and_then(|conn| crate::ai_setup::seed(&conn, config, db::server_time_ms()));
+        if let Err(e) = seeded {
+            tracing::warn!(error = %e, "could not seed the models from the config");
+        }
+        crate::ai_setup::Ai::load(db, &crate::ai_setup::keys(config), None).unwrap_or_else(|e| {
+            tracing::error!(error = %e, "could not read the models; none will run");
+            crate::ai_setup::Ai::build(Default::default(), &Default::default(), db, None)
+        })
+    }
+
+    /// The models and chains as they are now. Hold it for one piece of work:
+    /// a change in Settings does not reach work already under way.
+    pub fn ai(&self) -> Arc<crate::ai_setup::Ai> {
+        self.ai.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// [task]'s chain now; `None` when its pipeline has no usable model.
+    pub fn chain(&self, task: maia_read::config::Task) -> Option<Arc<ai::ModelChain>> {
+        self.ai().chain(task)
+    }
+
+    /// Builds the models and chains again from the database, after Settings
+    /// changed them. Models whose specs did not change keep their health and
+    /// call slots.
+    pub fn reload_ai(&self) -> anyhow::Result<()> {
+        let previous = self.ai();
+        let next = crate::ai_setup::Ai::load(
+            &self.db,
+            &crate::ai_setup::keys(&self.config),
+            Some(&previous),
+        )?;
+        *self.ai.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(next);
+        Ok(())
     }
 }
 

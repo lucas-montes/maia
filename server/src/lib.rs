@@ -1,3 +1,4 @@
+pub mod ai_setup;
 pub mod auth;
 /// Re-exported so the desktop app builds models with the same crate version.
 pub use ai;

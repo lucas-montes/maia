@@ -13,7 +13,7 @@ staging and the entry statuses are in [entry-lifecycle.md](entry-lifecycle.md).
 | 3 | Code keeps the pages with the `TRANSACTION DATE` header, drops disclosures and account-number lines, and cuts out "Executed Trades Pending Settlement" (its `TRADE SETTLEMENT` header to its `Total` line, across a page break) | `activity_text` |
 | 4 | The `statementExtraction` models read the kept text into rows (`generate_json_waiting`: a short rate limit is waited out) | `read` |
 | 5 | Each reading is checked: start cash + every row's credit − debit − tax withheld = end cash, and every row inside the period | `reconcile` |
-| 6 | When it does not add up and `statementExtractionBetter` is set, the machine escalates: those models read it too, and the reading that adds up better is kept (cash first, then the number of problems) | `extract`, `answer`, `adds_up_better` |
+| 6 | When it does not add up and the `statement_extraction_better` pipeline has a model, the machine escalates: those models read it too, and the reading that adds up better is kept (cash first, then the number of problems) | `extract`, `answer`, `adds_up_better` |
 | 7 | The kept reading becomes the file's current reading (`document_reads.current_json`) and its rows are staged | `set_current`, `firstrade::parse` |
 
 Pending trades are cut because they have moved no cash yet: the statement's
