@@ -183,8 +183,8 @@ pub fn prompt(
     let learned: Vec<Value> = match stores::current(conn, receipt_id)?.and_then(|(s, _)| s) {
         Some(store_id) => {
             let mut stmt = conn.prepare(
-                "SELECT a.printed, i.name FROM product_aliases a JOIN ingredients i ON i.id = a.ingredient_id
-                 WHERE a.store_id = ?1 LIMIT 200",
+                "SELECT k.key, i.name FROM product_keys k JOIN products p ON p.id = k.product_id JOIN ingredients i ON i.id = p.ingredient_id
+                 WHERE k.store_id = ?1 AND k.key NOT LIKE 'code:%' LIMIT 200",
             )?;
             stmt.query_map(params![store_id], |r| Ok(json!({ "printed": r.get::<_, String>(0)?, "ingredient": r.get::<_, String>(1)? })))?
                 .collect::<Result<_, _>>()?

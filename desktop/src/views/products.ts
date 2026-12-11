@@ -1,0 +1,72 @@
+import { api, type ProductRow } from "../lib/api";
+import { escapeHtml } from "../lib/dom";
+import { categoryWords, productState } from "../lib/products";
+import { mountListPage } from "../ui/listPage";
+import { stateLabel } from "../ui/parts";
+import { must, shortDate } from "./foodData";
+import { mountProduct } from "./product";
+
+export async function loadProducts(): Promise<{ products: ProductRow[]; categories: string[] }> {
+  return must<{ products: ProductRow[]; categories: string[] }>(await api.matchingRequest("GET", "/products"), "products");
+}
+
+const STATES: [value: string, words: string, match: (p: ProductRow) => boolean][] = [
+  ["open", "Needs you", (p) => p.open],
+  ["linked", "Linked to an ingredient", (p) => p.ingredientId !== null],
+  ["ignored", "Ignored", (p) => p.ignored],
+];
+
+/** Products: what shops sell, as their receipts print it, a page at a time.
+ *  Opens on the ones that still need a category or an ingredient. */
+export function mount(root: HTMLElement, item: string | null): () => void {
+  if (item !== null) return mountProduct(root, item);
+  return mountListPage<ProductRow>(root, {
+    view: "products",
+    title: "Products",
+    noun: ["product", "products"],
+    id: (p) => p.id,
+    load: async () => (await loadProducts()).products,
+    text: (p) => [p.name, p.brand, p.barcode, p.storeName, p.ingredientName].filter(Boolean).join(" "),
+    columns: [
+      { title: "Product", sort: (p) => p.name, cell: (p) => `${escapeHtml(p.name)}${p.brand ? ` <span class="ui-note">${escapeHtml(p.brand)}</span>` : ""}` },
+      { title: "Shop", sort: (p) => p.storeName, cell: (p) => `<span class="ui-note">${escapeHtml(p.storeName)}</span>`, hide: "narrow" },
+      { title: "Category", sort: (p) => p.category, cell: (p) => `<span class="ui-note">${escapeHtml(categoryWords(p.category))}</span>`, hide: "medium" },
+      {
+        title: "Now",
+        sort: (p) => productState(p).words,
+        cell: (p) => {
+          const s = productState(p);
+          return stateLabel(s.state, s.words);
+        },
+      },
+      { title: "Seen", sort: (p) => p.seen, cell: (p) => p.seen.toLocaleString(), number: true },
+      {
+        title: "Last price",
+        sort: (p) => p.lastPrice,
+        cell: (p) => (p.lastPrice === null ? "–" : `${p.lastPrice.toFixed(2)} <span class="ui-note">${escapeHtml(p.currency ?? "")}</span>`),
+        number: true,
+        hide: "narrow",
+      },
+      { title: "Last seen", sort: (p) => p.lastSeenAt, cell: (p) => `<span class="ui-note">${p.lastSeenAt ? escapeHtml(shortDate(p.lastSeenAt)) : "–"}</span>`, number: true, hide: "medium" },
+    ],
+    filters: [
+      { name: "state", all: "Every product", options: () => STATES.map(([v, w]) => [v, w]), match: (p, v) => STATES.find(([s]) => s === v)?.[2](p) ?? true },
+      {
+        name: "store",
+        all: "All shops",
+        options: (rows) => [...new Map(rows.map((p) => [p.storeId, p.storeName])).entries()].sort((a, b) => a[1].localeCompare(b[1])),
+        match: (p, v) => p.storeId === v,
+      },
+      {
+        name: "category",
+        all: "All categories",
+        options: (rows) => [...new Set(rows.map((p) => p.category ?? ""))].sort().map((c) => [c || "none", c ? categoryWords(c) : "No category"]),
+        match: (p, v) => (p.category ?? "none") === v,
+      },
+    ],
+    initialFilters: { state: "open" },
+    empty: { title: "No products yet", how: "Every line of a receipt whose shop is known becomes one." },
+    create: null,
+    note: "Made from receipts",
+  });
+}

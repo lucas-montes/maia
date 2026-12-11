@@ -9,6 +9,7 @@ pub mod mail_accounts;
 pub mod matching;
 pub mod media;
 pub mod pull;
+pub mod products;
 pub mod push;
 pub mod read;
 pub mod receipt_confirm;

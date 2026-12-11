@@ -96,6 +96,8 @@ pub async fn delete_receipt(
         }
     }
     receipt_links::unlink_in(&tx, &id, now).map_err(internal)?;
+    // Its lines are no longer seen anywhere; products left with nothing go.
+    crate::matching::catalog::forget_receipt(&tx, &id).map_err(internal)?;
     tx.execute(
         "UPDATE receipts SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2",
         rusqlite::params![now, id],

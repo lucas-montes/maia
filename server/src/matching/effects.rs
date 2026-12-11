@@ -318,6 +318,8 @@ pub fn undo(conn: &Connection, effect_id: &str, now: i64) -> Result<Effect, Undo
                 "UPDATE receipts SET store_id = NULL, store_source = NULL WHERE id = ?1 AND store_id = ?2",
                 params![receipt, target],
             )?;
+            // Without a store its lines are no product; those only it saw go.
+            super::catalog::forget_receipt(conn, receipt)?;
             conn.execute(
                 "UPDATE stores SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2",
                 params![now, target],

@@ -15,6 +15,7 @@ import * as ingredients from "./ingredients";
 import * as priceComparison from "./priceComparison";
 import * as foods from "./foods";
 import * as stores from "./stores";
+import * as products from "./products";
 import * as meals from "./meals";
 import * as bodyMetrics from "./bodyMetrics";
 import * as tags from "./tags";
@@ -39,6 +40,7 @@ export const routes: Record<ViewId, ViewModule> = {
   priceComparison,
   foods,
   stores,
+  products,
   meals,
   bodyMetrics,
   tags,

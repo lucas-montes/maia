@@ -6,6 +6,7 @@
 //! - [`stores`]: the receipt's store (tax number, learned names, brand).
 //! - [`transactions`]: the statement transaction the receipt paid for.
 //! - [`products`]: each line's ingredient, and the price it records.
+//! - [`catalog`]: the product each line is, food or not, and where its values came from.
 //! - [`assist`]: on demand, the model's proposals for what the rules left.
 //! - [`correct`]: the user fixes the reading, and what came of it follows.
 //! - [`effects`]: every change a receipt made, so each can be undone.
@@ -15,6 +16,7 @@
 //! is remembered so the rule does not make the same decision again.
 
 pub mod assist;
+pub mod catalog;
 pub mod correct;
 pub mod effects;
 pub mod products;

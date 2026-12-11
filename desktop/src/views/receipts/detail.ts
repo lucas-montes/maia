@@ -5,6 +5,7 @@ import { guardForm, mayLeave } from "../../lib/leave";
 import { toast } from "../../lib/overlay";
 import { changed, chosenSum, compare, describe, droppedLines, merged, type Column, type Comparison, type Group } from "../../lib/receiptCompare";
 import { attemptSummary, betterModelOffer, effectSentence, failedChecks, missingSentence, openTarget, otherReadings, readingNote, recommendationSentence, splitEffects } from "../../lib/receiptPage";
+import { productState } from "../../lib/products";
 import { addressLine, readReading, type Reading } from "../../lib/receiptReading";
 import { changesMade, decidedBy, receiptSteps } from "../../lib/receiptSteps";
 import { ingredientsAtom } from "../../lib/stores";
@@ -251,11 +252,21 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     const p = proposals?.transaction;
     if (p?.transactionId && p.transactionId !== linked && may) hints.push(ai(p.confidence, p.reason, { label: "Accept", action: "ai-link", data: { transaction: p.transactionId }, hint: "Link the transaction the AI proposes. It can be undone from History." }));
     const label = page.effects.find((e) => e.kind === "transaction_linked" && e.undoneAt === null && e.targetId === linked)?.targetLabel;
-    const about = linked ? (how ? `The receipt says ${how}` : "") : "Paid in cash, or its statement is not in yet? Then it can stay open.";
+    const cash = reading.paymentMethod === "cash";
+    const about = linked ? (how ? `The receipt says ${how}` : "") : cash ? "Paid in cash: there is no transaction to wait for." : "Paid in cash, or its statement is not in yet? Then it can stay open.";
     return fact("Payment", linked ? (label ?? "Linked") : "No transaction yet", about, decidedBy(page.linkSource), actions, hints.join(""), !linked && !receipt?.confirmedAt);
   };
 
   const quantity = (l: Pick<MatchingLine, "quantity" | "unit">): string => (l.quantity === null ? "" : `${l.quantity}${l.unit ? ` ${l.unit}` : ""}`);
+
+  /** The product the line is, linked, with what it still needs. A confirmed
+   *  receipt's products are filled in there. */
+  const productLink = (l: MatchingLine): string => {
+    if (!l.product) return "";
+    const s = productState({ ...l.product, ingredientName: l.matched?.ingredientName ?? null });
+    const words = s.state === "waiting" ? s.words.toLowerCase() : "product";
+    return ` <a class="ui-link rv-quiet" href="${escapeHtml(formatAddress({ view: "products", item: l.product.id }))}" title="Open the product: what this line is at this shop, every receipt it is on, and where each value came from">${escapeHtml(words)}</a>`;
+  };
 
   const lineHtml = (l: MatchingLine): string => {
     if (pane.kind === "line" && pane.line === l.line) return lineEditor(l, pane.form);
@@ -273,7 +284,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
       offer = l.candidates.slice(0, 3).map((c) => button({ label: c.name, action: "match", data: { line: String(l.line), ingredient: c.id }, hint: "A likely ingredient by name or code. Match the line to it and record its price." })).join("");
     }
     return `<tr class="${left ? "rv-left" : ""}${product ? "" : " rv-quiet"}">
-        <td><strong class="font-medium">${escapeHtml(l.name)}</strong> <span class="rv-quiet">${escapeHtml(quantity(l))}</span>${offer ? `<div class="rv-more">${offer}</div>` : ""}</td>
+        <td><strong class="font-medium">${escapeHtml(l.name)}</strong> <span class="rv-quiet">${escapeHtml(quantity(l))}</span>${productLink(l)}${offer ? `<div class="rv-more">${offer}</div>` : ""}</td>
         <td class="rv-choice">${choice}</td>
         <td class="rv-who rv-hide-narrow">${left ? `<span class="ui-state-waiting">Left</span>` : escapeHtml(decidedBy(l.matched?.source ?? null, true))}</td>
         <td class="ui-number">${escapeHtml(money(l.price, l.currency === readReading(receipt?.parsedJson ?? null)?.currency ? "" : l.currency))}</td>

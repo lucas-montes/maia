@@ -121,7 +121,7 @@ pub(super) fn describe(conn: &rusqlite::Connection, e: effects::Effect) -> rusql
             .optional()?
             .unwrap_or((None, false)),
         "store_aliases" => (Some(e.target_id.clone()), true),
-        "product_aliases" => (
+        "product_keys" => (
             e.after.get("printed").and_then(Value::as_str).map(str::to_string),
             true,
         ),
@@ -237,7 +237,8 @@ pub async fn get_matching(
 
 /// `GET /receipt-pictures/progress`: what the desktop's list needs beyond the
 /// receipt rows. Who is being read and who waits, and for each receipt to review
-/// the checks that failed and how many product lines have no ingredient.
+/// the checks that failed and how many product lines have no ingredient; for
+/// each confirmed receipt that leaves something open, what (`stillOpen`).
 pub async fn get_progress(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let conn = state.db.get().map_err(internal)?;
     let today = chrono::Utc::now().date_naive();
@@ -258,6 +259,12 @@ pub async fn get_progress(State(state): State<AppState>) -> Result<Json<Value>, 
         let unmatched = products::unmatched(&conn, &id, &reading).map_err(internal)?;
         review.insert(id, json!({ "failedChecks": failed, "unmatchedLines": unmatched }));
     }
+    // Confirmed receipts that still wait for a transaction or for their products.
+    let still_open: serde_json::Map<String, Value> = matching::catalog::still_open(&conn)
+        .map_err(internal)?
+        .into_iter()
+        .map(|(id, open)| (id, json!(open)))
+        .collect();
     let reading: Vec<Value> = state
         .ocr_queue
         .reading()
@@ -271,6 +278,7 @@ pub async fn get_progress(State(state): State<AppState>) -> Result<Json<Value>, 
         "waiting": state.ocr_queue.waiting(),
         "waitingFor": waiting_for,
         "review": review,
+        "stillOpen": still_open,
     })))
 }
 

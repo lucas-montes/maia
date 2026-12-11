@@ -35,6 +35,7 @@ export const NAV: NavGroup[] = [
       page("foods", "Recipes", "chef-hat"),
       page("ingredients", "Ingredients", "shopping-basket"),
       page("priceComparison", "Prices", "trending-down"),
+      page("products", "Products", "package"),
       page("stores", "Stores", "store"),
     ],
   },

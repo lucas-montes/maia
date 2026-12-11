@@ -119,17 +119,18 @@ draft moves to the real transaction, and the draft is deleted.
 
 ## Lines
 
-What is trusted is what the user already matched at the same store.
-`product_aliases(store_id, printed, ingredient_id, package_grams)` is learned
-from every manual or AI match, under the normalised printed name, and also
-under `code:<code>` when the line prints a code. Later receipts from the store
-price those lines automatically. A name that merely looks alike is only
-suggested, and so is a matching barcode.
+Every product line of a receipt with a store is a sighting of a **product** of
+that store, food or not ([products.md](products.md)). What is trusted is what
+the user already matched at the same store: every manual or AI match links the
+line's product (found under the normalised printed name, or `code:<code>`) to
+the ingredient, with its package. Later receipts from the store price lines
+whose product has an ingredient automatically. A name that merely looks alike
+is only suggested, and so is a matching barcode.
 
 **Price:** the line total after its own discount.
 - A weighed line (`kg`, `g`, `l`, `ml`) records its weight as
   `package_grams`.
-- A counted line records the unit price, with the package from the alias,
+- A counted line records the unit price, with the package from the product,
   the match, or the ingredient's last known one.
 - It is recorded at noon on the receipt's day, one observation per
   ingredient, store and day.
@@ -179,7 +180,9 @@ done. NULL is still to review. `POST /receipt-pictures/:id/confirm` and
   The rules skip them, "Read again" and the page's actions answer `409`, and a
   phone sending the receipt again is accepted and ignored.
 - **Not locked:** a receipt without a transaction can still be given one, by
-  the rules after a later import or by hand. Deleting also works.
+  the rules after a later import or by hand. Its products: linking one to an
+  ingredient on the Products page prices its lines here too. Deleting also
+  works. What is still open is listed (see [products.md](products.md#open-after-confirming)).
 - **The picture** moves to `<archive dir>/<id>/receipt.<ext>` with a
   `receipt.json` of the reading, store and model as confirmed. Reopening moves
   it back. A missing picture blocks neither.
@@ -223,7 +226,7 @@ opens a small form, then the match.
 | Route | Does |
 |---|---|
 | `GET /receipt-pictures/:id/matching` | the page: reading, `readBy`, checks, `completeness`, `escalation`, reading attempts, store, `storeSource`, recommendations, `transactionId`, `linkSource`, candidates, lines, effects with target labels |
-| `GET /receipt-pictures/progress` | for the desktop's list: who is being read (`reading`, with `elapsedMs` and `model`), who waits, in order (`waiting`), the model each waits for (`waitingFor`), and for each receipt to review its failed checks and unmatched product lines (`review`) |
+| `GET /receipt-pictures/progress` | for the desktop's list: who is being read (`reading`, with `elapsedMs` and `model`), who waits, in order (`waiting`), the model each waits for (`waitingFor`), and for each receipt to review its failed checks and unmatched product lines (`review`); for each confirmed receipt that leaves something open, whether it lacks a transaction (never for a cash reading) and how many products are open (`stillOpen`) |
 | `POST /receipt-pictures/:id/match`, `POST /receipt-pictures/match` | run the rules on one receipt, or on all |
 | `PUT /receipt-pictures/:id/store {storeId, source?}` / `POST … {name?, source?}` | choose a store, or create one from the reading |
 | `PUT`/`DELETE /receipt-pictures/:id/transaction` | link (`{transactionId, source?}`) or unlink |
@@ -243,7 +246,9 @@ opens a small form, then the match.
 
 - **Receipt list** (`views/receipts/list.ts`, `lib/receiptProgress.ts`, on the
   shared `ui/queuePage.ts`): one table with the stages All, Needs you (failed and
-  to review), Not read (failed), Being read and Confirmed. Each row shows its steps (uploaded, read,
+  to review), Not read (failed), Being read, Still open (confirmed, but without
+  a transaction or with products to identify: "Confirmed, 2 open") and Confirmed. A reading
+  that says cash never counts as missing a transaction. Each row shows its steps (uploaded, read,
   matched, confirmed), what is missing, and a button for the next step.
   **Reading many again:** a row whose picture is stored, not being read and not
   confirmed (`canReadAgain` in `views/receipts/data.ts`) has a tick box. Shift
@@ -316,9 +321,11 @@ What each desktop button does and when to use it. The hover hints say the same.
 
 **Payment** — Search (any expense; amount or day differs), a candidate (link it), Change (another; the old pair is rejected), Unlink (transaction stays), Open, Accept (AI).
 
-**Lines** — the ingredient cell (choose; price recorded, name learned for the shop), a candidate (match by name or code), Edit (the line form). In the line form: Search, New ingredient (create, then match), No ingredient (unmatch, drop price, forget the name), Remove line (out of the reading, price goes), Cancel, Save (price recorded again). AI: Accept / Create name.
+**Lines** — the ingredient cell (choose; price recorded, the line's product linked to it), a candidate (match by name or code), Edit (the line form). In the line form: Search, New ingredient (create, then match), No ingredient (unmatch, drop price, forget the name), Remove line (out of the reading, price goes), Cancel, Save (price recorded again). AI: Accept / Create name.
 
 **History** — Open (what it changed), Edit (decide again), Undo (remembered, the rules won't redo it), Show/Hide undone.
+
+**Products page** (`views/product.ts`) — Edit (name, brand, barcode, category, package; each a `manual` fact), Look up barcode (Open Food Facts; asks for one when the product has none; name, brand and barcode become `openfoodfacts` facts), Choose / Change ingredient (prices every line it was seen on, confirmed receipts too), New ingredient (filled from the lookup when there was one, then linked), Unlink (its prices go, except edited ones), Merge into… (same shop; this one goes), Ignore / Stop ignoring. On a receipt line, the small link after the name opens its product and says what it still needs.
 
 ## Where the code lives
 
@@ -329,12 +336,12 @@ What each desktop button does and when to use it. The hover hints say the same.
 | normaliser, purchase day | `src/matching/text.rs` |
 | stores, recommendations | `src/matching/stores.rs` |
 | transactions | `src/matching/transactions.rs`, `src/receipt_links.rs` |
-| lines and prices | `src/matching/products.rs` |
+| lines and prices | `src/matching/products.rs`; products, sightings, facts: `src/matching/catalog.rs` |
 | effects, undo, rejections | `src/matching/effects.rs` |
 | AI proposals | `src/matching/assist.rs`, `ai/src/model.rs` (`generate_json`) |
-| endpoints | `src/handlers/matching.rs`, `src/handlers/receipts.rs` |
-| tables | `src/db.rs` v16 (store identifiers, `store_aliases`, `receipt_rejections`, `receipt_effects`, receipt columns) and v17 (`product_aliases`, `receipt_line_matches`) |
-| desktop | `desktop/src/views/receipts/`, `views/stores.ts`; `lib/receiptPage.ts`, `receiptSteps.ts`, `receiptProgress.ts`, `receiptReading.ts`, `receiptEdit.ts` |
+| endpoints | `src/handlers/matching.rs`, `src/handlers/receipts.rs`, `src/handlers/products.rs` |
+| tables | `src/db.rs` v16 (store identifiers, `store_aliases`, `receipt_rejections`, `receipt_effects`, receipt columns), v17 (`receipt_line_matches`) and v29 (`products`, `product_keys`, `product_sightings`, `product_facts`, replacing v17's `product_aliases`) |
+| desktop | `desktop/src/views/receipts/`, `views/stores.ts`, `views/products.ts`, `views/product.ts`; `lib/products.ts`, `lib/receiptPage.ts`, `receiptSteps.ts`, `receiptProgress.ts`, `receiptReading.ts`, `receiptEdit.ts` |
 | phone | mobile `lib/src/budget/services/budget_sync.dart` (`send`) |
 
 See also: [account-tree.md](../statements/account-tree.md),

@@ -1,6 +1,6 @@
 import type { Receipt, ReceiptCheck, ReceiptProgress } from "./api";
 import { failedChecks } from "./receiptPage";
-import { readReading } from "./receiptReading";
+import { paidInCash, readReading } from "./receiptReading";
 
 /** Where a receipt is on its way from picture to confirmed. */
 export type Stage = "failed" | "waiting" | "review" | "confirmed";
@@ -24,6 +24,8 @@ export interface ReceiptRow {
   action: "read" | "check" | "confirm" | null;
   /** Nothing is left to look at: only the confirmation. */
   ready: boolean;
+  /** Confirmed, but still without a transaction or with products to identify. */
+  leftOpen: number;
 }
 
 const CHECK_SHORT: Record<string, string> = {
@@ -60,16 +62,29 @@ export function receiptRow(r: Receipt, progress: ReceiptProgress | null): Receip
     elapsedMs: null,
     action: null,
     ready: false,
+    leftOpen: 0,
     ...more,
   });
 
   if (r.confirmedAt) {
-    // A later statement can still bring the transaction.
-    return r.transactionId
-      ? row("confirmed", ["done", "done", "done", "done"], "Confirmed")
-      : row("confirmed", ["done", "done", "todo", "done"], "Confirmed, no transaction", {
-          detail: "A later statement can still add its transaction",
-        });
+    // Still open after confirming: the transaction (a later statement can bring
+    // it; never for cash) and products to identify on the Products page.
+    const still = progress?.stillOpen?.[r.id];
+    const noTransaction = still ? still.transaction : !r.transactionId && !paidInCash(r.parsedJson);
+    const products = still?.products ?? 0;
+    const open = [
+      ...(noTransaction ? ["no transaction"] : []),
+      ...(products ? [`${products} product${products === 1 ? "" : "s"} to identify`] : []),
+    ];
+    if (!open.length) return row("confirmed", ["done", "done", "done", "done"], "Confirmed");
+    return row("confirmed", ["done", "done", noTransaction ? "todo" : "done", "done"], `Confirmed, ${open.length === 1 ? open[0] : `${open.length} open`}`, {
+      detail: [
+        ...(noTransaction ? ["A later statement can still add its transaction"] : []),
+        ...(products ? [`${open[open.length - 1]}: open them from the receipt or on Products`] : []),
+      ].join(" · "),
+      action: products ? "check" : null,
+      leftOpen: open.length,
+    });
   }
   if (r.uploadStatus === 4) {
     const reading = progress?.reading.find((x) => x.id === r.id);
@@ -104,7 +119,7 @@ export function receiptRow(r: Receipt, progress: ReceiptProgress | null): Receip
   const unmatched = review?.unmatchedLines ?? 0;
   const open = [
     ...(r.storeId ? [] : ["Unknown store"]),
-    ...(r.transactionId ? [] : ["No transaction"]),
+    ...(r.transactionId || paidInCash(r.parsedJson) ? [] : ["No transaction"]),
     ...(unmatched ? [`${unmatched} line${unmatched === 1 ? "" : "s"} unmatched`] : []),
   ];
   const issues = [...failed.map(checkShort), ...open];

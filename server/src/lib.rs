@@ -1126,7 +1126,7 @@ mod tests {
         assert!(!dir.join("receipt_pictures/r1.jpg").exists());
         assert_eq!(count("SELECT count(*) FROM receipts WHERE id = 'r1' AND deleted_at IS NULL"), 0);
         assert_eq!(count("SELECT count(*) FROM stores WHERE name = 'Lidl Hrvatska' AND deleted_at IS NULL"), 1, "the store stays");
-        assert!(count("SELECT count(*) FROM product_aliases") > 0, "so does the learned name");
+        assert!(count("SELECT count(*) FROM products WHERE ingredient_id IS NOT NULL") > 0, "so does the learned name");
         assert_eq!(count("SELECT count(*) FROM transactions WHERE id = 't1' AND deleted_at IS NULL"), 1);
         // The other copy takes the transaction the first one held.
         assert_eq!(count("SELECT count(*) FROM transactions WHERE id = 't1' AND receipt_id = 'r2'"), 1);
@@ -1147,7 +1147,7 @@ mod tests {
             let conn = pool.get().unwrap();
             let kept: i64 = conn.query_row(
                 "SELECT (SELECT count(*) FROM receipts WHERE id = 'r1' AND deleted_at IS NULL AND transaction_id = 't1')
-                      + (SELECT count(*) > 0 FROM product_aliases)", [], |r| r.get(0)).unwrap();
+                      + (SELECT count(*) > 0 FROM products WHERE ingredient_id IS NOT NULL)", [], |r| r.get(0)).unwrap();
             assert_eq!(kept, 2, "the receipt, its link and the name are as they were");
         }
         // With the price, in any order, the store can go.

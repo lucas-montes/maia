@@ -76,6 +76,7 @@ export function mountReceiptList(root: HTMLElement): () => void {
       { key: "you", label: "Needs you", state: "waiting", match: needsUser },
       { key: "failed", label: "Not read", state: "failed", match: (row) => row.stage === "failed" },
       { key: "reading", label: "Being read", state: "busy", match: (row) => row.stage === "waiting" },
+      { key: "open", label: "Still open", state: "waiting", match: (row) => row.stage === "confirmed" && row.leftOpen > 0 },
       { key: "confirmed", label: "Confirmed", state: "done", match: (row) => row.stage === "confirmed" },
     ],
     status: { names: STEPS, of: rowSteps, none: "Not uploaded" },

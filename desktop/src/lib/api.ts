@@ -1524,6 +1524,81 @@ export interface MatchingLine {
   currency: string;
   matched: { ingredientId: string; ingredientName: string; ingredientPriceId: string | null; source: string } | null;
   candidates: { id: string; name: string; brand: string | null; score: number; learned: boolean }[];
+  /** The product the line is, once the receipt has a shop. */
+  product?: LineProduct | null;
+}
+
+/** The product a receipt line is (`maia::matching::catalog`). */
+export interface LineProduct {
+  id: string;
+  name: string;
+  category: string | null;
+  ingredientId: string | null;
+  ignored: boolean;
+}
+
+/** One row of `GET /products`: what a shop sells, as its receipts print it. */
+export interface ProductRow {
+  id: string;
+  storeId: string;
+  storeName: string;
+  name: string;
+  brand: string | null;
+  barcode: string | null;
+  category: string | null;
+  packageGrams: number | null;
+  ingredientId: string | null;
+  ingredientName: string | null;
+  linkSource: string | null;
+  ignored: boolean;
+  /** No category yet, or food or drink without an ingredient; never when ignored. */
+  open: boolean;
+  /** How many receipt lines it was seen on. */
+  seen: number;
+  lastSeenAt: number | null;
+  lastPrice: number | null;
+  currency: string | null;
+}
+
+/** A value a product was given, and where it came from. */
+export interface ProductFact {
+  field: string;
+  value: string | null;
+  /** receipt, manual, openfoodfacts or ai. */
+  source: string;
+  /** The receipt id, the Open Food Facts address, or the model. */
+  reference: string | null;
+  createdAt: number;
+}
+
+/** A receipt line a product was seen on. */
+export interface ProductSighting {
+  receiptId: string;
+  line: number;
+  printed: string;
+  quantity: number | null;
+  unit: string | null;
+  price: number;
+  currency: string;
+  seenAt: number;
+  confirmed: boolean;
+  /** The ingredient the line is priced as, if it is. */
+  pricedAs: string | null;
+}
+
+/** `GET /products/:id`, and what every change to a product answers. */
+export interface ProductPage {
+  product: ProductRow;
+  facts: ProductFact[];
+  sightings: ProductSighting[];
+  /** How the shop prints it: normalised names, and `code:<code>`. */
+  keys: string[];
+  categories: string[];
+  /** How many lines a link or a merge priced. */
+  priced?: number;
+  /** After a barcode lookup: what Open Food Facts says, nutrition included. */
+  draft?: { name: string; brand: string | null; barcode: string; caloriesPer100g: number; proteinPer100g: number; carbsPer100g: number; fatPer100g: number };
+  openfoodUrl?: string;
 }
 
 export interface ReceiptEffect {
@@ -1570,6 +1645,9 @@ export interface ReceiptProgress {
   waitingFor?: Record<string, string>;
   /** By receipt id, for each one that was read and is not confirmed. */
   review: Record<string, { failedChecks: ReceiptCheck[]; unmatchedLines: number }>;
+  /** By receipt id, each confirmed receipt that still leaves something open:
+   *  no transaction (never for a cash reading), and how many products are open. */
+  stillOpen?: Record<string, { transaction: boolean; products: number }>;
 }
 
 /** One model call made to read a receipt (`maia::receipt_readings`). */

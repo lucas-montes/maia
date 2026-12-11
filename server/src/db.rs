@@ -437,7 +437,132 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
             );",
         ),
     ),
+    // What a shop sells, as its receipts print it, food or not: `products`,
+    // found by `product_keys` (which replace `product_aliases`), seen on
+    // receipts (`product_sightings`), with where each value came from
+    // (`product_facts`). Server-only. context/plans/receipt-products.md.
+    (29, Step::Guarded(add_products)),
 ];
+
+/// v29: products. Each learned name becomes a product linked to its ingredient
+/// (a code learned from the same receipt for the same ingredient joins it),
+/// every read receipt with a store gets its sightings, and `product_aliases`
+/// goes.
+fn add_products(conn: &Connection) -> anyhow::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS products (
+            id TEXT PRIMARY KEY,
+            store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            brand TEXT,
+            barcode TEXT,
+            category TEXT,
+            package_grams REAL,
+            ingredient_id TEXT REFERENCES ingredients(id) ON DELETE SET NULL,
+            link_source TEXT,
+            ignored_at INTEGER,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            deleted_at INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_products_store ON products(store_id);
+        CREATE INDEX IF NOT EXISTS idx_products_ingredient ON products(ingredient_id);
+        CREATE TABLE IF NOT EXISTS product_keys (
+            store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+            key TEXT NOT NULL,
+            product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+            receipt_id TEXT,
+            created_at INTEGER NOT NULL,
+            PRIMARY KEY (store_id, key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_product_keys_product ON product_keys(product_id);
+        CREATE TABLE IF NOT EXISTS product_sightings (
+            receipt_id TEXT NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
+            line INTEGER NOT NULL,
+            product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+            printed TEXT NOT NULL,
+            quantity REAL,
+            unit TEXT,
+            unit_price REAL,
+            price REAL NOT NULL,
+            currency TEXT NOT NULL,
+            seen_at INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            PRIMARY KEY (receipt_id, line)
+        );
+        CREATE INDEX IF NOT EXISTS idx_product_sightings_product ON product_sightings(product_id, seen_at);
+        CREATE TABLE IF NOT EXISTS product_facts (
+            id TEXT PRIMARY KEY,
+            product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+            field TEXT NOT NULL,
+            value TEXT,
+            source TEXT NOT NULL,
+            reference TEXT,
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_product_facts_product ON product_facts(product_id, field);",
+    )?;
+    let now = server_time_ms();
+    if table_exists(conn, "product_aliases")? {
+        use crate::matching::catalog;
+        type Alias = (String, String, String, Option<f64>, String, Option<String>, i64);
+        let aliases: Vec<Alias> = conn
+            .prepare(
+                "SELECT store_id, printed, ingredient_id, package_grams, source, receipt_id, created_at
+                 FROM product_aliases ORDER BY printed LIKE 'code:%', created_at",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?
+            .collect::<Result<_, _>>()?;
+        // (store, ingredient, receipt) → the product its name made.
+        let mut made: std::collections::HashMap<(String, String, Option<String>), String> = Default::default();
+        for (store, key, ingredient, grams, source, receipt, created_at) in aliases {
+            let joins = key.starts_with("code:").then(|| made.get(&(store.clone(), ingredient.clone(), receipt.clone()))).flatten().cloned();
+            let product = match joins {
+                Some(p) => p,
+                None => {
+                    // The line as printed, from the effect that learned it.
+                    let printed: Option<String> = conn
+                        .query_row(
+                            "SELECT json_extract(after_json, '$.printed') FROM receipt_effects
+                             WHERE kind = 'product_alias_learned' AND target_id = ?1 ORDER BY created_at DESC LIMIT 1",
+                            rusqlite::params![format!("{store}|{key}")],
+                            |r| r.get(0),
+                        )
+                        .optional()?
+                        .flatten();
+                    let name = printed.unwrap_or_else(|| key.trim_start_matches("code:").to_string());
+                    let id = uuid::Uuid::now_v7().to_string();
+                    conn.execute(
+                        "INSERT INTO products (id, store_id, name, package_grams, ingredient_id, link_source, created_at, updated_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                        rusqlite::params![id, store, name, grams, ingredient, source, created_at, now],
+                    )?;
+                    catalog::add_fact(conn, &id, "name", Some(&name), catalog::FROM_RECEIPT, receipt.as_deref(), now)?;
+                    made.entry((store.clone(), ingredient.clone(), receipt.clone())).or_insert_with(|| id.clone());
+                    id
+                }
+            };
+            catalog::add_key(conn, &store, &key, &product, receipt.as_deref(), created_at)?;
+        }
+        let receipts: Vec<(String, String)> = conn
+            .prepare(
+                "SELECT id, parsed_json FROM receipts
+                 WHERE deleted_at IS NULL AND parsed = 1 AND parsed_json IS NOT NULL AND store_id IS NOT NULL ORDER BY created_at",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        for (id, json) in receipts {
+            if let Ok(reading) = serde_json::from_str::<crate::receipt_ocr::ParsedReceipt>(&json) {
+                catalog::sight(conn, &id, &reading, now)?;
+            }
+        }
+        conn.execute_batch(
+            "UPDATE receipt_effects SET target_table = 'product_keys' WHERE target_table = 'product_aliases';
+             DROP TABLE product_aliases;",
+        )?;
+    }
+    Ok(())
+}
 
 /// v27: `model_health`, `receipt_readings.missing_json`.
 fn add_model_health(conn: &Connection) -> anyhow::Result<()> {
@@ -658,7 +783,7 @@ fn add_receipt_matching(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 28;
+pub const LATEST_VERSION: i64 = 29;
 
 /// The v1 schema, exactly as it shipped.
 ///
@@ -1811,6 +1936,49 @@ mod tests {
         assert_eq!(read("bench").0, Some(3.5));
         assert_eq!(read("custom"), (None, 1000));
         assert_eq!(read("rated"), (Some(5.5), 1000));
+    }
+
+    /// v29 turns each learned name into a product linked to its ingredient (its
+    /// code joining it), sees every product line of a read receipt, food or not,
+    /// and drops `product_aliases`.
+    #[test]
+    fn migration_v29_moves_learned_names_into_products_and_sees_every_line() {
+        let conn = legacy_db();
+        super::migrate(&conn).unwrap();
+        conn.execute_batch(
+            r#"CREATE TABLE product_aliases (
+                store_id TEXT NOT NULL, printed TEXT NOT NULL, ingredient_id TEXT NOT NULL, package_grams REAL,
+                source TEXT NOT NULL, receipt_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+                PRIMARY KEY (store_id, printed));
+            INSERT INTO stores (id, name, created_at, updated_at) VALUES ('lidl', 'Lidl', 1, 1);
+            INSERT INTO ingredients (id, name, calories_per100g, protein_per100g, carbs_per100g, fat_per100g, created_at, updated_at)
+                VALUES ('milk', 'Milk', 1, 1, 1, 1, 1, 1);
+            INSERT INTO receipts (id, local_path, parsed, parsed_json, store_id, created_at, updated_at) VALUES ('r1', '', 1,
+                '{"merchant":"Lidl","date":"2026-09-01","total":3,"currency":"EUR","items":[
+                  {"name":"MLIJEKO SVJEZE","price":1,"currency":"EUR","code":"12345"},
+                  {"name":"DOMESTOS","price":2,"currency":"EUR"},
+                  {"name":"POVRATNA","price":0.1,"currency":"EUR","kind":"deposit"}]}', 'lidl', 1, 1);
+            INSERT INTO product_aliases VALUES ('lidl', 'mlijeko svjeze', 'milk', 1000, 'manual', 'r1', 1, 1),
+                ('lidl', 'code:12345', 'milk', 1000, 'manual', 'r1', 1, 1);
+            INSERT INTO receipt_effects (id, receipt_id, kind, target_table, target_id, line, before_json, after_json, source, created_at)
+                VALUES ('e1', 'r1', 'product_alias_learned', 'product_aliases', 'lidl|mlijeko svjeze', 0, '{}',
+                '{"printed":"MLIJEKO SVJEZE","key":"mlijeko svjeze","storeId":"lidl","ingredientId":"milk"}', 'manual', 1);"#,
+        )
+        .unwrap();
+        super::set_user_version(&conn, 28).unwrap();
+        super::migrate(&conn).unwrap();
+
+        let one = |sql: &str| -> String { conn.query_row(sql, [], |r| r.get::<_, rusqlite::types::Value>(0)).map(|v| format!("{v:?}")).unwrap() };
+        assert_eq!(one("SELECT count(*) FROM products"), "Integer(2)", "milk, and the cleaner");
+        assert_eq!(one("SELECT name FROM products WHERE ingredient_id = 'milk'"), r#"Text("MLIJEKO SVJEZE")"#);
+        assert_eq!(one("SELECT count(DISTINCT product_id) FROM product_keys WHERE key IN ('mlijeko svjeze', 'code:12345')"), "Integer(1)");
+        assert_eq!(one("SELECT count(*) FROM product_sightings WHERE receipt_id = 'r1'"), "Integer(2)");
+        assert_eq!(
+            one("SELECT count(*) FROM product_sightings s JOIN products p ON p.id = s.product_id WHERE s.line = 0 AND p.ingredient_id = 'milk'"),
+            "Integer(1)"
+        );
+        assert_eq!(one("SELECT target_table FROM receipt_effects WHERE id = 'e1'"), r#"Text("product_keys")"#);
+        assert!(!super::table_exists(&conn, "product_aliases").unwrap());
     }
 
     /// v5 repairs legacy body-part exercise types without making phones

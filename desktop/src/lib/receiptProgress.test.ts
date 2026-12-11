@@ -54,7 +54,17 @@ describe("a receipt's row", () => {
   });
 
   test("confirmed without a transaction says so", () => {
-    expect(receiptRow(receipt({ confirmedAt: 5, transactionId: null }), null)).toMatchObject({ stage: "confirmed", now: "Confirmed, no transaction" });
+    expect(receiptRow(receipt({ confirmedAt: 5, transactionId: null }), null)).toMatchObject({ stage: "confirmed", now: "Confirmed, no transaction", leftOpen: 1 });
+  });
+
+  test("confirmed keeps saying what is still open, and a cash payment waits for no transaction", () => {
+    const cash = JSON.stringify({ merchant: "Lidl", date: "2026-12-01", total: 1, currency: "EUR", payment_method: "cash", items: [] });
+    expect(receiptRow(receipt({ confirmedAt: 5, transactionId: null, parsedJson: cash }), null)).toMatchObject({ now: "Confirmed", leftOpen: 0 });
+    const open = progress({ stillOpen: { r1: { transaction: false, products: 2 } } });
+    expect(receiptRow(receipt({ confirmedAt: 5 }), open)).toMatchObject({ now: "Confirmed, 2 products to identify", action: "check", leftOpen: 1 });
+    const both = progress({ stillOpen: { r1: { transaction: true, products: 1 } } });
+    expect(receiptRow(receipt({ confirmedAt: 5, transactionId: null }), both)).toMatchObject({ now: "Confirmed, 2 open", leftOpen: 2 });
+    expect(receiptRow(receipt({ transactionId: null, parsedJson: cash }), progress()).now).toBe("Ready to confirm");
   });
 });
 

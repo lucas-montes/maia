@@ -143,3 +143,8 @@ export function addressLine(r: Reading): string {
   const town = [r.postcode, r.city].filter(Boolean).join(" ");
   return [r.address, town, r.country].filter(Boolean).join(", ");
 }
+
+/** The reading says it was paid in cash: no transaction is to be expected. */
+export function paidInCash(parsedJson: string | null | undefined): boolean {
+  return readReading(parsedJson ?? null)?.paymentMethod === "cash";
+}

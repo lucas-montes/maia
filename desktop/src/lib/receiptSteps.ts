@@ -2,7 +2,7 @@ import type { Step, StepState } from "../ui/review";
 import type { MatchingPage, Receipt, ReceiptEffect } from "./api";
 import { failedChecks } from "./receiptPage";
 import type { ReceiptRow, StepState as RowState } from "./receiptProgress";
-import { isOldReading, readReading } from "./receiptReading";
+import { isOldReading, paidInCash, readReading } from "./receiptReading";
 
 /* What is decided on a receipt and what is left, for the strip on its page. */
 
@@ -32,15 +32,16 @@ function readStep(r: Receipt, page: MatchingPage | null): Step {
   return { state: "done", title, detail: old || by || "Everything adds up" };
 }
 
-function matchStep(page: MatchingPage): Step {
+function matchStep(page: MatchingPage, cash: boolean): Step {
   const left = [
     ...(page.store ? [] : ["shop"]),
-    ...(page.transactionId ? [] : ["payment"]),
+    ...(page.transactionId || cash ? [] : ["payment"]),
     ...(page.recommendations.some((r) => r.kind === "rename") ? ["the shop's name"] : []),
   ];
   const title = "Shop and payment";
   if (left.length) return { state: "left", title, detail: `${left.length} left: ${left.join(", ")}` };
   const [shop, paid] = [decidedBy(page.storeSource), decidedBy(page.linkSource)];
+  if (!page.transactionId) return { state: "done", title, detail: `Shop: ${shop}. Paid in cash` };
   return { state: "done", title, detail: shop === paid ? `Both: ${shop}` : `Shop: ${shop}. Payment: ${paid}` };
 }
 
@@ -58,7 +59,7 @@ function linesStep(page: MatchingPage): Step {
 export function receiptSteps(r: Receipt, page: MatchingPage | null): Step[] {
   const read = readStep(r, page);
   const later = (title: string): Step => ({ state: "todo", title, detail: "After it is read" });
-  const steps: Step[] = page?.read && r.parsed ? [read, matchStep(page), linesStep(page)] : [read, later("Shop and payment"), later("Lines")];
+  const steps: Step[] = page?.read && r.parsed ? [read, matchStep(page, paidInCash(r.parsedJson)), linesStep(page)] : [read, later("Shop and payment"), later("Lines")];
   if (!r.confirmedAt) return [...steps, { state: "todo", title: "Confirm", detail: "Files the picture and locks the receipt" }];
   const settled = steps.map((s): Step => (s.state === "left" ? { ...s, state: "todo", detail: s.detail.replace(" left: ", " left open: ") } : s));
   return [...settled, { state: "done", title: "Confirmed", detail: new Date(r.confirmedAt).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) }];

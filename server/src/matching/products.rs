@@ -2,10 +2,10 @@
 //!
 //! A receipt is in the shop's language and rarely prints a barcode, so a name
 //! that merely looks alike only *suggests*. What is trusted is what the user
-//! already matched at the same store: every match teaches the store's
-//! `product_aliases` that this printed name (and this article code) is that
-//! ingredient, in that package. The next receipt from the store prices the
-//! same line by itself.
+//! already matched at the same store: every match links the store's product
+//! for this printed name (and this article code, see [`super::catalog`]) to
+//! that ingredient, in that package. The next receipt from the store prices
+//! the same line by itself.
 //!
 //! The price comes from the reading: the line total after its own discount;
 //! a weighed line (`1.234 kg`) is priced by its weight, a counted one per
@@ -17,6 +17,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use super::catalog::{self, LineProduct};
 use super::effects::{self, Effect, NewEffect, UndoError};
 use super::text::{self, normalize, overlap, tokens};
 use super::transactions::receipt_day;
@@ -55,6 +56,8 @@ pub struct LineView {
     pub currency: String,
     pub matched: Option<LineMatch>,
     pub candidates: Vec<IngredientCandidate>,
+    /// The product the line is, once the receipt has a store.
+    pub product: Option<LineProduct>,
 }
 
 /// The key a printed name is learned under.
@@ -62,7 +65,7 @@ pub fn printed_key(item: &ParsedItem) -> String {
     normalize(&item.name)
 }
 
-fn code_key(item: &ParsedItem) -> Option<String> {
+pub fn code_key(item: &ParsedItem) -> Option<String> {
     item.code
         .as_deref()
         .map(|c| {
@@ -129,16 +132,16 @@ struct Alias {
     package_grams: Option<f64>,
 }
 
+/// The ingredient the store's product for this line is linked to: the code's
+/// product first, then the name's.
 fn alias(conn: &Connection, store_id: &str, item: &ParsedItem) -> rusqlite::Result<Option<Alias>> {
-    for key in code_key(item)
-        .into_iter()
-        .chain(std::iter::once(printed_key(item)))
-    {
+    for key in catalog::keys_of(item) {
         let found = conn
             .query_row(
-                "SELECT a.ingredient_id, a.package_grams FROM product_aliases a
-                 JOIN ingredients i ON i.id = a.ingredient_id AND i.deleted_at IS NULL
-                 WHERE a.store_id = ?1 AND a.printed = ?2",
+                "SELECT p.ingredient_id, p.package_grams FROM product_keys k
+                 JOIN products p ON p.id = k.product_id AND p.deleted_at IS NULL
+                 JOIN ingredients i ON i.id = p.ingredient_id AND i.deleted_at IS NULL
+                 WHERE k.store_id = ?1 AND k.key = ?2",
                 params![store_id, key],
                 |r| {
                     Ok(Alias {
@@ -170,6 +173,7 @@ pub fn lines(
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .collect::<Result<_, _>>()?
     };
+    let mut products: std::collections::HashMap<usize, LineProduct> = catalog::of_lines(conn, receipt_id)?.into_iter().collect();
     let mut out = Vec::with_capacity(reading.items.len());
     for (i, item) in reading.items.iter().enumerate() {
         let matched = current_match(conn, receipt_id, i, item)?;
@@ -232,6 +236,7 @@ pub fn lines(
             },
             matched,
             candidates,
+            product: products.remove(&i),
         });
     }
     Ok(out)
@@ -404,21 +409,28 @@ pub fn match_line(
     )?;
 
     if input.learn {
-        let keys: Vec<String> = std::iter::once(printed.clone())
-            .chain(code_key(item))
-            .filter(|k| !k.is_empty())
-            .collect();
-        for key in keys {
+        // The line's own product, for a key the store does not file yet.
+        let line_product = match catalog::product_of_line(conn, receipt_id, reading, line, now)? {
+            Some(p) => p,
+            None => match catalog::find(conn, &store_id, item)? {
+                Some(p) => p,
+                None => catalog::create(conn, &store_id, item, Some(receipt_id), now)?,
+            },
+        };
+        for key in catalog::keys_of(item) {
             learn(
                 conn,
-                receipt_id,
-                line,
-                &store_id,
-                &key,
-                &item.name,
-                input.ingredient_id,
-                package_grams.filter(|_| grams_read.is_none()),
-                input.source,
+                Learn {
+                    receipt_id,
+                    line,
+                    store_id: &store_id,
+                    key: &key,
+                    line_product: &line_product,
+                    printed_as: &item.name,
+                    ingredient_id: input.ingredient_id,
+                    package_grams: package_grams.filter(|_| grams_read.is_none()),
+                    source: input.source,
+                },
                 now,
             )?;
         }
@@ -426,56 +438,82 @@ pub fn match_line(
     Ok(price_id)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn learn(
-    conn: &Connection,
-    receipt_id: &str,
+struct Learn<'a> {
+    receipt_id: &'a str,
     line: usize,
-    store_id: &str,
-    key: &str,
-    printed_as: &str,
-    ingredient_id: &str,
+    store_id: &'a str,
+    key: &'a str,
+    /// The product to file `key` under when the store has none for it.
+    line_product: &'a str,
+    printed_as: &'a str,
+    ingredient_id: &'a str,
     package_grams: Option<f64>,
-    source: &str,
-    now: i64,
-) -> rusqlite::Result<()> {
-    let before: Option<(String, Option<f64>)> = conn
-        .query_row(
-            "SELECT ingredient_id, package_grams FROM product_aliases WHERE store_id = ?1 AND printed = ?2",
-            params![store_id, key],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    if before
-        .as_ref()
-        .is_some_and(|(i, g)| i == ingredient_id && *g == package_grams)
-    {
+    source: &'a str,
+}
+
+/// Links the store's product for `key` to the ingredient: the next line printed
+/// so is priced by itself. An effect of the receipt, undone by
+/// [`undo_effect`].
+fn learn(conn: &Connection, l: Learn<'_>, now: i64) -> rusqlite::Result<()> {
+    let product = match catalog::by_key(conn, l.store_id, l.key)? {
+        Some(p) => p,
+        None => {
+            catalog::add_key(conn, l.store_id, l.key, l.line_product, Some(l.receipt_id), now)?;
+            l.line_product.to_string()
+        }
+    };
+    let (before_ingredient, before_grams, before_source): (Option<String>, Option<f64>, Option<String>) = conn.query_row(
+        "SELECT ingredient_id, package_grams, link_source FROM products WHERE id = ?1",
+        params![product],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    if before_ingredient.as_deref() == Some(l.ingredient_id) && before_grams == l.package_grams {
         return Ok(());
     }
     conn.execute(
-        "INSERT INTO product_aliases (store_id, printed, ingredient_id, package_grams, source, receipt_id, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
-         ON CONFLICT(store_id, printed) DO UPDATE SET ingredient_id = excluded.ingredient_id,
-             package_grams = excluded.package_grams, source = excluded.source,
-             receipt_id = excluded.receipt_id, updated_at = excluded.updated_at",
-        params![store_id, key, ingredient_id, package_grams, source, receipt_id, now],
+        "UPDATE products SET ingredient_id = ?1, package_grams = ?2, link_source = ?3, updated_at = ?4 WHERE id = ?5",
+        params![l.ingredient_id, l.package_grams, l.source, now, product],
     )?;
     effects::record(
         conn,
         NewEffect {
-            receipt_id,
+            receipt_id: l.receipt_id,
             kind: effects::PRODUCT_ALIAS_LEARNED,
-            target_table: "product_aliases",
-            target_id: &format!("{store_id}|{key}"),
-            line: Some(line as i64),
-            before: match before {
-                Some((i, g)) => json!({ "ingredientId": i, "packageGrams": g }),
-                None => json!({}),
+            target_table: "product_keys",
+            target_id: &format!("{}|{}", l.store_id, l.key),
+            line: Some(l.line as i64),
+            before: match before_ingredient {
+                Some(i) => json!({ "ingredientId": i, "packageGrams": before_grams, "linkSource": before_source }),
+                None => json!({ "packageGrams": before_grams }),
             },
-            after: json!({ "ingredientId": ingredient_id, "packageGrams": package_grams, "printed": printed_as, "storeId": store_id, "key": key }),
-            source,
+            after: json!({
+                "ingredientId": l.ingredient_id, "packageGrams": l.package_grams, "printed": l.printed_as,
+                "storeId": l.store_id, "key": l.key, "productId": product,
+            }),
+            source: l.source,
         },
         now,
+    )?;
+    Ok(())
+}
+
+/// The product an alias effect linked: the one it names, else the one its key
+/// files now.
+fn linked_product(conn: &Connection, effect: &Effect) -> rusqlite::Result<Option<String>> {
+    if let Some(p) = effect.after.get("productId").and_then(Value::as_str) {
+        return Ok(Some(p.to_string()));
+    }
+    match (effect.after.get("storeId").and_then(Value::as_str), effect.after.get("key").and_then(Value::as_str)) {
+        (Some(store), Some(key)) => catalog::by_key(conn, store, key),
+        _ => Ok(None),
+    }
+}
+
+/// Takes the ingredient off a product, if it is still that one.
+fn unlink(conn: &Connection, product: &str, ingredient: &str, now: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE products SET ingredient_id = NULL, link_source = NULL, updated_at = ?1 WHERE id = ?2 AND ingredient_id = ?3",
+        params![now, product, ingredient],
     )?;
     Ok(())
 }
@@ -503,6 +541,7 @@ pub fn resolve(
     reading: &ParsedReceipt,
     now: i64,
 ) -> anyhow::Result<usize> {
+    catalog::sight(conn, receipt_id, reading, now)?;
     let Some(store_id) = store_of(conn, receipt_id)? else {
         return Ok(0);
     };
@@ -605,16 +644,15 @@ fn undo_price(conn: &Connection, effect: &Effect, forget: bool, now: i64) -> Res
                 effect.after.get("storeId").and_then(Value::as_str),
                 effect.after.get("printed").and_then(Value::as_str),
             ) {
-                let key = normalize(printed);
-                conn.execute(
-                    "DELETE FROM product_aliases WHERE store_id = ?1 AND printed = ?2 AND ingredient_id = ?3",
-                    params![store, key, ingredient],
-                )?;
-                conn.execute(
-                    "DELETE FROM product_aliases WHERE store_id = ?1 AND printed LIKE 'code:%' AND ingredient_id = ?2
-                       AND receipt_id = ?3",
-                    params![store, ingredient, effect.receipt_id],
-                )?;
+                let mut products: Vec<String> = catalog::by_key(conn, store, &normalize(printed))?.into_iter().collect();
+                for learned in effects::for_receipt(conn, &effect.receipt_id)? {
+                    if learned.undone_at.is_none() && learned.line == Some(line) && learned.kind == effects::PRODUCT_ALIAS_LEARNED {
+                        products.extend(linked_product(conn, &learned)?);
+                    }
+                }
+                for product in products {
+                    unlink(conn, &product, ingredient, now)?;
+                }
                 conn.execute(
                     "UPDATE receipt_effects SET undone_at = ?1
                      WHERE receipt_id = ?2 AND kind = ?3 AND line = ?4 AND undone_at IS NULL",
@@ -636,30 +674,25 @@ pub fn undo_effect(conn: &Connection, effect: &Effect, now: i64) -> Result<(), U
     match effect.kind.as_str() {
         effects::PRICE_RECORDED => undo_price(conn, effect, true, now),
         effects::PRODUCT_ALIAS_LEARNED => {
-            let store = effect.after.get("storeId").and_then(Value::as_str);
-            let key = effect.after.get("key").and_then(Value::as_str);
             let ingredient = effect.after.get("ingredientId").and_then(Value::as_str);
-            match effect.before.get("ingredientId").and_then(Value::as_str) {
-                // A name that meant another ingredient before goes back to it.
-                Some(previous) => {
-                    conn.execute(
-                        "UPDATE product_aliases SET ingredient_id = ?1, package_grams = ?2, updated_at = ?3
-                         WHERE store_id = ?4 AND printed = ?5 AND ingredient_id = ?6",
-                        params![
-                            previous,
-                            effect.before.get("packageGrams").and_then(Value::as_f64),
-                            now,
-                            store,
-                            key,
-                            ingredient
-                        ],
-                    )?;
-                }
-                None => {
-                    conn.execute(
-                        "DELETE FROM product_aliases WHERE store_id = ?1 AND printed = ?2 AND ingredient_id = ?3",
-                        params![store, key, ingredient],
-                    )?;
+            if let (Some(product), Some(ingredient)) = (linked_product(conn, effect)?, ingredient) {
+                match effect.before.get("ingredientId").and_then(Value::as_str) {
+                    // A product that was another ingredient before goes back to it.
+                    Some(previous) => {
+                        conn.execute(
+                            "UPDATE products SET ingredient_id = ?1, package_grams = ?2, link_source = ?3, updated_at = ?4
+                             WHERE id = ?5 AND ingredient_id = ?6",
+                            params![
+                                previous,
+                                effect.before.get("packageGrams").and_then(Value::as_f64),
+                                effect.before.get("linkSource").and_then(Value::as_str).unwrap_or(MANUAL),
+                                now,
+                                product,
+                                ingredient
+                            ],
+                        )?;
+                    }
+                    None => unlink(conn, &product, ingredient, now)?,
                 }
             }
             conn.execute(
@@ -876,7 +909,7 @@ mod tests {
         effects::undo(&conn, &auto.id, 7).unwrap();
         assert_eq!(price(&conn, &auto.target_id).2, Some(7));
         let left: i64 = conn
-            .query_row("SELECT COUNT(*) FROM product_aliases", [], |r| r.get(0))
+            .query_row("SELECT COUNT(*) FROM products WHERE ingredient_id IS NOT NULL", [], |r| r.get(0))
             .unwrap();
         assert_eq!(left, 0, "the name is forgotten");
         assert_eq!(resolve(&conn, "r2", &later, 8).unwrap(), 0);

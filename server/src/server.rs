@@ -270,6 +270,17 @@ pub fn create_router(state: AppState) -> Router {
         .route("/receipt-effects", get(crate::handlers::matching::get_target_effects))
         .route("/stores/:id/name", axum::routing::put(crate::handlers::matching::put_store_name))
         .route("/stores/:id/details", axum::routing::put(crate::handlers::matching::put_store_details))
+        .route("/products", get(crate::handlers::products::list_products))
+        .route("/products/:id", get(crate::handlers::products::get_product).put(crate::handlers::products::put_product))
+        .route("/products/:id/lookup", post(crate::handlers::products::lookup_product))
+        .route(
+            "/products/:id/ingredient",
+            axum::routing::put(crate::handlers::products::put_product_ingredient)
+                .delete(crate::handlers::products::delete_product_ingredient),
+        )
+        .route("/products/:id/ignore", post(crate::handlers::products::ignore_product))
+        .route("/products/:id/unignore", post(crate::handlers::products::unignore_product))
+        .route("/products/:id/merge", post(crate::handlers::products::merge_product))
         .route(
             "/receipt-pictures/:id/transaction",
             axum::routing::put(crate::handlers::receipts::put_receipt_transaction)

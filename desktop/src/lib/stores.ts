@@ -34,6 +34,7 @@ export type ViewId =
   | "priceComparison"
   | "foods"
   | "stores"
+  | "products"
   | "meals"
   | "bodyMetrics"
   | "calendar"

@@ -1755,7 +1755,7 @@ async fn matching_request(
     path: String,
     body: Option<serde_json::Value>,
 ) -> Result<CommandResult<serde_json::Value>, String> {
-    let allowed = ["/receipt-pictures/", "/stores/", "/receipt-effects", "/models/", "/statements/"];
+    let allowed = ["/receipt-pictures/", "/stores/", "/receipt-effects", "/models/", "/statements/", "/products"];
     if !allowed.iter().any(|p| path.starts_with(p)) || path.contains("..") {
         return Ok(CommandResult {
             success: false,

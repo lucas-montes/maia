@@ -197,6 +197,7 @@ fn renumber(conn: &Connection, receipt_id: &str, from: &[Option<usize>]) -> rusq
     // Both names come from this list, never from input.
     for (table, only) in [
         ("receipt_line_matches", "1"),
+        ("product_sightings", "1"),
         ("receipt_effects", "line IS NOT NULL"),
         ("receipt_rejections", "kind = 'ingredient' AND line >= 0"),
     ] {
@@ -215,6 +216,7 @@ fn renumber(conn: &Connection, receipt_id: &str, from: &[Option<usize>]) -> rusq
     // What was filed under a line that is gone. An effect is history and stays.
     for sql in [
         "DELETE FROM receipt_line_matches WHERE receipt_id = ?1 AND line >= ?2",
+        "DELETE FROM product_sightings WHERE receipt_id = ?1 AND line >= ?2",
         "DELETE FROM receipt_rejections WHERE receipt_id = ?1 AND line >= ?2",
         "UPDATE receipt_effects SET line = NULL WHERE receipt_id = ?1 AND line >= ?2",
     ] {
@@ -433,7 +435,7 @@ mod tests {
         assert_eq!(prices(&conn), [("banana".into(), 1.59, None), ("milk".into(), 1.49, Some(1000.0))]);
         assert_eq!(matches(&conn), [None, Some("banana".into()), Some("milk".into())]);
         let learned: bool = conn
-            .query_row("SELECT EXISTS(SELECT 1 FROM product_aliases WHERE printed = 'mlijeko svjeze')", [], |r| r.get(0))
+            .query_row("SELECT EXISTS(SELECT 1 FROM product_keys k JOIN products p ON p.id = k.product_id WHERE k.key = 'mlijeko svjeze' AND p.ingredient_id = 'milk')", [], |r| r.get(0))
             .unwrap();
         assert!(learned, "the corrected name is the one to know");
     }

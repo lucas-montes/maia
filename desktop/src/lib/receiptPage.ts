@@ -178,20 +178,20 @@ export function splitEffects(effects: ReceiptEffect[]): { live: ReceiptEffect[];
 }
 
 /** What still needs a decision on this receipt, as short phrases. */
-export function openItems(page: MatchingPage): string[] {
+export function openItems(page: MatchingPage, cash = false): string[] {
   if (!page.read) return ["not read yet"];
   const out: string[] = [];
   if (!page.store) out.push("no store");
   if (page.recommendations.some((r) => r.kind === "rename")) out.push("store could be renamed");
-  if (!page.transactionId) out.push("no transaction");
+  if (!page.transactionId && !cash) out.push("no transaction");
   const unmatched = page.lines.filter((l) => l.kind === "product" && !l.matched).length;
   if (unmatched) out.push(`${unmatched} line${unmatched === 1 ? "" : "s"} unmatched`);
   return out;
 }
 
 /** What a confirmation should mention first: failed checks, then what is open. */
-export function beforeConfirming(page: MatchingPage): string[] {
-  return [...failedChecks(page.checks), ...openItems(page)];
+export function beforeConfirming(page: MatchingPage, cash = false): string[] {
+  return [...failedChecks(page.checks), ...openItems(page, cash)];
 }
 
 /** A recommendation as the sentence its button stands next to. */
