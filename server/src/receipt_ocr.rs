@@ -43,6 +43,8 @@ pub struct ParsedReceipt {
     pub branch: Option<String>,
     #[serde(default)]
     pub website: Option<String>,
+    #[serde(default)]
+    pub phone: Option<String>,
 
     // --- the sale
     pub date: String,
@@ -84,6 +86,9 @@ pub struct ParsedItem {
     pub discount: Option<f64>,
     #[serde(default)]
     pub vat_rate: Option<f64>,
+    /// The letter the receipt prints for the line's VAT rate (A, B, C…).
+    #[serde(default)]
+    pub vat_code: Option<String>,
     #[serde(default)]
     pub code: Option<String>,
     /// `product`, `deposit`, `bag`, `fee` or `other`. Absent reads as product.
@@ -95,6 +100,9 @@ pub struct ParsedItem {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct ParsedVat {
+    /// The letter the receipt prints for this rate (A, B, C…).
+    #[serde(default)]
+    pub code: Option<String>,
     pub rate: f64,
     #[serde(default)]
     pub base: Option<f64>,
@@ -147,7 +155,30 @@ fn object(properties: &[(&str, Value)], required: &[&str]) -> Value {
     json!({ "type": "object", "properties": props, "required": required, "propertyOrdering": order })
 }
 
+/// What a vision model is told beside the receipt's picture. The schema's
+/// descriptions say what each field is; this says how to fill them.
+pub const RECEIPT_INSTRUCTION: &str = "\
+You read a photo of a shop receipt and fill in the JSON schema.
+
+Rules:
+1. Copy names, numbers and codes exactly as printed. Do not translate, guess or complete anything.
+2. A field the receipt does not print is null (a list is empty). Never put one field's text in another field: \
+the street address is not a website, a VAT rate line such as \"A 5,50%\" is not a VAT number, \
+a payment line such as \"CB SANS CONTACT\" is not a tax number, a total is not a tax number.
+3. date: copy the date and time exactly as printed, in the printed order, e.g. \"18.09.2026 14:03\" or \"09/08/26 10:55:09\". \
+Do not reorder or convert it.
+4. Amounts are numbers with a dot for decimals: 12,50 is 12.5. Discounts are positive amounts.
+5. Receipts print a letter or number for each VAT rate (A, B, C or 1, 2) beside the lines and in the VAT summary: \
+put it in vat_code on each line and in code on each VAT row.
+6. items: every line bought, in printed order, with its own price. A weighed line has the weight in quantity, \
+unit kg and the price per kg in unit_price.
+7. merchant is the legal name of the company (it often ends in d.o.o., SAS, SA, GmbH); brand is the shop's name on the sign.";
+
 impl ai::StructuredOutput for ParsedReceipt {
+    fn instruction() -> &'static str {
+        RECEIPT_INSTRUCTION
+    }
+
     fn to_schema() -> Value {
         let item = object(
             &[
@@ -155,7 +186,7 @@ impl ai::StructuredOutput for ParsedReceipt {
                 (
                     "quantity",
                     opt_number(
-                        "How many pieces, or the weight or volume for a weighed line (1.234 for 1,234 kg)",
+                        "How many pieces, or the weight or volume of a weighed line (1.234 for 1,234 kg); null if not printed",
                     ),
                 ),
                 (
@@ -167,7 +198,7 @@ impl ai::StructuredOutput for ParsedReceipt {
                 ),
                 (
                     "unit_price",
-                    opt_number("Price of one unit (per piece or per kg) as printed"),
+                    opt_number("Price of one piece or one kg, as printed; null if not printed"),
                 ),
                 (
                     "price",
@@ -181,11 +212,17 @@ impl ai::StructuredOutput for ParsedReceipt {
                 ),
                 (
                     "vat_rate",
-                    opt_number("VAT rate of this line in percent, e.g. 25"),
+                    opt_number("VAT rate of this line in percent, e.g. 25 or 5.5"),
+                ),
+                (
+                    "vat_code",
+                    opt_text(
+                        "The letter or number printed beside the line for its VAT rate, e.g. A or C; null if none",
+                    ),
                 ),
                 (
                     "code",
-                    opt_text("Article code or barcode printed on the line, if any"),
+                    opt_text("Article code or barcode printed on the line; null if none"),
                 ),
                 (
                     "kind",
@@ -194,17 +231,26 @@ impl ai::StructuredOutput for ParsedReceipt {
                         "product for goods; deposit for bottle deposits (povratna naknada, consigne); bag for shopping bags; fee for service fees; other for anything else",
                     ),
                 ),
-                ("currency", text("ISO 4217 currency code of the line price")),
+                (
+                    "currency",
+                    text("ISO 4217 currency code of the line price, e.g. EUR"),
+                ),
             ],
             &["name", "price", "currency"],
         );
         let vat = object(
             &[
                 (
-                    "rate",
-                    json!({"type": "number", "description": "VAT rate in percent"}),
+                    "code",
+                    opt_text(
+                        "The letter or number the receipt uses for this rate, e.g. A; null if none",
+                    ),
                 ),
-                ("base", opt_number("Amount the rate applies to")),
+                (
+                    "rate",
+                    json!({"type": "number", "description": "VAT rate in percent, e.g. 25 or 5.5"}),
+                ),
+                ("base", opt_number("Amount before VAT the rate applies to")),
                 (
                     "amount",
                     json!({"type": "number", "description": "VAT amount"}),
@@ -214,7 +260,7 @@ impl ai::StructuredOutput for ParsedReceipt {
         );
         let discount = object(
             &[
-                ("description", text("What the discount was for")),
+                ("description", text("What the discount was for, as printed")),
                 (
                     "amount",
                     json!({"type": "number", "description": "Amount deducted, positive"}),
@@ -227,39 +273,58 @@ impl ai::StructuredOutput for ParsedReceipt {
                 (
                     "merchant",
                     text(
-                        "Legal name of the company that issued the receipt, as printed (e.g. LIDL HRVATSKA d.o.o. k.d.)",
+                        "Legal name of the company that issued the receipt, as printed (e.g. LIDL HRVATSKA d.o.o. k.d., ITM ALIMENTAIRE SAS)",
                     ),
                 ),
                 (
                     "brand",
-                    opt_text("The shop's brand or chain name (e.g. Lidl, Konzum, Carrefour)"),
+                    opt_text(
+                        "The shop's brand or chain name on the sign (e.g. Lidl, Konzum, Intermarché)",
+                    ),
                 ),
                 (
                     "tax_id",
                     opt_text(
-                        "The company's national tax number as printed: OIB in Croatia, SIRET or SIREN in France",
+                        "The company's national tax number, digits only as printed after its label: OIB (11 digits) in Croatia, SIRET (14 digits) or SIREN (9 digits) in France. Never a total, a payment line or a VAT rate; null if not printed",
                     ),
                 ),
                 (
                     "tax_id_kind",
-                    opt_enum(&TAX_ID_KINDS, "Which kind of number tax_id is"),
+                    opt_enum(
+                        &TAX_ID_KINDS,
+                        "Which kind of number tax_id is, from its label",
+                    ),
                 ),
                 (
                     "vat_number",
-                    opt_text("EU VAT number if printed separately (e.g. HR12345678901, FR...)"),
+                    opt_text(
+                        "EU VAT number: two-letter country prefix and digits, e.g. HR12345678901 or FR12345678901. Never a VAT rate line such as A 5,50%; null if not printed",
+                    ),
                 ),
-                ("address", opt_text("Street address of the shop")),
+                (
+                    "address",
+                    opt_text("Street and number of the shop, e.g. 9 AVENUE DU QUESNOY"),
+                ),
                 ("city", opt_text("City of the shop")),
-                ("postcode", opt_text("Postal code of the shop")),
+                (
+                    "postcode",
+                    opt_text("Postal code of the shop, e.g. 50300 or 10000"),
+                ),
                 (
                     "country",
                     opt_text("ISO 3166-1 alpha-2 country code of the shop, e.g. HR, FR"),
                 ),
                 ("branch", opt_text("Shop or branch number, if printed")),
-                ("website", opt_text("Website printed on the receipt")),
+                (
+                    "website",
+                    opt_text(
+                        "Web address printed on the receipt, e.g. www.lidl.hr. Never the street address; null if none is printed",
+                    ),
+                ),
+                ("phone", opt_text("The shop's phone number, if printed")),
                 (
                     "date",
-                    json!({"type": "string", "format": "date-time", "description": "Date and time of the purchase"}),
+                    json!({"type": "string", "description": "Date and time of the purchase exactly as printed, in the printed order, e.g. 18.09.2026 14:03 or 09/08/26 10:55:09. Do not convert it"}),
                 ),
                 ("receipt_number", opt_text("Receipt or invoice number")),
                 (
@@ -268,7 +333,9 @@ impl ai::StructuredOutput for ParsedReceipt {
                 ),
                 (
                     "card_last4",
-                    opt_text("Last four digits of the payment card, if printed"),
+                    opt_text(
+                        "Last four digits of the payment card, if printed (e.g. from ************6510)",
+                    ),
                 ),
                 (
                     "subtotal",
@@ -278,10 +345,13 @@ impl ai::StructuredOutput for ParsedReceipt {
                     "total",
                     json!({"type": "number", "description": "Total amount paid"}),
                 ),
-                ("currency", text("ISO 4217 currency code of the total")),
+                (
+                    "currency",
+                    text("ISO 4217 currency code of the total, e.g. EUR"),
+                ),
                 (
                     "vat",
-                    json!({"type": "array", "items": vat, "description": "VAT breakdown"}),
+                    json!({"type": "array", "items": vat, "description": "The VAT summary, one row per rate"}),
                 ),
                 (
                     "discounts",
@@ -318,7 +388,17 @@ mod tests {
         );
         let props = &schema["properties"];
         assert_eq!(props["tax_id"]["nullable"], true);
-        assert_eq!(props["date"]["format"], "date-time");
+        assert!(
+            props["date"].get("format").is_none(),
+            "the date is read as printed"
+        );
+        assert!(props["vat"]["items"]["properties"].get("code").is_some());
+        assert!(
+            props["items"]["items"]["properties"]
+                .get("vat_code")
+                .is_some()
+        );
+        assert!(ParsedReceipt::instruction().contains("as printed"));
         assert_eq!(props["payment_method"]["enum"], json!(PAYMENT_METHODS));
         let item = &props["items"]["items"];
         assert_eq!(item["required"], json!(["name", "price", "currency"]));

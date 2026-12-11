@@ -545,13 +545,22 @@ async fn read_once(
         image_bytes: bytes.len(),
         image_mime: mime.to_string(),
     };
-    let result = chain
+    let mut result = chain
         .extract_image_bytes_observed::<ParsedReceipt>(bytes.to_vec(), mime, observe)
         .await;
+    // Cleaned before anything reads it: the completeness that decides
+    // escalation, the record and the current reading all see the same.
+    let fixes = match result.as_mut() {
+        Ok(generated) => crate::receipt_normalize::clean(
+            &mut generated.value,
+            chrono::Utc::now().date_naive(),
+        ),
+        Err(_) => Vec::new(),
+    };
     // The log of attempts is for comparing readings; losing it must not lose
     // the reading.
     let conn = state.db.get().unwrap();
-    let row = receipt_readings::record(&conn, &run, &result, db::server_time_ms())
+    let row = receipt_readings::record(&conn, &run, &result, &fixes, db::server_time_ms())
         .inspect_err(
             |e| tracing::warn!(id = %id, error = %e, "could not record the reading attempts"),
         )

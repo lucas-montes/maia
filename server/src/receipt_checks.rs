@@ -5,7 +5,7 @@
 //! changes neither the reading nor what it is matched to; it says the reading
 //! is worth a look, and, over many receipts, which model reads best.
 
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 use crate::matching::text::tax_digits;
@@ -23,7 +23,8 @@ pub enum Status {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Check {
-    /// `lines_total`, `line_prices`, `vat`, `date` or `tax_id`.
+    /// `lines_total`, `line_prices`, `vat`, `date`, `tax_id`, `website` or
+    /// `vat_number`.
     pub name: String,
     pub status: Status,
     /// What does not agree; empty unless failed.
@@ -45,6 +46,8 @@ pub fn run(reading: &ParsedReceipt, today: NaiveDate) -> Vec<Check> {
         check("vat", vat(reading)),
         check("date", date(reading, today)),
         check("tax_id", tax_id(reading)),
+        check("website", website(reading)),
+        check("vat_number", vat_number(reading)),
     ]
 }
 
@@ -161,13 +164,33 @@ fn vat(r: &ParsedReceipt) -> Outcome {
     })
 }
 
-/// The date can be read and is not in the future. A day of slack covers a
-/// shop in another time zone.
+/// The date can be read, is not in the future (a day of slack covers a shop
+/// in another time zone) and is not before 2000: a year like 0908 is a
+/// misread date. Old receipts are imported too, so age alone is no fault.
 fn date(r: &ParsedReceipt, today: NaiveDate) -> Outcome {
     Some(match parse_day(&r.date) {
         None => Err(format!("“{}” is not a date", r.date.trim())),
         Some(day) if (day - today).num_days() > 1 => Err(format!("{day} is in the future")),
+        Some(day) if day.year() < 2000 => Err(format!("{day} is not a plausible date")),
         Some(_) => Ok(()),
+    })
+}
+
+/// The website is a web address, not the street or anything else nearby.
+fn website(r: &ParsedReceipt) -> Outcome {
+    let raw = r.website.as_deref().filter(|v| !v.trim().is_empty())?;
+    Some(match crate::receipt_normalize::website(raw) {
+        Some(_) => Ok(()),
+        None => Err(format!("“{}” is not a web address", raw.trim())),
+    })
+}
+
+/// The VAT number is a country prefix and digits, not a VAT rate line.
+fn vat_number(r: &ParsedReceipt) -> Outcome {
+    let raw = r.vat_number.as_deref().filter(|v| !v.trim().is_empty())?;
+    Some(match crate::receipt_normalize::vat_number(raw) {
+        Some(_) => Ok(()),
+        None => Err(format!("“{}” is not a VAT number", raw.trim())),
     })
 }
 
@@ -180,7 +203,7 @@ fn tax_id(r: &ParsedReceipt) -> Outcome {
     let (kind, ok) = match r.tax_id_kind.as_deref()? {
         "oib" => ("OIB", valid(is_oib)),
         "siret" => ("SIRET", valid(is_siret)),
-        "siren" => ("SIREN", valid(|d| d.len() == 9 && luhn(d))),
+        "siren" => ("SIREN", valid(is_siren)),
         _ => return None,
     };
     Some(if ok {
@@ -191,7 +214,7 @@ fn tax_id(r: &ParsedReceipt) -> Outcome {
 }
 
 /// ISO 7064 MOD 11,10 over eleven digits.
-fn is_oib(d: &[u32]) -> bool {
+pub(crate) fn is_oib(d: &[u32]) -> bool {
     let [body @ .., last] = d else { return false };
     if d.len() != 11 {
         return false;
@@ -205,9 +228,14 @@ fn is_oib(d: &[u32]) -> bool {
 
 /// Luhn over fourteen digits, except La Poste's branches, whose digits add up
 /// to a multiple of five instead.
-fn is_siret(d: &[u32]) -> bool {
+pub(crate) fn is_siret(d: &[u32]) -> bool {
     const LA_POSTE: [u32; 9] = [3, 5, 6, 0, 0, 0, 0, 0, 0];
     d.len() == 14 && (luhn(d) || (d.starts_with(&LA_POSTE) && d.iter().sum::<u32>() % 5 == 0))
+}
+
+/// Nine digits passing Luhn.
+pub(crate) fn is_siren(d: &[u32]) -> bool {
+    d.len() == 9 && luhn(d)
 }
 
 fn luhn(d: &[u32]) -> bool {
@@ -311,6 +339,7 @@ mod tests {
             rate: 25.0,
             base: Some(18.95),
             amount: 4.74,
+            code: None,
         }];
         assert_eq!(status(&r, "vat").0, Status::Ok);
         r.vat[0].amount = 7.44;
@@ -321,10 +350,30 @@ mod tests {
     fn the_date_reads_and_is_not_ahead() {
         let mut r = receipt(0.0, vec![]);
         assert_eq!(status(&r, "date").0, Status::Ok);
-        for bad in ["2027-08-01", "yesterday", ""] {
+        for bad in [
+            "2027-08-01",
+            "yesterday",
+            "",
+            "0908-09-20T10:55:09Z",
+            "1999-12-31",
+        ] {
             r.date = bad.into();
             assert_eq!(status(&r, "date").0, Status::Failed, "{bad}");
         }
+    }
+
+    #[test]
+    fn website_and_vat_number_have_their_shape() {
+        let mut r = receipt(0.0, vec![]);
+        assert_eq!(status(&r, "website").0, Status::Skipped);
+        r.website = Some("www.lidl.hr".into());
+        r.vat_number = Some("HR66089976432".into());
+        assert_eq!(status(&r, "website").0, Status::Ok);
+        assert_eq!(status(&r, "vat_number").0, Status::Ok);
+        r.website = Some("9 AVENUE DU QUESNOY, 50300 ST MARTIN DES CHAMPS".into());
+        r.vat_number = Some("A 5,50%".into());
+        assert_eq!(status(&r, "website").0, Status::Failed);
+        assert_eq!(status(&r, "vat_number").0, Status::Failed);
     }
 
     #[test]

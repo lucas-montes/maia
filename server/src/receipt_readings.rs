@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 
 use crate::receipt_checks::{self, Check};
 use crate::receipt_completeness::{self, Completeness};
+use crate::receipt_normalize::Fix;
 use crate::receipt_ocr::ParsedReceipt;
 
 pub const OK: &str = "ok";
@@ -87,16 +88,37 @@ pub struct Reading {
 
 /// Short fingerprints of the instruction and the schema. Hashes rather than
 /// version numbers, because nobody can forget to bump a hash.
+/// The `cleaned` check: failed when the cleaning dropped or moved a value,
+/// saying which. It is kept with the attempt only; the reading's own checks
+/// (`receipt_checks::run`) do not see it, so it does not count as missing.
+fn cleaned(fixes: &[Fix]) -> Check {
+    let detail: Vec<String> = fixes
+        .iter()
+        .map(|f| format!("{} “{}” {}", f.field, f.seen.trim(), f.done))
+        .collect();
+    Check {
+        name: "cleaned".into(),
+        status: if fixes.is_empty() {
+            receipt_checks::Status::Ok
+        } else {
+            receipt_checks::Status::Failed
+        },
+        detail: detail.join("; "),
+    }
+}
+
 fn fingerprint(text: &str) -> String {
     hex::encode(&Sha256::digest(text.as_bytes())[..6])
 }
 
-/// Records a run: the attempts that failed, then the one that answered. Returns
-/// the id of the answer's row.
+/// Records a run: the attempts that failed, then the one that answered, with
+/// what the cleaning dropped or moved ([fixes]) as its `cleaned` check.
+/// Returns the id of the answer's row.
 pub fn record(
     conn: &Connection,
     run: &Run,
     result: &Result<ai::Generated<ParsedReceipt>, ai::ChainError>,
+    fixes: &[Fix],
     now: i64,
 ) -> anyhow::Result<Option<String>> {
     let (failed, answered): (&[ai::Attempt], _) = match result {
@@ -104,7 +126,7 @@ pub fn record(
         Err(ai::ChainError::AllFailed(attempts)) => (attempts, None),
         Err(ai::ChainError::Empty) => (&[], None),
     };
-    let prompt_hash = fingerprint(ai::RECEIPT_INSTRUCTION);
+    let prompt_hash = fingerprint(<ParsedReceipt as ai::StructuredOutput>::instruction());
     let schema_hash =
         fingerprint(&<ParsedReceipt as ai::StructuredOutput>::to_schema().to_string());
     let run_id = uuid::Uuid::now_v7().to_string();
@@ -115,7 +137,8 @@ pub fn record(
                   call: &ai::Call,
                   outcome: &str,
                   error: Option<&str>,
-                  reading: Option<&ParsedReceipt>|
+                  reading: Option<&ParsedReceipt>,
+                  fixes: &[Fix]|
      -> anyhow::Result<String> {
         let id = uuid::Uuid::now_v7().to_string();
         let parsed = reading.map(serde_json::to_string).transpose()?;
@@ -124,7 +147,12 @@ pub fn record(
             .zip(checks.as_deref())
             .map(|(r, c)| serde_json::to_string(&receipt_completeness::assess(r, c)))
             .transpose()?;
-        let checks = checks.map(|c| serde_json::to_string(&c)).transpose()?;
+        let checks = checks
+            .map(|mut c| {
+                c.push(cleaned(fixes));
+                serde_json::to_string(&c)
+            })
+            .transpose()?;
         tx.execute(
             "INSERT INTO receipt_readings
                 (id, receipt_id, run_id, position, cause, model_id, provider, model, outcome, error,
@@ -167,10 +195,21 @@ pub fn record(
             a.failure.as_str(),
             Some(&a.error),
             None,
+            &[],
         )?;
     }
     let answered = answered
-        .map(|g| insert(failed.len(), &g.model, &g.call, OK, None, Some(&g.value)))
+        .map(|g| {
+            insert(
+                failed.len(),
+                &g.model,
+                &g.call,
+                OK,
+                None,
+                Some(&g.value),
+                fixes,
+            )
+        })
         .transpose()?;
     tx.commit()?;
     Ok(answered)

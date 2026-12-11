@@ -110,7 +110,7 @@ shows both under Settings › Models.
 ## Reading again with a better model
 
 **Completeness** (`src/receipt_completeness.rs`). A reading misses a *key
-field* when `merchant` is empty, `date` cannot be read, `total` is 0, or
+field* when `merchant` is empty, `date` cannot be read or is before 2000, `total` is 0, or
 `currency` is not three letters. Otherwise it counts empty `tax_id`,
 `payment_method`, `address`, `receipt_number`, `vat`, no lines, `card_last4` on
 a card payment, and every failed check. It is *incomplete* when a key field is
@@ -221,10 +221,10 @@ matching uses. Receipts read before v21 have no rows.
 | `model_id`, `provider`, `model` | the config id, the provider, the provider's model name |
 | `outcome`, `error` | `ok`, or why the answer was not used: `rate_limited`, `quota_exhausted`, `api_error`, `timeout`, `network_error`, `empty`, `incomplete`, `bad_json`, `schema_mismatch` (the error names the field) |
 | `raw_text` | the model's own text, untouched |
-| `parsed_json`, `checks_json`, `missing_json` | the reading, its checks and its completeness at that moment; `ok` rows only (`missing_json` since v27) |
+| `parsed_json`, `checks_json`, `missing_json` | the reading after cleaning, its checks (plus `cleaned`, below) and its completeness at that moment; `ok` rows only (`missing_json` since v27) |
 | `duration_ms` | the whole call, including a `json_object` retry but not the wait for a rate limit or a call slot |
 | `input_tokens`, `output_tokens`, `thought_tokens` | as reported by the provider; output includes thinking |
-| `prompt_hash`, `schema_hash` | fingerprints of `RECEIPT_INSTRUCTION` and the `ParsedReceipt` schema; a new value means the prompt or schema changed |
+| `prompt_hash`, `schema_hash` | fingerprints of `receipt_ocr::RECEIPT_INSTRUCTION` and the `ParsedReceipt` schema; a new value means the prompt or schema changed |
 | `image_bytes`, `image_mime` | the picture that was sent |
 
 The receipt page lists the attempts without their texts.
@@ -246,13 +246,48 @@ SELECT model_id, outcome, count(*), avg(duration_ms), avg(output_tokens),
 | `lines_total` | the lines less the receipt-wide discounts make `total`, to the cent (5 cents for cash) |
 | `line_prices` | `quantity × unit_price − discount` is each line's `price`; a `g` or `ml` line may be priced per kg or l |
 | `vat` | each `base × rate` is its `amount`, within 3 cents |
-| `date` | it can be read and is at most a day ahead |
+| `date` | it can be read, is at most a day ahead and is not before 2000 (old receipts are imported, so age alone is no fault) |
 | `tax_id` | an OIB, SIRET or SIREN has a valid check digit |
+| `website` | it is one web address (`receipt_normalize::website`), not the street |
+| `vat_number` | it is a country prefix and digits, not a VAT rate line |
 
 A failed check counts toward completeness (step 3) and nothing else: it changes
 neither the reading nor the matching. The receipt page runs them on the current
 reading, so receipts read before v21 have them too, and lists the failed ones
 under "Check this reading".
+
+## What the model is asked, and the cleaning
+
+The model gets `receipt_ocr::RECEIPT_INSTRUCTION` beside the picture (each
+`ai::StructuredOutput` type gives its own instruction) and the `ParsedReceipt`
+schema, whose descriptions say what each field is and is not. The rules: copy
+as printed; a field not printed is null; never put one field's text in another
+(the street is not a website, `A 5,50%` is not a VAT number); the **date as
+printed**, not converted; the VAT letter of each rate in `vat[].code` and
+`items[].vat_code`. Asking for ISO made small models copy the printed digits
+into the ISO slots (18.09.2026 became `1809-09-20`).
+
+Every usable answer is cleaned (`src/receipt_normalize.rs`, called in
+`read_once`) before completeness, the record or the current reading see it:
+- `date` read day first (year first when it has four digits; month first for a
+  US shop), saved as `YYYY-MM-DDTHH:MM:SS`; an ISO date is kept when its year
+  is 2000 to next year; otherwise left as written, and `date` fails.
+- `website` kept only as one web address; an address that came in as the
+  website moves to an empty `address`; otherwise dropped.
+- `vat_number` kept only as prefix + digits; `tax_id` cut to its digits: a
+  valid OIB, SIRET or SIREN (also a SIRET followed by more digits) sets
+  `tax_id_kind`; one run of 8–14 digits is kept; anything else dropped, and
+  the kind with it.
+- `card_last4` four digits or the end of a masked number; `country` as ISO 2
+  (names mapped); `currency` from a symbol; `postcode` and `phone` need
+  digits; `payment_method`, `tax_id_kind`, a line's `unit` must be known values;
+  blank, `null` and `N/A` become null.
+
+The cleaning never invents a value. What it dropped or moved is the attempt's
+`cleaned` check in `receipt_readings.checks_json` (failed, naming each value);
+it does not count toward completeness. The model's own text stays in
+`raw_text`. Readings saved before this (2026-12-11) are not cleaned: read them
+again.
 
 ## Known gaps
 

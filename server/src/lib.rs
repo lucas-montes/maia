@@ -22,6 +22,7 @@ pub mod reads;
 pub mod receipt_checks;
 pub mod receipt_completeness;
 pub mod receipt_links;
+pub mod receipt_normalize;
 pub mod receipt_ocr;
 pub mod receipt_readings;
 pub mod seed;

@@ -6,7 +6,7 @@
 //! fields, no lines and the failed checks are counted against a threshold
 //! (`receipt_ocr.min_missing`).
 
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 use crate::receipt_checks::{self, Check, Status};
@@ -49,7 +49,8 @@ pub fn assess(reading: &ParsedReceipt, checks: &[Check]) -> Completeness {
     if reading.merchant.trim().is_empty() {
         missing_key.push("merchant");
     }
-    if crate::matching::transactions::parse_day(&reading.date).is_none() {
+    // A year before 2000 is a misread date, as good as none for matching.
+    if crate::matching::transactions::parse_day(&reading.date).is_none_or(|d| d.year() < 2000) {
         missing_key.push("date");
     }
     if !reading.total.is_finite() || reading.total == 0.0 {
@@ -123,6 +124,7 @@ mod tests {
                 rate: 25.0,
                 base: Some(2.0),
                 amount: 0.5,
+                code: None,
             }],
             items: vec![ParsedItem {
                 name: "Milk".into(),

@@ -13,6 +13,12 @@ use crate::{google, openai, schema};
 
 pub trait StructuredOutput {
     fn to_schema() -> serde_json::Value;
+
+    /// What a vision model is told beside the image. A type that knows what
+    /// it is reading says so here.
+    fn instruction() -> &'static str {
+        IMAGE_INSTRUCTION
+    }
 }
 
 #[derive(Debug)]
@@ -339,8 +345,9 @@ struct Turn<'a> {
 /// Default MIME for [`Vllm::extract_image`], which takes only a path.
 const DEFAULT_IMAGE_MIME: &str = "image/jpeg";
 
-/// What a vision model is told beside the image.
-pub const RECEIPT_INSTRUCTION: &str = "Extract all receipt information from this image. Return as structured JSON matching the schema.";
+/// What a vision model is told beside the image when the type says nothing.
+pub const IMAGE_INSTRUCTION: &str =
+    "Extract all information from this image. Return as structured JSON matching the schema.";
 
 impl Vllm for Model {
     async fn extract_image<T: DeserializeOwned + StructuredOutput>(
@@ -358,7 +365,7 @@ impl Vllm for Model {
         mime: &str,
     ) -> Result<Option<T>, ModelError> {
         Ok(self
-            .ask_image(&bytes, mime, T::to_schema())
+            .ask_image(&bytes, mime, T::instruction(), T::to_schema())
             .await?
             .decode()
             .ok())
@@ -596,11 +603,12 @@ impl Model {
         &self,
         bytes: &[u8],
         mime: &str,
+        instruction: &str,
         schema: serde_json::Value,
     ) -> Result<Reply, ModelError> {
         tracing::info!(model = %self.reference(), mime, bytes = bytes.len(), "Extracting image content");
         let base64 = general_purpose::STANDARD.encode(bytes);
-        let instruction = RECEIPT_INSTRUCTION.to_string();
+        let instruction = instruction.to_string();
         let mime = mime.to_string();
         Ok(match &self.backend {
             Backend::Gemini(model) => {
@@ -754,7 +762,7 @@ impl ModelChain {
     ) -> Result<Generated<T>, ChainError> {
         let bytes = &bytes;
         self.run(MAX_WAIT, observer, |model| {
-            model.ask_image(bytes, mime, T::to_schema())
+            model.ask_image(bytes, mime, T::instruction(), T::to_schema())
         })
         .await
     }

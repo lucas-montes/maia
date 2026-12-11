@@ -36,9 +36,9 @@ still reads.
 
 | Group | Fields |
 |---|---|
-| issuer | `merchant` (legal name), `brand`, `tax_id`, `tax_id_kind` (oib, siret, siren, vat, other), `vat_number`, `address`, `city`, `postcode`, `country` (ISO 2), `branch`, `website` |
-| sale | `date`, `receipt_number`, `payment_method` (card, cash, other), `card_last4`, `subtotal`, `total`, `currency`, `vat[]`, `discounts[]` (receipt-wide), `loyalty` |
-| item | `name`, `quantity`, `unit` (pcs, kg, g, l, ml, m), `unit_price`, `price` (line total after its own discount), `discount`, `vat_rate`, `code`, `kind` (product, deposit, bag, fee, other) |
+| issuer | `merchant` (legal name), `brand`, `tax_id`, `tax_id_kind` (oib, siret, siren, vat, other), `vat_number`, `address`, `city`, `postcode`, `country` (ISO 2), `branch`, `website`, `phone` |
+| sale | `date`, `receipt_number`, `payment_method` (card, cash, other), `card_last4`, `subtotal`, `total`, `currency`, `vat[]` (`code`, `rate`, `base`, `amount`), `discounts[]` (receipt-wide), `loyalty` |
+| item | `name`, `quantity`, `unit` (pcs, kg, g, l, ml, m), `unit_price`, `price` (line total after its own discount), `discount`, `vat_rate`, `vat_code` (the letter printed for its rate), `code`, `kind` (product, deposit, bag, fee, other) |
 
 `POST /receipt-pictures/:id/parse` reads a stored receipt again, for the
 desktop's "Read again". A failed re-read keeps the reading it had, and a
