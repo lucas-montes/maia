@@ -726,15 +726,40 @@ export interface WorkoutDetail {
   templateName: string | null;
 }
 
+export type GoalStatus = "planned" | "active" | "done" | "aborted";
+
+/** A goal as `maia-read`'s `tasks::goals` lists it. Made and changed on the phone. */
 export interface Goal {
-  id: number;
+  id: string;
   title: string;
   description: string | null;
-  status: string | null;
-  deadline: string | null;
-  progress: number;
-  created_at: string;
-  updated_at: string;
+  startDate: number;
+  endDate: number | null;
+  status: GoalStatus | string;
+  /** none: no measurable target; numeric: reach `targetValue`; boolean: done or not. */
+  targetType: "none" | "numeric" | "boolean" | string;
+  targetValue: number | null;
+  baselineValue: number | null;
+  unit: string | null;
+  reminderEnabled: boolean;
+  reminderTimeMinutes: number;
+  createdAt: number;
+  updatedAt: number;
+  /** The latest value recorded by hand, and when. */
+  latestValue: number | null;
+  latestAt: number | null;
+  /** Linked tasks, and how many of them are done. */
+  tasks: number;
+  tasksDone: number;
+  tags: string[];
+}
+
+export interface GoalDetail extends Omit<Goal, "latestValue" | "latestAt" | "tasks" | "tasksDone"> {
+  /** Oldest first. */
+  entries: { recordedAt: number; value: number; note: string | null }[];
+  tasks: { id: string; title: string; date: number; dueDate: number | null; done: number; taskStatus: number | null }[];
+  notes: { id: string; title: string }[];
+  workouts: { id: string; name: string | null; date: number }[];
 }
 
 export interface DashboardCounts {
@@ -1097,6 +1122,7 @@ export const api = {
     invoke<Envelope<CalendarTask[]>>("list_tasks_range", args),
 
   listGoals: () => invoke<Envelope<Goal[]>>("list_goals"),
+  getGoal: (id: string) => invoke<Envelope<GoalDetail>>("get_goal", { id }),
 
   getCounts: () => invoke<Envelope<DashboardCounts>>("get_counts"),
 
@@ -1126,7 +1152,6 @@ export const api = {
 
   getTemplate: (id: string) => invoke<Envelope<TemplateDetail>>("get_template", { id }),
 
-  listExercises: () => invoke<unknown>("list_exercises"),
 
   /** The catalogue by name, each exercise with the sets done in it. */
   listTrainedExercises: () => invoke<Envelope<ExerciseRow[]>>("list_trained_exercises"),
@@ -1181,30 +1206,10 @@ export const api = {
     sourceUrl: string | null;
   }) => invoke<unknown>("add_ingredient_price", args),
 
-  matchReceiptItem: (args: {
-    ingredientId: string;
-    merchant: string;
-    price: number;
-    currencyCode: string;
-    packageGrams: number | null;
-    recordedAt: number;
-    sourceUrl: string | null;
-  }) => invoke<unknown>("match_receipt_item", args),
 
-  /** Cheapest-per-nutrient-gram comparison across every ingredient for the
-   *  period (week/month/year) containing `atMs`. */
-  nutrientPriceComparison: (args: { period: "week" | "month" | "year"; nutrient: string; atMs: number }) =>
-    invoke<unknown>("nutrient_price_comparison", args),
 
-  /** A logged meal's estimated cost, or `data: null` when nothing in it has
-   *  ever been priced. */
-  mealCostEstimate: (mealId: string) => invoke<unknown>("meal_cost_estimate", { mealId }),
 
-  /** The day/week/month aggregate "estimated food spend" rollup. */
-  foodSpendRollup: (args: { bucket: "day" | "week" | "month"; sinceMs: number; untilMs: number }) =>
-    invoke<unknown>("food_spend_rollup", args),
 
-  listFoods: () => invoke<unknown>("list_foods"),
 
   createFood: (args: { name: string; components: { ingredientId: string; amount: number }[]; cookedWeight: number }) =>
     invoke<unknown>("create_food", args),
@@ -1224,7 +1229,6 @@ export const api = {
 
   createStore: (args: { name: string }) => invoke<unknown>("create_store", args),
 
-  listMeals: () => invoke<unknown>("list_meals"),
 
   /** Every meal, latest first, with what each part of it cost. */
   listMealCosts: () => invoke<Envelope<Meal[]>>("list_meal_costs"),
@@ -1266,21 +1270,13 @@ export const api = {
   listFxRateCodes: () =>
     invoke<Envelope<{ codes: FxRateCode[]; base: string }>>("list_fx_rate_codes"),
 
-  createFxRate: (args: { code: string; baseCode: string; rateDate: string; rateToBase: number }) =>
-    invoke<unknown>("create_fx_rate", args),
 
   // ---- Insights charts ----
 
-  exerciseVolume: (period: string) => invoke<unknown>("exercise_volume", { period }),
 
-  nutritionCalories: (period: string) => invoke<unknown>("nutrition_calories", { period }),
 
-  nutritionMacros: (period: string) => invoke<unknown>("nutrition_macros", { period }),
 
-  financeCategoryTotals: (period: string) => invoke<unknown>("finance_category_totals", { period }),
 
-  financeAccountBalance: (accountId: string, period: string) =>
-    invoke<unknown>("finance_account_balance", { accountId, period }),
 
   // ---- Finance scenarios ----
 
@@ -1298,13 +1294,6 @@ export const api = {
   getFinanceBaseline: (windowMonths?: number) =>
     invoke<Envelope<FinanceBaseline>>("get_finance_baseline", { windowMonths }),
 
-  /** Projects a saved scenario (`scenarioId`) or an unsaved draft
-      (`assumptions`) — exactly one of the two should be given. */
-  projectFinanceScenario: (args: {
-    scenarioId?: string | null;
-    assumptions?: ScenarioAssumptions | null;
-    windowMonths?: number | null;
-  }) => invoke<Envelope<ScenarioProjection>>("project_finance_scenario", args),
 
   // ---- Statements ----
 
@@ -1318,11 +1307,6 @@ export const api = {
   getStatementFile: (path: string) =>
     invoke<Envelope<{ statements: StatementDetail[] }>>("get_statement_file", { path }),
 
-  importStatement: (args: {
-    id: string;
-    lines: StatementImportLine[];
-    autoLink?: boolean;
-  }) => invoke<Envelope<unknown>>("import_statement", args),
 
   /** Imports pending lines of several statements in one server transaction. */
   importStatements: (statements: StatementImportBatchEntry[]) =>
@@ -1342,8 +1326,6 @@ export const api = {
   ignoreStatement: (id: string) =>
     invoke<Envelope<unknown>>("ignore_statement", { id }),
 
-  deleteStatement: (id: string) =>
-    invoke<Envelope<unknown>>("delete_statement", { id }),
 
   scanStatements: () => invoke<Envelope<unknown>>("scan_statements"),
 

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use maia_read::Config as SyncConfig;
 use maia_read::notes::{self, Note};
 use maia_read::receipts::{self, Receipt};
-use maia_read::{dashboard, exercises, finance, food, insights, nutrition, overview, tasks, training, urls, workouts};
+use maia_read::{dashboard, exercises, finance, food, nutrition, overview, tasks, training, urls, workouts};
 
 /// Shared application state managed by Tauri.
 struct AppState {
@@ -692,6 +692,11 @@ fn list_goals(state: tauri::State<AppState>) -> CommandResult<Vec<serde_json::Va
     read(&state, tasks::goals)
 }
 
+#[tauri::command]
+fn get_goal(state: tauri::State<AppState>, id: String) -> CommandResult<serde_json::Value> {
+    read_one(&state, "Goal", |conn| tasks::goal(conn, &id))
+}
+
 // ---- Dashboard commands ----
 
 #[tauri::command]
@@ -865,11 +870,6 @@ fn saved_url_from(entry: &serde_json::Value) -> SavedUrl {
     }
 }
 
-#[tauri::command]
-fn list_exercises(state: tauri::State<AppState>) -> CommandResult<Vec<serde_json::Value>> {
-    read(&state, workouts::exercises)
-}
-
 /// The catalogue without its long texts, each exercise with its completed sets.
 #[tauri::command]
 fn list_trained_exercises(state: tauri::State<AppState>) -> CommandResult<Vec<exercises::ExerciseRow>> {
@@ -890,11 +890,6 @@ fn list_ingredients(state: tauri::State<AppState>) -> CommandResult<Vec<serde_js
 #[tauri::command]
 fn list_stores(state: tauri::State<AppState>) -> CommandResult<Vec<serde_json::Value>> {
     read(&state, nutrition::stores)
-}
-
-#[tauri::command]
-fn list_meals(state: tauri::State<AppState>) -> CommandResult<Vec<serde_json::Value>> {
-    read(&state, nutrition::meals)
 }
 
 /// Every meal with what each part of it cost, for the Meals pages.
@@ -981,38 +976,6 @@ fn list_fx_rate_codes(state: tauri::State<AppState>) -> CommandResult<serde_json
 // Every chart on the Insights screen reads from `maia_read::insights`.
 
 #[tauri::command]
-fn exercise_volume(state: tauri::State<AppState>, period: String) -> CommandResult<Vec<serde_json::Value>> {
-    read(&state, |conn| insights::exercise_volume(conn, &period))
-}
-
-#[tauri::command]
-fn nutrition_calories(state: tauri::State<AppState>, period: String) -> CommandResult<Vec<serde_json::Value>> {
-    read(&state, |conn| insights::nutrition_calories(conn, &period))
-}
-
-#[tauri::command]
-fn nutrition_macros(state: tauri::State<AppState>, period: String) -> CommandResult<Vec<serde_json::Value>> {
-    read(&state, |conn| insights::nutrition_macros(conn, &period))
-}
-
-#[tauri::command]
-fn finance_category_totals(
-    state: tauri::State<AppState>,
-    period: String,
-) -> CommandResult<Vec<serde_json::Value>> {
-    read(&state, |conn| insights::category_totals(conn, &period))
-}
-
-#[tauri::command]
-fn finance_account_balance(
-    state: tauri::State<AppState>,
-    accountId: String,
-    period: String,
-) -> CommandResult<Vec<serde_json::Value>> {
-    read_one(&state, "Account", |conn| insights::account_balance(conn, &accountId, &period))
-}
-
-#[tauri::command]
 async fn create_store(name: String) -> CommandResult<serde_json::Value> {
     let id = uuid::Uuid::now_v7().to_string();
     push_ok(
@@ -1026,28 +989,6 @@ async fn create_store(name: String) -> CommandResult<serde_json::Value> {
     .await
 }
 
-#[tauri::command]
-async fn create_fx_rate(
-    code: String,
-    baseCode: String,
-    rateDate: String,
-    rateToBase: f64,
-) -> CommandResult<serde_json::Value> {
-    // A rate entered by hand stays manual; the flag is carried explicitly so a
-    // later pull cannot quietly turn it into a fetched one.
-    push_ok(
-        "/fx-rates",
-        &serde_json::json!({
-            "rates": [{
-                "code": code, "baseCode": baseCode, "rateDate": rateDate,
-                "rateToBase": rateToBase, "manual": true,
-            }],
-            "deleted": [],
-        }),
-        serde_json::json!({ "code": code }),
-    )
-    .await
-}
 // --- Finance scenarios ------------------------------------------------------
 //
 // Same story as statements: the server is the only writer, so these are thin
@@ -1099,25 +1040,6 @@ async fn get_finance_baseline(windowMonths: Option<u32>) -> CommandResult<serde_
         None => "/finance-scenarios/baseline".to_string(),
     };
     json_result(api::get(&path).await)
-}
-
-#[tauri::command]
-async fn project_finance_scenario(
-    scenarioId: Option<String>,
-    assumptions: Option<serde_json::Value>,
-    windowMonths: Option<u32>,
-) -> CommandResult<serde_json::Value> {
-    json_result(
-        api::post(
-            "/finance-scenarios/project",
-            &serde_json::json!({
-                "scenarioId": scenarioId,
-                "assumptions": assumptions,
-                "windowMonths": windowMonths,
-            }),
-        )
-        .await,
-    )
 }
 
 // --- Statements -----------------------------------------------------------
@@ -1250,26 +1172,8 @@ async fn delete_statements(ids: Vec<String>) -> CommandResult<serde_json::Value>
 }
 
 #[tauri::command]
-async fn import_statement(
-    id: String,
-    lines: Vec<serde_json::Value>,
-    auto_link: Option<bool>,
-) -> CommandResult<serde_json::Value> {
-    let body = serde_json::json!({
-        "lines": lines,
-        "autoLink": auto_link.unwrap_or(true),
-    });
-    json_result(api::post(&format!("/statements/{id}/import"), &body).await)
-}
-
-#[tauri::command]
 async fn ignore_statement(id: String) -> CommandResult<serde_json::Value> {
     json_result(api::post(&format!("/statements/{id}/ignore"), &serde_json::json!({})).await)
-}
-
-#[tauri::command]
-async fn delete_statement(id: String) -> CommandResult<serde_json::Value> {
-    json_result(api::delete(&format!("/statements/{id}")).await)
 }
 
 #[tauri::command]
@@ -1939,117 +1843,6 @@ async fn add_ingredient_price(
     Ok(push_ok("/ingredients", &ingredient, serde_json::json!({ "id": id })).await)
 }
 
-/// Matches one parsed receipt line item to an existing ingredient (T02),
-/// recording a price observation at the receipt's own store and date. The
-/// store is found-or-created by the receipt's merchant name server-side (see
-/// `POST /ingredient-prices/match`); this command only forwards the inputs
-/// the match dialog collects.
-#[tauri::command]
-async fn match_receipt_item(
-    ingredientId: String,
-    merchant: String,
-    price: f64,
-    currencyCode: String,
-    packageGrams: Option<f64>,
-    recordedAt: i64,
-    sourceUrl: Option<String>,
-) -> CommandResult<serde_json::Value> {
-    json_result(
-        api::post(
-            "/ingredient-prices/match",
-            &serde_json::json!({
-                "ingredientId": ingredientId,
-                "merchant": merchant,
-                "price": price,
-                "currencyCode": currencyCode,
-                "packageGrams": packageGrams,
-                "recordedAt": recordedAt,
-                "sourceUrl": sourceUrl,
-            }),
-        )
-        .await,
-    )
-}
-
-/// Every ingredient's price per 100g for the given period (one of "week",
-/// "month", "year") containing `atMs`, with the price per gram of `nutrient`,
-/// cheapest first (see [`nutrition::nutrient_price_comparison`]).
-#[tauri::command]
-fn nutrient_price_comparison(
-    state: tauri::State<AppState>,
-    period: String,
-    nutrient: String,
-    atMs: i64,
-) -> CommandResult<Vec<serde_json::Value>> {
-    let Some(period) = parse_period(&period) else {
-        return CommandResult::fail(format!("unknown period '{period}'"));
-    };
-    let base = base_currency();
-    read(&state, |conn| nutrition::nutrient_price_comparison(conn, &base, period, &nutrient, atMs))
-}
-
-/// A logged meal's estimated cost (see `maia_read::pricing::meal_cost_estimate`):
-/// `null` data when nothing in it has ever been priced, otherwise the total
-/// in the deployment's base currency plus whether every ingredient
-/// contributed (`complete: false` means a partial, best-effort sum).
-#[tauri::command]
-fn meal_cost_estimate(state: tauri::State<AppState>, mealId: String) -> CommandResult<serde_json::Value> {
-    let conn = match state.db.lock() {
-        Ok(c) => c,
-        Err(e) => return CommandResult { success: false, data: None, error: Some(format!("lock {e}")) },
-    };
-    match maia_read::pricing::meal_cost_estimate(&conn, &mealId, &base_currency()) {
-        Ok(Some(estimate)) => CommandResult {
-            success: true,
-            data: Some(serde_json::json!({
-                "totalBase": estimate.total_base,
-                "complete": estimate.complete,
-                "currencyCode": base_currency(),
-            })),
-            error: None,
-        },
-        Ok(None) => CommandResult { success: true, data: None, error: None },
-        Err(e) => CommandResult { success: false, data: None, error: Some(format!("{e}")) },
-    }
-}
-
-/// The day/week/month "estimated food spend" rollup: every logged meal's cost
-/// estimate, bucketed and summed. `bucket` is one of "day", "week", "month".
-#[tauri::command]
-fn food_spend_rollup(
-    state: tauri::State<AppState>,
-    bucket: String,
-    sinceMs: i64,
-    untilMs: i64,
-) -> CommandResult<Vec<serde_json::Value>> {
-    let Some(bucket) = parse_period(&bucket) else {
-        return CommandResult { success: false, data: None, error: Some(format!("unknown bucket '{bucket}'")) };
-    };
-    let conn = match state.db.lock() {
-        Ok(c) => c,
-        Err(e) => return CommandResult { success: false, data: None, error: Some(format!("lock {e}")) },
-    };
-    match maia_read::pricing::food_spend_rollup(&conn, &base_currency(), bucket, sinceMs, untilMs) {
-        Ok(buckets) => CommandResult {
-            success: true,
-            data: Some(
-                buckets
-                    .into_iter()
-                    .map(|b| {
-                        serde_json::json!({
-                            "bucketStartMs": b.bucket_start_ms,
-                            "totalBase": b.total_base,
-                            "complete": b.complete,
-                        })
-                    })
-                    .collect(),
-            ),
-            error: None,
-        },
-        Err(e) => CommandResult { success: false, data: None, error: Some(format!("{e}")) },
-    }
-}
-
 fn parse_period(s: &str) -> Option<maia_read::pricing::Period> {
     match s {
         "day" => Some(maia_read::pricing::Period::Day),
@@ -2092,12 +1885,6 @@ async fn push_ok(
 // A food carries no nutrition of its own: `maia_read::nutrition` derives it
 // from the composition on every read, so an ingredient edit is visible in
 // every food built from it with nothing to recompute.
-
-/// Every food with its composition and its resolved nutrition.
-#[tauri::command]
-fn list_foods(state: tauri::State<AppState>) -> CommandResult<Vec<serde_json::Value>> {
-    read(&state, nutrition::foods)
-}
 
 /// Creates a food with its whole composition.
 ///
@@ -2441,6 +2228,7 @@ pub fn run() {
             list_workouts,
             get_workout,
             list_goals,
+            get_goal,
             get_counts,
             get_overview,
             list_urls,
@@ -2448,12 +2236,10 @@ pub fn run() {
             delete_url,
             set_url_read,
             update_url,
-            list_exercises,
             list_trained_exercises,
             get_exercise,
             list_ingredients,
             list_stores,
-            list_meals,
             list_meal_costs,
             list_recipes,
             period_prices,
@@ -2480,40 +2266,26 @@ pub fn run() {
             set_account_identity,
             list_fx_rates,
             list_fx_rate_codes,
-            exercise_volume,
-            nutrition_calories,
-            nutrition_macros,
-            finance_category_totals,
-            finance_account_balance,
             list_statements,
             get_statement,
             get_statement_file,
-            import_statement,
             import_statements,
             preview_statements,
             delete_statements,
             ignore_statement,
-            delete_statement,
             add_statement_files,
             scan_statements,
             list_statement_feeds,
             sync_statement_feed,
             create_store,
-            create_fx_rate,
             list_finance_scenarios,
             create_finance_scenario,
             update_finance_scenario,
             delete_finance_scenario,
             get_finance_baseline,
-            project_finance_scenario,
             update_ingredient,
             create_ingredient,
             add_ingredient_price,
-            match_receipt_item,
-            nutrient_price_comparison,
-            meal_cost_estimate,
-            food_spend_rollup,
-            list_foods,
             create_food,
             update_food,
             archive_food,

@@ -138,10 +138,6 @@ export function monthOf(ms: number): number {
   return d.getFullYear() * 12 + d.getMonth();
 }
 
-export function monthStart(month: number): number {
-  return new Date(Math.floor(month / 12), month % 12, 1).getTime();
-}
-
 export function monthName(month: number, form: "long" | "short" = "long", year = false): string {
   return new Date(Math.floor(month / 12), month % 12, 1).toLocaleDateString(undefined, { month: form, ...(year ? { year: "numeric" } : {}) });
 }

@@ -62,8 +62,6 @@ and `pnpm build` in `buildPhase`; the install phase copies `dist/.` to the outpu
 
 ## Related
 
-- `context/plans/maia-desktop-split.md` — why the desktop app is a client of the server rather than embedding it (the architectural decision this packaging serves).
-- `context/plans/maia-read-crate.md` — the crate split this graph reflects: `maia` writes, `maia-read` is shared, `maia-ui` reads.
-- `context/plans/maia-headless-server.md` — the server packaging/service side: `/etc/maia/config.json`, user ownership, shared DB — the pieces `nix/module.nix` leans on.
+- `context/overview.md` — the crate split this graph reflects (`maia` writes, `maia-read` is shared, `maia-ui` reads; the desktop is a client of the service) and the service side: `/etc/maia/config.json`, user ownership, the shared DB.
 
 External references worth keeping: `crane` docs (https://github.com/ipetkov/crane) for `buildDepsOnly`/`buildPackage` semantics and `cargoArtifacts` reuse; nixpkgs `fetchPnpmDeps` for `fetcherVersion 4`.

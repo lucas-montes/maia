@@ -1,4 +1,4 @@
-import type { BodyMetric, DoneSet, ExerciseSet, TemplateSet, WorkoutRow } from "./api";
+import type { BodyMetric, DoneSet, ExerciseSet, WorkoutRow } from "./api";
 
 /* Words and shapes for the Body pages: Workouts, Templates and Weight. Days are
    local, from midnight, like the phone's. */
@@ -198,9 +198,6 @@ export function restText(seconds: number | null): string {
   if (!seconds) return "";
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
-
-/** A template set with nothing planned in it still counts. */
-export const isCardioSet = (s: TemplateSet): boolean => s.reps === null && (s.durationMinutes !== null || s.distanceMeters !== null);
 
 // ---- Weight ----
 

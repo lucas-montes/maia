@@ -183,35 +183,128 @@ pub fn detail(conn: &Connection, id: &str) -> rusqlite::Result<Option<Value>> {
     Ok(Some(task))
 }
 
-/// The live goals, most recently updated first.
+/// The live goals, most recently updated first, each with its latest recorded
+/// value and how many of its linked tasks are done.
 pub fn goals(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, title, description, start_date, end_date, status, target_type, target_value, baseline_value, unit, \
-         reminder_enabled, reminder_time_minutes, created_at, updated_at \
-         FROM goals WHERE deleted_at IS NULL ORDER BY updated_at DESC LIMIT 500",
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {GOAL_COLUMNS}, \
+           (SELECT e.value FROM goal_progress_entries e WHERE e.goal_id = g.id AND e.deleted_at IS NULL ORDER BY e.recorded_at DESC LIMIT 1), \
+           (SELECT MAX(e.recorded_at) FROM goal_progress_entries e WHERE e.goal_id = g.id AND e.deleted_at IS NULL), \
+           (SELECT count(*) FROM task_goals x JOIN tasks t ON t.id = x.task_id WHERE x.goal_id = g.id AND t.deleted_at IS NULL), \
+           (SELECT count(*) FROM task_goals x JOIN tasks t ON t.id = x.task_id WHERE x.goal_id = g.id AND t.deleted_at IS NULL AND (t.done = 1 OR t.task_status = 1)), \
+           (SELECT group_concat(name, char(31)) FROM (SELECT t.name FROM goal_tags x JOIN tags t ON t.id = x.tag_id WHERE x.goal_id = g.id AND t.deleted_at IS NULL ORDER BY t.sort_order, t.name)) \
+         FROM goals g WHERE g.deleted_at IS NULL ORDER BY g.updated_at DESC"
+    ))?;
+    let rows = stmt.query_map([], |r| {
+        let mut goal = goal_row(r)?;
+        let object = goal.as_object_mut().expect("goal row is a JSON object");
+        object.insert("latestValue".into(), json!(r.get::<_, Option<f64>>(14)?));
+        object.insert("latestAt".into(), json!(r.get::<_, Option<i64>>(15)?));
+        object.insert("tasks".into(), json!(r.get::<_, i64>(16)?));
+        object.insert("tasksDone".into(), json!(r.get::<_, i64>(17)?));
+        let tags = r.get::<_, Option<String>>(18)?.unwrap_or_default();
+        object.insert(
+            "tags".into(),
+            json!(
+                tags.split('\u{1f}')
+                    .filter(|t| !t.is_empty())
+                    .collect::<Vec<_>>()
+            ),
+        );
+        Ok(goal)
+    })?;
+    rows.collect()
+}
+
+const GOAL_COLUMNS: &str = "g.id, g.title, g.description, g.start_date, g.end_date, g.status, g.target_type, \
+    g.target_value, g.baseline_value, g.unit, g.reminder_enabled, g.reminder_time_minutes, g.created_at, g.updated_at";
+
+fn goal_row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
+    Ok(json!({
+        "id": r.get::<_, String>(0)?,
+        "title": r.get::<_, String>(1)?,
+        "description": r.get::<_, Option<String>>(2)?,
+        "startDate": r.get::<_, i64>(3)?,
+        "endDate": r.get::<_, Option<i64>>(4)?,
+        "status": r.get::<_, String>(5)?,
+        "targetType": r.get::<_, String>(6)?,
+        "targetValue": r.get::<_, Option<f64>>(7)?,
+        "baselineValue": r.get::<_, Option<f64>>(8)?,
+        "unit": r.get::<_, Option<String>>(9)?,
+        "reminderEnabled": r.get::<_, i64>(10)? != 0,
+        "reminderTimeMinutes": r.get::<_, i64>(11)?,
+        "createdAt": r.get::<_, i64>(12)?,
+        "updatedAt": r.get::<_, i64>(13)?,
+    }))
+}
+
+/// One goal, with every recorded value (oldest first), its tasks, notes,
+/// workouts and tags. None when there is no such live goal.
+pub fn goal(conn: &Connection, id: &str) -> rusqlite::Result<Option<Value>> {
+    let Some(mut goal) = conn
+        .query_row(
+            &format!("SELECT {GOAL_COLUMNS} FROM goals g WHERE g.id = ?1 AND g.deleted_at IS NULL"),
+            params![id],
+            goal_row,
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let list = |sql: &str,
+                row: fn(&rusqlite::Row) -> rusqlite::Result<Value>|
+     -> rusqlite::Result<Value> {
+        let mut stmt = conn.prepare(sql)?;
+        let rows = stmt
+            .query_map(params![id], row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(Value::Array(rows))
+    };
+    let entries = list(
+        "SELECT recorded_at, value, note FROM goal_progress_entries WHERE goal_id = ?1 AND deleted_at IS NULL ORDER BY recorded_at",
+        |r| {
+            Ok(
+                json!({ "recordedAt": r.get::<_, i64>(0)?, "value": r.get::<_, f64>(1)?, "note": r.get::<_, Option<String>>(2)? }),
+            )
+        },
     )?;
-    let rows = stmt
-        .query_map([], |r| {
+    let tasks = list(
+        "SELECT t.id, t.title, t.date, t.due_date, t.done, t.task_status FROM task_goals x JOIN tasks t ON t.id = x.task_id \
+         WHERE x.goal_id = ?1 AND t.deleted_at IS NULL ORDER BY COALESCE(t.due_date, t.date), t.sort_order",
+        |r| {
             Ok(json!({
                 "id": r.get::<_, String>(0)?,
                 "title": r.get::<_, String>(1)?,
-                "description": r.get::<_, Option<String>>(2)?,
-                "startDate": r.get::<_, i64>(3)?,
-                "endDate": r.get::<_, Option<i64>>(4)?,
-                "status": r.get::<_, String>(5)?,
-                "targetType": r.get::<_, String>(6)?,
-                "targetValue": r.get::<_, Option<f64>>(7)?,
-                "baselineValue": r.get::<_, Option<f64>>(8)?,
-                "unit": r.get::<_, Option<String>>(9)?,
-                "reminderEnabled": r.get::<_, i64>(10)? != 0,
-                "reminderTimeMinutes": r.get::<_, i64>(11)?,
-                "createdAt": r.get::<_, i64>(12)?,
-                "updatedAt": r.get::<_, i64>(13)?,
+                "date": r.get::<_, i64>(2)?,
+                "dueDate": r.get::<_, Option<i64>>(3)?,
+                "done": r.get::<_, i64>(4)?,
+                "taskStatus": r.get::<_, Option<i64>>(5)?,
             }))
-        })?
-        .filter_map(|r| r.ok())
-        .collect();
-    Ok(rows)
+        },
+    )?;
+    let notes = list(
+        "SELECT n.id, n.title FROM goal_notes x JOIN notes n ON n.id = x.note_id WHERE x.goal_id = ?1 AND n.deleted_at IS NULL ORDER BY n.updated_at DESC",
+        |r| Ok(json!({ "id": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)? })),
+    )?;
+    let workouts = list(
+        "SELECT w.id, w.name, w.date FROM goal_workouts x JOIN workouts w ON w.id = x.workout_id WHERE x.goal_id = ?1 AND w.deleted_at IS NULL ORDER BY w.date DESC",
+        |r| {
+            Ok(
+                json!({ "id": r.get::<_, String>(0)?, "name": r.get::<_, Option<String>>(1)?, "date": r.get::<_, i64>(2)? }),
+            )
+        },
+    )?;
+    let tags = list(
+        "SELECT t.name FROM goal_tags x JOIN tags t ON t.id = x.tag_id WHERE x.goal_id = ?1 AND t.deleted_at IS NULL ORDER BY t.sort_order, t.name",
+        |r| Ok(json!(r.get::<_, String>(0)?)),
+    )?;
+    let object = goal.as_object_mut().expect("goal row is a JSON object");
+    object.insert("entries".into(), entries);
+    object.insert("tasks".into(), tasks);
+    object.insert("notes".into(), notes);
+    object.insert("workouts".into(), workouts);
+    object.insert("tags".into(), tags);
+    Ok(Some(goal))
 }
 
 /// Every tag, in its sort order, with how many tasks, goals and notes use it.
@@ -330,5 +423,67 @@ mod tests {
 
         // A task that is not there is not a task.
         assert!(super::detail(&conn, "nope").unwrap().is_none());
+    }
+
+    /// A goal's list row has its latest live value, its tasks done out of all
+    /// and its tags; its page has every value, oldest first, and what links to
+    /// it. Deleted values, tasks and goals count nowhere.
+    #[test]
+    fn goals_carry_their_progress_and_links() {
+        let dir = std::env::temp_dir().join(format!("maia-test-goal-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("maia.db");
+        let pool = maia::db::init_db(&path).unwrap();
+        {
+            let conn = pool.get().unwrap();
+            conn.execute_batch(
+                "INSERT INTO goals (id, title, start_date, status, target_type, target_value, baseline_value, unit, created_at, updated_at) \
+                   VALUES ('g1', 'Bench 100', 500, 'active', 'numeric', 100, 60, 'kg', 1, 2); \
+                 INSERT INTO goals (id, title, start_date, created_at, updated_at, deleted_at) VALUES ('g2', 'Gone', 500, 1, 1, 9); \
+                 INSERT INTO goal_progress_entries (id, goal_id, recorded_at, value, created_at) VALUES ('e1', 'g1', 100, 70, 1); \
+                 INSERT INTO goal_progress_entries (id, goal_id, recorded_at, value, note, created_at) VALUES ('e2', 'g1', 200, 80, 'easy', 1); \
+                 INSERT INTO goal_progress_entries (id, goal_id, recorded_at, value, created_at, deleted_at) VALUES ('e3', 'g1', 300, 95, 1, 5); \
+                 INSERT INTO tasks (id, date, title, done, sort_order, created_at, updated_at) VALUES ('t1', 1000, 'Deload', 1, 0, 1, 1); \
+                 INSERT INTO tasks (id, date, title, done, sort_order, created_at, updated_at) VALUES ('t2', 2000, 'Test max', 0, 0, 1, 1); \
+                 INSERT INTO tasks (id, date, title, done, sort_order, created_at, updated_at, deleted_at) VALUES ('t3', 3000, 'Old', 1, 0, 1, 1, 4); \
+                 INSERT INTO task_goals (task_id, goal_id) VALUES ('t1', 'g1'), ('t2', 'g1'), ('t3', 'g1'); \
+                 INSERT INTO tags (id, name, sort_order, created_at, updated_at) VALUES ('a', 'strength', 0, 1, 1), ('b', 'health', 1, 1, 1); \
+                 INSERT INTO goal_tags (tag_id, goal_id) VALUES ('a', 'g1'), ('b', 'g1'); \
+                 INSERT INTO notes (id, title, body, updated_at, created_at) VALUES ('n1', 'Program', '', 1, 1); \
+                 INSERT INTO goal_notes (goal_id, note_id) VALUES ('g1', 'n1'); \
+                 INSERT INTO workouts (id, name, date, created_at, updated_at) VALUES ('w1', 'Push', 900, 1, 1); \
+                 INSERT INTO goal_workouts (goal_id, workout_id) VALUES ('g1', 'w1');",
+            )
+            .unwrap();
+        }
+        let conn = crate::open_read_only(&path).unwrap();
+
+        let list = goals(&conn).unwrap();
+        assert_eq!(list.len(), 1);
+        let g = &list[0];
+        assert_eq!(g["latestValue"], 80.0);
+        assert_eq!(g["latestAt"], 200);
+        assert_eq!(g["tasks"], 2);
+        assert_eq!(g["tasksDone"], 1);
+        assert_eq!(g["tags"], json!(["strength", "health"]));
+        assert_eq!(g["baselineValue"], 60.0);
+
+        let page = goal(&conn, "g1").unwrap().unwrap();
+        let values: Vec<f64> = page["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["value"].as_f64().unwrap())
+            .collect();
+        assert_eq!(values, [70.0, 80.0]);
+        assert_eq!(page["entries"][1]["note"], "easy");
+        assert_eq!(page["tasks"][0]["title"], "Deload");
+        assert_eq!(page["tasks"].as_array().unwrap().len(), 2);
+        assert_eq!(page["notes"][0]["title"], "Program");
+        assert_eq!(page["workouts"][0]["name"], "Push");
+        assert_eq!(page["tags"], json!(["strength", "health"]));
+
+        assert!(goal(&conn, "g2").unwrap().is_none());
+        assert!(goal(&conn, "nope").unwrap().is_none());
     }
 }

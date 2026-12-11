@@ -8,7 +8,7 @@ import { mountListPage } from "../ui/listPage";
 import { listState } from "../ui/listState";
 import { emptyList, facts } from "../ui/parts";
 
-/* Templates are made and changed on the phone (plan desktop-ui-redesign, D15);
+/* Templates are made and changed on the phone (server/context/desktop/ui.md);
    here they are only shown. */
 
 function repeats(json: string | null | undefined): string {

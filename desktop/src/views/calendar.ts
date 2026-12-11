@@ -1,20 +1,19 @@
-import { goTo, NEW_ITEM } from "../lib/address";
-import { api } from "../lib/api";
+import { formatAddress, goTo, NEW_ITEM } from "../lib/address";
+import { api, type CalendarTask } from "../lib/api";
 import { addDaysMs, buildOccurrences, startOfDayMs, type CalendarOccurrence } from "../lib/recurrence";
-import { escapeHtml, setHtml } from "../lib/dom";
-import { refreshIcons } from "../lib/icons";
+import { el, escapeHtml } from "../lib/dom";
 import { calendarAtom, type CalendarGranularity } from "../lib/stores";
-import { backToDashboard, emptyState, panelClose, panelOpen, statusBanner } from "./shared";
+import { button, emptyList, errorText, problem } from "../ui/parts";
 import { mountTaskPage } from "./taskPage";
 
 /**
- * Month-grid calendar with week/day drill-down, plus an "up next"
- * panel showing the nearest upcoming time-blocked task. An event is a task, with
- * a page of its own (`taskPage.ts`) to read, create, edit and delete it.
+ * The tasks by month, week or day, with the nearest time-blocked one beside
+ * them. An event is a task, with a page of its own (`taskPage.ts`) to read,
+ * create, edit and delete it; going back from it shows the day it is on.
  *
- * Recurring tasks are expanded client-side for whatever range is on screen
- * (`buildOccurrences`, see lib/recurrence.ts) — the backend only returns raw
- * rows (anchors + one-offs + already-materialized occurrences).
+ * Recurring tasks are expanded here for whatever range is on screen
+ * (`buildOccurrences`, see lib/recurrence.ts): the read returns the rows only
+ * (anchors, one-offs and occurrences already made).
  */
 
 // ---- Date helpers (Monday-start weeks, all local-time) ----
@@ -114,32 +113,22 @@ function visibleRange(granularity: CalendarGranularity, selectedDate: number): {
 // Up-next looks ahead independently of whatever range is on screen.
 const UP_NEXT_LOOKAHEAD_DAYS = 60;
 
-function occurrenceBadge(occ: CalendarOccurrence, compact: boolean): string {
-  const doneClass = occ.done ? "opacity-50 line-through" : "";
-  const time = timeLabel(occ);
-  // The whole entry opens the task: `taskId` is the row the occurrence came
-  // from, which for a synthesized occurrence is the series anchor.
-  const open = `data-occurrence-task-id="${escapeHtml(occ.taskId)}" data-occurrence-date="${occ.date}" data-occurrence-virtual="${occ.isVirtual}"`;
-  if (compact) {
-    return `<div class="cursor-pointer truncate rounded px-1.5 py-0.5 text-xs hover:bg-base-300 ${occ.done ? "bg-base-300/50" : "bg-primary/15"} ${doneClass}" title="${escapeHtml(occ.title)}" ${open}>
-      ${occ.startTimeMinutes != null ? `<span class="font-mono opacity-70">${escapeHtml(minutesToClock(occ.startTimeMinutes))}</span> ` : ""}${escapeHtml(occ.title)}
-    </div>`;
-  }
-  return `<button class="list-row w-full items-start text-left" type="button" ${open}>
-    <span class="mt-1 flex h-4 w-4 items-center justify-center text-sm ${occ.done ? "text-ok-400" : "text-ink-600"}">${occ.done ? "✓" : "○"}</span>
-    <div class="min-w-0 flex-1">
-      <div class="flex items-center gap-2">
-        <span class="font-medium ${doneClass}">${escapeHtml(occ.title)}</span>
-        ${occ.isVirtual ? `<i data-lucide="repeat" class="h-3 w-3 opacity-50" title="Recurring"></i>` : ""}
-      </div>
-      <div class="mt-1 flex flex-wrap items-center gap-2 text-sm text-ink-400">
-        <span class="font-mono">${escapeHtml(time)}</span>
-        ${occ.notes ? `<span class="truncate">${escapeHtml(occ.notes)}</span>` : ""}
-      </div>
-    </div>
-  </button>`;
-}
+const GRANULARITIES: [CalendarGranularity, string][] = [
+  ["month", "Month"],
+  ["week", "Week"],
+  ["day", "Day"],
+];
 
+/** A task's occurrence; the whole of it opens the task (for a made-up
+ *  occurrence, the series' first row). */
+function entry(occ: CalendarOccurrence, compact: boolean): string {
+  const href = escapeHtml(formatAddress({ view: "calendar", item: occ.taskId }));
+  const done = occ.done ? " is-done" : "";
+  if (compact) {
+    return `<a class="cal-entry${done}" href="${href}" title="${escapeHtml(occ.title)}">${occ.startTimeMinutes != null ? `<time>${escapeHtml(minutesToClock(occ.startTimeMinutes))}</time> ` : ""}${escapeHtml(occ.title)}</a>`;
+  }
+  return `<tr><td class="cal-time">${escapeHtml(timeLabel(occ))}</td><td><a href="${href}"${occ.done ? ` class="is-done"` : ""}>${escapeHtml(occ.title)}</a>${occ.isVirtual ? ` <span class="ui-note">· repeats</span>` : ""}</td><td class="ui-note">${occ.done ? "Done" : ""}</td><td class="ui-note ui-hide-narrow cal-notes">${escapeHtml(occ.notes ?? "")}</td></tr>`;
+}
 
 /** The day a new event starts with. In the month and week views the selected
  *  date is only where the view is, so today is the better guess while it is on
@@ -151,179 +140,129 @@ function newEventDay(): number {
   return today >= start && today <= end ? today : startOfDayMs(s.selectedDate);
 }
 
+function renderMonth(selectedDate: number, byDay: Map<number, CalendarOccurrence[]>): string {
+  const gridStart = weekStart(monthFirstDay(selectedDate));
+  const gridEnd = weekEnd(monthLastDay(selectedDate));
+  const month = new Date(selectedDate).getMonth();
+  const today = startOfDayMs(Date.now());
+  const cells: string[] = [];
+  for (let day = gridStart; day <= gridEnd; day = addDaysMs(day, 1)) {
+    const occs = byDay.get(day) ?? [];
+    const shown = occs.slice(0, 3);
+    const more = occs.length - shown.length;
+    const classes = ["cal-cell", new Date(day).getMonth() === month ? "" : "is-other", day === today ? "is-today" : ""].filter(Boolean).join(" ");
+    cells.push(`<div class="${classes}" role="gridcell">
+      <button type="button" class="cal-day" data-cal-day="${day}" aria-label="${escapeHtml(formatDayHeading(day))}${occs.length ? `, ${occs.length} task${occs.length === 1 ? "" : "s"}` : ""}">${new Date(day).getDate()}</button>
+      ${shown.map((o) => entry(o, true)).join("")}
+      ${more > 0 ? `<button type="button" class="cal-more" data-cal-day="${day}">${more} more</button>` : ""}
+    </div>`);
+  }
+  return `<div class="cal-month" role="grid" aria-label="${escapeHtml(formatMonthHeading(selectedDate))}">
+    ${WEEKDAY_LABELS.map((w) => `<div class="cal-weekday" role="columnheader">${w}</div>`).join("")}
+    ${cells.join("")}
+  </div>`;
+}
+
+function renderWeek(selectedDate: number, byDay: Map<number, CalendarOccurrence[]>): string {
+  const start = weekStart(selectedDate);
+  const today = startOfDayMs(Date.now());
+  const columns: string[] = [];
+  for (let i = 0; i < 7; i++) {
+    const day = addDaysMs(start, i);
+    const occs = byDay.get(day) ?? [];
+    columns.push(`<div class="cal-cell${day === today ? " is-today" : ""}">
+      <button type="button" class="cal-day" data-cal-day="${day}">${escapeHtml(formatShortDay(day))}</button>
+      ${occs.length ? occs.map((o) => entry(o, true)).join("") : `<span class="ui-note">–</span>`}
+    </div>`);
+  }
+  return `<div class="cal-week">${columns.join("")}</div>`;
+}
+
+function renderDay(selectedDate: number, byDay: Map<number, CalendarOccurrence[]>): string {
+  const occs = byDay.get(startOfDayMs(selectedDate)) ?? [];
+  if (!occs.length) return emptyList("Nothing on this day", "Add an event with New event, or plan tasks on the phone.");
+  return `<table class="ui-table cal-day-list"><thead><tr><th scope="col">Time</th><th scope="col">Task</th><th scope="col"><span class="sr-only">State</span></th><th scope="col" class="ui-hide-narrow">Notes</th></tr></thead><tbody>${occs.map((o) => entry(o, false)).join("")}</tbody></table>`;
+}
+
+function renderUpNext(): string {
+  const s = calendarAtom.get();
+  const next = s.upNext[0];
+  let body: string;
+  if (s.upNextStatus === "loading") body = `<p class="ui-note">Looking…</p>`;
+  else if (s.upNextStatus === "error") body = `<p class="ui-note">Could not look ahead.</p>`;
+  else if (!next) body = `<p class="ui-note">Nothing with a time in the next ${UP_NEXT_LOOKAHEAD_DAYS} days.</p>`;
+  else {
+    const day = startOfDayMs(next.date);
+    body = `<a class="cal-next" href="${escapeHtml(formatAddress({ view: "calendar", item: next.id }))}"><strong>${escapeHtml(next.title)}</strong><span>${escapeHtml(isSameDay(day, Date.now()) ? "Today" : formatShortDay(day))} · ${escapeHtml(timeLabel(next))}</span>${next.notes ? `<span class="ui-note">${escapeHtml(next.notes)}</span>` : ""}</a>`;
+  }
+  return `<h2>Up next</h2>${body}`;
+}
+
 export function mount(root: HTMLElement, item: string | null): () => void {
   if (item !== null) {
     // Going back shows the day it was saved on.
     return mountTaskPage(root, item, newEventDay(), (day) => calendarAtom.set({ ...calendarAtom.get(), selectedDate: day }));
   }
-  root.innerHTML = `
-    <div data-slot="calendar">
-    ${panelOpen("Calendar", "Your tasks and events by month, week or day")}
-      <div data-slot="status"></div>
-      <div class="flex flex-wrap items-center gap-3">
-        <div class="join">
-          <button class="btn btn-sm join-item" type="button" data-cal-nav="prev"><i data-lucide="chevron-left" class="h-4 w-4"></i></button>
-          <button class="btn btn-sm join-item" type="button" data-cal-nav="today">Today</button>
-          <button class="btn btn-sm join-item" type="button" data-cal-nav="next"><i data-lucide="chevron-right" class="h-4 w-4"></i></button>
+  const view = el(`
+    <div class="ui-page">
+      <header class="ui-head">
+        <h1>Calendar</h1>
+        ${button({ label: "New event", kind: "main", action: "event-new" })}
+      </header>
+      <div class="cal-bar">
+        <div class="ui-actions">
+          ${button({ label: "Previous", data: { "cal-nav": "prev" } })}${button({ label: "Today", data: { "cal-nav": "today" } })}${button({ label: "Next", data: { "cal-nav": "next" } })}
         </div>
-        <span class="text-lg font-semibold" data-slot="heading"></span>
-        <div class="join ml-auto">
-          <button class="btn btn-sm join-item" type="button" data-cal-granularity="month">Month</button>
-          <button class="btn btn-sm join-item" type="button" data-cal-granularity="week">Week</button>
-          <button class="btn btn-sm join-item" type="button" data-cal-granularity="day">Day</button>
-        </div>
-        <div>
-          <button class="btn btn-primary btn-sm" type="button" data-action="event-new">New event</button>
+        <h2 data-slot="heading" aria-live="polite"></h2>
+        <div class="ui-switch" role="group" aria-label="Show">
+          ${GRANULARITIES.map(([g, words]) => `<button type="button" data-cal-granularity="${g}">${words}</button>`).join("")}
         </div>
       </div>
-      <div class="flex min-w-0 flex-col gap-4 lg:flex-row">
-        <div class="min-w-0 flex-1" data-slot="grid"></div>
-        <div class="w-full shrink-0 lg:w-72" data-slot="upnext"></div>
+      <div data-slot="problem"></div>
+      <div class="cal-body">
+        <div class="cal-grid" data-slot="grid"></div>
+        <aside class="cal-side" data-slot="upnext"></aside>
       </div>
-      <div>${backToDashboard()}</div>
-    ${panelClose}
-    </div>
-  `;
-
-  const statusEl = root.querySelector("[data-slot='status']") as HTMLElement;
-  const headingEl = root.querySelector("[data-slot='heading']") as HTMLElement;
-  const gridEl = root.querySelector("[data-slot='grid']") as HTMLElement;
-  const upNextEl = root.querySelector("[data-slot='upnext']") as HTMLElement;
-
-  // ---- Grid rendering ----
-
-  function renderMonth(selectedDate: number, byDay: Map<number, CalendarOccurrence[]>): string {
-    const gridStartMs = weekStart(monthFirstDay(selectedDate));
-    const gridEndMs = weekEnd(monthLastDay(selectedDate));
-    const monthIdx = new Date(selectedDate).getMonth();
-    const todayKey = startOfDayMs(Date.now());
-
-    const headerRow = WEEKDAY_LABELS.map((w) => `<div class="p-1 text-center text-xs font-medium uppercase text-ink-500">${w}</div>`).join("");
-
-    const cells: string[] = [];
-    let cur = gridStartMs;
-    while (cur <= gridEndMs) {
-      const occs = byDay.get(cur) ?? [];
-      const inMonth = new Date(cur).getMonth() === monthIdx;
-      const isToday = cur === todayKey;
-      const visible = occs.slice(0, 3);
-      const overflow = occs.length - visible.length;
-      cells.push(`
-        <button type="button" class="flex min-h-24 flex-col items-stretch gap-1 rounded border border-base-300 p-1.5 text-left transition-colors hover:bg-base-200 ${inMonth ? "" : "opacity-40"} ${isToday ? "ring-2 ring-primary" : ""}" data-cal-day="${cur}">
-          <span class="text-xs font-semibold ${isToday ? "text-primary" : ""}">${new Date(cur).getDate()}</span>
-          <div class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-hidden">
-            ${visible.map((o) => occurrenceBadge(o, true)).join("")}
-            ${overflow > 0 ? `<span class="text-xs text-ink-500">+${overflow} more</span>` : ""}
-          </div>
-        </button>`);
-      cur = addDaysMs(cur, 1);
-    }
-
-    return `<div class="grid grid-cols-7 gap-px">${headerRow}</div><div class="grid grid-cols-7 gap-1">${cells.join("")}</div>`;
-  }
-
-  function renderWeek(selectedDate: number, byDay: Map<number, CalendarOccurrence[]>): string {
-    const start = weekStart(selectedDate);
-    const todayKey = startOfDayMs(Date.now());
-    const cols: string[] = [];
-    for (let i = 0; i < 7; i++) {
-      const day = addDaysMs(start, i);
-      const occs = byDay.get(day) ?? [];
-      const isToday = day === todayKey;
-      cols.push(`
-        <div class="flex min-w-0 flex-col gap-1 rounded border border-base-300 p-2 ${isToday ? "ring-2 ring-primary" : ""}">
-          <button type="button" class="truncate text-left text-sm font-semibold ${isToday ? "text-primary" : ""}" data-cal-day="${day}">
-            ${escapeHtml(formatShortDay(day))}
-          </button>
-          <div class="flex min-h-16 flex-col gap-1">
-            ${occs.length ? occs.map((o) => occurrenceBadge(o, true)).join("") : `<span class="text-xs text-ink-500">—</span>`}
-          </div>
-        </div>`);
-    }
-    return `<div class="grid grid-cols-1 gap-2 sm:grid-cols-7">${cols.join("")}</div>`;
-  }
-
-  function renderDay(selectedDate: number, byDay: Map<number, CalendarOccurrence[]>): string {
-    const day = startOfDayMs(selectedDate);
-    const occs = (byDay.get(day) ?? []).slice().sort((a, b) => (a.startTimeMinutes ?? -1) - (b.startTimeMinutes ?? -1));
-    return `<div class="space-y-2">${occs.length ? occs.map((o) => occurrenceBadge(o, false)).join("") : emptyState("Nothing scheduled this day.")}</div>`;
-  }
-
-  function renderUpNext(): string {
-    const s = calendarAtom.get();
-    if (s.upNextStatus === "loading") return `<div class="rounded border border-base-300 p-3 text-sm text-ink-400">Loading…</div>`;
-    const next = s.upNext[0];
-    if (!next) {
-      return `<div class="rounded border border-base-300 p-3">
-        <div class="mb-1 flex items-center gap-2 text-sm font-semibold"><i data-lucide="clock" class="h-4 w-4"></i> Up next</div>
-        <div class="text-sm text-ink-500">Nothing time-blocked in the next ${UP_NEXT_LOOKAHEAD_DAYS} days.</div>
-      </div>`;
-    }
-    const day = startOfDayMs(next.date);
-    const dayLabel = isSameDay(day, Date.now()) ? "Today" : formatShortDay(day);
-    return `<div class="rounded border border-base-300 p-3">
-      <div class="mb-2 flex items-center gap-2 text-sm font-semibold"><i data-lucide="clock" class="h-4 w-4"></i> Up next</div>
-      <div class="font-medium">${escapeHtml(next.title)}</div>
-      <div class="mt-1 text-sm text-ink-400">${escapeHtml(dayLabel)} · <span class="font-mono">${escapeHtml(timeLabel(next))}</span></div>
-      ${next.notes ? `<div class="mt-1 truncate text-sm text-ink-500">${escapeHtml(next.notes)}</div>` : ""}
-    </div>`;
-  }
+    </div>`);
+  root.replaceChildren(view);
+  const slot = (name: string): HTMLElement => view.querySelector(`[data-slot='${name}']`) as HTMLElement;
 
   function render(): void {
     const s = calendarAtom.get();
-    setHtml(statusEl, statusBanner(s));
-
-    headingEl.textContent =
-      s.granularity === "month"
-        ? formatMonthHeading(s.selectedDate)
-        : s.granularity === "week"
-          ? formatWeekHeading(s.selectedDate)
-          : formatDayHeading(s.selectedDate);
-
-    root.querySelectorAll<HTMLElement>("[data-cal-granularity]").forEach((b) => {
-      b.classList.toggle("btn-primary", b.dataset.calGranularity === s.granularity);
-    });
+    slot("problem").innerHTML = s.status === "error" ? problem(s.message) : "";
+    slot("heading").textContent =
+      s.granularity === "month" ? formatMonthHeading(s.selectedDate) : s.granularity === "week" ? formatWeekHeading(s.selectedDate) : formatDayHeading(s.selectedDate);
+    for (const b of view.querySelectorAll<HTMLElement>("[data-cal-granularity]")) b.setAttribute("aria-pressed", String(b.dataset.calGranularity === s.granularity));
 
     const { start, end } = visibleRange(s.granularity, s.selectedDate);
-    const occurrences = buildOccurrences(s.tasks, start, end);
     const byDay = new Map<number, CalendarOccurrence[]>();
-    for (const occ of occurrences) {
+    for (const occ of buildOccurrences(s.tasks, start, end)) {
       const list = byDay.get(occ.date);
       if (list) list.push(occ);
       else byDay.set(occ.date, [occ]);
     }
-    for (const list of byDay.values()) {
-      list.sort((a, b) => (a.startTimeMinutes ?? -1) - (b.startTimeMinutes ?? -1));
-    }
+    for (const list of byDay.values()) list.sort((a, b) => (a.startTimeMinutes ?? -1) - (b.startTimeMinutes ?? -1));
 
-    setHtml(
-      gridEl,
-      s.granularity === "month"
-        ? renderMonth(s.selectedDate, byDay)
-        : s.granularity === "week"
-          ? renderWeek(s.selectedDate, byDay)
-          : renderDay(s.selectedDate, byDay),
-    );
-    setHtml(upNextEl, renderUpNext());
-    refreshIcons(root);
+    slot("grid").innerHTML =
+      s.granularity === "month" ? renderMonth(s.selectedDate, byDay) : s.granularity === "week" ? renderWeek(s.selectedDate, byDay) : renderDay(s.selectedDate, byDay);
+    slot("upnext").innerHTML = renderUpNext();
   }
 
-  // ---- Data loading ----
+  // ---- Data ----
 
+  let closed = false;
   function loadRange(): void {
     const s = calendarAtom.get();
     const { start, end } = visibleRange(s.granularity, s.selectedDate);
-    calendarAtom.set({ ...calendarAtom.get(), status: "loading" });
+    calendarAtom.set({ ...s, status: "loading" });
     api
       .listTasksRange({ start, end })
       .then((res) => {
-        if (res.success && res.data) {
-          calendarAtom.set({ ...calendarAtom.get(), tasks: res.data, status: "idle", message: "" });
-        } else {
-          calendarAtom.set({ ...calendarAtom.get(), status: "error", message: res.error ?? "Failed to load calendar" });
-        }
+        if (closed) return;
+        if (res.success && res.data) calendarAtom.set({ ...calendarAtom.get(), tasks: res.data, status: "idle", message: "" });
+        else calendarAtom.set({ ...calendarAtom.get(), status: "error", message: `Could not load the tasks: ${res.error ?? "no answer"}` });
       })
-      .catch((e) => calendarAtom.set({ ...calendarAtom.get(), status: "error", message: String(e) }));
+      .catch((e) => !closed && calendarAtom.set({ ...calendarAtom.get(), status: "error", message: `Could not load the tasks: ${errorText(e)}` }));
   }
 
   function loadUpNext(): void {
@@ -333,102 +272,81 @@ export function mount(root: HTMLElement, item: string | null): () => void {
     api
       .listTasksRange({ start: today, end })
       .then((res) => {
+        if (closed) return;
         if (!res.success || !res.data) {
           calendarAtom.set({ ...calendarAtom.get(), upNextStatus: "error" });
           return;
         }
-        const occurrences = buildOccurrences(res.data, today, end);
         const now = Date.now();
-        const candidates = occurrences
+        const next = buildOccurrences(res.data, today, end)
           .filter((o) => !o.done && o.startTimeMinutes != null)
           .map((o) => ({ occ: o, at: o.date + (o.startTimeMinutes as number) * 60_000 }))
           .filter((c) => c.at >= now)
-          .sort((a, b) => a.at - b.at);
-        const upNext = candidates.slice(0, 1).map((c) => ({
-          id: c.occ.id,
-          date: c.occ.date,
-          title: c.occ.title,
-          done: 0,
-          taskStatus: null,
-          dueDate: c.occ.dueDate,
-          dueTimeMinutes: null,
-          startTimeMinutes: c.occ.startTimeMinutes,
-          endTimeMinutes: c.occ.endTimeMinutes,
-          notes: c.occ.notes,
-          recurrence: null,
-          seriesId: c.occ.seriesId,
-          createdAt: 0,
-          updatedAt: 0,
-        }));
+          .sort((a, b) => a.at - b.at)[0];
+        const upNext: CalendarTask[] = next
+          ? [
+              {
+                // The row it came from, so it opens the task.
+                id: next.occ.taskId,
+                date: next.occ.date,
+                title: next.occ.title,
+                done: 0,
+                taskStatus: null,
+                dueDate: next.occ.dueDate,
+                dueTimeMinutes: null,
+                startTimeMinutes: next.occ.startTimeMinutes,
+                endTimeMinutes: next.occ.endTimeMinutes,
+                notes: next.occ.notes,
+                recurrence: null,
+                seriesId: next.occ.seriesId,
+                createdAt: 0,
+                updatedAt: 0,
+              },
+            ]
+          : [];
         calendarAtom.set({ ...calendarAtom.get(), upNext, upNextStatus: "idle" });
       })
-      .catch(() => calendarAtom.set({ ...calendarAtom.get(), upNextStatus: "error" }));
+      .catch(() => !closed && calendarAtom.set({ ...calendarAtom.get(), upNextStatus: "error" }));
   }
 
   // ---- Interaction ----
 
-  const onClick = (event: MouseEvent): void => {
+  view.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
-
     if (target.closest("[data-action='event-new']")) {
       goTo("calendar", NEW_ITEM);
       return;
     }
-
-    // An entry opens its task. This is checked before the day cell, because a
-    // month-grid entry sits inside the cell button and would otherwise drill
-    // into the day instead.
-    const occurrence = target.closest<HTMLElement>("[data-occurrence-task-id]");
-    if (occurrence?.dataset.occurrenceTaskId) {
-      goTo("calendar", occurrence.dataset.occurrenceTaskId);
-      return;
-    }
-
-    const navBtn = target.closest<HTMLElement>("[data-cal-nav]");
-    if (navBtn?.dataset.calNav) {
+    const nav = target.closest<HTMLElement>("[data-cal-nav]")?.dataset.calNav;
+    if (nav) {
       const s = calendarAtom.get();
-      if (navBtn.dataset.calNav === "today") {
-        calendarAtom.set({ ...s, selectedDate: Date.now() });
-      } else {
-        const dir = navBtn.dataset.calNav === "prev" ? -1 : 1;
-        const selectedDate =
-          s.granularity === "month"
-            ? addMonths(s.selectedDate, dir)
-            : s.granularity === "week"
-              ? addDaysMs(s.selectedDate, dir * 7)
-              : addDaysMs(s.selectedDate, dir);
-        calendarAtom.set({ ...s, selectedDate });
-      }
+      const dir = nav === "prev" ? -1 : 1;
+      const selectedDate =
+        nav === "today" ? Date.now() : s.granularity === "month" ? addMonths(s.selectedDate, dir) : addDaysMs(s.selectedDate, dir * (s.granularity === "week" ? 7 : 1));
+      calendarAtom.set({ ...s, selectedDate });
       loadRange();
       return;
     }
-
-    const granBtn = target.closest<HTMLElement>("[data-cal-granularity]");
-    if (granBtn?.dataset.calGranularity) {
-      const s = calendarAtom.get();
-      calendarAtom.set({ ...s, granularity: granBtn.dataset.calGranularity as CalendarGranularity });
+    const granularity = target.closest<HTMLElement>("[data-cal-granularity]")?.dataset.calGranularity;
+    if (granularity) {
+      calendarAtom.set({ ...calendarAtom.get(), granularity: granularity as CalendarGranularity });
       loadRange();
       return;
     }
-
-    const dayBtn = target.closest<HTMLElement>("[data-cal-day]");
-    if (dayBtn?.dataset.calDay) {
-      const s = calendarAtom.get();
-      // Drill into the day view for whichever cell was clicked — month and
-      // week cells both funnel here.
-      calendarAtom.set({ ...s, granularity: "day", selectedDate: Number(dayBtn.dataset.calDay) });
+    // A day's number, or its "more", shows that day.
+    const day = target.closest<HTMLElement>("[data-cal-day]")?.dataset.calDay;
+    if (day) {
+      calendarAtom.set({ ...calendarAtom.get(), granularity: "day", selectedDate: Number(day) });
       loadRange();
     }
-  };
+  });
 
-  root.addEventListener("click", onClick);
   render();
   loadRange();
   loadUpNext();
-
   const unsub = calendarAtom.subscribe(render);
   return () => {
-    root.removeEventListener("click", onClick);
+    closed = true;
     unsub();
   };
 }

@@ -491,6 +491,25 @@
     font-size: 0.75rem;
   }
 
+  /* ---- A switch between a few choices: Month, Week, Day ---- */
+
+  .ui-switch {
+    display: flex;
+    padding: 2px;
+    border-radius: 0.5625rem;
+    background: var(--p-surface);
+  }
+  .ui-switch button {
+    height: 1.75rem;
+    padding: 0 0.75rem;
+    border-radius: 0.4375rem;
+    font-size: 0.8125rem;
+    cursor: pointer;
+  }
+  .ui-switch [aria-pressed="true"] {
+    background: var(--p-surface2);
+  }
+
   /* ---- States ---- */
 
   .ui-state-done {

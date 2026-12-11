@@ -1,0 +1,97 @@
+# Desktop UI (`desktop/`, crate `maia-ui`)
+
+The Tauri app. Plain TypeScript, Tailwind v4, daisyUI (themes off; only its dialog and toast
+remain in `lib/overlay.ts`), Chart.js. No UI framework. The window reads `maia.db` read-only
+through `maia-read` (Tauri commands in `src-tauri/src/lib.rs`) and writes through the
+server's HTTP API. New desktop reads go in `maia-read` (see Decisions in `context-map.md`).
+
+## Shell
+
+- `main.ts` mounts the shell (`shell/shell.ts`) and starts the hash router (`router.ts`).
+  Every visit gets a fresh element; leaving a changed form asks first (`lib/leave.ts`).
+- Addresses are `#/<view>` and `#/<view>/<id>` (`lib/address.ts`); `new` opens an empty form.
+  Going back to a list restores its search, filters, page and scroll (`ui/listState.ts`).
+- Sidebar (`shell/nav.ts`, `shell/sidebar.ts`): every group always open. Overview on top;
+  To process (Receipts, Statements, with counts of work waiting); Plan (Calendar, Goals);
+  Money (Transactions, Accounts, Simulations, Exchange rates); Food (Meals, Recipes,
+  Ingredients, Prices, Products, Stores); Body (Workouts, Templates, Exercises, Weight);
+  Library (Notes, Links, Tags); Settings at the bottom, saying "Offline" when the server
+  does not answer. Counts and status are read again on every page change and every 30 s.
+- The right side of the window is kept free for an agent chat drawer (about 380 px), not built
+  yet. Pages size to the main area (`container: main` on `.app-main`, `@container main` rules),
+  never to the window, so the drawer needs no page changes.
+
+## The standard
+
+Every page follows these rules; the parts that implement them are in `src/ui/`.
+
+| Part | Rule | Code |
+|---|---|---|
+| List page | One title, main button top right (or "Edit on the phone"). One row of search, filters (applied as they change) and the count. A table: aligned columns, numbers right, one line per row | `ui/listPage.ts` |
+| Paging | No endless lists. Count "21–40 of 152", Previous, first/last and two pages each side, Next, "Go to page" from 8 pages, 10/20/50 rows (20 first, remembered per list). Arrow keys turn pages; search and filters go back to page 1; a group running onto the next page repeats "continued" | `ui/pager.ts`, `ui/listState.ts` |
+| Ordering | Column names are buttons: up, down, back to the list's order (`aria-sort`). Blanks last. Groups are not drawn while ordered. Not on tables whose order is their meaning (receipt lines, statement entries, sets, recipe parts) | `ui/sort.ts` |
+| Large or small | Small = its row shows all of it (about four short fields, nothing nested): edited in place. Everything else is large and has its own page | |
+| Item page | Title is a path, "Ingredients / Chicken breast"; its first part returns to the list as it was. Previous/Next walk the list. Edit top right | `ui/itemPage.ts` |
+| In place | New adds an editable row on top; Edit turns the row into fields; Save/Cancel at its end; Enter saves, Escape cancels; one row at a time; errors under it | `ui/listPage.ts` (`inPlace`) |
+| Form | Edit turns the page into the form; New is the same form empty. Label above, unit beside it, errors under the field. Save/Cancel top right; Delete or Archive last, saying what else goes | `ui/form.ts` |
+| Buttons | Main, normal, danger; one size. Pop-ups only to confirm a delete or pick something | `ui/parts.ts`, `ui/picker.ts`, `lib/overlay.ts` |
+| States | Done, waiting for you, failed, in progress: one color each, always with a word | `stateLabel` in `ui/parts.ts` |
+| Empty | Empty lists say how to fill them; pages the phone manages say "Edit on the phone" | `emptyList`, `phoneNote` |
+| Switch | A few choices side by side (Month/Week/Day) | `.ui-switch` in `styles/parts.css` |
+| Queues | Receipts and Statements: rows with stages and progress, a review page with every button on top, the steps, the picture or file and the raw JSON | `ui/queuePage.ts`, `ui/review.ts` |
+
+## Colors and appearance
+
+- The phone's 13 color roles as CSS variables `--p-*`, set by `lib/theme.ts` from the palette on
+  screen; `styles/tokens.css` names them for Tailwind (`canvas`, `surface`, `control`, `raise`,
+  `fg`, `muted`, `line`, `hairline`, `*-text`). Data colors are `--p-data-N`. No view has a
+  fixed color.
+- Palettes and the base16 mapping are ported from `mobile/lib/src/ui/palettes.dart`
+  (`lib/palettes.ts`); the default is the phone's custom Dracula, light is Alucard. Every text
+  color holds 4.5:1 (tested). Bright colors are for data and what needs the user; panels and
+  controls are stepped down (`uiColors`).
+- `$XDG_CONFIG_HOME/maia/appearance.json` holds mode, dark and light palette and custom colors
+  (`src-tauri/src/appearance.rs`, `lib/appearance.ts`). Light/dark, contrast and reduced motion
+  follow the desktop portal live; dark without a portal. A file managed by Nix (a link or
+  read-only) or with a mistake in it is never written over. Settings › Appearance edits it.
+- Charts use one style (`ui/chart.ts`, `lib/chartTheme.ts`): past dimmed, the current day or
+  week in full color, a dashed usual level; they redraw when the palette changes.
+
+## Pages
+
+| Page | What it is | Code |
+|---|---|---|
+| Overview | The day as a timeline on the left (overdue and untimed above it); beside it what waits (receipts, statements), food (today's kcal and macros against the 7-day average, 14 days of bars), training (volume and calories burned, 12 weeks), spending (latest month with spending, by day, against the month before) | `views/dashboard.ts`, `maia-read` `overview.rs` |
+| Settings | Sections in a left column, the open one beside: Sync (pairing code, each phone's last sync), Appearance, Mail accounts, Models, Money imports, Storage. Nix values read-only | `views/settings/` |
+| Receipts, Statements | Queues (above). Receipts: confirm, correct in place, match, undo. Statements: one row per dropped file, file page grouped by account | `views/receipts/`, `views/statements/` |
+| Calendar | Month grid, week and day; the nearest timed task beside it. A task (event) is an item page that returns to its day; one-off events are created, edited and deleted here, repeating ones only on the phone. Recurrence is expanded on the page (`lib/recurrence.ts`) | `views/calendar.ts`, `views/taskPage.ts` |
+| Goals | Read-only. List by state with progress, latest value, tasks done, end date; a goal's page has progress and its chart, the recorded values, its tasks, notes and workouts. Progress is the latest value recorded by hand, as on the phone (`lib/goals.ts`); the server does not keep where a self-tracking goal reads from, so those show "–" | `views/goals.ts`, `maia-read` `tasks::goals`, `tasks::goal` |
+| Transactions, Accounts | Periods on the left with spent, came in, difference, months and where it went; accounts by what the money holds; institutions in place | `views/transactions.ts`, `views/accounts.ts` |
+| Simulations, Exchange rates | One chart of every scenario, a scenario's page with its form beside what it comes to. Rates read-only (the server fetches them), one currency at a time | `views/simulations.ts`, `views/fxRates.ts` |
+| Meals, Recipes, Ingredients, Prices, Products, Stores | Meals by day with figures and charts; recipes per 100 g and cost; an ingredient's prices by store, added in place; prices ranked per nutrient; products as receipts print them | `views/meals.ts`, `foods.ts`, `ingredient*.ts`, `priceComparison.ts`, `product*.ts`, `store*.ts` |
+| Workouts, Templates, Exercises, Weight | 26-week calendar over the workouts by week; templates read-only; an exercise's progress and instructions; weight figures and chart over paged weigh-ins | `views/workouts.ts`, `templates.ts`, `exercise*.ts`, `bodyMetrics.ts` |
+| Notes, Links, Tags | A note's page reads, writes or both (Markdown, escaped first); links in place, opening never marks read; tags renamed and colored, never deleted | `views/notes/`, `views/urls.ts`, `views/tags.ts` |
+
+Managed on the phone only: templates, goals, repeating tasks, meals, weigh-ins. No page has a
+`<video>`: it freezes the window (WebKitGTK and GStreamer), so videos open in the system player.
+
+## Window and package
+
+- First window 1280×860, at least 640×480 (`src-tauri/tauri.conf.json`). The desktop entry's
+  comment and category come from `bundle.shortDescription` and `bundle.category`.
+- Built by Nix as `maia-desktop` (`context/nix/packaging.md`); installed by
+  `services.maia.desktop.enable`.
+
+## Checking a change
+
+- `pnpm test` and `pnpm build` in `desktop/`; `cargo test -p maia-read -p maia-ui`.
+- Views are driven headless: build with `npx vite build --base ./`, stub
+  `window.__TAURI_INTERNALS__.invoke`, and read results back from
+  `chromium --headless --dump-dom`; check no overflow at 1440 px, beside a 380 px stand-in
+  drawer, and at 800 px.
+
+## Not built
+
+- The agent chat drawer (needs its own plan: model, what it may read, whether it may write).
+- A link's saved page text (`GET /urls/:id/content`) is not shown.
+- Editing or deleting an ingredient's price.

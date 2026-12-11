@@ -13,9 +13,7 @@ function link({ view, label, icon }: NavPage): string {
 /** Every page in its group, always open. Built once; after that only the
  *  current page, the counts and the server's status change. */
 export function mountSidebar(container: HTMLElement): () => void {
-  const groups = import.meta.env.DEV
-    ? [...NAV, { name: "Development", pages: [{ view: "parts" as ViewId, label: "Parts", icon: "beaker" }] }]
-    : NAV;
+  const groups = NAV;
   const sidebar = el(`
     <nav class="app-sidebar" aria-label="Pages">
       <div class="app-nav">

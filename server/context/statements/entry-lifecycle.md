@@ -187,7 +187,7 @@ unsettled entry walks back to `staged/` on the next pass.
 
 ## Known gaps
 
-Tracked in `context/plans/finance-model.md`:
+Open:
 
 - **The no-op is all-or-nothing (accepted).** A statement holding one `pending`
   entry and one stale `duplicate` entry is a no-op, so the stale duplicate

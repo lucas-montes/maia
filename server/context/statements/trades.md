@@ -6,8 +6,8 @@ it only changes form, from cash to shares or back. Maia books a trade as a
 **movement between the broker's two accounts** and derives everything else
 (how many shares, what they cost, what a sale gained) from the trades.
 
-Decided in `context/plans/finance-model.md` ("a trade books its cash leg;
-positions are derived").
+Decided: a trade books its cash leg; positions are derived (Decisions in
+`context-map.md`).
 
 ## What a parser keeps
 

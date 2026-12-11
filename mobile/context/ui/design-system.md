@@ -1,9 +1,9 @@
 # Maia — Design System
 
 The app-wide design system lives in `lib/src/ui/` and is wired through `lib/src/app/theme.dart`.
-Established in plan `ui-ux-improvements` T01 (polished Material 3, teal seed kept).
+Polished Material 3, teal seed kept.
 
-## AppBar action budget (appbar-declutter Phase A)
+## AppBar action budget
 
 Rule: **≤1 always-visible action + one `PopupMenuButton` (⋮ More) per screen.**
 Create actions live in a `FAB`; search opens a dedicated search route. The appbar
@@ -125,12 +125,12 @@ skeleton or error screen. The main list providers are loaded in the background a
 - **MetricCard** — `MetricCard(title, value, {icon, subtitle, trailing, child})`: shared stat-card shell.
   The value renders inside an `AnimatedSwitcher` keyed by the string (hero-number animation); the
   optional `child` slot hosts extra content below the subtitle (e.g. the dashboard hero's P/C/F
-  composition bars). Consumed by the dashboard hero card (T09).
+  composition bars). Consumed by the dashboard hero card.
 
 ## Feedback — top banner (`lib/src/ui/widgets/top_banner.dart`)
 
 `showTopBanner` / `showTopBannerOverlay` render a compact top-anchored banner that replaces the
-previous one and auto-dismisses. Policy (feedback-banners T01/T02, 2026-08-17): **only two kinds of
+previous one and auto-dismisses. Policy: **only two kinds of
 banners may ever appear** — deletion-undo banners (Undo action, generous ~3.5 s duration) and error
 banners (`errorWithMessage`, form validations, blocked-action warnings). All success/confirmation
 noise was removed; the default duration is 2 s. Do not add new confirmation banners without a
@@ -154,7 +154,7 @@ compact text over a tall `Card` (which adds 16px of padding on every side).
 
 ## Number formatting (`lib/src/ui/format.dart`)
 
-- `formatDecimal(double)` — whole when `value == value.roundToDouble()`, else one decimal ("12" / "12.5"). Single formatting path for set weights/distances and summary metrics (kg / m) across the workout detail, active-workout, and summary screens (app-polish-batch T06). Reps stay integers.
+- `formatDecimal(double)` — whole when `value == value.roundToDouble()`, else one decimal ("12" / "12.5"). Single formatting path for set weights/distances and summary metrics (kg / m) across the workout detail, active-workout, and summary screens. Reps stay integers.
 
 ## Locale-aware dates (`lib/src/ui/date_formats.dart`)
 
@@ -176,9 +176,9 @@ uses `DateFormats.twoDigit` — `mm:ss` is locale-independent notation.
 `Haptics.selection()` → `HapticFeedback.selectionClick` (planner checkbox toggles),
 `Haptics.mediumImpact()` → `HapticFeedback.mediumImpact` (list deletes), `Haptics.lightImpact()` →
 `HapticFeedback.lightImpact` (set-actuals save). Call sites use `unawaited(...)`; no-op where the
-platform does not support haptics (T04).
+platform does not support haptics.
 
-## Accessibility (T10)
+## Accessibility
 
 - **Tooltips**: every `IconButton` in `lib/src` carries a tooltip; the workout-detail set-row edit
   affordance is a `Tooltip` (`commonEdit`).

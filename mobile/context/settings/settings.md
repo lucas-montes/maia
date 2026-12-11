@@ -28,7 +28,7 @@ App-level settings (theme mode, language, profile age, body-weight goal) persist
 | activityLevel | ActivityLevel? | null (unset) | persisted as `settings_activity_level` ('sedentary'/'light'/'moderate'/'active'/'very_active'); enum in `lib/src/models/activity_level.dart`; supplies the PAL multiplier that `PalActivityFactor` reads to turn BMR into TDEE. Unset falls back to `moderate` |
 | trackBodyFat | bool | false | persisted as `settings_track_body_fat`; enables the body-fat input + Katch-McArdle |
 | bodyFatPercent | double? | null | persisted as `settings_body_fat_percent` |
-| plannerNotifications | bool | true | persisted as `settings_planner_notifications`; app-wide task-reminder toggle (T11) |
+| plannerNotifications | bool | true | persisted as `settings_planner_notifications`; app-wide task-reminder toggle |
 | restAlarmSound | bool | true | persisted as `settings_rest_alarm_sound`; rest alarm plays a sound |
 | restAlarmVibration | bool | true | persisted as `settings_rest_alarm_vibration`; rest alarm vibrates |
 | baseCurrency | String | 'USD' | persisted as `settings_base_currency`; budget base currency (uppercase ISO-4217-ish) |

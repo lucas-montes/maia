@@ -2,11 +2,6 @@ import { atom } from "nanostores";
 import type {
   CalendarTask,
   DashboardCounts,
-  Exercise,
-  FinanceBaseline,
-  FinanceScenario,
-  FxRateFilter,
-  Goal,
   Receipt,
   SyncInfo,
 } from "./api";
@@ -81,8 +76,6 @@ export const calendarAtom = atom<{
   upNextStatus: "idle",
 });
 
-export const goalsAtom = atom<ListState<Goal>>(emptyList<Goal>());
-
 export const receiptsAtom = atom<ListState<Receipt> & { selectedId: string | null }>({
   ...emptyList<Receipt>(),
   selectedId: null,
@@ -94,25 +87,6 @@ export const syncAtom = atom<
   }
 >({ items: [], status: "idle", message: "", info: null });
 
-export const exercisesAtom = atom<
-  ListState<Exercise> & {
-    filtered: Exercise[];
-    search: string;
-    bodyPart: string;
-    equipment: string;
-    hasImage: string;
-    selectedId: string | null;
-  }
->({
-  ...emptyList<Exercise>(),
-  filtered: [],
-  search: "",
-  bodyPart: "",
-  equipment: "",
-  hasImage: "",
-  selectedId: null,
-});
-
 export const ingredientsAtom = atom<
   ListState<any> & { search: string; selectedId: string | null; showAddModal: boolean }
 >({
@@ -120,56 +94,5 @@ export const ingredientsAtom = atom<
   search: "",
   selectedId: null,
   showAddModal: false,
-});
-
-export const accountsAtom = atom<ListState<any>>(emptyList<any>());
-
-export const transactionsAtom = atom<ListState<any> & { search: string }>({
-  ...emptyList<any>(),
-  search: "",
-});
-
-/** Scenario id used for the always-available "no changes" reference line —
-    it never collides with a real scenario id (those are UUIDs). */
-export const BASELINE_PSEUDO_ID = "__baseline__";
-
-export const simulationsAtom = atom<
-  ListState<FinanceScenario> & {
-    baseline: FinanceBaseline | null;
-    windowMonths: number;
-    /** Scenario ids selected for the overlay chart; `BASELINE_PSEUDO_ID` is
-        the always-selectable "no changes" reference line. */
-    selectedIds: string[];
-    /** Projection results keyed by scenario id (or `BASELINE_PSEUDO_ID`). */
-    projections: Record<string, { series: { month: number; netWorth: number; monthlyExpenseTotal: number }[]; summary: { endingNetWorth: number; totalNetSaved: number; finalMonthlyExpenseTotal: number } }>;
-    editorOpen: boolean;
-    editingId: string | null;
-    editingName: string;
-    editingHorizonMonths: string;
-    editingIncomeDeltaMonthly: string;
-    editingInflationAnnualPct: string;
-    editingInvestmentReturnAnnualPct: string;
-    editingCategoryOverrides: { category: string; monthlyAmount: number }[];
-  }
->({
-  ...emptyList<FinanceScenario>(),
-  baseline: null,
-  windowMonths: 12,
-  selectedIds: [BASELINE_PSEUDO_ID],
-  projections: {},
-  editorOpen: false,
-  editingId: null,
-  editingName: "",
-  editingHorizonMonths: "24",
-  editingIncomeDeltaMonthly: "0",
-  editingInflationAnnualPct: "0",
-  editingInvestmentReturnAnnualPct: "0",
-  editingCategoryOverrides: [],
-});
-
-/** The FX rates page's filters, kept here so they survive leaving the page.
- *  The rows themselves are paged and live in the view. */
-export const fxRatesAtom = atom<{ filters: Required<Pick<FxRateFilter, "code" | "from" | "to" | "source">> }>({
-  filters: { code: "", from: "", to: "", source: "" },
 });
 

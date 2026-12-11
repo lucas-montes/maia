@@ -20,12 +20,7 @@ window.addEventListener("DOMContentLoaded", () => {
 
   initOverlays();
   const outlet = mountShell(appRoot);
-  if (import.meta.env.DEV) {
-    // The shared parts on made-up data, at #/parts.
-    void import("./ui/demo").then(({ demoRoutes }) => startRouter(outlet, { ...routes, ...demoRoutes }));
-  } else {
-    startRouter(outlet, routes);
-  }
+  startRouter(outlet, routes);
 });
 
 // Zoom via CSS custom property on :root — scales all rem units proportionally.

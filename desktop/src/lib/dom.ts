@@ -16,27 +16,6 @@ export function el(html: string): HTMLElement {
   return template.content.firstElementChild as HTMLElement;
 }
 
-/** Replace the children of a container with freshly rendered HTML. */
-export function setHtml(container: HTMLElement, html: string): void {
-  container.innerHTML = html;
-}
-
-/** ISO date-time (DB `created_at` style) to a short local rendering. */
-export function formatDate(iso: string): string {
-  if (!iso) return "";
-  try {
-    const d = new Date(iso + "Z");
-    return d.toLocaleDateString(undefined, {
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  } catch {
-    return iso;
-  }
-}
-
 /** Epoch milliseconds to a short local date+time. */
 export function formatEpoch(ms: number | null | undefined): string {
   if (ms === null || ms === undefined) return "";
@@ -60,7 +39,3 @@ export function parseTags(tagsJson: string): string[] {
   }
 }
 
-export function todayStr(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}

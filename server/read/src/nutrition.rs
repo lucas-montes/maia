@@ -8,7 +8,6 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
-use crate::pricing;
 use crate::rows::{column_exists, field, sub_rows, table_exists};
 
 /// Every ingredient by name, with its pictures and recent prices.
@@ -201,62 +200,6 @@ pub fn is_usable_ingredient(conn: &Connection, id: &str) -> bool {
         > 0
 }
 
-/// Every ingredient's price-per-100g for the `period` containing `at_ms`,
-/// plus the derived price-per-gram of `nutrient` ("protein" | "carbs" | "fat"
-/// | "sodium" | "fiber" | "sugar"). Rows with no price data for the period, or
-/// no figure for the chosen nutrient, are omitted rather than shown as a
-/// misleading zero. Sorted cheapest-per-nutrient-gram first.
-pub fn nutrient_price_comparison(
-    conn: &Connection,
-    base: &str,
-    period: pricing::Period,
-    nutrient: &str,
-    at_ms: i64,
-) -> rusqlite::Result<Vec<Value>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, name, protein_per100g, carbs_per100g, fat_per100g, sodium_per100g, fiber_per100g, sugar_per100g
-         FROM ingredients WHERE deleted_at IS NULL AND is_archived = 0 ORDER BY name",
-    )?;
-    #[allow(clippy::type_complexity)]
-    let rows: Vec<(String, String, Option<f64>, Option<f64>, Option<f64>, Option<f64>, Option<f64>, Option<f64>)> = stmt
-        .query_map([], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-
-    let mut out = Vec::new();
-    for (id, name, protein, carbs, fat, sodium, fiber, sugar) in rows {
-        let Ok(Some(price_per_100g)) = pricing::price_per_100g_for_period(conn, &id, base, period, at_ms) else {
-            continue;
-        };
-        let nutrient_per_100g = match nutrient {
-            "protein" => protein,
-            "carbs" => carbs,
-            "fat" => fat,
-            "sodium" => sodium,
-            "fiber" => fiber,
-            "sugar" => sugar,
-            _ => None,
-        };
-        let Some(per_gram) = pricing::price_per_nutrient_gram(price_per_100g, nutrient_per_100g) else {
-            continue;
-        };
-        out.push(json!({
-            "ingredientId": id,
-            "name": name,
-            "pricePer100g": price_per_100g,
-            "pricePerNutrientGram": per_gram,
-            "currencyCode": base,
-        }));
-    }
-    out.sort_by(|a, b| {
-        let av = a["pricePerNutrientGram"].as_f64().unwrap_or(f64::MAX);
-        let bv = b["pricePerNutrientGram"].as_f64().unwrap_or(f64::MAX);
-        av.partial_cmp(&bv).unwrap_or(std::cmp::Ordering::Equal)
-    });
-    Ok(out)
-}
-
 /// The live stores by name, with what identifies them and how much points at
 /// them.
 pub fn stores(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
@@ -305,43 +248,6 @@ pub fn stores(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
         .filter_map(|r| r.ok())
         .collect();
     Ok(rows)
-}
-
-/// The latest live meals with what was logged in each.
-pub fn meals(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
-    let mut stmt = conn.prepare("SELECT id, name, eaten_at, created_at FROM meals WHERE deleted_at IS NULL ORDER BY eaten_at DESC LIMIT 200")?;
-    let meals: Vec<(String, String, i64, i64)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-        .filter_map(|r| r.ok())
-        .collect();
-    // Logged foods with their frozen portion snapshot, and the food name
-    // joined live so a rename shows up in an old meal without its numbers
-    // moving.
-    let mut foods_stmt = conn.prepare(
-        "SELECT mf.id, mf.food_id, f.name, mf.amount, mf.calories, mf.protein, mf.carbs, mf.fat \
-         FROM meal_foods mf LEFT JOIN foods f ON f.id = mf.food_id \
-         WHERE mf.meal_id = ?1 AND mf.deleted_at IS NULL",
-    )?;
-    let mut out = Vec::new();
-    for (id, name, eaten, created) in meals {
-        let foods: Vec<Value> = foods_stmt
-            .query_map([&id], |r| {
-                Ok(json!({
-                    "id": r.get::<_, String>(0)?,
-                    "foodId": r.get::<_, String>(1)?,
-                    "foodName": r.get::<_, Option<String>>(2)?,
-                    "amount": r.get::<_, f64>(3)?,
-                    "calories": r.get::<_, f64>(4)?,
-                    "protein": r.get::<_, f64>(5)?,
-                    "carbs": r.get::<_, f64>(6)?,
-                    "fat": r.get::<_, f64>(7)?,
-                }))
-            })?
-            .filter_map(|r| r.ok())
-            .collect();
-        out.push(json!({"id": id, "name": name, "eatenAt": eaten, "createdAt": created, "foods": foods}));
-    }
-    Ok(out)
 }
 
 /// The live per-100g profile of a food, derived from its composition.
@@ -489,23 +395,4 @@ pub fn food_for_push(conn: &Connection, id: &str) -> rusqlite::Result<Option<Val
         obj.insert("components".into(), Value::Array(components));
     }
     Ok(Some(food))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn meals_leaves_out_deleted_ones() {
-        let pool = maia::db::init_memory().unwrap();
-        let conn = pool.get().unwrap();
-        conn.execute_batch(
-            "INSERT INTO meals (id, name, eaten_at, created_at, updated_at, deleted_at) VALUES
-             ('live', '', 1, 1, 1, NULL), ('gone', '', 2, 1, 2, 2);",
-        )
-        .unwrap();
-        let listed = meals(&conn).unwrap();
-        assert_eq!(listed.len(), 1, "{listed:?}");
-        assert_eq!(listed[0]["id"], "live");
-    }
 }

@@ -208,16 +208,3 @@ export function recommendationSentence(r: StoreRecommendation): string {
   }
 }
 
-/** The badge text for who decided. */
-export function sourceBadge(source: string | null): string {
-  switch (source) {
-    case "auto":
-      return "auto";
-    case "ai":
-      return "AI";
-    case "manual":
-      return "you";
-    default:
-      return "";
-  }
-}

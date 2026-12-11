@@ -14,7 +14,6 @@ pub mod dashboard;
 pub mod exercises;
 pub mod finance;
 pub mod food;
-pub mod insights;
 pub mod mail;
 pub mod notes;
 pub mod nutrition;
@@ -99,9 +98,7 @@ mod tests {
         nutrition::ingredients(&conn).unwrap();
         assert!(nutrition::ingredient_for_push(&conn, "x").unwrap().is_none());
         assert!(!nutrition::is_usable_ingredient(&conn, "x"));
-        nutrition::nutrient_price_comparison(&conn, "EUR", pricing::Period::Month, "protein", 0).unwrap();
         nutrition::stores(&conn).unwrap();
-        nutrition::meals(&conn).unwrap();
         nutrition::foods(&conn).unwrap();
         assert!(nutrition::food_for_push(&conn, "x").unwrap().is_none());
         food::meals(&conn, "EUR").unwrap();
@@ -116,11 +113,6 @@ mod tests {
         finance::positions(&conn).unwrap();
         finance::fx_rates(&conn, "EUR", &finance::FxRateFilter::default()).unwrap();
         finance::fx_rate_codes(&conn, "EUR").unwrap();
-        insights::exercise_volume(&conn, "week").unwrap();
-        insights::nutrition_calories(&conn, "week").unwrap();
-        insights::nutrition_macros(&conn, "week").unwrap();
-        insights::category_totals(&conn, "week").unwrap();
-        assert!(insights::account_balance(&conn, "x", "week").unwrap().is_none());
 
         // And the connection itself refuses to write.
         assert!(conn.execute("INSERT INTO stores (id, name, created_at, updated_at) VALUES ('s','S',1,1)", []).is_err());

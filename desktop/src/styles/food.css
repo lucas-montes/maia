@@ -1,5 +1,4 @@
-/* Food: Meals, Recipes, Ingredients, Prices and Stores (plan desktop-ui-redesign,
-   T16 and T17). */
+/* Food: Meals, Recipes, Ingredients, Prices and Stores (server/context/desktop/ui.md). */
 
 @layer components {
   /* An item page's details: one column across the page, or the two of .food-two. */

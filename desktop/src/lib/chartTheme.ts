@@ -1,5 +1,5 @@
 import Chart from "chart.js/auto";
-import { mix, SERIES_COLORS, withAlpha } from "./palettes";
+import { mix, withAlpha } from "./palettes";
 import { appearanceAtom } from "./appearance";
 import { paletteAtom, uiColors } from "./theme";
 
@@ -16,16 +16,6 @@ export const dataColor = (index: number) => (): string => uiColors(paletteAtom.g
 export const pastColor = (index: number) => (): string => mix(paletteAtom.get().bg, uiColors(paletteAtom.get()).data[index], 0.42);
 
 export const axisColors = { ticks: { color: chartMuted }, grid: { color: chartGrid } };
-
-/** The color of series `index` in a chart; `seriesVariable` is the same color
- *  for the HTML beside it. */
-export function seriesColor(index: number): () => string {
-  return () => SERIES_COLORS[paletteAtom.get().brightness][index % SERIES_COLORS.dark.length];
-}
-
-export function seriesVariable(index: number): string {
-  return `var(--p-series-${(index % SERIES_COLORS.dark.length) + 1})`;
-}
 
 /** Redraws every chart on screen when the palette changes. */
 export function followPalette(): void {

@@ -557,10 +557,8 @@ in {
         # this does not need to hardcode this machine's uid (1000) or depend
         # on `cfg.user`'s uid being known at Nix eval time.
         #
-        # Verified empirically on this machine (not yet verified end-to-end
-        # against the live deployed unit -- see the T03 note in
-        # context/plans/waybar-and-notifications.md and the implementation
-        # commit message):
+        # Verified empirically on this machine (see server/context/waybar-agenda.md
+        # and the implementation commit message):
         #   - `notify-send` fails with the D-Bus error above when
         #     `DBUS_SESSION_BUS_ADDRESS`/`XDG_RUNTIME_DIR` are unset.
         #   - Setting both manually to the values below fixes it.

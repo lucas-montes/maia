@@ -1,5 +1,5 @@
 //! How much a reading is missing, which decides whether a better model reads
-//! the receipt again (context/plans/multi-model-extraction.md).
+//! the receipt again (context/receipts/reading.md).
 //!
 //! A key field missing (`total`, `date`, `currency`, `merchant`) is always
 //! too much: nothing can be matched without it. Otherwise the empty optional

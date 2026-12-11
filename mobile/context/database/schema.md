@@ -238,8 +238,8 @@ land on the same schema. No code reads or writes them any more.
   - v2 → v3: adds nullable `sodium_per100g`/`fiber_per100g`/`sugar_per100g` to `ingredients`, adds nullable `due_date` to `planner_items`, creates `body_metrics`, and deletes orphaned `meal_ingredients` rows (rows whose `meal_id` has no matching `meals` row — leftover from the pre-T02 new-meal bug). No data is dropped.
   - v3 → v4: adds `is_archived` to `ingredients` (`NOT NULL DEFAULT 0` — ingredient soft-archive). No data is dropped.
   - v4 → v5: adds nullable `rest_seconds` and `actual_rest_seconds` to `exercise_sets` (planned + actual rest per set). No data is dropped.
-  - v5 → v6: adds nullable `notes` to `planner_items` (free-text task notes, app-polish-batch T04). No data is dropped.
-  - v6 → v7: adds nullable `completed_at` to `exercise_sets` (set completion timestamp, app-polish-batch T08). No data is dropped.
+  - v5 → v6: adds nullable `notes` to `planner_items` (free-text task notes). No data is dropped.
+  - v6 → v7: adds nullable `completed_at` to `exercise_sets` (set completion timestamp). No data is dropped.
   - v7 → v8: adds the catalog metadata columns to `exercises` (`is_locked`, `body_part`, `equipment`, `primary_muscle`, `secondary_muscle`, `instructions`, `tips`, `faqs`, `keywords`, `image_path`, `video_path`) and `due_time_minutes` to `planner_items`. No data is dropped.
   - v8 → v9: creates the free-form `notes` table (Notes tab). No data is dropped.
   - v9 → v10: adds the exercise canonicalization fields to `exercises` (`similar_to`, `tags`, `is_canonical`). No data is dropped.
@@ -251,9 +251,9 @@ land on the same schema. No code reads or writes them any more.
   - v15 → v16: adds nullable `actual_duration_minutes`/`actual_distance_meters` to `exercise_sets` (logged cardio actuals); carries existing effective duration/distance into the new actual columns. No data is dropped.
   - v16 → v17: adds nullable `notes` to `workout_exercises` (exercise-level note, active-workout redo T01). No data is dropped.
   - v17 → v18: creates the `experiments` + `experiment_checkins` tables (experiments tab). New tables only — no existing-table changes. No data is dropped.
-  - v18 → v19: adds nullable `manual` to `fx_rates` (`NOT NULL DEFAULT 0` — flags rates set by hand, fx-display T01). No data is dropped.
-  - v19 → v20: adds nullable `brand`/`barcode` to `ingredients` and creates `stores`, `ingredient_pictures`, `ingredient_prices` (ingredient-metadata T01). New tables + additive columns only — no data is dropped.
-  - v20 → v21: adds nullable `routine_id` to `workouts` (replay lineage, workout-replay T01; indexed in `beforeOpen`). Additive column only — no data is dropped.
+  - v18 → v19: adds nullable `manual` to `fx_rates` (`NOT NULL DEFAULT 0` — flags rates set by hand). No data is dropped.
+  - v19 → v20: adds nullable `brand`/`barcode` to `ingredients` and creates `stores`, `ingredient_pictures`, `ingredient_prices`. New tables + additive columns only — no data is dropped.
+  - v20 → v21: adds nullable `routine_id` to `workouts` (replay lineage; indexed in `beforeOpen`). Additive column only — no data is dropped.
   - v21 → v22: rebuilds `fx_rates` around a daily-snapshot dimension — adds `rate_date` (`'YYYY-MM-DD'`, default `'0001-01-01'`) and a composite PK `(code, base_code, rate_date)` so sync can keep per-day history instead of overwriting the latest rate. Existing rows are backfilled as a single `'0001-01-01'` snapshot. No data is dropped.
   - v22 → v23: drops `exercises.is_locked` (the bundled exercise catalog is gone — data now arrives via the sync client). Drift cannot drop a column in place, so `exercises` is rebuilt via rename → recreate → backfill → drop-old. Only the dead column is removed.
   - v23 → v24: folds experiments into `planner_items` — adds `kind` (`'task'` default), `end_date`, `purpose`, `status`, `categories` (JSON), `reminder_enabled`, `reminder_time_minutes`, and child-link `experiment_id`; copies each `experiments` row into a `planner_items` row **preserving ids** (`date = start_date`, open-ended rows get `end_date = start_date + 7d`); rebuilds `experiment_checkins` without its FK to the dropped table; then drops `experiments`. No data is lost.
@@ -268,7 +268,7 @@ land on the same schema. No code reads or writes them any more.
 
 ## Selective-sync catalog tables (v31)
 
-Lightweight available-data index for selective import (selective-sync-catalog T01). No FK to user tables; no media stored here (picker thumbnails are live server fetches; offline assets are written only on bulk sync / selective import).
+Lightweight available-data index for selective import. No FK to user tables; no media stored here (picker thumbnails are live server fetches; offline assets are written only on bulk sync / selective import).
 
 ### exercise_catalog
 

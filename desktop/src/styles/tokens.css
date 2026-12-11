@@ -6,7 +6,7 @@
 @import "open-props/borders";
 
 @theme {
-  /* ---- Palette roles: use these ---- */
+  /* ---- Palette roles ---- */
   --color-canvas: var(--p-bg);
   --color-surface: var(--p-surface);
   --color-control: var(--p-surface2);
@@ -19,41 +19,6 @@
   --color-success-text: var(--p-success-text);
   --color-warning-text: var(--p-warning-text);
   --color-danger-text: var(--p-danger-text);
-
-  /* ---- Old names, for views not yet converted (plan desktop-ui-redesign).
-     Each points at a role, so those views follow the palette too. ---- */
-  --color-surface-950: var(--p-bg);
-  --color-surface-900: var(--p-surface);
-  --color-surface-800: var(--p-surface2);
-  --color-surface-700: var(--p-surface2);
-  --color-surface-600: var(--p-line);
-
-  --color-ink-50: var(--p-fg);
-  --color-ink-100: var(--p-fg);
-  --color-ink-200: var(--p-fg);
-  --color-ink-300: var(--p-fg);
-  --color-ink-400: var(--p-muted);
-  --color-ink-500: var(--p-muted);
-  --color-ink-600: var(--p-muted);
-
-  --color-accent-300: var(--p-accent-text);
-  --color-accent-400: var(--p-accent-text);
-  --color-accent-500: var(--p-accent);
-  --color-accent-600: var(--p-accent);
-  --color-accent-800: var(--p-accent);
-  --color-accent-900: var(--p-accent);
-  --color-ok-300: var(--p-success-text);
-  --color-ok-400: var(--p-success-text);
-  --color-ok-600: var(--p-success);
-  --color-ok-700: var(--p-success);
-  --color-ok-900: color-mix(in oklab, var(--p-success) 40%, var(--p-bg));
-  --color-warn-400: var(--p-warning-text);
-  --color-warn-500: var(--p-warning);
-  --color-warn-900: color-mix(in oklab, var(--p-warning) 40%, var(--p-bg));
-  --color-err-300: var(--p-danger-text);
-  --color-err-400: var(--p-danger-text);
-  --color-err-700: var(--p-danger);
-  --color-err-900: color-mix(in oklab, var(--p-danger) 40%, var(--p-bg));
 
   /* ---- Radius ---- */
   --radius-maia-control: 0.25rem; /* buttons, inputs, pills (rounded) */

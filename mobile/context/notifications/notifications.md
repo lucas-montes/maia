@@ -3,7 +3,7 @@
 The notifications domain covers two subsystems in `lib/src/notifications/`:
 
 1. **Active-workout notifications** — in-app rest timer on the active-workout screen plus an ongoing Android notification (workout duration + remaining rest) via `flutter_foreground_task`, with a best-effort iOS notification via `flutter_local_notifications`.
-2. **Planner task reminders** — scheduled notifications for planner tasks with a due time (due-time + 30-min pre-reminder) via `flutter_local_notifications` + `timezone`/`flutter_timezone` (T11).
+2. **Planner task reminders** — scheduled notifications for planner tasks with a due time (due-time + 30-min pre-reminder) via `flutter_local_notifications` + `timezone`/`flutter_timezone`.
 
 ## Files
 
@@ -11,7 +11,7 @@ The notifications domain covers two subsystems in `lib/src/notifications/`:
 |------|---------|
 | `lib/src/notifications/rest_timer.dart` | `RestTimerState` / `RestTimerNotifier` (Riverpod `Notifier`, `restTimerProvider`) persisting the **count-up** rest keys (`rest_started_at`, `rest_set_id`, `rest_planned_seconds`); shared `formatRestDuration` (mm:ss, h:mm:ss ≥ 1 h) |
 | `lib/src/notifications/active_workout_notifier.dart` | `ActiveWorkoutNotifier`/`activeWorkoutNotifierProvider` (UI side: start/stop, permission, iOS best-effort) + `activeWorkoutTaskCallback` entry point, `ActiveWorkoutTaskHandler` (background notification text), the shared isolate-safe `buildActiveWorkoutNotificationText`, and the once-per-rest "rest is over" popup |
-| `lib/main.dart` | `FlutterForegroundTask.initCommunicationPort()` + the tap-routing `addTaskDataCallback` (T06); service/channel init lives in `app.dart`'s `_BackgroundStartup` since the perf/startup rework |
+| `lib/main.dart` | `FlutterForegroundTask.initCommunicationPort()` + the tap-routing `addTaskDataCallback`; service/channel init lives in `app.dart`'s `_BackgroundStartup` since the perf/startup rework |
 | `lib/src/app/app.dart` | `_BackgroundStartup`: timezone init, notification init, `FlutterForegroundTask.init(...)` — channel `active_workout`, HIGH importance/priority + public visibility, 1 s `repeat` event, no auto-run on boot |
 | `lib/src/exercise/screens/workout_detail.dart` | Start wiring (pending screen only) |
 | `lib/src/exercise/screens/active_workout_screen.dart` | Complete wiring, rest auto-start on set save, and the info-strip rest line (`_RestLine`) |
@@ -20,7 +20,7 @@ The notifications domain covers two subsystems in `lib/src/notifications/`:
 
 - `restTimerProvider` → `RestTimerState { DateTime? startedAt, String? setId, int? plannedSeconds }`; `startRest(Duration, {String? setId})` / `cancelRest()`.
 - **Count-up model (rest redesign)**: the rest counts *up* from `rest_started_at` and is **never auto-cancelled** — it keeps running past the planned duration (overdue highlighted in the UI); `isOverdue(now)` compares elapsed against `rest_planned_seconds`. Keys persist in `shared_preferences` so the **background callback** can render the elapsed rest and fire the popup.
-- **Set context**: `startRest` also persists `rest_set_id` + `rest_planned_seconds` when started for a set; `build()` restores all three keys so state survives provider rebuilds. The active screen's rest line names the resting exercise when the user swiped away, and a rest-overdue transition one-shot jumps the pager back to that exercise (active-workout-declutter T05).
+- **Set context**: `startRest` also persists `rest_set_id` + `rest_planned_seconds` when started for a set; `build()` restores all three keys so state survives provider rebuilds. The active screen's rest line names the resting exercise when the user swiped away, and a rest-overdue transition one-shot jumps the pager back to that exercise.
 - **Recording (centralized in `cancelRest()`)**: any finalization — replaced by a new rest, cancelled early, or workout completion — records the **full elapsed** seconds via `WorkoutRepository.recordSetRest` (`_finalizeRunningRest`, uncapped count-up), then clears all keys. Completing the workout calls `cancelRest()` first, so an in-flight rest is recorded.
 - **Auto-start**: saving actuals for a set starts the rest with that set's planned rest, skipped when no other incomplete set remains or the set has no planned rest. Manual preset chips were removed with the rest card — rests now start only from set saves.
 - UI: compact rest line inside the top info strip on the active-workout screen (`_RestLine`: count-up + overdue highlight + owning exercise, own scoped 1 s ticker).
@@ -34,8 +34,8 @@ The notifications domain covers two subsystems in `lib/src/notifications/`:
 - Session keys: `active_workout_name`, `active_workout_started_at`; localized fragments `notification_elapsed_label` / `notification_rest_label` — notification language is fixed at workout start (`AppLocalizations` is unavailable in the background isolate).
 - Android 13+ `POST_NOTIFICATIONS` requested via `permission_handler` (`Permission.notification`); if denied the service still runs but the notification is hidden.
 - Channel set in `_BackgroundStartup` (`app.dart`, moved out of `main()`): `active_workout`, English name/description (system-level, set before l10n loads), `onlyAlertOnce: true`, HIGH importance/priority + public visibility (lock-screen section below).
-- **Tap routing (active-workout-flow T06)**: `ActiveWorkoutTaskHandler.onNotificationPressed()` sends `FlutterForegroundTask.sendDataToMain('active-workout')` to the UI isolate. `main()` registers `addTaskDataCallback`, ignores non-`'active-workout'` payloads, gates on the active session key (`active_workout_name`), and calls `appRouter.go('/active-workout')` — deferred via `addPostFrameCallback` when the router navigator isn't mounted yet (cold start can deliver the signal before the first frame). `startService(...)` sets `notificationInitialRoute: '/active-workout'` (Android cold start); `restartService()` is untouched because flutter_foreground_task 9.2.2's `restartService` takes no options, so the already-running service keeps the route stored at its own start.
-- **Event-driven refresh (notification-timers 2026-08-17)**: to mitigate the repro where both timers froze until a network toggle (background `onRepeatEvent` stalls under Doze / OEM battery optimization), the notification is also re-pushed **from the UI isolate** at interaction points. Text now comes from the shared, isolate-safe `buildActiveWorkoutNotificationText(prefs)` (returns null when no active session; callers must `prefs.reload()` first so the handler sees UI-written rest keys) — the same builder drives the handler's `onRepeatEvent` and the UI pushes. `refreshActiveWorkoutNotification()` (top-level, Android-only, try/catch) calls the builder + `FlutterForegroundTask.updateService(...)`. Callers: `RestTimerNotifier.startRest`/`cancelRest` (rest line appears/disappears immediately) and set-actuals save in `active_workout_screen.dart` `_SetRow._editActuals`. **Resume resync (T03)**: `_ActiveWorkoutScreenState` is now a `WidgetsBindingObserver` whose `didChangeAppLifecycleState(resumed)` refreshes the notification when a workout is active. Full parity on aggressive OEMs remains best-effort.
+- **Tap routing**: `ActiveWorkoutTaskHandler.onNotificationPressed()` sends `FlutterForegroundTask.sendDataToMain('active-workout')` to the UI isolate. `main()` registers `addTaskDataCallback`, ignores non-`'active-workout'` payloads, gates on the active session key (`active_workout_name`), and calls `appRouter.go('/active-workout')` — deferred via `addPostFrameCallback` when the router navigator isn't mounted yet (cold start can deliver the signal before the first frame). `startService(...)` sets `notificationInitialRoute: '/active-workout'` (Android cold start); `restartService()` is untouched because flutter_foreground_task 9.2.2's `restartService` takes no options, so the already-running service keeps the route stored at its own start.
+- **Event-driven refresh (notification-timers 2026-08-17)**: to mitigate the repro where both timers froze until a network toggle (background `onRepeatEvent` stalls under Doze / OEM battery optimization), the notification is also re-pushed **from the UI isolate** at interaction points. Text now comes from the shared, isolate-safe `buildActiveWorkoutNotificationText(prefs)` (returns null when no active session; callers must `prefs.reload()` first so the handler sees UI-written rest keys) — the same builder drives the handler's `onRepeatEvent` and the UI pushes. `refreshActiveWorkoutNotification()` (top-level, Android-only, try/catch) calls the builder + `FlutterForegroundTask.updateService(...)`. Callers: `RestTimerNotifier.startRest`/`cancelRest` (rest line appears/disappears immediately) and set-actuals save in `active_workout_screen.dart` `_SetRow._editActuals`. **Resume resync**: `_ActiveWorkoutScreenState` is now a `WidgetsBindingObserver` whose `didChangeAppLifecycleState(resumed)` refreshes the notification when a workout is active. Full parity on aggressive OEMs remains best-effort.
 
 ## Lock-screen visibility (notification-lock-screen, 2026-08-22)
 
@@ -70,7 +70,7 @@ flowchart LR
 
 ---
 
-# Planner Task Reminders (T11)
+# Planner Task Reminders
 
 Scheduled due-time + pre-reminder notifications for planner tasks, governed by a single app-wide Settings toggle (`plannerNotifications`, default **on**).
 

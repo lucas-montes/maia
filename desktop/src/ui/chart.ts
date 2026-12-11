@@ -60,31 +60,6 @@ function options(c: Common, named: boolean, beginAtZero: boolean): ChartOptions 
   };
 }
 
-export function barChart(canvas: HTMLCanvasElement, c: Bars): DrawnChart {
-  return new Chart(canvas, {
-    type: "bar",
-    data: { labels: c.labels, datasets: [{ data: c.values, backgroundColor: chartAccent, borderRadius: 4, maxBarThickness: 28 }] },
-    options: options(c, false, true),
-  });
-}
-
-export function lineChart(canvas: HTMLCanvasElement, c: Lines): DrawnChart {
-  const datasets = c.series.map(
-    (s, i) => ({
-      label: s.name,
-      data: s.values,
-      borderColor: i ? chartMuted : chartAccent,
-      backgroundColor: i ? chartMuted : chartAccent,
-      borderWidth: i ? 1.5 : 2.5,
-      pointRadius: 0,
-      pointHoverRadius: 4,
-      // The main line is drawn over the one it is compared with.
-      order: i,
-    }),
-  );
-  return new Chart(canvas, { type: "line", data: { labels: c.labels, datasets }, options: options(c, c.series.length > 1, !c.fromLowest) });
-}
-
 /** What `glanceBars` and `glanceLine` leave out: the axes. The page says in words
  *  what the chart spans, and the numbers are on hover. */
 function bare(o: ChartOptions): ChartOptions {

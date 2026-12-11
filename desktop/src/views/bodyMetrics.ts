@@ -5,7 +5,7 @@ import { datedLine, type DrawnChart } from "../ui/chart";
 import { mountListPage } from "../ui/listPage";
 
 /* Weight: what it is now and how it went, then every weigh-in in pages of 20,
-   newest first (plan desktop-ui-redesign, D15). */
+   newest first (server/context/desktop/ui.md). */
 
 const RANGES = [
   ["3m", "3 months", 91],

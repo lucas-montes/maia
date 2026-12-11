@@ -1,6 +1,6 @@
 # Maia — Architecture
 
-## App Shell (T01)
+## App Shell
 
 The app uses a single-activity, multi-tab structure built with GoRouter's `StatefulShellRoute.indexedStack`.
 
@@ -36,7 +36,7 @@ Bottom navigation uses Material 3 `NavigationBar`. Tab state is preserved when s
 
 | File | Purpose |
 |------|---------|
-| `lib/main.dart` | App entry point: loads `SharedPreferences`, overrides `sharedPreferencesProvider` + `taskReminderSchedulerProvider`, runs `ProviderScope`; opts into Android edge-to-edge (`SystemUiMode.edgeToEdge`); initializes the foreground-service channel + registers the notification tap-routing `addTaskDataCallback` (T06); initializes `timezone` (`FlutterTimezone.getLocalTimezone`) + the `flutter_local_notifications` plugin for planner reminders with tap→`/plan` routing (T11) |
+| `lib/main.dart` | App entry point: loads `SharedPreferences`, overrides `sharedPreferencesProvider` + `taskReminderSchedulerProvider`, runs `ProviderScope`; opts into Android edge-to-edge (`SystemUiMode.edgeToEdge`); initializes the foreground-service channel + registers the notification tap-routing `addTaskDataCallback`; initializes `timezone` (`FlutterTimezone.getLocalTimezone`) + the `flutter_local_notifications` plugin for planner reminders with tap→`/plan` routing |
 | `lib/src/app/app.dart` | `ConsumerWidget` — `MaterialApp.router` wired with theme/darkTheme/themeMode/locale; `builder` mounts `_StartupReminderSync` (one-shot task-reminder reschedule, l10n-aware, T11) |
 | `lib/src/app/router.dart` | GoRouter config + `_ShellWithNavBar` |
 | `lib/src/app/theme.dart` | Tuned light + dark themes, component themes, registers `MaiaColors` |
@@ -47,13 +47,13 @@ Bottom navigation uses Material 3 `NavigationBar`. Tab state is preserved when s
 
 Each tab branch is a `StatefulShellBranch`. Tapping the same tab again resets it to its initial location. The `_ShellWithNavBar` widget renders the `NavigationBar` and delegates body rendering to `StatefulNavigationShell`. Branch switching from *inside* a tab (e.g. the dashboard quick chips / plan strip) uses `context.go('/other-branch-path')` — go_router 15's `StatefulShellRoute` switches the active branch when `go` targets a route inside another branch, so no shell reference needs to be threaded down.
 
-- **Global active-workout bar (T08)**: `_ShellWithNavBar` is a `ConsumerWidget` that watches `activeWorkoutProvider` (in `lib/src/exercise/providers/workouts.dart`) and renders the floating bar (private `_ActiveWorkoutBar`) above the `NavigationBar` whenever a workout is active — workout name, live elapsed `mm:ss` (1 s ticker, `formatRestDuration`), `StatusBadge` "Active" and a play affordance (`activeWorkoutResume`). Tapping the bar or the play button opens the dedicated active-workout view via `GoRouter.of(context).go('/active-workout')` (active-workout-flow T04) — no stacked copies. The bar sits inside the `bottomNavigationBar` column (bar above the `NavigationBar`) so per-screen FABs float clear of it; it animates in/out via `AnimatedSwitcher` (slide + fade) and collapses to zero height when no workout is active.
-- **`/active-workout` top-level route (active-workout-flow T04)**: `ActiveWorkoutScreen` (`lib/src/exercise/screens/active_workout_screen.dart`) is registered as a **sibling** `GoRoute` of the shell route, outside every branch, so the shell chrome (floating bar + `NavigationBar`) is not rendered while it is open. All active-workout entry points land here via `context.go(...)`: the floating bar, the workout-list active tap, the dashboard resume chip + continue card, and the workout-detail Start button (which pops the planning detail first — go_router 15 cannot remove imperatively-pushed routes, so pop-then-go replaces it). `WorkoutDetailScreen` is the **pending (planning) screen only**.
-- **`/workout-summary/:id` top-level route (active-workout-flow T07)**: `WorkoutSummaryScreen` (`lib/src/exercise/screens/workout_summary_screen.dart`) is a second top-level sibling route outside the shell. Completed workouts open it via `context.go('/workout-summary/:id')` from the completion flow (`_completeWorkout` on `ActiveWorkoutScreen`), the workout-list completed tap, and the dashboard latest-workout card completed tap (T08); it renders read-only per-exercise metrics (avg rest, volume, max weight, total reps — duration/distance for cardio) from `workoutDetailProvider(id)`. `WorkoutDetailScreen` is now exclusively the **pending (planning) screen**, reached only from the workout-list pending tap.
+- **Global active-workout bar**: `_ShellWithNavBar` is a `ConsumerWidget` that watches `activeWorkoutProvider` (in `lib/src/exercise/providers/workouts.dart`) and renders the floating bar (private `_ActiveWorkoutBar`) above the `NavigationBar` whenever a workout is active — workout name, live elapsed `mm:ss` (1 s ticker, `formatRestDuration`), `StatusBadge` "Active" and a play affordance (`activeWorkoutResume`). Tapping the bar or the play button opens the dedicated active-workout view via `GoRouter.of(context).go('/active-workout')` — no stacked copies. The bar sits inside the `bottomNavigationBar` column (bar above the `NavigationBar`) so per-screen FABs float clear of it; it animates in/out via `AnimatedSwitcher` (slide + fade) and collapses to zero height when no workout is active.
+- **`/active-workout` top-level route**: `ActiveWorkoutScreen` (`lib/src/exercise/screens/active_workout_screen.dart`) is registered as a **sibling** `GoRoute` of the shell route, outside every branch, so the shell chrome (floating bar + `NavigationBar`) is not rendered while it is open. All active-workout entry points land here via `context.go(...)`: the floating bar, the workout-list active tap, the dashboard resume chip + continue card, and the workout-detail Start button (which pops the planning detail first — go_router 15 cannot remove imperatively-pushed routes, so pop-then-go replaces it). `WorkoutDetailScreen` is the **pending (planning) screen only**.
+- **`/workout-summary/:id` top-level route**: `WorkoutSummaryScreen` (`lib/src/exercise/screens/workout_summary_screen.dart`) is a second top-level sibling route outside the shell. Completed workouts open it via `context.go('/workout-summary/:id')` from the completion flow (`_completeWorkout` on `ActiveWorkoutScreen`), the workout-list completed tap, and the dashboard latest-workout card completed tap; it renders read-only per-exercise metrics (avg rest, volume, max weight, total reps — duration/distance for cardio) from `workoutDetailProvider(id)`. `WorkoutDetailScreen` is now exclusively the **pending (planning) screen**, reached only from the workout-list pending tap.
 
 ---
 
-## Accessibility & platform polish (T10)
+## Accessibility & platform polish
 
 - **Edge-to-edge**: `main()` calls `SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge)` (API 35+ is edge-to-edge by default; this aligns older devices). Status-bar icon brightness follows the active theme via `AppBarTheme.systemOverlayStyle` (dark icons on the light surface, light icons on the teal-tinted dark surface); the M3 `NavigationBar` handles bottom system-nav padding itself.
 - **Dynamic type**: the workout-detail set table uses flex columns (`Expanded(flex: 2)` `#` / `flex: 5` planned / `flex: 5` actual) so long "12 × 60 kg" strings wrap instead of clipping at large text scales.
@@ -62,7 +62,7 @@ Each tab branch is a `StatefulShellBranch`. Tapping the same tab again resets it
 
 ---
 
-## Database (T02)
+## Database
 
 Local SQLite database managed by [Drift](https://drift.simonbinder.eu/).
 
@@ -94,10 +94,10 @@ dashboard's `weeklyWorkoutStatsProvider` calls `getVolumeAndMinutesSince(weekSta
 plus a workouts scan for duration) instead of resolving `workoutDetailProvider` per
 completed workout. Workout history charts reuse `WorkoutRepository.getDailyVolumes(from)`.
 
-### Delete semantics (T05+)
+### Delete semantics
 
 - **Ingredients are soft-archived** (`ingredients.is_archived`, schema v4): `IngredientRepository` has `archive`/`restore` and no hard `delete`; `getAll()` filters archived rows so the list and meal-form picker (both read `ingredientListProvider`) hide them. Past meals keep names because `MealRepository` joins all ingredient rows regardless of the flag. See [diet/ingredient-crud.md](diet/ingredient-crud.md).
-- **Meals / workouts / planner items**: hard delete + "Deleted" top banner with Undo, wired in T07 (banners replaced the original snackbars app-wide). Repository machinery (T06): `MealRepository.restore` (re-insert with original ids), `WorkoutRepository.deleteWithSnapshot`/`restore` via the repo-local `WorkoutSnapshot` (raw rows → exact restore of all 3 levels), `PlannerRepository.restore`, `ExerciseRepository.usageCount`. Screens: meal/workout/planner `onDismissed` → repo delete (workout via `deleteWithSnapshot`) → `ref.invalidate` → top banner (message + `commonUndo` action → restore + invalidate). No confirm dialogs remain on the main lists.
+- **Meals / workouts / planner items**: hard delete + "Deleted" top banner with Undo (banners replaced the original snackbars app-wide). Repository machinery: `MealRepository.restore` (re-insert with original ids), `WorkoutRepository.deleteWithSnapshot`/`restore` via the repo-local `WorkoutSnapshot` (raw rows → exact restore of all 3 levels), `PlannerRepository.restore`, `ExerciseRepository.usageCount`. Screens: meal/workout/planner `onDismissed` → repo delete (workout via `deleteWithSnapshot`) → `ref.invalidate` → top banner (message + `commonUndo` action → restore + invalidate). No confirm dialogs remain on the main lists.
 - **Exercises**: deletion is **blocked** when still referenced. The list screen checks `usageCount` inside `Dismissible.confirmDismiss` (before the tile leaves the tree) and shows a blocking `exerciseUsed*` dialog when count > 0 (returns false → tile snaps back, nothing deleted/throws). Unused exercises are hard-deleted with **no Undo** (user decision, T07).
 
 ### Key file locations
@@ -137,8 +137,7 @@ marked active, reachable through the dashboard's sync card. The pairing QR is
 scanned by the app (`mobile_scanner`). The profiles (`{id,url,label}`) are in
 SharedPreferences; each server's API key is only in `flutter_secure_storage`
 (`sync_api_key_<id>`), read once at startup into `syncApiKeysProvider`
-(`lib/src/settings/providers/sync_api_keys.dart`). See
-[plans/multi-server-secure-link.md](plans/multi-server-secure-link.md).
+(`lib/src/settings/providers/sync_api_keys.dart`).
 
 **Catalogue (global pool).** Exercises, foods and stores come from the server.
 A *lightweight catalogue* pair of endpoints
@@ -179,20 +178,20 @@ the phone: a pulled rate replaces the local row for its day.
 
 ---
 
-## Notifications (T10 + T11)
+## Notifications
 
 Notifications subsystem (`lib/src/notifications/`):
 
-### Active-workout (T10)
+### Active-workout
 
 - `_BackgroundStartup` (`app.dart`) calls `FlutterForegroundTask.init(...)` (Android channel `active_workout` with HIGH importance/priority + public visibility, 1 s `repeat` event, no auto-run on boot); `main()` only opens the communication port and registers the tap callback.
 - **Android**: ongoing foreground notification via `flutter_foreground_task`. The task callback (`@pragma('vm:entry-point') activeWorkoutTaskCallback`) runs in a background isolate with its own FlutterEngine, so `shared_preferences` is readable there; `ActiveWorkoutTaskHandler.onRepeatEvent` rebuilds the notification text each tick from persisted keys.
 - Session + rest state is persisted in `shared_preferences` (`active_workout_name`, `active_workout_started_at`, `rest_started_at`, `rest_set_id`, `rest_planned_seconds`, localized label fragments) so the background callback and the UI stay in sync.
 - Start is wired to the workout Start button in `workout_detail.dart` (pending screen); Complete and the rest UI (info-strip rest line with count-up; rests auto-start from set saves) live on `ActiveWorkoutScreen` (`/active-workout`).
-- **Tap routing (active-workout-flow T06)**: tapping the ongoing notification opens `/active-workout` — `ActiveWorkoutTaskHandler.onNotificationPressed()` → `sendDataToMain('active-workout')` → `addTaskDataCallback` in `main()` (gated on the active session, deferred to first frame on cold start). `startService` sets `notificationInitialRoute: '/active-workout'` for Android cold starts.
+- **Tap routing**: tapping the ongoing notification opens `/active-workout` — `ActiveWorkoutTaskHandler.onNotificationPressed()` → `sendDataToMain('active-workout')` → `addTaskDataCallback` in `main()` (gated on the active session, deferred to first frame on cold start). `startService` sets `notificationInitialRoute: '/active-workout'` for Android cold starts.
 - **iOS**: best-effort only via `flutter_local_notifications` (no foreground-service parity).
 
-### Planner task reminders (T11)
+### Planner task reminders
 
 - `main()` initializes the `timezone` database (`FlutterTimezone.getLocalTimezone` → `tz.setLocalLocation`) and a single `flutter_local_notifications` plugin (`TaskReminderScheduler.initialize`): Android channel `planner_reminders`, tap handler + cold-start launch replay route to `/plan` via `_openPlanTab`.
 - `TaskReminderScheduler` (`lib/src/notifications/task_reminders.dart`) schedules a pre-reminder (configurable lead) + a due-time reminder per planner task — timed tasks anchor to their start time, untimed to the `untimedReminderMinutes` setting (default 09:00) — via `zonedSchedule` (`exactAllowWhileIdle` when granted, silent inexact fallback otherwise), with deterministic per-task ids and a prefs registry for the app-wide `plannerNotifications` toggle (`cancelAll` / `reschedulePending`). Startup runs day rollover before the reminder reschedule; `_rollover` invalidates all Day/Week/Month families + dashboard so carried tasks appear without manual edits, and resume chains rollover then a silent reminder resync.

@@ -88,7 +88,7 @@ signs in through `/common`, which refuses a personal-only app.
     `GET /mail-accounts`, `POST /mail-accounts/connect` (answers with the address to
     open), `DELETE /mail-accounts/:id`, and the callback, `GET /accounts/callback`.
     Every later mail route goes in that file's `routes()`, which is loopback only.
-  - Client ids come from the secrets file, read at start (`simple-config`):
+  - Client ids come from the secrets file, read at start (Configuration in `context/overview.md`):
     `mail.google.{client_id, client_secret}`, `mail.microsoft.client_id`.
   - Evidence (2026-12-09): 14 tests against a fake provider (reused, expired and
     unknown `state`, a LAN peer, a missing permission, token rotation, two callers
@@ -100,7 +100,7 @@ signs in through `/common`, which refuses a personal-only app.
 
 - [ ] T03: Accounts in Settings (status:in_progress, only the real sign-ins are left)
   - Built: Settings > Mail accounts (`desktop/src/views/settings/mailAccounts.ts`):
-    whether the client ids and secret are set (read-only since `simple-config`),
+    whether the client ids and secret are set (read-only),
     Connect, Reconnect, Disconnect, state, last sync and error. It looks for the new
     account every 2 s while a sign-in is under way, and whenever the window gets the
     focus back.
@@ -120,8 +120,8 @@ signs in through `/common`, which refuses a personal-only app.
 
 - [ ] T05: Read mail (status:open)
   - Goal: a Mail page with account and tag filters, search over synced mail, a
-    list; a message opens as its own page with a way back. Follows `desktop-ui-redesign`
-    (D5a: the right side is reserved for the chat drawer).
+    list; a message opens as its own page with a way back. Follows the desktop standard
+    (`context/desktop/ui.md`; the right side is reserved for the chat drawer).
   - Done when: a hostile fixture (script, `onerror`, `javascript:` link, remote
     image, form, CSS import) runs nothing and makes no network request.
   - Verify: sanitizer tests; the fixture in headless chromium and in the real

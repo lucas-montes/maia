@@ -65,8 +65,8 @@ function openDialog(
   const dialog = el(`
     <dialog class="modal modal-open">
       <div class="modal-box ${choices.length ? "max-w-lg" : "max-w-sm"}">
-        <h3 class="text-base font-semibold text-ink-100"></h3>
-        <p class="py-4 text-sm text-ink-400"></p>
+        <h3 class="text-base font-semibold text-fg"></h3>
+        <p class="py-4 text-sm text-muted"></p>
         <div class="max-h-72 space-y-2 overflow-auto" data-x="choices"></div>
         <div class="modal-action">
           <button class="ui-button" data-x="cancel">Cancel</button>
@@ -81,7 +81,7 @@ function openDialog(
   const list = dialog.querySelector("[data-x='choices']") as HTMLElement;
   const boxes = choices.map((choice) => {
     const row = el(
-      `<label class="flex cursor-pointer items-start gap-2 text-sm text-ink-200"><input type="checkbox" class="checkbox checkbox-sm" /><span class="min-w-0 break-words"></span></label>`,
+      `<label class="flex cursor-pointer items-start gap-2 text-sm text-fg"><input type="checkbox" class="checkbox checkbox-sm" /><span class="min-w-0 break-words"></span></label>`,
     );
     (row.lastElementChild as HTMLElement).textContent = choice.label;
     const box = row.querySelector("input") as HTMLInputElement;
@@ -112,11 +112,6 @@ function openDialog(
     dialog.querySelector(".modal-backdrop")?.addEventListener("click", () => done(null));
     (dialog.querySelector("[data-x='cancel']") as HTMLElement)?.focus();
   });
-}
-
-/** Generic error surface for actions that have no inline status row. */
-export function reportError(context: string, e: unknown): void {
-  toast(`${context}: ${e}`, "err");
 }
 
 export function initOverlays(): void {

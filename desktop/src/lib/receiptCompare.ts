@@ -1,5 +1,5 @@
 /** Comparing a receipt's readings and merging them by hand
- *  (context/plans/multi-model-extraction.md). Column 0 is the current reading,
+ *  (server/context/receipts/reading.md). Column 0 is the current reading,
  *  the base the merge is saved against; the others are other models' readings.
  *  Single fields are picked one by one; lines, VAT rows and discounts are
  *  paired across the readings and picked row by row. The result is saved as a

@@ -7,6 +7,7 @@
 @import "./styles/library.css";
 @import "./styles/training.css";
 @import "./styles/food.css";
+@import "./styles/plan.css";
 
 @plugin "daisyui" {
   themes: false;
@@ -93,7 +94,7 @@
   input,
   select,
   textarea {
-    @apply bg-surface-800 text-ink-100;
+    @apply bg-control text-fg;
     font-size: inherit;
     line-height: 1.5;
     box-sizing: border-box;
@@ -111,17 +112,17 @@
   }
 
   select option {
-    background: var(--color-surface-800);
-    color: var(--color-ink-100);
+    background: var(--color-control);
+    color: var(--color-fg);
   }
 
   select option:hover,
   select option:focus {
-    background: var(--color-surface-700);
+    background: var(--color-raise);
   }
 
   :where(a, button, input, select, textarea, [tabindex]):focus-visible {
-    outline: 2px solid var(--color-accent-500);
+    outline: 2px solid var(--p-accent);
     outline-offset: 2px;
   }
 }
@@ -175,125 +176,5 @@
 
   .app-main-scroll {
     @apply flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-4;
-  }
-
-  /* ---- Panels/cards (template: `card bg-base-200` floating on the
-     bg-base-100 content pane) ---- */
-
-  /* Default: the panel sizes to its content. In .app-main-scroll (a scrolling
-     flex column) a content-sized panel simply grows past the viewport and the
-     page scrolls — cards can never overflow their container. */
-  .panel {
-    @apply flex flex-col rounded-box border border-base-300 bg-base-200;
-  }
-
-  /* Viewport-fit variant for panels whose content scrolls internally (their
-     children use `min-h-0 flex-1 overflow-auto`). Bounds the panel to the main
-     pane and lets .panel-content flex so the nested scroll surfaces get a real
-     height to scroll within. */
-  .panel-fit {
-    @apply min-h-0 flex-1;
-  }
-  .panel-fit .panel-content {
-    @apply min-h-0 flex-1;
-  }
-
-  .panel-header {
-    @apply shrink-0 px-5 pt-4;
-  }
-
-  .panel-title {
-    @apply text-lg font-semibold text-base-content;
-  }
-
-  .panel-subtitle {
-    @apply mt-0.5 text-sm text-base-content/60;
-  }
-
-  .panel-content {
-    @apply flex flex-col px-5 pb-5 pt-2;
-  }
-
-  /* Rows in a divided list: aligned, evenly padded, gap-safe (list items keep
-     room for badges); the well bg comes from .list-divided. */
-  .list-divided > div {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-    padding: 0.625rem 0.875rem;
-  }
-
-  .list-divided > div:hover {
-    background: color-mix(in oklab, var(--color-base-200) 55%, transparent);
-  }
-
-  .badge-muted {
-    @apply bg-surface-700/50 text-ink-400;
-  }
-
-  .badge-ok {
-    @apply bg-ok-400/10 text-ok-400;
-  }
-
-  .badge-warn {
-    @apply bg-warn-400/10 text-warn-400;
-  }
-
-  .badge-err {
-    @apply bg-err-400/10 text-err-400;
-  }
-
-  .badge-info {
-    @apply bg-accent-400/10 text-accent-400;
-  }
-
-  .list-row {
-    @apply flex items-start gap-3 rounded-maia-card bg-base-100 p-3 transition-colors;
-  }
-
-  a.list-row,
-  button.list-row {
-    @apply cursor-pointer hover:bg-base-200/60 focus:bg-base-200/60;
-  }
-
-  .list-row.active {
-    @apply border-l-2 border-l-accent-500 bg-surface-800/50;
-  }
-
-  .list-divided {
-    @apply min-h-0 divide-y divide-base-300 overflow-auto rounded-box bg-base-100;
-  }
-
-  .chip {
-    @apply inline-flex items-center gap-1 rounded-maia-control border border-surface-700 bg-surface-800 px-1.5 py-0.5 text-xs text-ink-300;
-  }
-
-  .banner {
-    @apply rounded-box border border-base-300 bg-base-100 p-3 text-sm text-base-content/80;
-  }
-
-  .banner-err {
-    @apply border-err-700 bg-err-900/30 text-err-300;
-  }
-
-  .banner-ok {
-    @apply border-ok-700 bg-ok-900/30 text-ok-300;
-  }
-
-  .banner-warn {
-    @apply border-warn-500/60 bg-warn-900/30 text-warn-400;
-  }
-
-  .empty-state {
-    @apply py-8 text-center text-base-content/50;
-  }
-
-  .field-label {
-    @apply mb-1 block text-sm font-medium text-base-content/80;
-  }
-
-  .field-hint {
-    @apply mt-1 text-xs text-base-content/50;
   }
 }

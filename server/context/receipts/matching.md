@@ -5,7 +5,7 @@ reader read off it, and what the server matched it to. Transactions come from
 statements only. A receipt is at most linked to one, and a receipt paid in
 cash (or whose statement isn't imported yet) simply stays unlinked.
 
-Planned in `context/plans/receipt-matching.md`. Which model reads a receipt, what is
+Which model reads a receipt, what is
 saved about it and the path to a transaction, step by step: [reading.md](reading.md).
 
 ## Who does what

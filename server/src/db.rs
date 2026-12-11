@@ -256,7 +256,7 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
             );",
         ),
     ),
-    // Receipt matching (context/plans/receipt-matching.md). A store learns
+    // Receipt matching (context/receipts/matching.md). A store learns
     // what identifies it — brand, legal name, country, tax and VAT numbers,
     // address — so two shops of one chain in two countries stay two stores;
     // the phone's store push names its columns, so it never touches these.
@@ -387,7 +387,7 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
     // (`ai::health`), and a restart remembers it (`model_health`). Each
     // reading records the fields it is missing, to decide whether a better
     // model reads the receipt again (`receipt_readings.missing_json`).
-    // Server-only. context/plans/multi-model-extraction.md.
+    // Server-only. context/receipts/reading.md.
     (27, Step::Guarded(add_model_health)),
     // Every model call made to read a statement PDF, usable or not, with the
     // model's JSON, so readings can be compared and one chosen
@@ -440,7 +440,7 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
     // What a shop sells, as its receipts print it, food or not: `products`,
     // found by `product_keys` (which replace `product_aliases`), seen on
     // receipts (`product_sightings`), with where each value came from
-    // (`product_facts`). Server-only. context/plans/receipt-products.md.
+    // (`product_facts`). Server-only. context/receipts/products.md.
     (29, Step::Guarded(add_products)),
 ];
 

@@ -498,7 +498,7 @@ server profile; the key itself is stored in `flutter_secure_storage`.
   - Schema: `fx_rates` now carries `rateDate` and a composite PK
     `(code, baseCode, rateDate)` (migration v22 rebuilds the table).
 
-### 11.5 Selective catalog + per-id fetch (selective-sync-catalog T02)
+### 11.5 Selective catalog + per-id fetch
 
   Thin-client selective import reads a lightweight server index, then fetches
   only chosen rows. All calls use the same Bearer key as §11.1:
@@ -521,7 +521,7 @@ server profile; the key itself is stored in `flutter_secure_storage`.
   - Ingredient picture `imagePath` values remain metadata strings in V1 (no
     binary upload/serving); the client persists them as-is.
 
-  **Client engine (selective-sync-catalog T03).** `CatalogSyncClient`
+  **Client engine.** `CatalogSyncClient`
   (`lib/src/sync/catalog_sync_client.dart`) owns refresh (cache replace, no
   user-table/media/cursor touch) and per-id import (upsert + offline-asset
   download only at import time; `404` ids skipped). Bulk loops share

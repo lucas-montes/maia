@@ -22,8 +22,6 @@ export async function loadFiles(): Promise<FileRow[]> {
   return fileRows(items).filter((row) => !source || row.source === source);
 }
 
-export const hasFiles = (): boolean => items.length > 0;
-
 /** The files that need the user, in the list's order. */
 export function waitingKeys(): string[] {
   return fileRows(items).filter(needsUser).map((row) => row.key);

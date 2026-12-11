@@ -29,8 +29,7 @@ pub enum Period {
 
 impl Period {
     /// The `[start, end)` epoch-millisecond window containing `at_ms`, from
-    /// local midnight to local midnight: the same days as the phone and
-    /// [`crate::insights::bucket_key`].
+    /// local midnight to local midnight: the same days as the phone.
     pub fn bounds(self, at_ms: i64) -> (i64, i64) {
         self.bounds_in(&chrono::Local, at_ms)
     }
@@ -375,58 +374,6 @@ pub fn meal_cost_estimate(conn: &Connection, meal_id: &str, base_currency: &str)
         return Ok(None);
     }
     Ok(Some(MealCostEstimate { total_base: total, complete }))
-}
-
-/// One bucket of the food-spend rollup: all meals whose `eaten_at` falls in
-/// the same `bucket` window, summed via [`meal_cost_estimate`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct SpendBucket {
-    pub bucket_start_ms: i64,
-    pub total_base: f64,
-    /// False when at least one meal in the bucket had an incomplete or
-    /// entirely-missing cost estimate.
-    pub complete: bool,
-}
-
-/// Buckets every logged meal in `[since_ms, until_ms)` by `bucket` and sums
-/// [`meal_cost_estimate`] within each. Meals with no priced ingredient at all
-/// are omitted from their bucket's sum (nothing to add) but still mark it
-/// incomplete, so "this week cost 12 EUR" next to a silently-dropped unpriced
-/// meal doesn't read as the whole picture.
-pub fn food_spend_rollup(
-    conn: &Connection,
-    base_currency: &str,
-    bucket: Period,
-    since_ms: i64,
-    until_ms: i64,
-) -> rusqlite::Result<Vec<SpendBucket>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, eaten_at FROM meals
-         WHERE deleted_at IS NULL AND eaten_at >= ?1 AND eaten_at < ?2
-         ORDER BY eaten_at",
-    )?;
-    let meals: Vec<(String, i64)> = stmt
-        .query_map(params![since_ms, until_ms], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .filter_map(Result::ok)
-        .collect();
-
-    let mut buckets: std::collections::BTreeMap<i64, SpendBucket> = std::collections::BTreeMap::new();
-    for (meal_id, eaten_at) in meals {
-        let (bucket_start, _) = bucket.bounds(eaten_at);
-        let entry = buckets.entry(bucket_start).or_insert(SpendBucket {
-            bucket_start_ms: bucket_start,
-            total_base: 0.0,
-            complete: true,
-        });
-        match meal_cost_estimate(conn, &meal_id, base_currency)? {
-            Some(estimate) => {
-                entry.total_base += estimate.total_base;
-                entry.complete = entry.complete && estimate.complete;
-            }
-            None => entry.complete = false,
-        }
-    }
-    Ok(buckets.into_values().collect())
 }
 
 #[cfg(test)]
@@ -817,55 +764,4 @@ mod tests {
 
     // --- Food-spend rollup ----------------------------------------------------
 
-    #[test]
-    fn food_spend_rollup_buckets_by_day_and_sums_meal_estimates() {
-        let pool = db::init_memory().unwrap();
-        let conn = pool.get().unwrap();
-        seed_ingredient(&conn, "flour", 350.0, 10.0);
-        seed_food(&conn, "flour-bag", None, &[("flour", 100.0)]);
-        let day1 = ms(2026, 1, 10);
-        let day2 = ms(2026, 1, 11);
-        seed_price(&conn, "p1", "flour", 1.0, "EUR", day1); // one 1 EUR observation this month
-
-        seed_meal(&conn, "m1", day1, &[("flour-bag", 100.0)]);
-        seed_meal(&conn, "m2", day1, &[("flour-bag", 200.0)]);
-        seed_meal(&conn, "m3", day2, &[("flour-bag", 100.0)]);
-        // The meal cost estimate's price-per-100g is a *month* aggregate: 1
-        // EUR paid over 400g eaten this month (100+200+100) = 0.25 EUR/100g,
-        // applied to each meal's own grams -- not the day-level grouping the
-        // rollup displays at.
-        let day1_bucket_grams = 100.0 + 200.0;
-        let day2_bucket_grams = 100.0;
-        let price_per_100g = 1.0 / 400.0 * 100.0;
-
-        let (start, end) = Period::Month.bounds(day1);
-        let buckets = food_spend_rollup(&conn, "EUR", Period::Day, start, end).unwrap();
-
-        let day1_bucket = buckets.iter().find(|b| b.bucket_start_ms == Period::Day.bounds(day1).0).unwrap();
-        assert!(
-            (day1_bucket.total_base - day1_bucket_grams * price_per_100g / 100.0).abs() < 1e-9,
-            "{day1_bucket:?}"
-        );
-        let day2_bucket = buckets.iter().find(|b| b.bucket_start_ms == Period::Day.bounds(day2).0).unwrap();
-        assert!(
-            (day2_bucket.total_base - day2_bucket_grams * price_per_100g / 100.0).abs() < 1e-9,
-            "{day2_bucket:?}"
-        );
-    }
-
-    #[test]
-    fn food_spend_rollup_marks_a_bucket_incomplete_when_a_meal_has_no_price() {
-        let pool = db::init_memory().unwrap();
-        let conn = pool.get().unwrap();
-        seed_ingredient(&conn, "mystery", 100.0, 0.0);
-        seed_food(&conn, "dough", None, &[("mystery", 100.0)]);
-        let day = ms(2026, 1, 10);
-        seed_meal(&conn, "m1", day, &[("dough", 100.0)]);
-
-        let (start, end) = Period::Day.bounds(day);
-        let buckets = food_spend_rollup(&conn, "EUR", Period::Day, start, end).unwrap();
-        assert_eq!(buckets.len(), 1);
-        assert!(!buckets[0].complete);
-        assert_eq!(buckets[0].total_base, 0.0);
-    }
 }
