@@ -1673,6 +1673,27 @@ mod tests {
             })
             .unwrap();
         assert_eq!(named, 0);
+        // A tax number another store has is a conflict, said plainly.
+        conn.execute("UPDATE stores SET tax_id = '99887766' WHERE id = (SELECT store_id FROM receipts WHERE id = 'r2')", []).unwrap();
+        conn.execute(
+            "UPDATE receipts SET store_id = NULL, store_source = NULL WHERE id = 'r1'",
+            [],
+        )
+        .unwrap();
+        let resp = reqwest::Client::new()
+            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r1/store"))
+            .header("Authorization", "Bearer test-key")
+            .json(&serde_json::json!({ "name": "Twin", "details": { "taxId": "99887766" } }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 409);
+        assert!(
+            resp.text()
+                .await
+                .unwrap()
+                .contains("already has that tax number")
+        );
         handle.abort();
     }
 

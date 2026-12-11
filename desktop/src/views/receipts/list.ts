@@ -58,7 +58,8 @@ export function mountReceiptList(root: HTMLElement): () => void {
   // The better models' button says before a click which of them can answer.
   void Promise.all([betterModelLabel(), readingHealth()]).then(([label, health]) => {
     if (!label) return;
-    const { usable, note } = readButtonState(health?.better ?? null);
+    // Unknown health (the request failed) says nothing either way.
+    const { usable, note } = health ? readButtonState(health.better) : { usable: true, note: "" };
     bulkActions.splice(1, 0, {
       label: usable ? label : `${label} (none ready)`,
       action: "read-better",

@@ -2,7 +2,7 @@ import { formatAddress, goTo } from "../../lib/address";
 import { api, type MatchingLine, type MatchingPage, type Receipt, type ReceiptEffect, type StoreRecommendation } from "../../lib/api";
 import { el, escapeHtml, formatEpoch } from "../../lib/dom";
 import { guardForm, mayLeave } from "../../lib/leave";
-import { toast } from "../../lib/overlay";
+import { confirmDialog, toast } from "../../lib/overlay";
 import { categoryWords, productState } from "../../lib/products";
 import { merged, withTyped, fromJsonText, type Column, type Group } from "../../lib/receiptCompare";
 import { dateDoubt, paidWith, storeEnrichment, totals } from "../../lib/receiptFacts";
@@ -125,9 +125,10 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
               : [];
     // Which models can answer is known before the click, from their health.
     const local = readButtonState(health?.local ?? null);
-    const better = betterModelOffer(page) ? readButtonState(health?.better ?? null) : null;
+    // Unknown health (the request failed) says nothing either way.
+    const better = betterModelOffer(page) ? (health ? readButtonState(health.better) : { usable: true, note: "" }) : null;
     const ok = (page?.readings ?? []).filter((x) => x.outcome === "ok").length;
-    const reads: ButtonSpec[] = stored
+    const reads: ButtonSpec[] = stored && pane.kind !== "compare"
       ? [
           {
             label: "Read with local models",
@@ -149,7 +150,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
         ]
       : [];
     const note = better?.note ? `<small class="rv-model-note" title="${escapeHtml(better.note)}">Better models: ${escapeHtml(better.note)}</small>` : "";
-    const rematch = page?.read && can ? button({ label: "Match again", action: "rematch", hint: "Run the rules again for the shop, the payment and the lines. Use after importing a statement or adding ingredients or shops. Nothing you chose is changed." }) : "";
+    const rematch = page?.read && can && pane.kind !== "compare" ? button({ label: "Match again", action: "rematch", hint: "Run the rules again for the shop, the payment and the lines. Use after importing a statement or adding ingredients or shops. Nothing you chose is changed." }) : "";
     return `<div class="rv-bar">${path("Receipts", formatAddress({ view: "receipts", item: null }), [receiptName(r), receiptDay(r)].filter(Boolean).join(", "))}<span class="rv-space"></span><small>${escapeHtml(place)}</small>${step("Previous", previous)}${step("Next", next)}</div>
       <div class="rv-bar rv-tools">${note}<span class="rv-space"></span>${reads.map(button).join("")}${rematch}${main.map(button).join("")}</div>`;
   };
@@ -709,12 +710,14 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     closeForm();
     render();
     const skipped = new Set<number>();
+    const count = openLines().length;
     for (;;) {
       const open = openLines().filter((l) => !skipped.has(l.line));
       if (!open.length || closed) break;
       const l = open[0];
-      const total = openLines().length;
-      const choice = await pickIngredient(l, [...lineChoices(l), { key: "s", label: "Skip", hint: "Leave this one for later." }], `Open line ${total - open.length + 1 + skipped.size} of ${total + skipped.size}`);
+      // Settled ones left the open list; skipped ones are still in it.
+      const at = count - open.length + 1;
+      const choice = await pickIngredient(l, [...lineChoices(l), { key: "s", label: "Skip", hint: "Leave this one for later." }], `Open line ${at} of ${count}`);
       if (!choice) break;
       if ("other" in choice && choice.other === "s") {
         skipped.add(l.line);
@@ -761,9 +764,27 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     },
     compare: () => openCompare("fields"),
     "edit-json": () => openCompare("json"),
-    "compare-tab": (d) => {
+    "compare-tab": async (d) => {
       if (pane.kind !== "compare") return;
-      pane.s.tab = d.value as "fields" | "json";
+      const s = pane.s;
+      const to = d.value as "fields" | "json";
+      if (to === s.tab) return;
+      if (to === "json") {
+        // What was taken or typed in Fields is the JSON's starting point.
+        const out = withTyped(merged(s.cmp).reading, s.typed);
+        if ("error" in out) {
+          failure = out.error;
+          renderNotes();
+          return;
+        }
+        s.text = JSON.stringify(out.reading, null, 2);
+      } else if (s.text !== s.jsonAt) {
+        // Fields cannot show hand-typed JSON: going back drops it, after asking.
+        if (!(await confirmDialog("Leave the JSON edits?", "Fields starts again from the final as saved. Save first to keep what you typed.", "Leave them"))) return;
+      }
+      s.tab = to;
+      s.jsonAt = s.text;
+      if (to === "fields") s.text = JSON.stringify(s.final.raw, null, 2);
       render();
     },
     take: (d) => {

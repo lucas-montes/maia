@@ -480,7 +480,16 @@ pub async fn post_store(
         )
         .map_err(bad)?;
         if let Some(details) = &details {
-            stores::edit_details(conn, &store, details).map_err(bad)?;
+            stores::edit_details(conn, &store, details).map_err(|e| {
+                if e.to_string().contains("UNIQUE") {
+                    error(
+                        StatusCode::CONFLICT,
+                        "another store already has that tax number",
+                    )
+                } else {
+                    bad(e)
+                }
+            })?;
         }
         Ok(())
     })

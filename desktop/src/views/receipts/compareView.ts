@@ -21,6 +21,8 @@ export interface CompareState {
   typed: Record<string, string>;
   /** The final as JSON text, as typed in the JSON tab. */
   text: string;
+  /** The text when the JSON tab was opened: typing since is an edit. */
+  jsonAt: string;
   showSame: boolean;
 }
 
@@ -35,6 +37,7 @@ export function startCompare(base: string, final: Column, readings: Column[], ta
     cmp: compare(chosen < 0 ? [final] : [final, readings[chosen]]),
     typed: {},
     text: JSON.stringify(final.raw, null, 2),
+    jsonAt: JSON.stringify(final.raw, null, 2),
     showSame: false,
   };
 }
@@ -48,6 +51,10 @@ export function chooseReading(s: CompareState, i: number): void {
 /** Whether a save would change anything. */
 export function compareChanged(s: CompareState): boolean {
   if (s.tab === "json") return s.text !== JSON.stringify(s.final.raw, null, 2);
+  return fieldsChanged(s);
+}
+
+function fieldsChanged(s: CompareState): boolean {
   const typed = Object.entries(s.typed).some(([k, v]) => v !== (s.cmp.fields.find((f) => f.key === k)?.values[0] ?? ""));
   const taken = s.cmp.fields.some((f) => f.pick !== 0) || (["items", "vat", "discounts"] as Group[]).some((g) => s.cmp[g].some((r) => r.pick !== (r.cells[0] === null ? null : 0)));
   return typed || taken;

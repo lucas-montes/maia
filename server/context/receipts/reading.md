@@ -140,7 +140,8 @@ and becomes current under the same rule as a better model's (above): always on
 a first reading, otherwise only when it misses less, never over a correction.
 `202`; `409` while it is being read or once it is confirmed; `503` with no
 model to ask. It also works on a receipt never read. In the machine it is
-`ReadEach` → Rereading (`Effect::ReadEach`); it never escalates by itself.
+`ReadEach` → Rereading (`Effect::ReadEach`); it never escalates by itself. A server restart in the middle reads it again from the start with the
+first models (`Restart`), not with each one: send it again to compare them.
 
 ## Comparing readings
 
