@@ -220,6 +220,8 @@ pub async fn get_matching(
             json!({ "report": c, "incomplete": incomplete })
         }),
         "escalation": escalation(&state),
+        // Where reading it stands (`reads::machine::State`), and why the last read failed.
+        "readState": super::receipt_ocr::record(&state, &conn, &id).map_err(internal)?,
         // Every model call made to read it, without the texts.
         "readings": receipt_readings::list(&conn, &id, false).map_err(internal)?,
         "store": store,
@@ -315,17 +317,11 @@ pub async fn put_reading(
     Json(mut body): Json<CorrectedReading>,
 ) -> Result<Json<Value>, ApiError> {
     let receipt = id.clone();
+    let machine = state.clone();
     act(state, id, None, move |conn, now| {
-        let (current, status): (Option<String>, i64) = conn
-            .query_row(
-                "SELECT parsed_json, upload_status FROM receipts WHERE id = ?1",
-                rusqlite::params![receipt],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
+        let current: Option<String> = conn
+            .query_row("SELECT parsed_json FROM receipts WHERE id = ?1", rusqlite::params![receipt], |r| r.get(0))
             .map_err(internal)?;
-        if status == super::receipt_ocr::UPLOAD_STATUS_PARSING {
-            return Err(error(StatusCode::CONFLICT, "the receipt is being read; correct it once that is done"));
-        }
         if current.as_deref() != Some(body.base.as_str()) {
             return Err(error(StatusCode::CONFLICT, "the reading changed meanwhile; open it again"));
         }
@@ -333,6 +329,15 @@ pub async fn put_reading(
             .map_err(internal)?
             .ok_or_else(|| bad("the receipt has not been read"))?;
         matching::correct::validate(&mut body.reading, &body.from, old.items.len()).map_err(bad)?;
+        // A correction is the user choosing the reading: refused while a model
+        // is reading it. Rolled back with the rest when anything below fails.
+        let passes = super::receipt_ocr::passes(&machine, &serde_json::to_string(&body.reading).unwrap_or_default());
+        super::receipt_ocr::move_receipt(&machine, conn, &receipt, crate::reads::Event::Choose { passes })
+            .map_err(|e| match e {
+                crate::reads::MoveError::Refused(r) => error(StatusCode::CONFLICT, r.to_string()),
+                crate::reads::MoveError::Db(e) => internal(e),
+            })?;
+        crate::reads::set_current(conn, crate::reads::Kind::Receipt, &receipt, Some("corrected"), None, None).map_err(internal)?;
         matching::correct::apply(conn, &receipt, &body.reading, &body.from, now).map_err(internal)
     })
     .await

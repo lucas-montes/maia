@@ -1,0 +1,352 @@
+//! Where reading each document stands, and the only way it moves: through
+//! [`machine::transition`], stored in `document_reads`.
+//!
+//! Receipts and statement PDFs share the machine. Their drivers
+//! (`handlers::receipt_ocr`, `statements::firstrade_pdf`,
+//! `handlers::statement_readings`) do the reading and the applying, and call
+//! [`apply`] for every move, so a move the machine refuses is refused
+//! everywhere the same way.
+//!
+//! A document read before the machine existed has no row; [`load_receipt`]
+//! and [`load_statement`] infer one from what it has.
+
+pub mod machine;
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+
+pub use machine::{Effect, Event, Kind, Refused, State};
+
+/// One document's row.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Record {
+    pub state: State,
+    /// The reading row it is staged or matched from; `corrected` or `merged`
+    /// when the user made it.
+    pub current_reading_id: Option<String>,
+    /// A statement's current reading (`PdfExtract`); unused for receipts.
+    #[serde(skip)]
+    pub current_json: Option<String>,
+    /// Fingerprint of what the model was given for the current reading.
+    #[serde(skip)]
+    pub reader: Option<String>,
+    /// The model a re-read asked for.
+    pub requested_model: Option<String>,
+    pub last_error: Option<String>,
+    pub updated_at: i64,
+}
+
+#[derive(Debug)]
+pub enum MoveError {
+    Refused(Refused),
+    Db(anyhow::Error),
+}
+
+impl std::fmt::Display for MoveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            MoveError::Refused(r) => write!(f, "{r}"),
+            MoveError::Db(e) => write!(f, "{e:#}"),
+        }
+    }
+}
+
+impl std::error::Error for MoveError {}
+
+impl From<rusqlite::Error> for MoveError {
+    fn from(e: rusqlite::Error) -> Self {
+        MoveError::Db(e.into())
+    }
+}
+
+pub fn load(conn: &Connection, kind: Kind, key: &str) -> rusqlite::Result<Option<Record>> {
+    conn.query_row(
+        "SELECT state, current_reading_id, current_json, reader, requested_model, last_error, updated_at
+           FROM document_reads WHERE kind = ?1 AND key = ?2",
+        params![kind.as_str(), key],
+        |r| {
+            Ok(Record {
+                state: State::parse(&r.get::<_, String>(0)?).unwrap_or(State::Failed),
+                current_reading_id: r.get(1)?,
+                current_json: r.get(2)?,
+                reader: r.get(3)?,
+                requested_model: r.get(4)?,
+                last_error: r.get(5)?,
+                updated_at: r.get(6)?,
+            })
+        },
+    )
+    .optional()
+}
+
+fn save(conn: &Connection, kind: Kind, key: &str, record: &Record) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO document_reads
+            (kind, key, state, current_reading_id, current_json, reader, requested_model, last_error, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+         ON CONFLICT(kind, key) DO UPDATE SET
+            state = excluded.state, current_reading_id = excluded.current_reading_id,
+            current_json = excluded.current_json, reader = excluded.reader,
+            requested_model = excluded.requested_model, last_error = excluded.last_error,
+            updated_at = excluded.updated_at",
+        params![
+            kind.as_str(),
+            key,
+            record.state.as_str(),
+            record.current_reading_id,
+            record.current_json,
+            record.reader,
+            record.requested_model,
+            record.last_error,
+            record.updated_at
+        ],
+    )?;
+    if kind == Kind::Receipt {
+        conn.execute(
+            "UPDATE receipts SET upload_status = ?1, parse_error = ?2, updated_at = ?3 WHERE id = ?4",
+            params![machine::upload_status(record.state), record.last_error, record.updated_at, key],
+        )?;
+    }
+    Ok(())
+}
+
+/// Makes one move and stores it, with [record] (the row as loaded, or as
+/// inferred) as where it starts. Returns the new row and what to do next.
+pub fn apply(
+    conn: &Connection,
+    kind: Kind,
+    key: &str,
+    from: Option<Record>,
+    event: Event,
+    now: i64,
+) -> Result<(Record, Vec<Effect>), MoveError> {
+    let reread = match &event {
+        Event::Reread { model } => Some(model.clone()),
+        _ => None,
+    };
+    let failed = matches!(event, Event::AllFailed { .. });
+    let (state, effects) = machine::transition(from.as_ref().map(|r| r.state), event).map_err(MoveError::Refused)?;
+    let mut record = from.unwrap_or(Record {
+        state,
+        current_reading_id: None,
+        current_json: None,
+        reader: None,
+        requested_model: None,
+        last_error: None,
+        updated_at: now,
+    });
+    record.state = state;
+    record.updated_at = now;
+    if let Some(model) = reread {
+        record.requested_model = model;
+    }
+    if !failed && state != State::Failed {
+        // An error belongs to the read that failed; any other move clears it.
+        if !matches!(state, State::Settled | State::NeedsReview) || effects.contains(&Effect::Apply) {
+            record.last_error = None;
+        }
+    }
+    save(conn, kind, key, &record)?;
+    Ok((record, effects))
+}
+
+/// Notes why the last read failed, on a row that already exists.
+pub fn set_error(conn: &Connection, kind: Kind, key: &str, error: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE document_reads SET last_error = ?3 WHERE kind = ?1 AND key = ?2",
+        params![kind.as_str(), key, error],
+    )?;
+    if kind == Kind::Receipt {
+        conn.execute("UPDATE receipts SET parse_error = ?2 WHERE id = ?1", params![key, error])?;
+    }
+    Ok(())
+}
+
+/// Records which reading is current. For a statement, [json] is the reading
+/// and [reader] what the model was given.
+pub fn set_current(
+    conn: &Connection,
+    kind: Kind,
+    key: &str,
+    reading_id: Option<&str>,
+    json: Option<&str>,
+    reader: Option<&str>,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE document_reads SET current_reading_id = ?3, current_json = COALESCE(?4, current_json),
+                reader = COALESCE(?5, reader)
+          WHERE kind = ?1 AND key = ?2",
+        params![kind.as_str(), key, reading_id, json, reader],
+    )?;
+    Ok(())
+}
+
+/// The documents of [kind] a model was at work on, with their rows.
+pub fn busy(conn: &Connection, kind: Kind) -> rusqlite::Result<Vec<(String, Record)>> {
+    let mut stmt = conn.prepare(
+        "SELECT key FROM document_reads WHERE kind = ?1 AND state IN ('queued', 'reading', 'escalating', 'rereading')",
+    )?;
+    let keys: Vec<String> = stmt.query_map([kind.as_str()], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    keys.into_iter()
+        .filter_map(|key| load(conn, kind, &key).transpose().map(|r| r.map(|r| (key, r))))
+        .collect()
+}
+
+/// Forgets a document's row (a statement whose import never finished).
+pub fn forget(conn: &Connection, kind: Kind, key: &str) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM document_reads WHERE kind = ?1 AND key = ?2", params![kind.as_str(), key])?;
+    Ok(())
+}
+
+/// A receipt's row, or the one its columns imply when it was read before
+/// the machine existed: confirmed is locked, `parsing` is queued, an error
+/// without a reading failed, a reading settled or needs review by
+/// [passes]. `None` for a receipt never sent to be read.
+pub fn load_receipt(
+    conn: &Connection,
+    id: &str,
+    passes: impl Fn(&str) -> bool,
+) -> rusqlite::Result<Option<Record>> {
+    if let Some(record) = load(conn, Kind::Receipt, id)? {
+        return Ok(Some(record));
+    }
+    let row: Option<(i64, Option<String>, Option<String>, bool, bool)> = conn
+        .query_row(
+            "SELECT upload_status, parsed_json, parse_error, confirmed_at IS NOT NULL, model_json IS NOT NULL
+               FROM receipts WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .optional()?;
+    let Some((status, json, error, confirmed, corrected)) = row else { return Ok(None) };
+    let state = match (&json, status) {
+        (_, _) if confirmed && json.is_some() => State::Locked,
+        (_, 4) => State::Queued,
+        (None, 3) => State::Failed,
+        (Some(text), _) => {
+            if passes(text) {
+                State::Settled
+            } else {
+                State::NeedsReview
+            }
+        }
+        (None, _) => return Ok(None),
+    };
+    let latest: Option<String> = conn
+        .query_row(
+            "SELECT id FROM receipt_readings WHERE receipt_id = ?1 AND outcome = 'ok' ORDER BY created_at DESC LIMIT 1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(Some(Record {
+        state,
+        current_reading_id: if corrected { Some("corrected".into()) } else { latest },
+        current_json: None,
+        reader: None,
+        requested_model: None,
+        last_error: error,
+        updated_at: 0,
+    }))
+}
+
+/// A statement file's row, or, for one read before the machine existed, the
+/// one its saved reading implies ([legacy]: the reading and its reader).
+pub fn load_statement(
+    conn: &Connection,
+    source_hash: &str,
+    legacy: impl FnOnce() -> Option<(String, String, bool)>,
+) -> rusqlite::Result<Option<Record>> {
+    if let Some(record) = load(conn, Kind::Statement, source_hash)? {
+        return Ok(Some(record));
+    }
+    Ok(legacy().map(|(json, reader, passes)| Record {
+        state: if passes { State::Settled } else { State::NeedsReview },
+        current_reading_id: serde_json::from_str::<serde_json::Value>(&json)
+            .ok()
+            .and_then(|v| v.get("reading_id")?.as_str().map(str::to_string)),
+        current_json: Some(json),
+        reader: Some(reader),
+        requested_model: None,
+        last_error: None,
+        updated_at: 0,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn conn() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&conn).unwrap();
+        conn
+    }
+
+    #[test]
+    fn a_move_is_stored_and_a_refused_one_changes_nothing() {
+        let conn = conn();
+        let (record, effects) = apply(&conn, Kind::Statement, "h", None, Event::Enqueue, 1).unwrap();
+        assert_eq!((record.state, effects), (State::Queued, vec![Effect::ReadFirst]));
+        let stored = load(&conn, Kind::Statement, "h").unwrap().unwrap();
+        assert_eq!(stored.state, State::Queued);
+        let refused = apply(&conn, Kind::Statement, "h", Some(stored.clone()), Event::Choose { passes: true }, 2);
+        assert!(matches!(refused, Err(MoveError::Refused(_))));
+        assert_eq!(load(&conn, Kind::Statement, "h").unwrap().unwrap(), stored);
+    }
+
+    #[test]
+    fn a_receipt_move_keeps_its_upload_status_and_error_in_step() {
+        let conn = conn();
+        conn.execute_batch(
+            "INSERT INTO receipts (id, local_path, upload_status, parsed, created_at, updated_at) VALUES ('r', '', 2, 0, 1, 1);",
+        )
+        .unwrap();
+        let status = || -> (i64, Option<String>) {
+            conn.query_row("SELECT upload_status, parse_error FROM receipts WHERE id = 'r'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+        };
+        let (queued, _) = apply(&conn, Kind::Receipt, "r", None, Event::Enqueue, 2).unwrap();
+        assert_eq!(status().0, 4);
+        let (reading, _) = apply(&conn, Kind::Receipt, "r", Some(queued), Event::Start, 3).unwrap();
+        set_error(&conn, Kind::Receipt, "r", "every model failed").unwrap();
+        let reading = Record { last_error: Some("every model failed".into()), ..reading };
+        let (failed, _) = apply(&conn, Kind::Receipt, "r", Some(reading), Event::AllFailed { current: None }, 4).unwrap();
+        assert_eq!(failed.state, State::Failed);
+        assert_eq!(status(), (3, Some("every model failed".into())));
+        let (again, _) = apply(&conn, Kind::Receipt, "r", Some(failed), Event::Enqueue, 5).unwrap();
+        assert_eq!((again.last_error, status()), (None, (4, None)));
+    }
+
+    #[test]
+    fn a_receipt_from_before_the_machine_gets_the_state_its_columns_imply() {
+        let conn = conn();
+        conn.execute_batch(
+            "INSERT INTO receipts (id, local_path, upload_status, parsed, parsed_json, parse_error, confirmed_at, model_json, created_at, updated_at) VALUES
+               ('confirmed', '', 2, 1, '{}', NULL, 5, NULL, 1, 1),
+               ('parsing', '', 4, 0, NULL, NULL, NULL, NULL, 1, 1),
+               ('failed', '', 3, 0, NULL, 'boom', NULL, NULL, 1, 1),
+               ('good', '', 2, 1, '{\"ok\":1}', NULL, NULL, '{}', 1, 1),
+               ('poor', '', 2, 1, '{}', NULL, NULL, NULL, 1, 1),
+               ('phone', '', 1, 0, NULL, NULL, NULL, NULL, 1, 1);",
+        )
+        .unwrap();
+        let state = |id: &str| load_receipt(&conn, id, |json| json.contains("ok")).unwrap().map(|r| r.state);
+        assert_eq!(state("confirmed"), Some(State::Locked));
+        assert_eq!(state("parsing"), Some(State::Queued));
+        assert_eq!(state("failed"), Some(State::Failed));
+        assert_eq!(state("good"), Some(State::Settled));
+        assert_eq!(state("poor"), Some(State::NeedsReview));
+        assert_eq!(state("phone"), None);
+        assert_eq!(load_receipt(&conn, "good", |_| true).unwrap().unwrap().current_reading_id.as_deref(), Some("corrected"));
+    }
+
+    #[test]
+    fn a_statement_from_before_the_machine_starts_from_its_saved_reading() {
+        let conn = conn();
+        let record = load_statement(&conn, "h", || Some((r#"{"reading_id":"r1"}"#.into(), "abc".into(), false))).unwrap().unwrap();
+        assert_eq!(record.state, State::NeedsReview);
+        assert_eq!(record.current_reading_id.as_deref(), Some("r1"));
+        assert!(load_statement(&conn, "none", || None).unwrap().is_none());
+    }
+}

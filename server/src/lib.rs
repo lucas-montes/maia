@@ -23,6 +23,8 @@ pub mod receipt_links;
 pub mod receipt_ocr;
 pub mod receipt_readings;
 pub mod reading_queue;
+pub mod reads;
+pub mod statement_readings;
 pub mod seed;
 pub mod server;
 pub mod statements;
@@ -2594,6 +2596,106 @@ mod tests {
         assert_eq!(causes, [("escalate", "better"), ("resume", "local")], "both readings are kept, newest first");
         assert_eq!(readings[1].missing.as_ref().unwrap().missing_key, ["total"]);
         assert!(readings[0].missing.as_ref().unwrap().missing_key.is_empty());
+        let conn = pool.get().unwrap();
+        let row = crate::reads::load(&conn, crate::reads::Kind::Receipt, "r").unwrap().unwrap();
+        // Better than the first, but it still misses address, payment, number and VAT.
+        assert_eq!(row.state, crate::reads::State::NeedsReview);
+        assert_eq!(row.current_reading_id.as_deref(), Some(readings[0].id.as_str()), "the better reading is current");
+        // Confirming while a model reads it is refused.
+        conn.execute("UPDATE document_reads SET state = 'rereading' WHERE key = 'r'", []).unwrap();
+        let state = crate::AppState::new(crate::config::Config::new(dir.join("maia.db"), "k".into()), pool.clone());
+        let refused = crate::handlers::receipt_ocr::move_receipt(&state, &conn, "r", crate::reads::Event::Lock);
+        assert!(refused.unwrap_err().to_string().contains("being read"));
+        local.abort();
+        better.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A statement PDF: the local model's reading does not reconcile, so the
+    /// better model reads it too; both answers are kept, the one that adds up
+    /// is staged, and the user can stage the other one, or a merge, instead.
+    #[tokio::test]
+    async fn a_statement_keeps_every_model_reading_and_stages_the_chosen_one() {
+        let dir = std::env::temp_dir().join(format!("maia-test-statement-readings-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // pdftotext stands in: it prints the March 2023 fixture (726.86 → 2,350.47).
+        let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/statements/firstrade-2023-03.txt");
+        let script = dir.join("pdftotext");
+        std::fs::write(&script, format!("#!/bin/sh\ncat '{fixture}'\n")).unwrap();
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let pdf = dir.join("march.pdf");
+        std::fs::write(&pdf, b"%PDF-1.4 march").unwrap();
+
+        let missing = r#"{"transactions": []}"#;
+        let wire = |amount: f64| {
+            serde_json::json!({ "transactions": [{ "date": "2023-03-06", "action": "WIRE", "description": "Wire Funds Received", "credit": amount, "section": "funds" }] }).to_string()
+        };
+        let (local_url, _, local) = stub_openai(vec![(axum::http::StatusCode::OK, chat_reply(missing))]).await;
+        let (better_url, _, better) = stub_openai(vec![(axum::http::StatusCode::OK, chat_reply(&wire(1623.61)))]).await;
+        let mut config = crate::config::Config::new(dir.join("maia.db"), "test-key".to_string()).with_bind_addr("127.0.0.1:0");
+        config.pdftotext_bin = script.display().to_string();
+        config.statements.store = dir.join("store");
+        config.models = vec![openai_spec("local", local_url), openai_spec("better", better_url)];
+        config.tasks.statement_extraction = vec!["local".into()];
+        config.tasks.statement_extraction_better = vec!["better".into()];
+        let pool = crate::db::init_db(&config.db_path).unwrap();
+        let state = crate::AppState::new(config.clone(), pool.clone());
+
+        let docs = vec![crate::statements::RawDocument::file(crate::statements::DocumentKind::Pdf, std::fs::read(&pdf).unwrap(), pdf.clone())];
+        let staged = crate::statements::run_upload(crate::statements::SourceId::Firstrade, docs, &state).await.unwrap();
+        let id = staged[0].statement_id.clone();
+        let lines = || -> Vec<(f64, String)> {
+            let conn = pool.get().unwrap();
+            let mut stmt = conn.prepare("SELECT amount, status FROM bank_statement_lines WHERE statement_id = ?1 ORDER BY amount").unwrap();
+            stmt.query_map([&id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect()
+        };
+        assert_eq!(lines(), [(1623.61, "pending".to_string())], "the reading that adds up was staged");
+
+        let (port, server) = crate::server::start_test_server_with_config(config, pool.clone()).await;
+        let client = reqwest::Client::new();
+        let url = |path: &str| format!("http://127.0.0.1:{port}/statements/{id}{path}");
+        let get = || async {
+            client.get(url("/readings")).header("Authorization", "Bearer test-key").send().await.unwrap().json::<serde_json::Value>().await.unwrap()
+        };
+        let page = get().await;
+        let readings = page["readings"].as_array().unwrap();
+        let summary: Vec<(&str, &str, usize)> = readings
+            .iter()
+            .map(|r| (r["cause"].as_str().unwrap(), r["modelId"].as_str().unwrap(), r["checks"].as_array().unwrap().len()))
+            .collect();
+        assert_eq!(summary, [("escalate", "better", 0), ("import", "local", 1)], "{page}");
+        assert_eq!(page["current"], readings[0]["id"]);
+        assert_eq!(readings[1]["parsed"], serde_json::json!({ "transactions": [] }), "the model's own JSON is kept");
+        assert!(readings[1]["inputText"].as_str().unwrap().contains("TRANSACTION"), "and the text it was sent");
+        assert_eq!(page["header"]["closingCash"], 2350.47);
+        assert_eq!(page["state"], "settled");
+
+        let put = |body: serde_json::Value| {
+            let client = client.clone();
+            let to = url("/reading");
+            async move { client.put(to).header("Authorization", "Bearer test-key").json(&body).send().await.unwrap() }
+        };
+        let resp = put(serde_json::json!({ "readingId": readings[1]["id"] })).await;
+        assert_eq!(resp.status(), 200);
+        assert!(lines().is_empty(), "staged again from the local model's reading: {:?}", lines());
+        assert_eq!(get().await["current"], readings[1]["id"]);
+        assert_eq!(get().await["state"], "needs_review", "the local reading does not add up");
+
+        let merged = serde_json::from_str::<serde_json::Value>(&wire(1600.0)).unwrap()["transactions"].clone();
+        let resp = put(serde_json::json!({ "transactions": merged })).await;
+        let body: serde_json::Value = resp.json().await.unwrap();
+        assert!(body["warnings"][0].as_str().unwrap().contains("do not reconcile"), "{body}");
+        assert_eq!(lines(), [(1600.0, "pending".to_string())]);
+        assert_eq!(get().await["current"], "merged");
+        assert_eq!(get().await["state"], "needs_review", "a merge that does not add up needs review");
+
+        // While a model reads it, nothing else moves; a restart gives that read up.
+        pool.get().unwrap().execute("UPDATE document_reads SET state = 'rereading' WHERE kind = 'statement'", []).unwrap();
+        assert_eq!(put(serde_json::json!({ "readingId": readings[0]["id"] })).await.status(), 409);
+        assert_eq!(get().await["reading"], true);
+        crate::statements::firstrade_pdf::abandon_unfinished(&state);
+        assert_eq!(get().await["state"], "needs_review", "it keeps the merge it had");
+        server.abort();
         local.abort();
         better.abort();
         let _ = std::fs::remove_dir_all(&dir);

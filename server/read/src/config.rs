@@ -180,6 +180,7 @@ pub enum Task {
     ReceiptOcrBetter,
     ReceiptMatching,
     StatementExtraction,
+    StatementExtractionBetter,
 }
 
 /// Which saved models serve which task, in fallback order.
@@ -191,6 +192,8 @@ pub struct ModelTasks {
     pub statement_extraction: Vec<String>,
     /// Read a receipt again with these when the first reading misses too much.
     pub receipt_ocr_better: Vec<String>,
+    /// Read a statement again with these when its reading does not reconcile.
+    pub statement_extraction_better: Vec<String>,
 }
 
 /// Trading 212 feed.
@@ -485,6 +488,7 @@ impl Config {
             Task::ReceiptOcrBetter => (&self.tasks.receipt_ocr_better, true),
             Task::ReceiptMatching => (&self.tasks.receipt_matching, false),
             Task::StatementExtraction => (&self.tasks.statement_extraction, false),
+            Task::StatementExtractionBetter => (&self.tasks.statement_extraction_better, false),
         };
         set.chain(ids, vision)
     }

@@ -4,7 +4,7 @@ import { el, escapeHtml, formatEpoch } from "../../lib/dom";
 import { guardForm, mayLeave } from "../../lib/leave";
 import { toast } from "../../lib/overlay";
 import { changed, chosenSum, compare, describe, droppedLines, merged, type Column, type Comparison, type Group } from "../../lib/receiptCompare";
-import { attemptSummary, betterModelOffer, effectSentence, failedChecks, missingSentence, openTarget, otherReadings, recommendationSentence, splitEffects } from "../../lib/receiptPage";
+import { attemptSummary, betterModelOffer, effectSentence, failedChecks, missingSentence, openTarget, otherReadings, readingNote, recommendationSentence, splitEffects } from "../../lib/receiptPage";
 import { addressLine, readReading, type Reading } from "../../lib/receiptReading";
 import { changesMade, decidedBy, receiptSteps } from "../../lib/receiptSteps";
 import { ingredientsAtom } from "../../lib/stores";
@@ -89,7 +89,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     slot("notes").innerHTML = [
       failure ? problem(failure) : "",
       offline ? problem(`Only what was read is shown, and nothing can be changed: ${offline}`) : "",
-      receipt?.uploadStatus === 4 && page?.readings?.[0]?.cause === "escalate" ? notice("<span>A better model is reading it again; both readings are kept.</span>") : "",
+      readingNote(page?.readState?.state, page?.readState?.requestedModel ?? null) ? notice(`<span>${escapeHtml(readingNote(page?.readState?.state, page?.readState?.requestedModel ?? null))}</span>`) : "",
       missing ? notice(`<span>${escapeHtml(missing)}</span>`) : "",
       checks.length ? notice(`<span>${checks.map(escapeHtml).join("<br>")}</span>`) : "",
       proposals ? notice(`<span>Proposals from ${escapeHtml(proposedBy)}. Nothing changes until you accept one.</span>`) : "",

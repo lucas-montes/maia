@@ -77,6 +77,7 @@ fn effective(cfg: &Config) -> Value {
             "receiptOcrBetter": cfg.tasks.receipt_ocr_better,
             "receiptMatching": cfg.tasks.receipt_matching,
             "statementExtraction": cfg.tasks.statement_extraction,
+            "statementExtractionBetter": cfg.tasks.statement_extraction_better,
         },
         "receiptOcr": {
             "escalate": cfg.receipt_reading.escalate.as_str(),

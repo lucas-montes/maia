@@ -83,6 +83,7 @@
         receipt_ocr_better = cfg.tasks.receiptOcrBetter;
         receipt_matching = cfg.tasks.receiptMatching;
         statement_extraction = cfg.tasks.statementExtraction;
+        statement_extraction_better = cfg.tasks.statementExtractionBetter;
       };
       # A reading that misses too much is read again by tasks.receiptOcrBetter.
       receipt_ocr = {
@@ -363,6 +364,7 @@ in {
       receiptOcrBetter = task "reading a receipt again when the first reading misses too much (vision models only)";
       receiptMatching = task "proposing receipt store, transaction and line matches";
       statementExtraction = task "reading activity out of statement PDFs";
+      statementExtractionBetter = task "reading a statement PDF again when its reading does not reconcile";
     };
 
     receiptOcr = {
@@ -482,6 +484,7 @@ in {
         "tasks.receiptOcrBetter" = cfg.tasks.receiptOcrBetter;
         "tasks.receiptMatching" = cfg.tasks.receiptMatching;
         "tasks.statementExtraction" = cfg.tasks.statementExtraction;
+        "tasks.statementExtractionBetter" = cfg.tasks.statementExtractionBetter;
       };
       unknown = lib.concatLists (lib.mapAttrsToList (task: ids:
         map (id: "${task} names `${id}`, which is not in services.maia.models")

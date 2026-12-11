@@ -103,6 +103,7 @@ fn tasks_of(state: &AppState, id: &str) -> Vec<&'static str> {
         ("receiptOcrBetter", &tasks.receipt_ocr_better),
         ("receiptMatching", &tasks.receipt_matching),
         ("statementExtraction", &tasks.statement_extraction),
+        ("statementExtractionBetter", &tasks.statement_extraction_better),
     ]
     .into_iter()
     .filter(|(_, ids)| ids.iter().any(|i| i == id))

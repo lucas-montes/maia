@@ -455,8 +455,13 @@
   .rv-compare th:first-child {
     width: 7.5rem;
   }
-  .rv-compare td {
+  .rv-compare td,
+  .rv-compare th {
     vertical-align: top;
+  }
+  .rv-compare thead th {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .rv-cell {
     display: block;

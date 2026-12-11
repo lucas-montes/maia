@@ -9,6 +9,9 @@ import { listState } from "../../ui/listState";
 import { button, emptyList, errorText, notice, path, problem, type ButtonSpec } from "../../ui/parts";
 import { pickOne } from "../../ui/picker";
 import { afterThis, headHtml, jsonHtml, placeIn, rememberedView, rememberView, stepsHtml, switchHtml } from "../../ui/review";
+import type { StatementReadings } from "../../lib/api";
+import { cash, cell, columnsOf, compare, describe as rowWords, merged, pickColumn, wholeColumn, type Comparison } from "../../lib/statementCompare";
+import { readingNote } from "../../lib/receiptPage";
 import { loadAccounts, loadFile, loadFiles, waitingKeys, type Account } from "./data";
 
 const VIEWS: [string, string][] = [["entries", "Entries"], ["json", "Raw JSON"], ["both", "Both"]];
@@ -44,6 +47,9 @@ export function mountStatementDetail(root: HTMLElement, key: string): () => void
   let failure = "";
   let closed = false;
   let look = rememberedView("statement", VIEWS.map(([v]) => v), "entries");
+  /** The PDF's readings, side by side, while that view is open. */
+  let readings: { statementId: string; data: StatementReadings; cmp: Comparison } | null = null;
+  let readingsTimer = 0;
 
   const view = el(`
     <div class="rv-page st-page">
@@ -77,7 +83,7 @@ export function mountStatementDetail(root: HTMLElement, key: string): () => void
     if (look !== "entries" && !slot("json").childElementCount) slot("json").innerHTML = jsonHtml({ statements: details.map((d) => ({ ...d.statement, lines: d.lines, matches: d.matches })) });
     const doc = slot("doc");
     const top = doc.scrollTop;
-    doc.innerHTML = tableHtml();
+    doc.innerHTML = readings ? readingsHtml(readings.data, readings.cmp) : tableHtml();
     doc.scrollTop = top;
     doc.querySelectorAll<HTMLInputElement>("[data-some]").forEach((box) => (box.indeterminate = true));
     restore(focus);
@@ -107,7 +113,11 @@ export function mountStatementDetail(root: HTMLElement, key: string): () => void
     const waiting = waitingKeys();
     const onward = waiting.includes(key) && afterThis(key, waiting) !== null;
     // Nothing to book when every ticked entry is blocked: importing would only fail again.
-    const main: ButtonSpec[] = ignored || !selectable().size ? [] : [{ label: `Import ${making}${onward ? " and next" : ""}`, kind: "main", action: "import", disabled: !n || making === 0 || !!busy || previewing }];
+    const main: ButtonSpec[] = readings
+      ? [{ label: "Back to entries", action: "readings" }, { label: "Stage this", kind: "main", action: "stage-reading", disabled: !!busy || readings.data.reading || !readings.cmp.columns.length }]
+      : ignored || !selectable().size
+        ? []
+        : [{ label: `Import ${making}${onward ? " and next" : ""}`, kind: "main", action: "import", disabled: !n || making === 0 || !!busy || previewing }];
     const first = details?.[0]?.statement;
     return headHtml({
       list: "Statements",
@@ -126,6 +136,7 @@ export function mountStatementDetail(root: HTMLElement, key: string): () => void
               { label: "Skip ticked", action: "skip", disabled: !n },
             ]
           : []),
+        ...(pdfStatement() ? [{ label: "Readings", action: "readings", ...(readings ? { data: { on: "true" } } : {}) }] : []),
         ...(ignored ? [] : [{ label: "Ignore file", action: "ignore" }]),
         { label: "Delete", kind: "danger" as const, action: "delete" },
       ],
@@ -266,6 +277,84 @@ export function mountStatementDetail(root: HTMLElement, key: string): () => void
     });
     return `<table class="rv-lines st-entries"><thead><tr><th><span class="sr-only">Import</span></th><th>Date</th><th>Entry</th><th class="ui-number">Amount</th><th>Type and category</th><th class="st-now">Now</th></tr></thead>${rows.join("")}</table>
       ${all.some((d) => d.lines.some(isUnbookableTrade)) ? `<p class="ui-note">Trades with nothing to book were read before trades kept their details, or moved no cash.</p>` : ""}`;
+  };
+
+  // ---- Readings ----
+
+  /** The statement read from a PDF, the only kind with readings. */
+  const pdfStatement = (): string | null =>
+    live().find((d) => d.statement.source === "firstrade" && (d.statement.parsed as { format?: string } | null)?.format === "pdf")?.statement.id ?? null;
+
+  const usd = (n: number): string => `${n < 0 ? "−" : ""}$${Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+  const pickCell = (label: string, picked: boolean, data: Record<string, string>): string =>
+    `<button type="button" class="rv-cell" aria-pressed="${picked}"${Object.entries(data)
+      .map(([k, v]) => ` data-${k}="${escapeHtml(v)}"`)
+      .join("")}>${escapeHtml(label)}</button>`;
+
+  const readingsHtml = (data: StatementReadings, cmp: Comparison): string => {
+    const failed = data.readings.filter((r) => r.outcome !== "ok");
+    const models = data.models.map((m) => button({ label: `Read with ${m.id}${m.available ? "" : " (resting)"}`, action: "read-with", data: { model: m.id }, disabled: data.reading || !!busy }));
+    const intro = `<p class="rv-quiet">Each model's answer is kept. Pick a whole reading at the top of its column, or row by row; "Stage this" stages the statement again from what you picked. Entries already imported or skipped stay as they are.</p>
+      <div class="ui-actions">${models.join("")}${data.reading ? `<small>${escapeHtml(readingNote(data.state, null) || "A model is reading it.")}</small>` : ""}</div>
+      ${data.state === "needs_review" ? notice("<span>The reading it is staged from does not add up. Read it with another model, or pick rows from the readings below.</span>") : ""}
+      ${data.lastError ? problem(`The last read failed: ${data.lastError}`) : ""}`;
+    if (!cmp.columns.length) return `${intro}${emptyList("No reading yet", "Read it with one of the models above.")}${failedHtml(failed)}`;
+    const h = data.header;
+    const { moved, off } = cash(cmp, h?.openingCash ?? null, h?.closingCash ?? null);
+    const whole = wholeColumn(cmp);
+    const head = cmp.columns
+      .map((c, col) => {
+        const verdict = c.checks.length ? `<small class="ui-state-waiting">${escapeHtml(c.checks.join(" · "))}</small>` : `<small class="ui-state-done">Adds up</small>`;
+        return `<th>${escapeHtml(c.label)}<br><small class="rv-quiet">${escapeHtml(c.note)}</small><br>${verdict}<br>${pickCell(whole === col ? "All of this one" : "Use all of this one", whole === col, { action: "pick-column", col: String(col) })}</th>`;
+      })
+      .join("");
+    const body = cmp.rows
+      .map((row, i) => {
+        const cells = cmp.columns
+          .map((_, col) => {
+            const r = cell(cmp, row, col);
+            return `<td>${r ? pickCell(rowWords(r), row.pick === col, { action: "pick-row", row: String(i), col: String(col) }) : `<span class="rv-quiet">—</span>`}</td>`;
+          })
+          .join("");
+        return `<tr class="${row.same ? "" : "rv-differs"}"><th>${i + 1}</th>${cells}<td>${pickCell("Leave out", row.pick === null, { action: "pick-row", row: String(i), col: "" })}</td></tr>`;
+      })
+      .join("");
+    const sum =
+      off === null
+        ? `Rows kept move ${usd(moved)}.`
+        : `${usd(h!.openingCash!)} ${moved < 0 ? "−" : "+"} ${usd(Math.abs(moved))} = ${usd(h!.openingCash! + moved)}, against ${usd(h!.closingCash!)} at the end: ${off === 0 ? "it adds up" : `off by ${usd(off)}`}.`;
+    const answers = cmp.columns
+      .map((c) => `<details><summary>${escapeHtml(c.label)}: its answer</summary><pre class="rv-json">${escapeHtml(c.rawText ?? "")}</pre></details>`)
+      .join("");
+    const sent = cmp.columns.find((c) => c.inputText)?.inputText;
+    return `${intro}
+      <section><h2>Rows</h2><table class="rv-lines rv-compare"><thead><tr><th></th>${head}<th><span class="sr-only">Leave out</span></th></tr></thead><tbody>${body}</tbody></table>
+      <p class="rv-sum" aria-live="polite">${escapeHtml(sum)}</p></section>
+      <section><h2>What each model returned</h2>${answers}${sent ? `<details><summary>The page text they were sent</summary><pre class="rv-json">${escapeHtml(sent)}</pre></details>` : ""}</section>
+      ${failedHtml(failed)}`;
+  };
+
+  const failedHtml = (failed: StatementReadings["readings"]): string =>
+    failed.length
+      ? `<section><h2>Calls that gave no reading</h2><ul>${failed.map((r) => `<li><small>${escapeHtml(`${r.modelId} (${r.model}): ${r.outcome.replace(/_/g, " ")}${r.error ? `, ${r.error}` : ""}`)}</small></li>`).join("")}</ul></section>`
+      : "";
+
+  const loadReadings = async (statementId: string): Promise<void> => {
+    const data = ok(await api.statementReadings(statementId));
+    if (!data || closed) return;
+    const columns = columnsOf(data.readings, data.current, (ms) => new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }));
+    // A redraw while reading keeps the picks when the readings did not change.
+    const same = readings && readings.cmp.columns.map((c) => c.id).join() === columns.map((c) => c.id).join();
+    readings = { statementId, data, cmp: same ? readings!.cmp : compare(columns) };
+    window.clearTimeout(readingsTimer);
+    if (data.reading)
+      readingsTimer = window.setTimeout(async () => {
+        await loadReadings(statementId).catch(() => {});
+        // Done reading: the entries may have been staged again from its answer.
+        if (readings && !readings.data.reading) await load();
+      }, 3000);
+    render();
   };
 
   // ---- Focus across redraws ----
@@ -427,6 +516,52 @@ export function mountStatementDetail(root: HTMLElement, key: string): () => void
       rememberView("statement", look);
       render();
     },
+    readings: async () => {
+      if (readings) {
+        readings = null;
+        window.clearTimeout(readingsTimer);
+        return render();
+      }
+      const id = pdfStatement();
+      if (id) await during("Loading the readings", async () => (await loadReadings(id), false));
+    },
+    "read-with": async (d) => {
+      if (!readings) return;
+      const { statementId } = readings;
+      const sent = await during(`Sending it to ${d.model}`, async () => {
+        ok(await api.readStatementAgain(statementId, d.model));
+        return true;
+      });
+      if (sent) {
+        toast(`${d.model} is reading it; its answer shows up here`, "ok");
+        await loadReadings(statementId);
+      }
+    },
+    "pick-row": (d) => {
+      const row = readings?.cmp.rows[Number(d.row)];
+      if (row) row.pick = d.col === "" ? null : Number(d.col);
+      render();
+    },
+    "pick-column": (d) => {
+      if (readings) pickColumn(readings.cmp, Number(d.col));
+      render();
+    },
+    "stage-reading": async () => {
+      if (!readings) return;
+      const { statementId, cmp } = readings;
+      const whole = wholeColumn(cmp);
+      const choice = whole === null ? { transactions: merged(cmp) } : { readingId: cmp.columns[whole].id };
+      let warnings: string[] = [];
+      const done = await during("Staging it again", async () => {
+        warnings = ok(await api.chooseStatementReading(statementId, choice))?.warnings ?? [];
+        return true;
+      });
+      if (!done) return;
+      toast(warnings.length ? `Staged again; ${warnings.length} thing${warnings.length === 1 ? "" : "s"} still do not add up` : "Staged again; it adds up", warnings.length ? "err" : "ok");
+      readings = null;
+      await loadFiles().catch(() => {});
+      await load();
+    },
     import: () => run("import"),
     skip: () => run("skip"),
     "tick-all": () => {
@@ -510,5 +645,6 @@ export function mountStatementDetail(root: HTMLElement, key: string): () => void
   return () => {
     closed = true;
     window.clearTimeout(timer);
+    window.clearTimeout(readingsTimer);
   };
 }

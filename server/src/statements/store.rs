@@ -69,7 +69,21 @@ pub fn stored_trade(metadata_json: Option<&str>) -> Option<TradeDetails> {
 ///   stored as `duplicate`, visible but not importable. A discarded
 ///   (`deleted_at`) or ignored statement claims nothing, so its lines stage as
 ///   `pending` and stay importable.
+/// How [`save_statement_as`] treats bytes it has staged before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Staging {
+    /// The rules above: the same bytes are a no-op.
+    Normal,
+    /// Read them again whatever they are: the reading they are staged from
+    /// changed (a statement PDF whose reading the user chose).
+    ReadAgain,
+}
+
 pub fn save_statement(tx: &Transaction<'_>, draft: StatementDraft) -> anyhow::Result<SaveOutcome> {
+    save_statement_as(tx, draft, Staging::Normal)
+}
+
+pub fn save_statement_as(tx: &Transaction<'_>, draft: StatementDraft, staging: Staging) -> anyhow::Result<SaveOutcome> {
     let now = db::server_time_ms();
     let parsed_json = serde_json::to_string(&draft.parsed).unwrap_or_else(|_| "null".into());
     let warnings_json = serde_json::to_string(&draft.warnings).unwrap_or_else(|_| "[]".into());
@@ -93,7 +107,7 @@ pub fn save_statement(tx: &Transaction<'_>, draft: StatementDraft) -> anyhow::Re
     // because a duplicate verdict rests on another statement still being
     // alive.
     let already_ingested = match &existing {
-        Some((id, hash, false)) if hash == &draft.source_hash => {
+        Some((id, hash, false)) if hash == &draft.source_hash && staging == Staging::Normal => {
             has_user_entry(tx, id)? && !has_trade_without_details(tx, id)?
         }
         _ => false,

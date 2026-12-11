@@ -662,6 +662,21 @@ impl ModelChain {
         .await
     }
 
+    /// [`ModelChain::generate_json`] for work nobody waits on, such as reading
+    /// a statement: a short rate limit is waited out and the same model asked
+    /// once more, as when reading an image.
+    pub async fn generate_json_waiting(
+        &self,
+        system: &str,
+        prompt: &str,
+        schema: &serde_json::Value,
+    ) -> Result<Generated<serde_json::Value>, ChainError> {
+        self.run(MAX_WAIT, &|_, _| {}, |model| {
+            model.ask_text(system.to_string(), prompt.to_string(), schema.clone())
+        })
+        .await
+    }
+
     /// The models in the order they are asked now: those ready in list order,
     /// then those cooling down, soonest back first, then those disabled.
     fn order(&self) -> Vec<&Model> {

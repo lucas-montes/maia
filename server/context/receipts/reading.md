@@ -9,9 +9,9 @@ full, with stores, lines and endpoints, are in [matching.md](matching.md).
 
 | # | Step | Uses a model? | Code |
 |---|---|---|---|
-| 1 | The picture is uploaded and stored, and the row is set to `parsing` (`202`) | no | `handlers/receipt_ocr.rs` `upload_receipt_picture` |
-| 2 | A background job reads the picture into a `ParsedReceipt` | **yes**, task `receipt_ocr` | `run_ocr`, `ai/src/model.rs` `ModelChain` |
-| 3 | If that reading misses too much, the same job reads it again with the better models and keeps the more complete reading | **yes**, task `receipt_ocr_better` | `run_ocr` → `keep_better`, `src/receipt_completeness.rs` |
+| 1 | The picture is uploaded and stored, and the receipt is queued (`Enqueue`; `202`) | no | `handlers/receipt_ocr.rs` `upload_receipt_picture` |
+| 2 | A background job reads the picture into a `ParsedReceipt` | **yes**, task `receipt_ocr` | `run_job`, `ai/src/model.rs` `ModelChain` |
+| 3 | If that reading misses too much, the same job reads it again with the better models and keeps the more complete reading | **yes**, task `receipt_ocr_better` | `run_job` → `answered`, `src/receipt_completeness.rs` |
 | 4 | Rules find the store, then the transaction, then price the lines | no | `matching/mod.rs` `run` |
 | 5 | Step 4 runs again for every read receipt after each statement import | no | `handlers/statements.rs` → `matching::run_all` |
 | 6 | "Improve with AI", on demand: proposals for what is still open | **yes**, task `receipt_matching` | `matching/assist.rs` |
@@ -23,8 +23,10 @@ makes proposals the user has to accept.
 **The queue.** Uploads are accepted at once. Up to 16 receipts are worked on at
 a time (`AppState::ocr_slots`), which only bounds the pictures held in memory;
 how many calls go to each model is that model's own limit (below). The picture
-is read from disk when its turn comes. At startup, receipts still on `parsing`
-are queued again (`resume_unfinished`), because their jobs died with the last
+is read from disk when its turn comes. Every step is a move of the reading state
+machine ([../reading-state-machine.md](../reading-state-machine.md)). At startup,
+receipts in a busy state are read again from the start (`resume_unfinished`,
+`Restart`), because their jobs died with the last
 process. `reading_queue.rs` keeps the order in memory, with the model each
 receipt waits for or is being read by, so the desktop list can show "By local"
 or "Waiting for gemini-pro" (`GET /receipt-pictures/progress`: `reading[].model`,
@@ -109,7 +111,7 @@ missing or the count reaches `services.maia.receiptOcr.minMissing` (default 3).
 
 | Mode | Behaviour |
 |---|---|
-| `auto` (default) | the reading job saves the first reading, runs matching, sets the receipt back to `parsing` and reads it with `receiptOcrBetter` |
+| `auto` (default) | the reading job saves the first reading, runs matching, and the machine escalates: the same job reads it with `receiptOcrBetter` |
 | `button` | only from the receipt page, "Read with …" |
 | `off` | never; the button is hidden |
 
@@ -117,11 +119,14 @@ missing or the count reaches `services.maia.receiptOcr.minMissing` (default 3).
 else the `receiptOcrBetter` list (`202`; `409` while it is being read or once it
 is confirmed). Its rows have `cause = 'escalate'`.
 
-**Which reading is current** (`keep_better`): the new one, only when it misses
-fewer key fields, or as many and fewer things in all, and the current reading is
-neither corrected by the user nor confirmed. Otherwise the current one stays.
-Both stay in `receipt_readings` either way. If every better model fails, the
-reading the receipt had stays and the receipt is not marked as an error.
+**Which reading is current** (`answered`, `machine::keeps`): a first reading
+always; a later one (escalating, or read with a chosen model) only when it misses
+fewer key fields, or as many and fewer things in all, and never over a
+correction. A confirmed receipt is Locked and is not read at all. Both stay in
+`receipt_readings` either way; `document_reads.current_reading_id` names the
+current one (`corrected` after a correction). If every better model fails, the
+reading the receipt had stays and the machine rests on it (Settled or
+NeedsReview), not Failed.
 
 ## Comparing readings
 
@@ -154,6 +159,7 @@ lines a merge leaves out before saving.
 | the last failure, naming every model tried | `receipts.parse_error` |
 | every attempt, with the raw answer, timing, tokens and what it missed | `receipt_readings`, since migration v21 (`missing_json` since v27) |
 | each model's cool-down | `model_health`, since migration v27 |
+| where reading it stands, and which reading is current | `document_reads` (kind `receipt`), since migration v28; `upload_status` and `parse_error` follow it |
 | who decided the store and the link | `receipts.store_source`, `receipts.link_source`: `auto`, `ai` or `manual` |
 | each change the receipt made | `receipt_effects`, with `before`/`after`, `source`, and `model` for an accepted AI proposal |
 | pairs the user undid | `receipt_rejections` |

@@ -25,8 +25,15 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::matching::{ApiError, error, internal};
-use super::receipt_ocr::{UPLOAD_STATUS_PARSING, db_dir, picture_dir};
-use crate::{db, server::AppState};
+use super::receipt_ocr::{db_dir, move_receipt, passes, picture_dir, record};
+use crate::{db, reads, server::AppState};
+
+fn moved(e: reads::MoveError) -> ApiError {
+    match e {
+        reads::MoveError::Refused(r) => conflict(&r.to_string()),
+        reads::MoveError::Db(e) => internal(e),
+    }
+}
 
 /// What is worth keeping beside the picture if the database is lost.
 #[derive(Serialize)]
@@ -46,7 +53,6 @@ struct Manifest<'a> {
 struct Row {
     remote_path: Option<String>,
     archived_path: Option<String>,
-    upload_status: i64,
     parsed: bool,
     parsed_json: Option<String>,
     parsed_model: Option<String>,
@@ -57,7 +63,7 @@ struct Row {
 
 fn load(conn: &Connection, id: &str) -> Result<Row, ApiError> {
     conn.query_row(
-        "SELECT r.remote_path, r.archived_path, r.upload_status, r.parsed, r.parsed_json, r.parsed_model,
+        "SELECT r.remote_path, r.archived_path, r.parsed, r.parsed_json, r.parsed_model,
                 r.transaction_id, s.name, r.confirmed_at
            FROM receipts r LEFT JOIN stores s ON s.id = r.store_id
           WHERE r.id = ?1 AND r.deleted_at IS NULL",
@@ -66,13 +72,12 @@ fn load(conn: &Connection, id: &str) -> Result<Row, ApiError> {
             Ok(Row {
                 remote_path: r.get(0)?,
                 archived_path: r.get(1)?,
-                upload_status: r.get(2)?,
-                parsed: r.get(3)?,
-                parsed_json: r.get(4)?,
-                parsed_model: r.get(5)?,
-                transaction_id: r.get(6)?,
-                store: r.get(7)?,
-                confirmed_at: r.get(8)?,
+                parsed: r.get(2)?,
+                parsed_json: r.get(3)?,
+                parsed_model: r.get(4)?,
+                transaction_id: r.get(5)?,
+                store: r.get(6)?,
+                confirmed_at: r.get(7)?,
             })
         },
     )
@@ -95,12 +100,12 @@ pub async fn confirm_receipt(
     if row.confirmed_at.is_some() {
         return Err(conflict("the receipt is already confirmed"));
     }
-    if row.upload_status == UPLOAD_STATUS_PARSING {
-        return Err(conflict("the receipt is being read; confirm it once that is done"));
-    }
     if !row.parsed {
         return Err(conflict("the receipt has not been read yet"));
     }
+    // Asked first, so a refused confirmation files nothing away.
+    let from = record(&state, &conn, &id).map_err(internal)?;
+    reads::machine::transition(from.map(|r| r.state), reads::Event::Lock).map_err(|r| conflict(&r.to_string()))?;
 
     let now = db::server_time_ms();
     let filed = match row.archived_path {
@@ -108,15 +113,24 @@ pub async fn confirm_receipt(
         None => file_away(&state, &id, &row, now)?,
     };
     let folder = filed.as_ref().map(|f| f.folder.to_string_lossy().to_string());
-    // The conditions again: a re-read may have started since the row was read.
-    let updated = conn.execute(
+    // The move and the row together: a re-read may have started since.
+    let tx = conn.unchecked_transaction().map_err(internal)?;
+    let locked = move_receipt(&state, &tx, &id, reads::Event::Lock).map_err(moved);
+    let updated = tx.execute(
         "UPDATE receipts SET confirmed_at = ?1, updated_at = ?1,
                 archived_path = COALESCE(?2, archived_path),
                 archived_at = CASE WHEN ?2 IS NULL THEN archived_at ELSE ?1 END
-          WHERE id = ?3 AND confirmed_at IS NULL AND upload_status <> ?4 AND deleted_at IS NULL",
-        params![now, folder, id, UPLOAD_STATUS_PARSING],
+          WHERE id = ?3 AND confirmed_at IS NULL AND deleted_at IS NULL",
+        params![now, folder, id],
     );
-    if !matches!(updated, Ok(1)) {
+    let done = locked.is_ok() && matches!(updated, Ok(1)) && tx.commit().is_ok();
+    if !done {
+        if let Err(e) = locked {
+            if let Some(filed) = filed {
+                filed.put_back();
+            }
+            return Err(e);
+        }
         if let Some(filed) = filed {
             filed.put_back();
         }
@@ -204,18 +218,25 @@ pub async fn reopen_receipt(
     let now = db::server_time_ms();
     // A picture missing from the archive leaves the archive columns as they
     // are, so the row still says where it was.
-    let updated = conn.execute(
-        "UPDATE receipts SET confirmed_at = NULL, updated_at = ?1,
-                archived_path = CASE WHEN ?2 THEN NULL ELSE archived_path END,
-                archived_at = CASE WHEN ?2 THEN NULL ELSE archived_at END
-          WHERE id = ?3",
-        params![now, moved.is_some(), id],
-    );
-    if let Err(e) = updated {
+    let reopened = || -> Result<(), ApiError> {
+        let tx = conn.unchecked_transaction().map_err(internal)?;
+        tx.execute(
+            "UPDATE receipts SET confirmed_at = NULL, updated_at = ?1,
+                    archived_path = CASE WHEN ?2 THEN NULL ELSE archived_path END,
+                    archived_at = CASE WHEN ?2 THEN NULL ELSE archived_at END
+              WHERE id = ?3",
+            params![now, moved.is_some(), id],
+        )
+        .map_err(internal)?;
+        let current = row.parsed_json.as_deref().is_some_and(|json| passes(&state, json));
+        move_receipt(&state, &tx, &id, reads::Event::Unlock { passes: current }).map_err(self::moved)?;
+        tx.commit().map_err(internal)
+    };
+    if let Err(e) = reopened() {
         if let Some((from, to)) = moved {
             let _ = std::fs::rename(to, from);
         }
-        return Err(internal(e));
+        return Err(e);
     }
     if let Some(folder) = moved.as_ref().and_then(|(from, _)| from.parent()) {
         clear(folder);

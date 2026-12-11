@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ReadingAttempt, MatchingPage, ReceiptEffect } from "./api";
-import { attemptSummary, beforeConfirming, betterModelOffer, deletionChoices, failedChecks, folderLeftovers, effectSentence, missingSentence, openItems, openTarget, otherReadings, recommendationSentence, splitEffects } from "./receiptPage";
+import { attemptSummary, beforeConfirming, betterModelOffer, deletionChoices, failedChecks, folderLeftovers, effectSentence, missingSentence, openItems, openTarget, otherReadings, readingNote, recommendationSentence, splitEffects } from "./receiptPage";
 
 function effect(over: Partial<ReceiptEffect>): ReceiptEffect {
   return {
@@ -180,5 +180,14 @@ describe("a reading that misses things", () => {
     expect(otherReadings(page({ readings: [ok, failed] }))).toBe(false);
     expect(otherReadings(page({ readings: [ok, ok] }))).toBe(true);
     expect(otherReadings(page({ readings: [ok], corrected: true }))).toBe(true);
+  });
+});
+
+describe("what a model is doing", () => {
+  test("follows the server's state", () => {
+    expect(readingNote("escalating", null)).toMatch(/better model is reading it too/);
+    expect(readingNote("rereading", "gemini-pro")).toBe("gemini-pro is reading it again. Both readings are kept.");
+    expect(readingNote("queued", null)).toBe("Waiting for its turn to be read.");
+    for (const resting of ["settled", "needs_review", "failed", "locked", null, undefined] as const) expect(readingNote(resting, null)).toBe("");
   });
 });

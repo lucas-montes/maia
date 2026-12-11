@@ -118,20 +118,22 @@ function fit(group: Group, a: Raw, b: Raw): number {
 
 const sameRow = (a: Raw | undefined, b: Raw | undefined): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
-/** Pairs one group's rows across the columns, the base's order first. A row
- *  only another reading has goes after the row its predecessor is in. */
-export function pair(columns: Column[], group: Group): PairRow[] {
-  const n = columns.length;
-  const rows: (number | null)[][] = list(columns[0]?.raw ?? {}, group).map((_, i) => [i, ...Array(n - 1).fill(null)]);
+/** Pairs rows across lists, the first list's order first: each row of the
+ *  result holds, per list, the index of its row there or null. A row only a
+ *  later list has goes after the row its predecessor is in. [fit] scores two
+ *  rows; 0 is not a pair. Best pairs are taken first, so a strong match is
+ *  not taken by a weak one. */
+export function pairRows<T>(lists: T[][], fit: (a: T, b: T) => number): (number | null)[][] {
+  const n = lists.length;
+  const rows: (number | null)[][] = (lists[0] ?? []).map((_, i) => [i, ...Array(n - 1).fill(null)]);
   for (let c = 1; c < n; c++) {
-    const mine = list(columns[c].raw, group);
-    // Best pairs first, so a strong match is not taken by a weak one.
+    const mine = lists[c];
     const options: { score: number; row: number; line: number }[] = [];
     rows.forEach((cells, row) => {
       for (let line = 0; line < mine.length; line++) {
         let best = 0;
         cells.forEach((at, col) => {
-          if (at !== null && col < c) best = Math.max(best, fit(group, list(columns[col].raw, group)[at], mine[line]));
+          if (at !== null && col < c) best = Math.max(best, fit(lists[col][at], mine[line]));
         });
         if (best > 0) options.push({ score: best - Math.abs(row - line) * 0.001, row, line });
       }
@@ -151,6 +153,15 @@ export function pair(columns: Column[], group: Group): PairRow[] {
       rows.splice(line === 0 ? 0 : previous < 0 ? rows.length : previous + 1, 0, row);
     }
   }
+  return rows;
+}
+
+/** Pairs one group's rows across the columns, the base's order first. */
+export function pair(columns: Column[], group: Group): PairRow[] {
+  const rows = pairRows(
+    columns.map((c) => list(c.raw, group)),
+    (a, b) => fit(group, a, b),
+  );
   return rows.map((cells) => {
     const present = cells.map((at, col) => (at === null ? undefined : list(columns[col].raw, group)[at]));
     const first = present.find((x) => x !== undefined);

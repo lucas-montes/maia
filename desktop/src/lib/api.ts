@@ -502,7 +502,7 @@ export interface ModelSettings {
   requestsPerMinute?: number | null;
 }
 
-export type TaskName = "receiptOcr" | "receiptOcrBetter" | "receiptMatching" | "statementExtraction";
+export type TaskName = "receiptOcr" | "receiptOcrBetter" | "receiptMatching" | "statementExtraction" | "statementExtractionBetter";
 
 /** The running non-secret settings, in the module's option vocabulary. They
  *  are set in the NixOS configuration, never from the app. */
@@ -1012,6 +1012,26 @@ export const api = {
   /** One action on a receipt's page or a store, answered by the server. */
   matchingRequest: <T = MatchingPage>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown) =>
     invoke<Envelope<T>>("matching_request", { method, path, body: body ?? null }),
+
+  /** Every model's reading of a statement PDF, and which one it is staged from. */
+  statementReadings: (id: string) =>
+    invoke<Envelope<StatementReadings>>("matching_request", { method: "GET", path: `/statements/${encodeURIComponent(id)}/readings`, body: null }),
+
+  /** Reads a statement PDF again with [model], else the better list; the answer lands later. */
+  readStatementAgain: (id: string, model?: string) =>
+    invoke<Envelope<{ statementId: string; reading: boolean }>>("matching_request", {
+      method: "POST",
+      path: `/statements/${encodeURIComponent(id)}/read`,
+      body: model ? { model } : {},
+    }),
+
+  /** Stages a statement again from one reading, or from merged rows. */
+  chooseStatementReading: (id: string, choice: { readingId: string } | { transactions: unknown[] }) =>
+    invoke<Envelope<{ statementId: string; warnings: string[]; staged: number }>>("matching_request", {
+      method: "PUT",
+      path: `/statements/${encodeURIComponent(id)}/reading`,
+      body: choice,
+    }),
 
   /** Deletes a receipt and its picture, undoing the given effects with it. */
   deleteReceipt: (id: string, undo: string[]) =>
@@ -1593,6 +1613,17 @@ export interface Escalation {
 
 export type ModelState = "ok" | "cooling" | "disabled";
 
+/** Where reading a document stands: the server's state machine (`reads::machine::State`). */
+export type ReadState = "queued" | "reading" | "escalating" | "rereading" | "settled" | "needs_review" | "failed" | "locked";
+
+export interface ReadRecord {
+  state: ReadState;
+  currentReadingId: string | null;
+  requestedModel: string | null;
+  lastError: string | null;
+  updatedAt: number;
+}
+
 /** One model's health and load (`GET /models/health`). Times are epoch ms. */
 export interface ModelStatus {
   modelId: string;
@@ -1623,6 +1654,8 @@ export interface MatchingPage {
   /** What the current reading misses; null before it is read. Absent from older servers. */
   completeness?: { report: Completeness; incomplete: boolean } | null;
   escalation?: Escalation;
+  /** Where reading it stands (`reads::machine`); null for a receipt never sent to be read. */
+  readState?: ReadRecord | null;
   store: StoreDetails | null;
   storeSource: string | null;
   recommendations: StoreRecommendation[];
@@ -1651,4 +1684,42 @@ export interface AiProposals {
     confidence: number;
     reason: string;
   }[];
+}
+
+/** One model call made to read a statement PDF (`maia::statement_readings`). */
+export interface StatementReading {
+  id: string;
+  runId: string;
+  position: number;
+  /** import | reread | escalate */
+  cause: string;
+  modelId: string;
+  model: string;
+  outcome: string;
+  error: string | null;
+  durationMs: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  createdAt: number;
+  /** What does not add up in it; empty when it reconciles. Null for a failed call. */
+  checks: string[] | null;
+  /** The model's JSON as it returned it. */
+  parsed: unknown;
+  rawText?: string | null;
+  inputText?: string | null;
+}
+
+/** `GET /statements/:id/readings`. */
+export interface StatementReadings {
+  statementId: string;
+  readings: StatementReading[];
+  /** Where reading it stands; null for a PDF never read. */
+  state: ReadState | null;
+  lastError: string | null;
+  /** The reading the statement is staged from: an id, `merged`, or null. */
+  current: string | null;
+  header: { periodStart: string | null; periodEnd: string | null; openingCash: number | null; closingCash: number | null } | null;
+  /** A model is reading it again now. */
+  reading: boolean;
+  models: { id: string; model: string; available: boolean; better: boolean }[];
 }

@@ -14,6 +14,7 @@ use axum::{
     response::IntoResponse,
     Json,
 };
+use rusqlite::OptionalExtension;
 use serde_json::json;
 use tokio::io::AsyncWriteExt;
 
@@ -22,6 +23,7 @@ use crate::{
     db,
     error::error_response,
     receipt_ocr::ParsedReceipt,
+    reads,
     receipt_readings::{self, Cause},
     server::AppState,
 };
@@ -35,7 +37,6 @@ const PICTURE_SUBDIR: &str = "receipt_pictures";
 /// `receipts.upload_status` codes, mirroring the client's `ReceiptStatus`.
 /// `0 local`, `1 uploading`, `2 uploaded`, `3 error`, `4 parsing`.
 const UPLOAD_STATUS_UPLOADED: i64 = 2;
-const UPLOAD_STATUS_ERROR: i64 = 3;
 pub(super) const UPLOAD_STATUS_PARSING: i64 = 4;
 
 pub(super) fn db_dir(state: &AppState) -> PathBuf {
@@ -78,8 +79,8 @@ pub async fn upload_receipt_picture(
     State(state): State<AppState>,
     mut multipart: Multipart,
 ) -> impl IntoResponse {
-    let model = match &state.ocr {
-        Some(m) => m.clone(),
+    match &state.ocr {
+        Some(_) => {}
         None => {
             return error_response(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -162,6 +163,23 @@ pub async fn upload_receipt_picture(
             .into_response();
     }
 
+    // A receipt a model is reading now is not sent again: the phone resent it
+    // while waiting. Accept, as for a confirmed one, so it stops sending.
+    let enqueued = {
+        let conn = state.db.get().unwrap();
+        move_receipt(&state, &conn, &id, reads::Event::Enqueue)
+            .and_then(|_| Ok(reads::set_current(&conn, reads::Kind::Receipt, &id, None, None, None)?))
+    };
+    match enqueued {
+        Ok(()) => {}
+        Err(reads::MoveError::Refused(_)) => {
+            let now = db::server_time_ms();
+            return (StatusCode::ACCEPTED, Json(json!({ "id": id, "status": "parsing", "server_time": now })))
+                .into_response();
+        }
+        Err(e) => return refused(e),
+    }
+
     let dir = picture_dir(&state);
     if let Err(e) = tokio::fs::create_dir_all(&dir).await {
         return error_response(
@@ -208,7 +226,7 @@ pub async fn upload_receipt_picture(
     }
 
     // Detached: the model call outlives this request.
-    tokio::spawn(run_ocr(state, model, id.clone(), stored, mime.to_string(), Cause::Upload));
+    tokio::spawn(run_job(state, id.clone(), stored, mime.to_string(), reads::Effect::ReadFirst, Cause::Upload));
 
     (
         StatusCode::ACCEPTED,
@@ -221,11 +239,62 @@ pub async fn upload_receipt_picture(
         .into_response()
 }
 
+// ---- The reading state machine, for receipts (`crate::reads`) ----
+
+/// Whether a reading passes: it does not miss too much (`receipt_completeness`).
+pub(crate) fn passes(state: &AppState, json: &str) -> bool {
+    serde_json::from_str::<ParsedReceipt>(json).is_ok_and(|reading| {
+        !crate::receipt_completeness::of(&reading, chrono::Utc::now().date_naive())
+            .incomplete(state.config.receipt_reading.min_missing)
+    })
+}
+
+/// The receipt's row in the machine, inferred for one read before it existed.
+pub(crate) fn record(state: &AppState, conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<Option<reads::Record>> {
+    reads::load_receipt(conn, id, |json| passes(state, json))
+}
+
+/// One move for a receipt, from where it stands.
+pub(crate) fn move_receipt(
+    state: &AppState,
+    conn: &rusqlite::Connection,
+    id: &str,
+    event: reads::Event,
+) -> Result<(reads::Record, Vec<reads::Effect>), reads::MoveError> {
+    let from = record(state, conn, id)?;
+    reads::apply(conn, reads::Kind::Receipt, id, from, event, db::server_time_ms())
+}
+
+fn refused(e: reads::MoveError) -> axum::response::Response {
+    match e {
+        reads::MoveError::Refused(r) => error_response(StatusCode::CONFLICT, r.to_string()).into_response(),
+        reads::MoveError::Db(e) => error_response(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")).into_response(),
+    }
+}
+
+/// The stored picture of a receipt and its MIME type.
+fn stored_picture(state: &AppState, id: &str) -> Result<(PathBuf, String), axum::response::Response> {
+    let base = db_dir(state);
+    let stored = {
+        let conn = state.db.get().unwrap();
+        picture_paths(&conn, id).ok().flatten()
+    };
+    let Some((remote_path, archived_path)) = stored else {
+        return Err(error_response(StatusCode::NOT_FOUND, format!("receipt {id} not found")).into_response());
+    };
+    let Some(path) = image_file(&base, remote_path.as_deref(), archived_path.as_deref()) else {
+        return Err(error_response(StatusCode::NOT_FOUND, "the receipt has no stored image").into_response());
+    };
+    let ext = path.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "jpg".to_string());
+    Ok((path.clone(), content_type_for_ext(&ext).to_string()))
+}
+
 /// `POST /receipt-pictures/:id/parse`
 ///
-/// Reads a stored receipt again: an older reading (schema v1) or a bad one.
-/// Same job as the upload's, on the image already on disk, and the same `202`.
-/// Matching runs again once the new reading lands.
+/// Reads a stored receipt again from the start: an older reading (schema v1)
+/// or a bad one. Same job as the upload's, on the image already on disk, and
+/// the same `202`. A new reading replaces the one it has; a failed read keeps
+/// it. `409` while it is being read or once it is confirmed.
 pub async fn reparse_receipt_picture(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -233,149 +302,129 @@ pub async fn reparse_receipt_picture(
     if !is_safe_id(&id) {
         return error_response(StatusCode::BAD_REQUEST, "invalid id").into_response();
     }
-    let Some(model) = state.ocr.clone() else {
+    if state.ocr.is_none() {
         return error_response(
             StatusCode::SERVICE_UNAVAILABLE,
             "ocr not configured: set a model api key on the server",
         )
         .into_response();
-    };
-    let base = db_dir(&state);
-    let stored = {
-        let conn = state.db.get().unwrap();
-        picture_paths(&conn, &id).ok().flatten()
-    };
-    let Some((remote_path, archived_path)) = stored else {
-        return error_response(StatusCode::NOT_FOUND, format!("receipt {id} not found")).into_response();
-    };
-    let Some(path) = image_file(&base, remote_path.as_deref(), archived_path.as_deref()) else {
-        return error_response(StatusCode::NOT_FOUND, "the receipt has no stored image").into_response();
+    }
+    let (path, mime) = match stored_picture(&state, &id) {
+        Ok(found) => found,
+        Err(response) => return response,
     };
     if let Err(e) = tokio::fs::metadata(&path).await {
         return error_response(StatusCode::NOT_FOUND, format!("cannot read the image: {e}")).into_response();
     }
-    let ext = path
-        .extension()
-        .map(|e| e.to_string_lossy().to_string())
-        .unwrap_or_else(|| "jpg".to_string());
-    let mime = content_type_for_ext(&ext).to_string();
-    let now = db::server_time_ms();
-    let started = {
+    let moved = {
         let conn = state.db.get().unwrap();
-        conn.execute(
-            "UPDATE receipts SET upload_status = ?1, parse_error = NULL, updated_at = ?2
-              WHERE id = ?3 AND confirmed_at IS NULL",
-            rusqlite::params![UPLOAD_STATUS_PARSING, now, id],
-        )
+        move_receipt(&state, &conn, &id, reads::Event::Enqueue)
     };
-    match started {
-        Ok(0) => return error_response(StatusCode::CONFLICT, super::matching::LOCKED).into_response(),
-        Ok(_) => {}
-        Err(e) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    if let Err(e) = moved {
+        return refused(e);
     }
-    tokio::spawn(run_ocr(state, model, id.clone(), path, mime, Cause::Reread));
-    (
-        StatusCode::ACCEPTED,
-        Json(json!({ "id": id, "status": "parsing", "server_time": now })),
-    )
+    tokio::spawn(run_job(state, id.clone(), path, mime, reads::Effect::ReadFirst, Cause::Reread));
+    (StatusCode::ACCEPTED, Json(json!({ "id": id, "status": "parsing", "server_time": db::server_time_ms() })))
         .into_response()
 }
 
-/// Queues again every receipt still marked `parsing`: the job reading it, or
-/// waiting to, died with the last server process. Called once at startup.
-/// Without a model they are left as they are, for a start that has one.
+/// Starts again every receipt a model was at work on when the last server
+/// process ended, from the start. Called once at startup. Without a model
+/// they are left as they are, for a start that has one.
 pub fn resume_unfinished(state: &AppState) {
-    let Some(model) = &state.ocr else { return };
-    let rows = {
-        let conn = state.db.get().unwrap();
-        maia_read::receipts::with_upload_status(&conn, UPLOAD_STATUS_PARSING)
-    };
-    let rows = match rows {
-        Ok(rows) => rows,
-        Err(e) => return tracing::error!(error = %e, "could not look for unfinished receipts"),
-    };
-    if !rows.is_empty() {
-        tracing::info!(count = rows.len(), "resuming unfinished receipts");
+    if state.ocr.is_none() {
+        return;
     }
-    let base = db_dir(state);
-    for (id, remote_path, archived_path) in rows {
-        let Some(path) = image_file(&base, remote_path.as_deref(), archived_path.as_deref()) else {
-            record_failure(&state.db, &id, "the receipt has no stored image", db::server_time_ms());
-            continue;
+    let ids: Vec<String> = {
+        let conn = state.db.get().unwrap();
+        let mut ids: Vec<String> = reads::busy(&conn, reads::Kind::Receipt)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        // Receipts left on `parsing` by a server older than the machine.
+        if let Ok(rows) = maia_read::receipts::with_upload_status(&conn, 4) {
+            for (id, _, _) in rows {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+        ids
+    };
+    if !ids.is_empty() {
+        tracing::info!(count = ids.len(), "resuming unfinished receipts");
+    }
+    for id in ids {
+        let restarted = {
+            let conn = state.db.get().unwrap();
+            move_receipt(state, &conn, &id, reads::Event::Restart)
         };
-        let ext = path.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_default();
-        let mime = content_type_for_ext(&ext).to_string();
-        tokio::spawn(run_ocr(state.clone(), model.clone(), id, path, mime, Cause::Resume));
+        if let Err(e) = restarted {
+            tracing::warn!(id = %id, error = %e, "could not resume the receipt");
+            continue;
+        }
+        match stored_picture(state, &id) {
+            Ok((path, mime)) => {
+                tokio::spawn(run_job(state.clone(), id, path, mime, reads::Effect::ReadFirst, Cause::Resume));
+            }
+            Err(_) => finish_failed(state, &id, "the receipt has no stored image"),
+        }
     }
 }
 
-/// Waits for a free job slot, reads the picture and records the outcome on the
-/// receipt row. The image is read only once its turn comes, so a long queue
-/// does not hold every picture in memory. Each model call waits for that
-/// model's own slot (`ai::ModelSet`), not this job's.
+/// Reads a receipt for as long as the machine says to: the first models,
+/// then the better ones when that reading misses too much and
+/// `receipt_ocr.escalate = auto`, or the one model a re-read asked for.
 ///
-/// With `receipt_ocr.escalate = auto`, a reading that misses too much
-/// (`receipt_completeness`) is read again at once with
-/// `tasks.receipt_ocr_better`, and the more complete one is kept.
-///
-/// Always writes a terminal state, so a client polling `/:id/parse` can never
-/// hang on `parsing` forever.
-async fn run_ocr(
-    state: AppState,
-    model: std::sync::Arc<ai::ModelChain>,
-    id: String,
-    path: PathBuf,
-    mime: String,
-    cause: Cause,
-) {
-    let db_pool = state.db.clone();
+/// Waits for a job slot first; the picture is read from disk only then, so a
+/// long queue does not hold every picture in memory. Each model call waits
+/// for that model's own slot (`ai::ModelSet`), not this job's. Every move
+/// goes through the machine, which always ends the job in a resting state,
+/// so a client polling `/:id/parse` never hangs on `parsing`.
+async fn run_job(state: AppState, id: String, path: PathBuf, mime: String, first: reads::Effect, cause: Cause) {
     let place = state.ocr_queue.join(&id);
     // Only a closed semaphore fails, and nothing closes this one.
     let _slot = state.ocr_slots.acquire().await;
-    let now = db::server_time_ms();
     let bytes = match tokio::fs::read(&path).await {
         Ok(bytes) => bytes,
-        Err(e) => return record_failure(&db_pool, &id, &format!("cannot read the image: {e}"), now),
+        Err(e) => return finish_failed(&state, &id, &format!("cannot read the image: {e}")),
     };
-    tracing::info!(id = %id, bytes = bytes.len(), mime = %mime, ?cause, "starting receipt parse");
     let observe = |model: &str, stage: ai::Stage| place.observe(model, stage);
-
-    let result = read_once(&state, &model, &id, &bytes, &mime, cause, &observe).await;
-    if cause == Cause::Escalate {
-        return keep_better(&db_pool, &id, result);
-    }
-    let generated = match result {
-        Ok(generated) => generated,
-        Err(e) => return record_failure(&db_pool, &id, &e.to_string(), now),
-    };
-    let json_text = serde_json::to_string(&generated.value).unwrap_or_default();
-    let read_by = generated.model.to_string();
-    tracing::info!(id = %id, model = %read_by, fallbacks = generated.attempts.len(), "receipt read");
-    {
-        let conn = db_pool.get().unwrap();
-        let _ = conn.execute(
-            "UPDATE receipts SET parsed = 1, parsed_json = ?1, parse_error = NULL, upload_status = ?2,
-                    updated_at = ?3, parsed_model = ?5, model_json = NULL WHERE id = ?4",
-            rusqlite::params![json_text, UPLOAD_STATUS_UPLOADED, now, id, read_by],
-        );
-        if let Err(e) = crate::matching::after_parse(&conn, &id, now) {
-            tracing::warn!(id = %id, error = %e, "receipt matching after a parse failed");
+    let mut effect = first;
+    loop {
+        let (chain, cause) = match &effect {
+            reads::Effect::ReadFirst => {
+                let started = {
+                    let conn = state.db.get().unwrap();
+                    move_receipt(&state, &conn, &id, reads::Event::Start)
+                };
+                if let Err(e) = started {
+                    return tracing::warn!(id = %id, error = %e, "receipt job not started");
+                }
+                (state.ocr.clone(), cause)
+            }
+            reads::Effect::ReadBetter => (state.ocr_better.clone(), Cause::Escalate),
+            reads::Effect::ReadWith(Some(model)) => (
+                state.models.get(model).filter(|m| m.vision()).map(|m| std::sync::Arc::new(ai::ModelChain::new(vec![m.clone()]))),
+                Cause::Escalate,
+            ),
+            reads::Effect::ReadWith(None) => (state.ocr_better.clone(), Cause::Escalate),
+            reads::Effect::Apply => return,
+        };
+        let Some(chain) = chain else {
+            return finish_failed(&state, &id, "no model can read it");
+        };
+        tracing::info!(id = %id, bytes = bytes.len(), mime = %mime, ?cause, "reading a receipt");
+        let result = read_once(&state, &chain, &id, &bytes, &mime, cause, &observe).await;
+        match answered(&state, &id, result) {
+            Ok(effects) => match effects.into_iter().find(|e| matches!(e, reads::Effect::ReadBetter)) {
+                Some(next) => effect = next,
+                None => return,
+            },
+            Err(e) => return tracing::warn!(id = %id, error = %e, "receipt reading not recorded"),
         }
     }
-
-    // Read again by a better model when this reading misses too much.
-    let settings = state.config.receipt_reading;
-    let Some(better) = state.ocr_better.clone() else { return };
-    let missing = crate::receipt_completeness::of(&generated.value, chrono::Utc::now().date_naive());
-    if settings.escalate != maia_read::config::Escalate::Auto || !missing.incomplete(settings.min_missing) {
-        return;
-    }
-    if !mark_parsing(&db_pool, &id) {
-        return;
-    }
-    tracing::info!(id = %id, missing = ?missing, "reading again with a better model");
-    let result = read_once(&state, &better, &id, &bytes, &mime, Cause::Escalate, &observe).await;
-    keep_better(&db_pool, &id, result);
 }
 
 /// One run of [chain] over the picture, with every attempt recorded.
@@ -387,7 +436,7 @@ async fn read_once(
     mime: &str,
     cause: Cause,
     observe: ai::Observer<'_>,
-) -> Result<ai::Generated<ParsedReceipt>, ai::ChainError> {
+) -> (Result<ai::Generated<ParsedReceipt>, ai::ChainError>, Option<String>) {
     let run = receipt_readings::Run {
         receipt_id: id.to_string(),
         cause,
@@ -395,75 +444,101 @@ async fn read_once(
         image_mime: mime.to_string(),
     };
     let result = chain.extract_image_bytes_observed::<ParsedReceipt>(bytes.to_vec(), mime, observe).await;
-    // The log of attempts is for later study and for comparing readings;
-    // losing it must not lose the reading.
+    // The log of attempts is for comparing readings; losing it must not lose
+    // the reading.
     let conn = state.db.get().unwrap();
-    if let Err(e) = receipt_readings::record(&conn, &run, &result, db::server_time_ms()) {
-        tracing::warn!(id = %id, error = %e, "could not record the reading attempts");
-    }
-    result
+    let row = receipt_readings::record(&conn, &run, &result, db::server_time_ms())
+        .inspect_err(|e| tracing::warn!(id = %id, error = %e, "could not record the reading attempts"))
+        .ok()
+        .flatten();
+    (result, row)
 }
 
-/// Sets a receipt that is not confirmed back to `parsing`; false when it is
-/// confirmed (or gone), which leaves it alone.
-fn mark_parsing(db_pool: &db::DbPool, id: &str) -> bool {
-    let conn = db_pool.get().unwrap();
-    conn.execute(
-        "UPDATE receipts SET upload_status = ?1, updated_at = ?2 WHERE id = ?3 AND confirmed_at IS NULL",
-        rusqlite::params![UPLOAD_STATUS_PARSING, db::server_time_ms(), id],
-    )
-    .is_ok_and(|n| n == 1)
-}
-
-/// Ends a read by a better model. Its reading becomes the current one only
-/// when it misses less, and never over a reading the user corrected or a
-/// receipt they confirmed: it stays in `receipt_readings` either way, for
-/// Compare. A failure keeps the reading the receipt had.
-fn keep_better(db_pool: &db::DbPool, id: &str, result: Result<ai::Generated<ParsedReceipt>, ai::ChainError>) {
+/// Moves the machine on a model's answer. A first reading always becomes
+/// current; a later one only when it misses less, and never over the user's
+/// correction. The current reading is matched again when it changes.
+fn answered(
+    state: &AppState,
+    id: &str,
+    (result, row): (Result<ai::Generated<ParsedReceipt>, ai::ChainError>, Option<String>),
+) -> Result<Vec<reads::Effect>, reads::MoveError> {
+    let conn = state.db.get().map_err(|e| reads::MoveError::Db(e.into()))?;
+    let tx = conn.unchecked_transaction()?;
     let now = db::server_time_ms();
-    let conn = db_pool.get().unwrap();
-    let current: Option<(Option<String>, bool, bool)> = conn
-        .query_row(
-            "SELECT parsed_json, model_json IS NOT NULL, confirmed_at IS NOT NULL FROM receipts WHERE id = ?1",
-            rusqlite::params![id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .ok();
-    let Some((current_json, corrected, confirmed)) = current else { return };
-    let current: Option<ParsedReceipt> = current_json.as_deref().and_then(|t| serde_json::from_str(t).ok());
-    let generated = match result {
-        Ok(generated) => generated,
-        Err(e) if current.is_none() => return record_failure(db_pool, id, &e.to_string(), now),
+    let from = record(state, &tx, id)?;
+    let current: Option<String> = tx
+        .query_row("SELECT parsed_json FROM receipts WHERE id = ?1", [id], |r| r.get(0))
+        .optional()?
+        .flatten();
+    let today = chrono::Utc::now().date_naive();
+    let of = |json: &str| serde_json::from_str::<ParsedReceipt>(json).ok().map(|r| crate::receipt_completeness::of(&r, today));
+    let event = match result {
+        Ok(generated) => {
+            let corrected = from.as_ref().and_then(|r| r.current_reading_id.as_deref()) == Some("corrected");
+            let fresh = crate::receipt_completeness::of(&generated.value, today);
+            let better = !corrected && current.as_deref().and_then(of).is_none_or(|c| fresh.better_than(&c));
+            let state_now = from.as_ref().map(|r| r.state).unwrap_or(reads::State::Reading);
+            let json_text = serde_json::to_string(&generated.value).unwrap_or_default();
+            let kept = reads::machine::keeps(state_now, better);
+            tracing::info!(id = %id, model = %generated.model, kept, "receipt read");
+            if kept {
+                tx.execute(
+                    "UPDATE receipts SET parsed = 1, parsed_json = ?1, parsed_model = ?2, model_json = NULL, updated_at = ?3
+                      WHERE id = ?4",
+                    rusqlite::params![json_text, generated.model.to_string(), now, id],
+                )?;
+                if let Err(e) = crate::matching::after_parse(&tx, id, now) {
+                    tracing::warn!(id = %id, error = %e, "receipt matching after a parse failed");
+                }
+            }
+            let settled = if kept { Some(json_text) } else { current };
+            let better_models = state.config.receipt_reading.escalate == maia_read::config::Escalate::Auto
+                && state.ocr_better.is_some();
+            let event = reads::Event::Answered {
+                passes: settled.as_deref().is_some_and(|json| passes(state, json)),
+                better: better_models,
+            };
+            let (moved, effects) = reads::apply(&tx, reads::Kind::Receipt, id, from, event, now)?;
+            if kept {
+                reads::set_current(&tx, reads::Kind::Receipt, id, row.as_deref(), None, None)?;
+            }
+            tracing::debug!(id = %id, state = moved.state.as_str(), "receipt moved");
+            tx.commit()?;
+            return Ok(effects);
+        }
         Err(e) => {
-            tracing::warn!(id = %id, error = %e, "the better models could not read it; the reading stays");
-            let _ = conn.execute(
-                "UPDATE receipts SET upload_status = ?1, updated_at = ?2 WHERE id = ?3",
-                rusqlite::params![UPLOAD_STATUS_UPLOADED, now, id],
-            );
-            return;
+            tracing::warn!(id = %id, error = %e, "every model failed to read the receipt");
+            reads::set_error(&tx, reads::Kind::Receipt, id, &e.to_string())?;
+            let from = from.map(|r| reads::Record { last_error: Some(e.to_string()), ..r });
+            (reads::Event::AllFailed { current: current.as_deref().map(|json| passes(state, json)) }, from)
         }
     };
-    let today = chrono::Utc::now().date_naive();
-    let fresh = crate::receipt_completeness::of(&generated.value, today);
-    let replace = !corrected
-        && !confirmed
-        && current.as_ref().is_none_or(|c| fresh.better_than(&crate::receipt_completeness::of(c, today)));
-    tracing::info!(id = %id, model = %generated.model, replace, "read again by a better model");
-    if replace {
-        let json_text = serde_json::to_string(&generated.value).unwrap_or_default();
-        let _ = conn.execute(
-            "UPDATE receipts SET parsed = 1, parsed_json = ?1, parse_error = NULL, upload_status = ?2,
-                    updated_at = ?3, parsed_model = ?5, model_json = NULL WHERE id = ?4",
-            rusqlite::params![json_text, UPLOAD_STATUS_UPLOADED, now, id, generated.model.to_string()],
-        );
-        if let Err(e) = crate::matching::after_parse(&conn, id, now) {
-            tracing::warn!(id = %id, error = %e, "receipt matching after a parse failed");
+    let (event, from) = event;
+    let (_, effects) = reads::apply(&tx, reads::Kind::Receipt, id, from, event, now)?;
+    tx.commit()?;
+    Ok(effects)
+}
+
+/// Ends a job that could not read at all, keeping any reading it had.
+fn finish_failed(state: &AppState, id: &str, message: &str) {
+    tracing::error!(id = %id, error = %message, "receipt parse failed");
+    let conn = state.db.get().unwrap();
+    let current: Option<String> = conn
+        .query_row("SELECT parsed_json FROM receipts WHERE id = ?1", [id], |r| r.get(0))
+        .ok()
+        .flatten();
+    let mut from = record(state, &conn, id).ok().flatten().map(|r| reads::Record { last_error: Some(message.into()), ..r });
+    // A job that failed before any model was asked never started.
+    if from.as_ref().is_some_and(|r| r.state == reads::State::Queued) {
+        match reads::apply(&conn, reads::Kind::Receipt, id, from.take(), reads::Event::Start, db::server_time_ms()) {
+            Ok((started, _)) => from = Some(reads::Record { last_error: Some(message.into()), ..started }),
+            Err(e) => return tracing::warn!(id = %id, error = %e, "receipt failure not recorded"),
         }
-    } else {
-        let _ = conn.execute(
-            "UPDATE receipts SET upload_status = ?1, updated_at = ?2 WHERE id = ?3",
-            rusqlite::params![UPLOAD_STATUS_UPLOADED, now, id],
-        );
+    }
+    let _ = reads::set_error(&conn, reads::Kind::Receipt, id, message);
+    let event = reads::Event::AllFailed { current: current.as_deref().map(|json| passes(state, json)) };
+    if let Err(e) = reads::apply(&conn, reads::Kind::Receipt, id, from, event, db::server_time_ms()) {
+        tracing::warn!(id = %id, error = %e, "receipt failure not recorded");
     }
 }
 
@@ -471,8 +546,9 @@ fn keep_better(db_pool: &db::DbPool, id: &str, result: Result<ai::Generated<Pars
 ///
 /// Reads the receipt again with a better model: the one named (a vision
 /// model), else the `tasks.receipt_ocr_better` list. The reading is kept in
-/// `receipt_readings` and becomes the current one only when it misses less
-/// (see [`keep_better`]). Same `202` as a re-read.
+/// `receipt_readings` and becomes the current one only when it misses less,
+/// never over a correction. Same `202` as a re-read; `409` while it is being
+/// read or once it is confirmed.
 pub async fn read_with_better_model(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -482,73 +558,39 @@ pub async fn read_with_better_model(
         return error_response(StatusCode::BAD_REQUEST, "invalid id").into_response();
     }
     let wanted = body.as_ref().and_then(|b| b.get("model")).and_then(|m| m.as_str()).map(str::to_string);
-    let chain = match &wanted {
+    match &wanted {
         Some(model_id) => match state.models.get(model_id) {
-            Some(m) if m.vision() => std::sync::Arc::new(ai::ModelChain::new(vec![m.clone()])),
+            Some(m) if m.vision() => {}
             Some(_) => {
-                return error_response(StatusCode::BAD_REQUEST, format!("{model_id} cannot read images"))
-                    .into_response()
+                return error_response(StatusCode::BAD_REQUEST, format!("{model_id} cannot read images")).into_response()
             }
-            None => {
-                return error_response(StatusCode::NOT_FOUND, format!("no model {model_id}")).into_response()
-            }
+            None => return error_response(StatusCode::NOT_FOUND, format!("no model {model_id}")).into_response(),
         },
-        None => match state.ocr_better.clone() {
-            Some(chain) => chain,
-            None => {
-                return error_response(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "no better model: set services.maia.tasks.receiptOcrBetter",
-                )
-                .into_response()
-            }
-        },
-    };
-    let base = db_dir(&state);
-    let stored = {
-        let conn = state.db.get().unwrap();
-        picture_paths(&conn, &id).ok().flatten()
-    };
-    let Some((remote_path, archived_path)) = stored else {
-        return error_response(StatusCode::NOT_FOUND, format!("receipt {id} not found")).into_response();
-    };
-    let Some(path) = image_file(&base, remote_path.as_deref(), archived_path.as_deref()) else {
-        return error_response(StatusCode::NOT_FOUND, "the receipt has no stored image").into_response();
-    };
-    let ext = path.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "jpg".into());
-    let mime = content_type_for_ext(&ext).to_string();
-    let parsing = {
-        let conn = state.db.get().unwrap();
-        conn.query_row("SELECT upload_status FROM receipts WHERE id = ?1", rusqlite::params![id], |r| {
-            r.get::<_, i64>(0)
-        })
-        .ok()
-            == Some(UPLOAD_STATUS_PARSING)
-    };
-    if parsing {
-        return error_response(StatusCode::CONFLICT, "the receipt is being read").into_response();
+        None if state.ocr_better.is_none() => {
+            return error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "no better model: set services.maia.tasks.receiptOcrBetter",
+            )
+            .into_response()
+        }
+        None => {}
     }
-    if !mark_parsing(&state.db, &id) {
-        return error_response(StatusCode::CONFLICT, super::matching::LOCKED).into_response();
-    }
-    tokio::spawn(run_ocr(state, chain, id.clone(), path, mime, Cause::Escalate));
-    (
-        StatusCode::ACCEPTED,
-        Json(json!({ "id": id, "status": "parsing", "server_time": db::server_time_ms() })),
-    )
+    let (path, mime) = match stored_picture(&state, &id) {
+        Ok(found) => found,
+        Err(response) => return response,
+    };
+    let moved = {
+        let conn = state.db.get().unwrap();
+        move_receipt(&state, &conn, &id, reads::Event::Reread { model: wanted.clone() })
+    };
+    let effects = match moved {
+        Ok((_, effects)) => effects,
+        Err(e) => return refused(e),
+    };
+    let effect = effects.into_iter().next().unwrap_or(reads::Effect::ReadWith(wanted));
+    tokio::spawn(run_job(state, id.clone(), path, mime, effect, Cause::Escalate));
+    (StatusCode::ACCEPTED, Json(json!({ "id": id, "status": "parsing", "server_time": db::server_time_ms() })))
         .into_response()
-}
-
-/// A failed re-read keeps the reading it had: `parsed` only drops when there is
-/// none. The status leaves "parsing" either way, so a poll ends.
-fn record_failure(db_pool: &db::DbPool, id: &str, message: &str, now: i64) {
-    tracing::error!(id = %id, error = %message, "receipt parse failed");
-    let conn = db_pool.get().unwrap();
-    let _ = conn.execute(
-        "UPDATE receipts SET parsed = CASE WHEN parsed_json IS NULL THEN 0 ELSE parsed END,
-                parse_error = ?1, upload_status = ?4, updated_at = ?2 WHERE id = ?3",
-        rusqlite::params![message, now, id, UPLOAD_STATUS_ERROR],
-    );
 }
 
 /// `GET /receipt-pictures/:id/parse`

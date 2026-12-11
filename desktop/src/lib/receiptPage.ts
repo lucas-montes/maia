@@ -1,4 +1,4 @@
-import type { MatchingPage, ReadingAttempt, ReceiptCheck, ReceiptEffect, ReceiptFolderScan, StoreRecommendation } from "./api";
+import type { MatchingPage, ReadState, ReadingAttempt, ReceiptCheck, ReceiptEffect, ReceiptFolderScan, StoreRecommendation } from "./api";
 
 const CHECK_LABELS: Record<string, string> = {
   lines_total: "Total",
@@ -50,6 +50,23 @@ export function betterModelOffer(page: MatchingPage | null): string | null {
   const e = page?.escalation;
   if (!e || e.mode === "off" || !e.models.length) return null;
   return e.models.length === 1 ? `Read with ${e.models[0].id}` : "Read with a better model";
+}
+
+/** What a model is doing with a document, from the server's state machine;
+ *  "" when none is at work. */
+export function readingNote(state: ReadState | null | undefined, model: string | null): string {
+  switch (state) {
+    case "queued":
+      return "Waiting for its turn to be read.";
+    case "reading":
+      return "Being read.";
+    case "escalating":
+      return "The first reading missed too much: a better model is reading it too. Both readings are kept.";
+    case "rereading":
+      return `${model ?? "A better model"} is reading it again. Both readings are kept.`;
+    default:
+      return "";
+  }
 }
 
 /** Whether there is another reading to compare the current one with. */

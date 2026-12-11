@@ -981,6 +981,7 @@ mod tests {
             opening_cash: Some(100.0),
             closing_cash: Some(100.0 + 1568.70 + 49.64 + 11160.91 - 0.32),
             extracted_by: None,
+            reading_id: None,
             transactions: vec![
                 PdfTransaction {
                     symbol: Some("baba".into()),

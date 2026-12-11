@@ -80,6 +80,7 @@ const TASKS: { id: TaskName; label: string }[] = [
   { id: "receiptOcrBetter", label: "Read again when much is missing" },
   { id: "receiptMatching", label: "Match receipts" },
   { id: "statementExtraction", label: "Read statements" },
+  { id: "statementExtractionBetter", label: "Read statements again when they do not add up" },
 ];
 
 /** Only these are known to need one: a server of one's own may not. */

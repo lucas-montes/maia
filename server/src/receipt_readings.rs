@@ -88,13 +88,14 @@ fn fingerprint(text: &str) -> String {
     hex::encode(&Sha256::digest(text.as_bytes())[..6])
 }
 
-/// Records a run: the attempts that failed, then the one that answered.
+/// Records a run: the attempts that failed, then the one that answered. Returns
+/// the id of the answer's row.
 pub fn record(
     conn: &Connection,
     run: &Run,
     result: &Result<ai::Generated<ParsedReceipt>, ai::ChainError>,
     now: i64,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Option<String>> {
     let (failed, answered): (&[ai::Attempt], _) = match result {
         Ok(generated) => (&generated.attempts, Some(generated)),
         Err(ai::ChainError::AllFailed(attempts)) => (attempts, None),
@@ -111,7 +112,8 @@ pub fn record(
                   outcome: &str,
                   error: Option<&str>,
                   reading: Option<&ParsedReceipt>|
-     -> anyhow::Result<()> {
+     -> anyhow::Result<String> {
+        let id = uuid::Uuid::now_v7().to_string();
         let parsed = reading.map(serde_json::to_string).transpose()?;
         let checks = reading.map(|r| receipt_checks::run(r, chrono::Utc::now().date_naive()));
         let missing = reading
@@ -126,7 +128,7 @@ pub fn record(
                  thought_tokens, prompt_hash, schema_hash, image_bytes, image_mime, created_at, missing_json)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
             params![
-                uuid::Uuid::now_v7().to_string(),
+                id,
                 run.receipt_id,
                 run_id,
                 position as i64,
@@ -151,16 +153,14 @@ pub fn record(
                 missing,
             ],
         )?;
-        Ok(())
+        Ok(id)
     };
     for (i, a) in failed.iter().enumerate() {
         insert(i, &a.model, &a.call, a.failure.as_str(), Some(&a.error), None)?;
     }
-    if let Some(g) = answered {
-        insert(failed.len(), &g.model, &g.call, OK, None, Some(&g.value))?;
-    }
+    let answered = answered.map(|g| insert(failed.len(), &g.model, &g.call, OK, None, Some(&g.value))).transpose()?;
     tx.commit()?;
-    Ok(())
+    Ok(answered)
 }
 
 /// A receipt's attempts, latest run first, each run in fallback order. `full`

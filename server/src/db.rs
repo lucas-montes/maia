@@ -389,6 +389,54 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
     // model reads the receipt again (`receipt_readings.missing_json`).
     // Server-only. context/plans/multi-model-extraction.md.
     (27, Step::Guarded(add_model_health)),
+    // Every model call made to read a statement PDF, usable or not, with the
+    // model's JSON, so readings can be compared and one chosen
+    // (`statement_readings`). Keyed by the file's `source_hash`: a reading
+    // exists before its statement does. Server-only.
+    (
+        28,
+        Step::Sql(
+            "CREATE TABLE IF NOT EXISTS statement_readings (
+                id TEXT PRIMARY KEY,
+                source TEXT NOT NULL,
+                source_hash TEXT NOT NULL,
+                reader TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                position INTEGER NOT NULL,
+                cause TEXT NOT NULL,
+                model_id TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL,
+                outcome TEXT NOT NULL,
+                error TEXT,
+                raw_text TEXT,
+                parsed_json TEXT,
+                checks_json TEXT,
+                input_text TEXT NOT NULL,
+                duration_ms INTEGER NOT NULL,
+                input_tokens INTEGER,
+                output_tokens INTEGER,
+                thought_tokens INTEGER,
+                created_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_statement_readings_hash ON statement_readings(source_hash, created_at);
+            -- Where reading each document stands (`reads::machine`). `key` is the
+            -- receipt id, or a statement file's `source_hash`. A receipt's current
+            -- reading is `receipts.parsed_json`; a statement's is `current_json`.
+            CREATE TABLE IF NOT EXISTS document_reads (
+                kind TEXT NOT NULL CHECK (kind IN ('receipt', 'statement')),
+                key TEXT NOT NULL,
+                state TEXT NOT NULL CHECK (state IN ('queued', 'reading', 'escalating', 'rereading', 'settled', 'needs_review', 'failed', 'locked')),
+                current_reading_id TEXT,
+                current_json TEXT,
+                reader TEXT,
+                requested_model TEXT,
+                last_error TEXT,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (kind, key)
+            );",
+        ),
+    ),
 ];
 
 /// v27: `model_health`, `receipt_readings.missing_json`.
@@ -610,7 +658,7 @@ fn add_receipt_matching(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 27;
+pub const LATEST_VERSION: i64 = 28;
 
 /// The v1 schema, exactly as it shipped.
 ///

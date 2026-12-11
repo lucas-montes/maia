@@ -53,6 +53,8 @@ pub struct AppState {
     pub matching: Option<Arc<ai::ModelChain>>,
     /// Fallback chain for reading statement activity out of PDFs.
     pub statement_extraction: Option<Arc<ai::ModelChain>>,
+    /// Read a statement again with these when its reading does not reconcile.
+    pub statement_extraction_better: Option<Arc<ai::ModelChain>>,
     /// Shared client for statement feeds. One pool of connections across syncs
     /// rather than a new client per request.
     pub http: reqwest::Client,
@@ -73,6 +75,7 @@ impl AppState {
         let ocr_better = chain(maia_read::config::Task::ReceiptOcrBetter);
         let matching = chain(maia_read::config::Task::ReceiptMatching);
         let statement_extraction = chain(maia_read::config::Task::StatementExtraction);
+        let statement_extraction_better = chain(maia_read::config::Task::StatementExtractionBetter);
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(30))
             .user_agent("maia")
@@ -90,6 +93,7 @@ impl AppState {
             ocr_queue: Default::default(),
             matching,
             statement_extraction,
+            statement_extraction_better,
             http,
             notes_signatures: crate::notes_mirror::new_signature_map(),
             accounts,
@@ -196,6 +200,9 @@ pub fn create_router(state: AppState) -> Router {
             get(crate::handlers::statements::get_statement)
                 .delete(crate::handlers::statements::delete_statement),
         )
+        .route("/statements/:id/readings", get(crate::handlers::statement_readings::list))
+        .route("/statements/:id/read", post(crate::handlers::statement_readings::read_again))
+        .route("/statements/:id/reading", axum::routing::put(crate::handlers::statement_readings::choose))
         .route(
             "/statements/:id/import",
             post(crate::handlers::statements::import_statement),
@@ -449,6 +456,7 @@ where
     crate::fx::spawn(state.clone());
     // Before the listener serves, so a new upload cannot be taken for an old one.
     crate::handlers::receipt_ocr::resume_unfinished(&state);
+    crate::statements::firstrade_pdf::abandon_unfinished(&state);
     let router = create_router(state);
     let handle = tokio::spawn(async move {
         // Logged rather than unwrapped: a bind failure surfaces here after the

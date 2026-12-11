@@ -191,10 +191,17 @@ pub trait ToDatabaseRecord {
     where
         Self: Sized,
     {
+        self.save_as(tx, store::Staging::Normal)
+    }
+
+    fn save_as(self, tx: &rusqlite::Transaction<'_>, staging: store::Staging) -> anyhow::Result<Vec<SaveOutcome>>
+    where
+        Self: Sized,
+    {
         let drafts = self.into_drafts();
         let mut outcomes = Vec::with_capacity(drafts.len());
         for draft in drafts {
-            outcomes.push(store::save_statement(tx, draft)?);
+            outcomes.push(store::save_statement_as(tx, draft, staging)?);
         }
         // Run after every draft in the batch is visible: a CA file's internal
         // transfer pair lives in two sections, so matching per draft would miss
@@ -237,7 +244,7 @@ pub async fn run_documents<P: Parser>(
     docs: Vec<RawDocument>,
     state: &AppState,
 ) -> anyhow::Result<Vec<SaveOutcome>> {
-    run_with(parser, docs, state, true).await
+    run_with(parser, docs, state, true, store::Staging::Normal).await
 }
 
 /// Like [`run_documents`], but skipping the raw-store copy.
@@ -251,7 +258,7 @@ async fn run_spooled<P: Parser>(
     docs: Vec<RawDocument>,
     state: &AppState,
 ) -> anyhow::Result<Vec<SaveOutcome>> {
-    run_with(parser, docs, state, false).await
+    run_with(parser, docs, state, false, store::Staging::Normal).await
 }
 
 async fn run_with<P: Parser>(
@@ -259,6 +266,7 @@ async fn run_with<P: Parser>(
     docs: Vec<RawDocument>,
     state: &AppState,
     persist: bool,
+    staging: store::Staging,
 ) -> anyhow::Result<Vec<SaveOutcome>> {
     if docs.is_empty() {
         return Ok(Vec::new());
@@ -298,7 +306,7 @@ async fn run_with<P: Parser>(
          WHERE source=?1 AND source_hash=?2 AND status='error'",
         rusqlite::params![source.as_str(), ctx.source_hash],
     )?;
-    let outcomes = parsed.save(&tx)?;
+    let outcomes = parsed.save_as(&tx, staging)?;
     tx.commit()?;
     Ok(outcomes)
 }
@@ -537,6 +545,26 @@ pub async fn run_upload(
             .await
         }
     }
+}
+
+/// Stages a Firstrade PDF again from [reading], the reading now current
+/// (`reads`: chosen, merged, or a better one). Same bytes are normally a
+/// no-op; here they are read again (`store::Staging::ReadAgain`): the header is
+/// updated, derived lines are replaced, imported and skipped ones stay. The
+/// file then moves to the folder its state calls for. [stored] keeps the
+/// raw-store copy an upload had.
+pub async fn restage_firstrade_pdf(
+    state: &AppState,
+    path: PathBuf,
+    bytes: Vec<u8>,
+    stored: bool,
+    reading: firstrade_pdf::PdfExtract,
+) -> anyhow::Result<Vec<SaveOutcome>> {
+    let docs = vec![RawDocument::file(DocumentKind::Pdf, bytes, path.clone())];
+    let parser = firstrade::FirstradeSource::new(path).with_extract(Ok(Some(reading)));
+    let outcome = run_with(&parser, docs, state, stored, store::Staging::ReadAgain).await;
+    watch::reconcile_files(state);
+    outcome
 }
 
 /// True when [path] has an extension a file source understands.
