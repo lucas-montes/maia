@@ -59,7 +59,9 @@ pub async fn delete_receipt(
 ) -> Result<Json<Value>, ApiError> {
     let conn = state.db.get().map_err(internal)?;
     ensure_receipt(&conn, &id)?;
-    let paths = picture_paths(&conn, &id).map_err(internal)?.unwrap_or_default();
+    let paths = picture_paths(&conn, &id)
+        .map_err(internal)?
+        .unwrap_or_default();
     let now = db::server_time_ms();
 
     let tx = conn.unchecked_transaction().map_err(internal)?;
@@ -68,8 +70,14 @@ pub async fn delete_receipt(
         let effect = effects::load(&tx, effect_id)
             .map_err(internal)?
             .filter(|e| e.receipt_id == id)
-            .ok_or_else(|| error(StatusCode::NOT_FOUND, format!("effect {effect_id} not found")))?;
-        let rank = rank(&effect.kind).ok_or_else(|| bad(format!("{} goes with the receipt", effect.kind)))?;
+            .ok_or_else(|| {
+                error(
+                    StatusCode::NOT_FOUND,
+                    format!("effect {effect_id} not found"),
+                )
+            })?;
+        let rank = rank(&effect.kind)
+            .ok_or_else(|| bad(format!("{} goes with the receipt", effect.kind)))?;
         chosen.push((rank, effect));
     }
     // Within a kind the latest first, so each finds the state it left.
@@ -78,7 +86,9 @@ pub async fn delete_receipt(
     for (_, effect) in chosen {
         let result = match effect.kind.as_str() {
             // Only the price: the name it was priced from is its own choice.
-            effects::PRICE_RECORDED if effect.undone_at.is_none() => products::undo_price_only(&tx, &effect, now),
+            effects::PRICE_RECORDED if effect.undone_at.is_none() => {
+                products::undo_price_only(&tx, &effect, now)
+            }
             _ => effects::undo(&tx, &effect.id, now).map(|_| ()),
         };
         match result {
@@ -87,10 +97,15 @@ pub async fn delete_receipt(
             Err(UndoError::Db(e)) => return Err(internal(e)),
             Err(e) => {
                 let what = effect.kind.replace('_', " ");
-                let label = describe(&tx, effect).map_err(internal)?.target_label.unwrap_or_default();
+                let label = describe(&tx, effect)
+                    .map_err(internal)?
+                    .target_label
+                    .unwrap_or_default();
                 return Err(error(
                     StatusCode::CONFLICT,
-                    format!("Nothing was deleted. Cannot undo “{what}” for {label}: {e}. Leave it unticked to keep it."),
+                    format!(
+                        "Nothing was deleted. Cannot undo “{what}” for {label}: {e}. Leave it unticked to keep it."
+                    ),
                 ));
             }
         }
@@ -113,7 +128,9 @@ pub async fn delete_receipt(
     if let Err(e) = matching::run_all(&conn, now) {
         tracing::warn!(error = %e, "receipt matching after a delete failed");
     }
-    Ok(Json(json!({ "id": id, "undone": undone, "pictureRemoved": picture_removed })))
+    Ok(Json(
+        json!({ "id": id, "undone": undone, "pictureRemoved": picture_removed }),
+    ))
 }
 
 /// Removes the image, and the folder it was archived in. False when a file is

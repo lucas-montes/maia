@@ -505,7 +505,15 @@ fn add_products(conn: &Connection) -> anyhow::Result<()> {
     let now = server_time_ms();
     if table_exists(conn, "product_aliases")? {
         use crate::matching::catalog;
-        type Alias = (String, String, String, Option<f64>, String, Option<String>, i64);
+        type Alias = (
+            String,
+            String,
+            String,
+            Option<f64>,
+            String,
+            Option<String>,
+            i64,
+        );
         let aliases: Vec<Alias> = conn
             .prepare(
                 "SELECT store_id, printed, ingredient_id, package_grams, source, receipt_id, created_at
@@ -514,9 +522,14 @@ fn add_products(conn: &Connection) -> anyhow::Result<()> {
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?
             .collect::<Result<_, _>>()?;
         // (store, ingredient, receipt) → the product its name made.
-        let mut made: std::collections::HashMap<(String, String, Option<String>), String> = Default::default();
+        let mut made: std::collections::HashMap<(String, String, Option<String>), String> =
+            Default::default();
         for (store, key, ingredient, grams, source, receipt, created_at) in aliases {
-            let joins = key.starts_with("code:").then(|| made.get(&(store.clone(), ingredient.clone(), receipt.clone()))).flatten().cloned();
+            let joins = key
+                .starts_with("code:")
+                .then(|| made.get(&(store.clone(), ingredient.clone(), receipt.clone())))
+                .flatten()
+                .cloned();
             let product = match joins {
                 Some(p) => p,
                 None => {
@@ -530,15 +543,25 @@ fn add_products(conn: &Connection) -> anyhow::Result<()> {
                         )
                         .optional()?
                         .flatten();
-                    let name = printed.unwrap_or_else(|| key.trim_start_matches("code:").to_string());
+                    let name =
+                        printed.unwrap_or_else(|| key.trim_start_matches("code:").to_string());
                     let id = uuid::Uuid::now_v7().to_string();
                     conn.execute(
                         "INSERT INTO products (id, store_id, name, package_grams, ingredient_id, link_source, created_at, updated_at)
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                         rusqlite::params![id, store, name, grams, ingredient, source, created_at, now],
                     )?;
-                    catalog::add_fact(conn, &id, "name", Some(&name), catalog::FROM_RECEIPT, receipt.as_deref(), now)?;
-                    made.entry((store.clone(), ingredient.clone(), receipt.clone())).or_insert_with(|| id.clone());
+                    catalog::add_fact(
+                        conn,
+                        &id,
+                        "name",
+                        Some(&name),
+                        catalog::FROM_RECEIPT,
+                        receipt.as_deref(),
+                        now,
+                    )?;
+                    made.entry((store.clone(), ingredient.clone(), receipt.clone()))
+                        .or_insert_with(|| id.clone());
                     id
                 }
             };
@@ -696,7 +719,8 @@ fn add_exercise_met(conn: &Connection) -> anyhow::Result<()> {
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<Result<_, _>>()?;
     let now = server_time_ms();
-    let mut update = conn.prepare("UPDATE exercises SET met = ?1, updated_at = ?2 WHERE id = ?3")?;
+    let mut update =
+        conn.prepare("UPDATE exercises SET met = ?1, updated_at = ?2 WHERE id = ?3")?;
     for (id, body_part, equipment) in rows {
         if let Some(met) = crate::met::met_for(&id, body_part.as_deref(), equipment.as_deref()) {
             update.execute(rusqlite::params![met, now, id])?;
@@ -1794,8 +1818,8 @@ pub fn server_time_ms() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
     use rusqlite::params;
+    use std::sync::Arc;
 
     /// Unique scratch directory, removed by the caller.
     fn temp_dir(tag: &str) -> PathBuf {
@@ -1836,7 +1860,9 @@ mod tests {
         )
         .unwrap();
         let value: Option<f64> = conn
-            .query_row("SELECT cooked_weight FROM foods WHERE id='f1'", [], |r| r.get(0))
+            .query_row("SELECT cooked_weight FROM foods WHERE id='f1'", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(value, None);
     }
@@ -1890,10 +1916,18 @@ mod tests {
 
         let remove = || conn.execute("DELETE FROM mail_accounts WHERE id = 'a'", []);
         assert!(remove().is_err(), "its event is still a task");
-        conn.execute("DELETE FROM task_events WHERE account_id = 'a'", []).unwrap();
+        conn.execute("DELETE FROM task_events WHERE account_id = 'a'", [])
+            .unwrap();
         remove().unwrap();
-        for table in ["mail_cursors", "mail_messages", "mail_labels", "mail_message_labels"] {
-            let left: i64 = conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).unwrap();
+        for table in [
+            "mail_cursors",
+            "mail_messages",
+            "mail_labels",
+            "mail_message_labels",
+        ] {
+            let left: i64 = conn
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
             assert_eq!(left, 0, "{table}");
         }
     }
@@ -1968,16 +2002,40 @@ mod tests {
         super::set_user_version(&conn, 28).unwrap();
         super::migrate(&conn).unwrap();
 
-        let one = |sql: &str| -> String { conn.query_row(sql, [], |r| r.get::<_, rusqlite::types::Value>(0)).map(|v| format!("{v:?}")).unwrap() };
-        assert_eq!(one("SELECT count(*) FROM products"), "Integer(2)", "milk, and the cleaner");
-        assert_eq!(one("SELECT name FROM products WHERE ingredient_id = 'milk'"), r#"Text("MLIJEKO SVJEZE")"#);
-        assert_eq!(one("SELECT count(DISTINCT product_id) FROM product_keys WHERE key IN ('mlijeko svjeze', 'code:12345')"), "Integer(1)");
-        assert_eq!(one("SELECT count(*) FROM product_sightings WHERE receipt_id = 'r1'"), "Integer(2)");
+        let one = |sql: &str| -> String {
+            conn.query_row(sql, [], |r| r.get::<_, rusqlite::types::Value>(0))
+                .map(|v| format!("{v:?}"))
+                .unwrap()
+        };
         assert_eq!(
-            one("SELECT count(*) FROM product_sightings s JOIN products p ON p.id = s.product_id WHERE s.line = 0 AND p.ingredient_id = 'milk'"),
+            one("SELECT count(*) FROM products"),
+            "Integer(2)",
+            "milk, and the cleaner"
+        );
+        assert_eq!(
+            one("SELECT name FROM products WHERE ingredient_id = 'milk'"),
+            r#"Text("MLIJEKO SVJEZE")"#
+        );
+        assert_eq!(
+            one(
+                "SELECT count(DISTINCT product_id) FROM product_keys WHERE key IN ('mlijeko svjeze', 'code:12345')"
+            ),
             "Integer(1)"
         );
-        assert_eq!(one("SELECT target_table FROM receipt_effects WHERE id = 'e1'"), r#"Text("product_keys")"#);
+        assert_eq!(
+            one("SELECT count(*) FROM product_sightings WHERE receipt_id = 'r1'"),
+            "Integer(2)"
+        );
+        assert_eq!(
+            one(
+                "SELECT count(*) FROM product_sightings s JOIN products p ON p.id = s.product_id WHERE s.line = 0 AND p.ingredient_id = 'milk'"
+            ),
+            "Integer(1)"
+        );
+        assert_eq!(
+            one("SELECT target_table FROM receipt_effects WHERE id = 'e1'"),
+            r#"Text("product_keys")"#
+        );
         assert!(!super::table_exists(&conn, "product_aliases").unwrap());
     }
 
@@ -2418,7 +2476,9 @@ mod tests {
 
         super::migrate(&conn).unwrap();
 
-        let taken = dir.join("snapshots").join(format!("maia.v{from_version}.db"));
+        let taken = dir
+            .join("snapshots")
+            .join(format!("maia.v{from_version}.db"));
         assert!(taken.exists(), "expected {} to exist", taken.display());
         let snap = Connection::open(&taken).unwrap();
         let n: i64 = snap
@@ -2613,9 +2673,16 @@ mod tests {
 
         // And a write through one is visible through the other, proving they
         // address the same file rather than separate databases.
-        first.execute("INSERT INTO stores (id, name, created_at, updated_at) VALUES ('s1','S1',1,1)", []).unwrap();
+        first
+            .execute(
+                "INSERT INTO stores (id, name, created_at, updated_at) VALUES ('s1','S1',1,1)",
+                [],
+            )
+            .unwrap();
         let found: i64 = second
-            .query_row("SELECT count(*) FROM stores WHERE id = 's1'", [], |r| r.get(0))
+            .query_row("SELECT count(*) FROM stores WHERE id = 's1'", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(found, 1, "pooled connections must share one database file");
     }
@@ -2630,11 +2697,21 @@ mod tests {
         // opened afterwards is checked too.
         let conns: Vec<_> = (0..3).map(|_| pool.get().unwrap()).collect();
         for (i, conn) in conns.iter().enumerate() {
-            let busy: i64 = conn.query_row("PRAGMA busy_timeout", [], |r| r.get(0)).unwrap();
-            let journal: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
-            let fk: i64 = conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0)).unwrap();
+            let busy: i64 = conn
+                .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+                .unwrap();
+            let journal: String = conn
+                .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+                .unwrap();
+            let fk: i64 = conn
+                .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+                .unwrap();
             assert_eq!(busy, 10_000, "connection {i} is missing busy_timeout");
-            assert_eq!(journal.to_lowercase(), "wal", "connection {i} is not in WAL mode");
+            assert_eq!(
+                journal.to_lowercase(),
+                "wal",
+                "connection {i} is not in WAL mode"
+            );
             assert_eq!(fk, 1, "connection {i} is not enforcing foreign keys");
         }
     }
@@ -2711,7 +2788,11 @@ mod tests {
 
         let conn = pool.get().unwrap();
         let count: i64 = conn
-            .query_row("SELECT count(*) FROM stores WHERE id IN ('held','waited')", [], |r| r.get(0))
+            .query_row(
+                "SELECT count(*) FROM stores WHERE id IN ('held','waited')",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(count, 2, "both writes should have landed");
     }

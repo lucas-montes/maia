@@ -1,5 +1,4 @@
 pub mod accounts;
-pub mod positions;
 pub mod agenda;
 pub mod backup;
 pub mod finance_scenarios;
@@ -8,16 +7,17 @@ pub mod lookup;
 pub mod mail_accounts;
 pub mod matching;
 pub mod media;
-pub mod pull;
+pub mod positions;
 pub mod products;
+pub mod pull;
 pub mod push;
 pub mod read;
 pub mod receipt_confirm;
 pub mod receipt_delete;
 pub mod receipt_ocr;
 pub mod receipts;
-pub mod statements;
 pub mod statement_readings;
+pub mod statements;
 pub mod tasks;
 
 /// The models a task tried before the one that answered, for a response body:

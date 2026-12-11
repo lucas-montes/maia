@@ -81,13 +81,19 @@ pub struct Reading {
 
 /// The rows of a model's JSON, or why they do not fit.
 pub fn transactions(value: &Value) -> Result<Vec<PdfTransaction>, String> {
-    let rows = value.get("transactions").cloned().unwrap_or(Value::Array(vec![]));
+    let rows = value
+        .get("transactions")
+        .cloned()
+        .unwrap_or(Value::Array(vec![]));
     serde_json::from_value(rows).map_err(|e| e.to_string())
 }
 
 /// The header with [rows] as its activity, and what does not add up in it.
 pub fn checked(header: &PdfExtract, rows: Vec<PdfTransaction>) -> (PdfExtract, Vec<String>) {
-    let reading = PdfExtract { transactions: rows, ..header.clone() };
+    let reading = PdfExtract {
+        transactions: rows,
+        ..header.clone()
+    };
     let warnings = firstrade_pdf::reconcile(&reading);
     (reading, warnings)
 }
@@ -152,9 +158,18 @@ pub fn record(
         Ok(id)
     };
     for (i, a) in failed.iter().enumerate() {
-        insert(i, &a.model, &a.call, a.failure.as_str(), Some(&a.error), None)?;
+        insert(
+            i,
+            &a.model,
+            &a.call,
+            a.failure.as_str(),
+            Some(&a.error),
+            None,
+        )?;
     }
-    let answered = answered.map(|g| insert(failed.len(), &g.model, &g.call, OK, None, Some(&g.value))).transpose()?;
+    let answered = answered
+        .map(|g| insert(failed.len(), &g.model, &g.call, OK, None, Some(&g.value)))
+        .transpose()?;
     tx.commit()?;
     Ok(answered)
 }
@@ -186,8 +201,12 @@ pub fn list(conn: &Connection, source_hash: &str, full: bool) -> rusqlite::Resul
             thought_tokens: r.get(12)?,
             reader: r.get(13)?,
             created_at: r.get(14)?,
-            checks: r.get::<_, Option<String>>(15)?.and_then(|j| serde_json::from_str(&j).ok()),
-            parsed: r.get::<_, Option<String>>(16)?.and_then(|j| serde_json::from_str(&j).ok()),
+            checks: r
+                .get::<_, Option<String>>(15)?
+                .and_then(|j| serde_json::from_str(&j).ok()),
+            parsed: r
+                .get::<_, Option<String>>(16)?
+                .and_then(|j| serde_json::from_str(&j).ok()),
             raw_text: r.get(17)?,
             input_text: r.get(18)?,
         })

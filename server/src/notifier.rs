@@ -162,7 +162,14 @@ mod tests {
         let today_start = local_day_start_ms(1_800_000_000_000);
         let due_time = today_start + 9 * 60 * 60 * 1000; // 9am
 
-        insert_task(&conn, "t1", "Submit report", today_start, Some(9 * 60), None);
+        insert_task(
+            &conn,
+            "t1",
+            "Submit report",
+            today_start,
+            Some(9 * 60),
+            None,
+        );
 
         // Before the due time: not yet due.
         let before = select_and_mark_due_tasks(&conn, due_time - 1).unwrap();
@@ -170,7 +177,13 @@ mod tests {
 
         // The tick that crosses the due time: fires once.
         let crossing = select_and_mark_due_tasks(&conn, due_time).unwrap();
-        assert_eq!(crossing, vec![DueTask { id: "t1".into(), title: "Submit report".into() }]);
+        assert_eq!(
+            crossing,
+            vec![DueTask {
+                id: "t1".into(),
+                title: "Submit report".into()
+            }]
+        );
 
         // The next tick, due time still in the past: does not fire again.
         let after = select_and_mark_due_tasks(&conn, due_time + 60_000).unwrap();
@@ -189,12 +202,39 @@ mod tests {
         use crate::handlers::agenda::DAY_MS;
 
         // Already overdue and already notified before the "restart".
-        insert_task(&conn, "old-1", "Stale reminder one", today_start - 2 * DAY_MS, Some(0), Some(today_start));
-        insert_task(&conn, "old-2", "Stale reminder two", today_start - DAY_MS, Some(0), Some(today_start));
+        insert_task(
+            &conn,
+            "old-1",
+            "Stale reminder one",
+            today_start - 2 * DAY_MS,
+            Some(0),
+            Some(today_start),
+        );
+        insert_task(
+            &conn,
+            "old-2",
+            "Stale reminder two",
+            today_start - DAY_MS,
+            Some(0),
+            Some(today_start),
+        );
         // A genuinely new, never-notified overdue task must still fire.
-        insert_task(&conn, "new-1", "Fresh reminder", today_start - DAY_MS, Some(0), None);
+        insert_task(
+            &conn,
+            "new-1",
+            "Fresh reminder",
+            today_start - DAY_MS,
+            Some(0),
+            None,
+        );
 
         let due = select_and_mark_due_tasks(&conn, today_start + 60_000).unwrap();
-        assert_eq!(due, vec![DueTask { id: "new-1".into(), title: "Fresh reminder".into() }]);
+        assert_eq!(
+            due,
+            vec![DueTask {
+                id: "new-1".into(),
+                title: "Fresh reminder".into()
+            }]
+        );
     }
 }

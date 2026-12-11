@@ -6,7 +6,7 @@
 //! for a secret only whether it is set.
 
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 
 use maia_read::Config;
 
@@ -20,10 +20,18 @@ pub struct SettingsResult {
 
 impl SettingsResult {
     fn ok(data: Value) -> Self {
-        Self { success: true, data: Some(data), error: None }
+        Self {
+            success: true,
+            data: Some(data),
+            error: None,
+        }
     }
     fn err(error: impl std::fmt::Display) -> Self {
-        Self { success: false, data: None, error: Some(error.to_string()) }
+        Self {
+            success: false,
+            data: None,
+            error: Some(error.to_string()),
+        }
     }
 }
 
@@ -88,8 +96,11 @@ fn effective(cfg: &Config) -> Value {
 
 /// Which secrets are set. Never their values.
 fn secrets(cfg: &Config) -> Value {
-    let models: Map<String, Value> =
-        cfg.models.iter().map(|m| (m.id.clone(), json!(!m.api_key.is_empty()))).collect();
+    let models: Map<String, Value> = cfg
+        .models
+        .iter()
+        .map(|m| (m.id.clone(), json!(!m.api_key.is_empty())))
+        .collect();
     let google = cfg.mail.google.as_ref();
     json!({
         "syncApiKey": !cfg.api_key.is_empty(),
@@ -149,7 +160,9 @@ pub async fn test_model(probe: ModelProbe) -> SettingsResult {
             "ok": false, "latencyMs": latency_ms,
             "error": "it answered, but not with JSON — it may not support structured output",
         })),
-        Err(e) => SettingsResult::ok(json!({ "ok": false, "latencyMs": latency_ms, "error": e.to_string() })),
+        Err(e) => SettingsResult::ok(
+            json!({ "ok": false, "latencyMs": latency_ms, "error": e.to_string() }),
+        ),
     }
 }
 
@@ -175,7 +188,10 @@ mod tests {
         assert_eq!(e["dataDir"], "/var/lib/maia");
         assert_eq!(e["statementsRoot"], "/home/u/.local/share/maia/statements");
         assert_eq!(e["statementsIntakeDir"], "/home/u/in");
-        assert_eq!(e["models"]["flash"]["baseUrl"], "https://generativelanguage.googleapis.com/v1beta");
+        assert_eq!(
+            e["models"]["flash"]["baseUrl"],
+            "https://generativelanguage.googleapis.com/v1beta"
+        );
         assert_eq!(e["tasks"]["receiptOcr"], json!(["flash"]));
     }
 
@@ -201,7 +217,10 @@ mod tests {
         assert_eq!(flags["googleClientSecret"], false);
         assert_eq!(flags["microsoftClientId"], false);
         let text = flags.to_string();
-        assert!(!text.contains("sync-value") && !text.contains("ka") && !text.contains("gid"), "values are never reported");
+        assert!(
+            !text.contains("sync-value") && !text.contains("ka") && !text.contains("gid"),
+            "values are never reported"
+        );
     }
 
     fn secrets_flags(file: File, s: Secrets) -> Value {

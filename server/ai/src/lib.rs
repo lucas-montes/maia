@@ -9,9 +9,10 @@ pub mod schema;
 pub use ai_derive::StructuredOutput;
 pub use google::DEFAULT_MODEL as DEFAULT_GEMINI_MODEL;
 pub use health::{HealthRecord, HealthStore};
-pub use model::{
-    Attempt, Call, ChainError, Generated, Llm, Mllm, Model, ModelChain, ModelError, ModelRef, ModelSet, ModelSpec,
-    ModelStatus, Observer, Provider, RECEIPT_INSTRUCTION, Stage, StructuredOutput, Vllm,
-};
 pub use http::Limit;
+pub use model::{
+    Attempt, Call, ChainError, Generated, Llm, Mllm, Model, ModelChain, ModelError, ModelRef,
+    ModelSet, ModelSpec, ModelStatus, Observer, Provider, RECEIPT_INSTRUCTION, Stage,
+    StructuredOutput, Vllm,
+};
 pub use reply::{Failure, Usage};

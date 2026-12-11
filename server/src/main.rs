@@ -81,14 +81,13 @@ async fn serve(config: Config) -> anyhow::Result<()> {
 }
 
 fn migrate(config: Config) -> anyhow::Result<()> {
-    tracing_subscriber::fmt().with_writer(std::io::stderr).init();
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .init();
     let conn = open(&config.db_path)?;
     let from = db::user_version(&conn)?;
     db::migrate(&conn)?;
-    tracing::info!(
-        "schema at v{}",
-        db::user_version(&conn)?.max(from)
-    );
+    tracing::info!("schema at v{}", db::user_version(&conn)?.max(from));
     Ok(())
 }
 
@@ -101,13 +100,14 @@ fn status(config: Config) -> anyhow::Result<()> {
     if version > db::LATEST_VERSION {
         // Worth a non-zero exit: `ExecStartPre = migrate` would otherwise treat a
         // downgraded database as a success and start the server on it.
-        eprintln!(
-            "database is newer than this binary; restore a snapshot or rebuild forward"
-        );
+        eprintln!("database is newer than this binary; restore a snapshot or rebuild forward");
         std::process::exit(1);
     }
     if version < db::LATEST_VERSION {
-        println!("pending:    {} migration(s) to apply", db::LATEST_VERSION - version);
+        println!(
+            "pending:    {} migration(s) to apply",
+            db::LATEST_VERSION - version
+        );
     }
     Ok(())
 }

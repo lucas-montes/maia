@@ -35,8 +35,8 @@ use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
 use super::{DocumentKind, RawDocument, SourceError, SourceId};
-use crate::server::AppState;
 use crate::reads;
+use crate::server::AppState;
 use crate::statement_readings::{self, Cause};
 
 /// How the cash warning of [`reconcile`] starts.
@@ -118,7 +118,10 @@ pub struct Prepared {
 
 /// Turns the PDF in `docs` into text and reads its header. `None` when there
 /// is no PDF (a CSV export needs nothing from here).
-pub async fn prepare(state: &AppState, docs: &[RawDocument]) -> Result<Option<Prepared>, SourceError> {
+pub async fn prepare(
+    state: &AppState,
+    docs: &[RawDocument],
+) -> Result<Option<Prepared>, SourceError> {
     let Some(doc) = docs.iter().find(|doc| doc.kind == DocumentKind::Pdf) else {
         return Ok(None);
     };
@@ -142,7 +145,11 @@ pub async fn prepare(state: &AppState, docs: &[RawDocument]) -> Result<Option<Pr
 
 /// The file's row in the machine; for a PDF read before the machine existed,
 /// the one its saved reading file implies.
-pub fn record(state: &AppState, conn: &rusqlite::Connection, source_hash: &str) -> rusqlite::Result<Option<reads::Record>> {
+pub fn record(
+    state: &AppState,
+    conn: &rusqlite::Connection,
+    source_hash: &str,
+) -> rusqlite::Result<Option<reads::Record>> {
     reads::load_statement(conn, source_hash, || {
         let (reading, reader) = legacy_reading(state, source_hash)?;
         let passes = reconcile(&reading).is_empty();
@@ -163,11 +170,22 @@ pub fn move_statement(
     event: reads::Event,
 ) -> Result<(reads::Record, Vec<reads::Effect>), reads::MoveError> {
     let from = record(state, conn, source_hash)?;
-    reads::apply(conn, reads::Kind::Statement, source_hash, from, event, crate::db::server_time_ms())
+    reads::apply(
+        conn,
+        reads::Kind::Statement,
+        source_hash,
+        from,
+        event,
+        crate::db::server_time_ms(),
+    )
 }
 
 /// Makes [reading] current for the file.
-pub fn set_current(conn: &rusqlite::Connection, prepared: &Prepared, reading: &PdfExtract) -> rusqlite::Result<()> {
+pub fn set_current(
+    conn: &rusqlite::Connection,
+    prepared: &Prepared,
+    reading: &PdfExtract,
+) -> rusqlite::Result<()> {
     let json = serde_json::to_string(reading).unwrap_or_default();
     reads::set_current(
         conn,
@@ -189,7 +207,10 @@ fn db_error(e: impl std::fmt::Display) -> SourceError {
 /// not add up, keeping the one that adds up better. Every call is kept in
 /// `statement_readings`; the current reading is the file's row in
 /// `document_reads`.
-pub async fn extract(state: &AppState, docs: &[RawDocument]) -> Result<Option<PdfExtract>, SourceError> {
+pub async fn extract(
+    state: &AppState,
+    docs: &[RawDocument],
+) -> Result<Option<PdfExtract>, SourceError> {
     let Some(prepared) = prepare(state, docs).await? else {
         return Ok(None);
     };
@@ -201,9 +222,12 @@ pub async fn extract(state: &AppState, docs: &[RawDocument]) -> Result<Option<Pd
                 // An import a restart cut short: give that read up.
                 (true, current) => {
                     let current = current.map(|c| reconcile(&c).is_empty());
-                    move_statement(state, &conn, &hash, reads::Event::Abandon { current }).map_err(db_error)?;
+                    move_statement(state, &conn, &hash, reads::Event::Abandon { current })
+                        .map_err(db_error)?;
                 }
-                (false, Some(current)) if row.reader.as_deref() == Some(prepared.reader.as_str()) => {
+                (false, Some(current))
+                    if row.reader.as_deref() == Some(prepared.reader.as_str()) =>
+                {
                     tracing::info!(hash = %hash, "firstrade pdf: reusing its reading");
                     return Ok(Some(current));
                 }
@@ -218,12 +242,27 @@ pub async fn extract(state: &AppState, docs: &[RawDocument]) -> Result<Option<Pd
         let conn = state.db.get().map_err(db_error)?;
         set_current(&conn, &prepared, &prepared.header).map_err(db_error)?;
         let passes = reconcile(&prepared.header).is_empty();
-        move_statement(state, &conn, &hash, reads::Event::Answered { passes, better: false }).map_err(db_error)?;
+        move_statement(
+            state,
+            &conn,
+            &hash,
+            reads::Event::Answered {
+                passes,
+                better: false,
+            },
+        )
+        .map_err(db_error)?;
         return Ok(Some(prepared.header));
     }
     let Some(first) = state.statement_extraction.clone() else {
         let conn = state.db.get().map_err(db_error)?;
-        move_statement(state, &conn, &hash, reads::Event::AllFailed { current: None }).map_err(db_error)?;
+        move_statement(
+            state,
+            &conn,
+            &hash,
+            reads::Event::AllFailed { current: None },
+        )
+        .map_err(db_error)?;
         return Err(SourceError::Config(
             "Firstrade PDF import needs a model assigned to statement extraction (Settings → Models)".to_string(),
         ));
@@ -231,8 +270,15 @@ pub async fn extract(state: &AppState, docs: &[RawDocument]) -> Result<Option<Pd
     let mut models = first;
     let mut cause = Cause::Import;
     loop {
-        let effects = answer(state, &prepared, read(state, &prepared, &models, cause).await)?;
-        match (effects.contains(&reads::Effect::ReadBetter), state.statement_extraction_better.clone()) {
+        let effects = answer(
+            state,
+            &prepared,
+            read(state, &prepared, &models, cause).await,
+        )?;
+        match (
+            effects.contains(&reads::Effect::ReadBetter),
+            state.statement_extraction_better.clone(),
+        ) {
             (true, Some(better)) => {
                 models = better;
                 cause = Cause::Escalate;
@@ -242,10 +288,12 @@ pub async fn extract(state: &AppState, docs: &[RawDocument]) -> Result<Option<Pd
     }
     let conn = state.db.get().map_err(db_error)?;
     let row = record(state, &conn, &hash).map_err(db_error)?;
-    row.as_ref()
-        .and_then(current_of)
-        .map(Some)
-        .ok_or_else(|| SourceError::malformed(row.and_then(|r| r.last_error).unwrap_or_else(|| "no model could read it".into())))
+    row.as_ref().and_then(current_of).map(Some).ok_or_else(|| {
+        SourceError::malformed(
+            row.and_then(|r| r.last_error)
+                .unwrap_or_else(|| "no model could read it".into()),
+        )
+    })
 }
 
 /// Moves the machine on a model's answer: a first reading always becomes
@@ -264,30 +312,68 @@ pub fn answer(
     let current_problems = current.as_ref().map(reconcile);
     let (event, kept) = match result {
         Ok((reading, problems)) => {
-            let better = current_problems.as_ref().is_none_or(|now| adds_up_better(&problems, now));
-            let kept = reads::machine::keeps(from.as_ref().map_or(reads::State::Reading, |r| r.state), better);
-            let passes = if kept { problems.is_empty() } else { current_problems.as_ref().is_some_and(Vec::is_empty) };
+            let better = current_problems
+                .as_ref()
+                .is_none_or(|now| adds_up_better(&problems, now));
+            let kept = reads::machine::keeps(
+                from.as_ref().map_or(reads::State::Reading, |r| r.state),
+                better,
+            );
+            let passes = if kept {
+                problems.is_empty()
+            } else {
+                current_problems.as_ref().is_some_and(Vec::is_empty)
+            };
             let better_models = state.statement_extraction_better.is_some();
-            (reads::Event::Answered { passes, better: better_models }, kept.then_some(reading))
+            (
+                reads::Event::Answered {
+                    passes,
+                    better: better_models,
+                },
+                kept.then_some(reading),
+            )
         }
         Err(error) => {
-            reads::set_error(&tx, reads::Kind::Statement, hash, &error.to_string()).map_err(db_error)?;
+            reads::set_error(&tx, reads::Kind::Statement, hash, &error.to_string())
+                .map_err(db_error)?;
             if current.is_none() {
-                let from = from.map(|r| reads::Record { last_error: Some(error.to_string()), ..r });
-                reads::apply(&tx, reads::Kind::Statement, hash, from, reads::Event::AllFailed { current: None }, crate::db::server_time_ms())
-                    .map_err(db_error)?;
+                let from = from.map(|r| reads::Record {
+                    last_error: Some(error.to_string()),
+                    ..r
+                });
+                reads::apply(
+                    &tx,
+                    reads::Kind::Statement,
+                    hash,
+                    from,
+                    reads::Event::AllFailed { current: None },
+                    crate::db::server_time_ms(),
+                )
+                .map_err(db_error)?;
                 tx.commit().map_err(db_error)?;
                 return Err(error);
             }
-            (reads::Event::AllFailed { current: current_problems.map(|p| p.is_empty()) }, None)
+            (
+                reads::Event::AllFailed {
+                    current: current_problems.map(|p| p.is_empty()),
+                },
+                None,
+            )
         }
     };
     if let Some(reading) = &kept {
         set_current(&tx, prepared, reading).map_err(db_error)?;
     }
     let from = record(state, &tx, hash).map_err(db_error)?;
-    let (_, effects) = reads::apply(&tx, reads::Kind::Statement, hash, from, event, crate::db::server_time_ms())
-        .map_err(db_error)?;
+    let (_, effects) = reads::apply(
+        &tx,
+        reads::Kind::Statement,
+        hash,
+        from,
+        event,
+        crate::db::server_time_ms(),
+    )
+    .map_err(db_error)?;
     tx.commit().map_err(db_error)?;
     Ok(effects)
 }
@@ -307,7 +393,9 @@ pub async fn read(
         header.period_end.as_deref().unwrap_or("?"),
         prepared.activity,
     );
-    let result = models.generate_json_waiting(SYSTEM, &prompt, &schema()).await;
+    let result = models
+        .generate_json_waiting(SYSTEM, &prompt, &schema())
+        .await;
     let run = statement_readings::Run {
         source: SourceId::Firstrade.as_str(),
         source_hash: &prepared.source_hash,
@@ -318,7 +406,9 @@ pub async fn read(
     };
     let reading_id = match state.db.get() {
         Ok(conn) => statement_readings::record(&conn, &run, &result, crate::db::server_time_ms())
-            .inspect_err(|e| tracing::warn!(error = %e, "firstrade pdf: could not record the reading"))
+            .inspect_err(
+                |e| tracing::warn!(error = %e, "firstrade pdf: could not record the reading"),
+            )
             .ok()
             .flatten(),
         Err(e) => {
@@ -326,9 +416,13 @@ pub async fn read(
             None
         }
     };
-    let generated = result.map_err(|error| SourceError::malformed(format!("model call failed: {error}")))?;
-    let rows = statement_readings::transactions(&generated.value)
-        .map_err(|error| SourceError::malformed(format!("the model's reading did not fit the schema: {error}")))?;
+    let generated =
+        result.map_err(|error| SourceError::malformed(format!("model call failed: {error}")))?;
+    let rows = statement_readings::transactions(&generated.value).map_err(|error| {
+        SourceError::malformed(format!(
+            "the model's reading did not fit the schema: {error}"
+        ))
+    })?;
     let (mut reading, problems) = statement_readings::checked(header, rows);
     reading.extracted_by = Some(generated.model.to_string());
     reading.reading_id = reading_id;
@@ -376,15 +470,25 @@ fn reader_fingerprint(activity: &str) -> String {
 /// `<store>/firstrade/<hash>[.<reader>].extract.json`: the newest one, and its
 /// reader (empty for the oldest files, which had none in the name).
 fn legacy_reading(state: &AppState, source_hash: &str) -> Option<(PdfExtract, String)> {
-    let dir = state.config.statements.store.join(SourceId::Firstrade.as_str());
+    let dir = state
+        .config
+        .statements
+        .store
+        .join(SourceId::Firstrade.as_str());
     let newest = std::fs::read_dir(dir)
         .ok()?
         .filter_map(Result::ok)
         .filter_map(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
-            let rest = name.strip_prefix(source_hash)?.strip_suffix(".extract.json")?;
+            let rest = name
+                .strip_prefix(source_hash)?
+                .strip_suffix(".extract.json")?;
             let reader = rest.strip_prefix('.').unwrap_or(rest).to_string();
-            Some((entry.metadata().ok()?.modified().ok()?, entry.path(), reader))
+            Some((
+                entry.metadata().ok()?.modified().ok()?,
+                entry.path(),
+                reader,
+            ))
         })
         .max_by_key(|(modified, _, _)| *modified)?;
     let reading = serde_json::from_slice(&std::fs::read(&newest.1).ok()?).ok()?;
@@ -406,7 +510,10 @@ pub async fn pdf_to_text(bin: &str, bytes: &[u8]) -> Result<String, SourceError>
                     "`{bin}` was not found; install poppler-utils or set pdftotext_bin"
                 ))
             } else {
-                SourceError::Io { path: bin.to_string(), source: error }
+                SourceError::Io {
+                    path: bin.to_string(),
+                    source: error,
+                }
             }
         })?;
     let mut stdin = child.stdin.take().expect("stdin was piped");
@@ -421,7 +528,10 @@ pub async fn pdf_to_text(bin: &str, bytes: &[u8]) -> Result<String, SourceError>
     let output = child
         .wait_with_output()
         .await
-        .map_err(|source| SourceError::Io { path: bin.to_string(), source })?;
+        .map_err(|source| SourceError::Io {
+            path: bin.to_string(),
+            source,
+        })?;
     let _ = writer.await;
     if !output.status.success() {
         return Err(SourceError::malformed(format!(
@@ -439,7 +549,9 @@ pub async fn pdf_to_text(bin: &str, bytes: &[u8]) -> Result<String, SourceError>
 fn strip_margin(line: &str) -> &str {
     let mut chars = line.char_indices();
     match (chars.next(), chars.next(), chars.next()) {
-        (Some((_, c)), Some((_, ' ')), Some((_, ' '))) if c.is_ascii_uppercase() => line[1..].trim_start(),
+        (Some((_, c)), Some((_, ' ')), Some((_, ' '))) if c.is_ascii_uppercase() => {
+            line[1..].trim_start()
+        }
         (Some((_, c)), None, None) if c.is_ascii_uppercase() => "",
         _ => line.trim_start(),
     }
@@ -453,7 +565,10 @@ fn parse_long_date(raw: &str) -> Option<NaiveDate> {
 fn parse_money(raw: &str) -> Option<f64> {
     let raw = raw.trim();
     let negative = raw.starts_with('-') || (raw.starts_with('(') && raw.ends_with(')'));
-    let cleaned: String = raw.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect();
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
     if cleaned.is_empty() || !cleaned.chars().any(|c| c.is_ascii_digit()) {
         return None;
     }
@@ -504,12 +619,10 @@ pub fn activity_text(text: &str) -> String {
     let mut kept = Vec::new();
     let mut pending = false;
     for page in text.split('\x0c') {
-        let has_activity = page
-            .lines()
-            .any(|line| {
-                let words: Vec<&str> = line.split_whitespace().collect();
-                words.windows(2).any(|pair| pair == ["TRANSACTION", "DATE"])
-            });
+        let has_activity = page.lines().any(|line| {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            words.windows(2).any(|pair| pair == ["TRANSACTION", "DATE"])
+        });
         if !has_activity {
             continue;
         }
@@ -564,7 +677,10 @@ pub fn reconcile(reading: &PdfExtract) -> Vec<String> {
             ));
         }
     }
-    let day = |s: &Option<String>| s.as_deref().and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
+    let day = |s: &Option<String>| {
+        s.as_deref()
+            .and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok())
+    };
     if let (Some(start), Some(end)) = (day(&reading.period_start), day(&reading.period_end)) {
         for row in &reading.transactions {
             if let Some(date) = NaiveDate::parse_from_str(&row.date, "%Y-%m-%d").ok() {
@@ -695,9 +811,19 @@ U    Total Executed Trades Pending Settlement                                   
         let text = activity_text(PENDING);
         assert!(text.contains("INTEREST ON CREDIT BALANCE"), "{text}");
         assert!(text.contains("Total Dividends And Interest"), "{text}");
-        assert!(text.contains("WIRE FUNDS RECEIVED"), "the section after it is kept: {text}");
+        assert!(
+            text.contains("WIRE FUNDS RECEIVED"),
+            "the section after it is kept: {text}"
+        );
         assert!(text.contains("Total Funds Paid And Received"), "{text}");
-        for gone in ["BOUGHT", "SOLD", "SETTLEMENT", "INTEL", "VANGUARD", "263.97"] {
+        for gone in [
+            "BOUGHT",
+            "SOLD",
+            "SETTLEMENT",
+            "INTEL",
+            "VANGUARD",
+            "263.97",
+        ] {
             assert!(!text.contains(gone), "{gone} should be cut: {text}");
         }
     }
@@ -731,20 +857,30 @@ U    Total Executed Trades Pending Settlement                                   
             let words: Vec<&str> = strip_margin(line).split_whitespace().collect();
             words.len() > 2 && words[0].chars().all(|c| c.is_ascii_uppercase()) && date(words[1])
         };
-        let pending_row = |line: &str| row(line) && date(strip_margin(line).split_whitespace().nth(2).unwrap_or(""));
+        let pending_row = |line: &str| {
+            row(line) && date(strip_margin(line).split_whitespace().nth(2).unwrap_or(""))
+        };
         let mut files = 0;
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             if path.extension().is_none_or(|e| e != "pdf") {
                 continue;
             }
-            let out = std::process::Command::new("pdftotext").arg("-layout").arg(&path).arg("-").output().unwrap();
+            let out = std::process::Command::new("pdftotext")
+                .arg("-layout")
+                .arg(&path)
+                .arg("-")
+                .output()
+                .unwrap();
             let text = String::from_utf8_lossy(&out.stdout);
             let kept = activity_text(&text);
             let settled = text.lines().filter(|l| row(l) && !pending_row(l)).count();
             let pending = text.lines().filter(|l| pending_row(l)).count();
             let sent = kept.lines().filter(|l| row(l)).count();
-            println!("{}: {sent} rows sent, {pending} pending cut", path.file_name().unwrap().to_string_lossy());
+            println!(
+                "{}: {sent} rows sent, {pending} pending cut",
+                path.file_name().unwrap().to_string_lossy()
+            );
             assert!(!kept.contains("SETTLEMENT"), "{}", path.display());
             assert_eq!(sent, settled, "{}", path.display());
             files += 1;
@@ -754,10 +890,17 @@ U    Total Executed Trades Pending Settlement                                   
 
     #[test]
     fn a_statement_with_no_activity_has_no_activity_text() {
-        assert!(activity_text("March 1, 2023 - March 31, 2023\n Cash account $1.00 $1.00\n").is_empty());
+        assert!(
+            activity_text("March 1, 2023 - March 31, 2023\n Cash account $1.00 $1.00\n").is_empty()
+        );
     }
 
-    fn row(action: &str, debit: Option<f64>, credit: Option<f64>, withheld: Option<f64>) -> PdfTransaction {
+    fn row(
+        action: &str,
+        debit: Option<f64>,
+        credit: Option<f64>,
+        withheld: Option<f64>,
+    ) -> PdfTransaction {
         PdfTransaction {
             date: "2023-03-16".into(),
             action: action.into(),
@@ -804,7 +947,11 @@ U    Total Executed Trades Pending Settlement                                   
     fn a_row_outside_the_period_is_reported() {
         let mut reading = march();
         reading.transactions[2].date = "2023-04-16".into();
-        assert!(reconcile(&reading).iter().any(|w| w.contains("outside the statement period")));
+        assert!(
+            reconcile(&reading)
+                .iter()
+                .any(|w| w.contains("outside the statement period"))
+        );
     }
 
     #[test]

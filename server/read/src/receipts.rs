@@ -51,8 +51,16 @@ fn receipt_columns(conn: &Connection) -> String {
     } else {
         "NULL, NULL, NULL"
     };
-    let confirmed = if column_exists(conn, "receipts", "confirmed_at") { "confirmed_at" } else { "NULL" };
-    let corrected = if column_exists(conn, "receipts", "model_json") { "model_json IS NOT NULL" } else { "0" };
+    let confirmed = if column_exists(conn, "receipts", "confirmed_at") {
+        "confirmed_at"
+    } else {
+        "NULL"
+    };
+    let corrected = if column_exists(conn, "receipts", "model_json") {
+        "model_json IS NOT NULL"
+    } else {
+        "0"
+    };
     format!("{RECEIPT_COLUMNS}, {extra}, {confirmed}, {corrected}")
 }
 
@@ -86,12 +94,18 @@ pub fn list(conn: &Connection) -> rusqlite::Result<Vec<Receipt>> {
         receipt_columns(conn)
     );
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map([], map_receipt)?.filter_map(|r| r.ok()).collect();
+    let rows = stmt
+        .query_map([], map_receipt)?
+        .filter_map(|r| r.ok())
+        .collect();
     Ok(rows)
 }
 
 pub fn get(conn: &Connection, id: &str) -> rusqlite::Result<Option<Receipt>> {
-    let sql = format!("SELECT {} FROM receipts WHERE id = ?1 AND deleted_at IS NULL", receipt_columns(conn));
+    let sql = format!(
+        "SELECT {} FROM receipts WHERE id = ?1 AND deleted_at IS NULL",
+        receipt_columns(conn)
+    );
     conn.query_row(&sql, params![id], map_receipt).optional()
 }
 
@@ -102,7 +116,9 @@ pub fn resolve_stored_path(db_dir: &Path, stored: &str) -> Option<PathBuf> {
     let relative = Path::new(stored);
     if stored.is_empty()
         || relative.is_absolute()
-        || relative.components().any(|c| matches!(c, Component::ParentDir))
+        || relative
+            .components()
+            .any(|c| matches!(c, Component::ParentDir))
     {
         return None;
     }
@@ -115,7 +131,11 @@ pub fn resolve_stored_path(db_dir: &Path, stored: &str) -> Option<PathBuf> {
 /// directory inside it. `archived_path` is a folder, normally absolute and
 /// only ever written by the server's confirm handler, which moved the image
 /// there as `receipt.<ext>` with the extension `remote_path` has.
-pub fn image_file(db_dir: &Path, remote_path: Option<&str>, archived_path: Option<&str>) -> Option<PathBuf> {
+pub fn image_file(
+    db_dir: &Path,
+    remote_path: Option<&str>,
+    archived_path: Option<&str>,
+) -> Option<PathBuf> {
     let Some(folder) = archived_path.filter(|p| !p.is_empty()) else {
         return resolve_stored_path(db_dir, remote_path?);
     };
@@ -127,7 +147,10 @@ pub fn image_file(db_dir: &Path, remote_path: Option<&str>, archived_path: Optio
 
 /// What a live receipt's row says about where its image is:
 /// `(remote_path, archived_path)`. [`image_file`] turns them into a file.
-pub fn picture_paths(conn: &Connection, id: &str) -> rusqlite::Result<Option<(Option<String>, Option<String>)>> {
+pub fn picture_paths(
+    conn: &Connection,
+    id: &str,
+) -> rusqlite::Result<Option<(Option<String>, Option<String>)>> {
     conn.query_row(
         "SELECT remote_path, archived_path FROM receipts WHERE id = ?1 AND deleted_at IS NULL",
         params![id],
@@ -151,7 +174,9 @@ pub fn with_upload_status(
 }
 
 /// [`picture_paths`] of every live receipt.
-pub fn all_picture_paths(conn: &Connection) -> rusqlite::Result<Vec<(Option<String>, Option<String>)>> {
+pub fn all_picture_paths(
+    conn: &Connection,
+) -> rusqlite::Result<Vec<(Option<String>, Option<String>)>> {
     conn.prepare("SELECT remote_path, archived_path FROM receipts WHERE deleted_at IS NULL")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect()
@@ -164,7 +189,11 @@ mod tests {
     #[test]
     fn a_live_image_is_beside_the_database() {
         assert_eq!(
-            image_file(Path::new("/srv/data"), Some("receipt_pictures/r1.jpeg"), None),
+            image_file(
+                Path::new("/srv/data"),
+                Some("receipt_pictures/r1.jpeg"),
+                None
+            ),
             Some(PathBuf::from("/srv/data/receipt_pictures/r1.jpeg"))
         );
         assert_eq!(image_file(Path::new("/srv/data"), None, None), None);
@@ -173,7 +202,11 @@ mod tests {
     #[test]
     fn an_archived_image_is_in_its_folder() {
         assert_eq!(
-            image_file(Path::new("/srv/data"), Some("receipt_pictures/r1.png"), Some("/archive/r1")),
+            image_file(
+                Path::new("/srv/data"),
+                Some("receipt_pictures/r1.png"),
+                Some("/archive/r1")
+            ),
             Some(PathBuf::from("/archive/r1/receipt.png"))
         );
     }

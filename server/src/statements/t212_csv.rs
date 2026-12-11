@@ -488,7 +488,10 @@ impl T212CsvStatement {
             // CSV statements key differently from the feed: the `csv` token
             // keeps an export clear of a feed sync's month buckets, and the
             // file's own hash keeps two exports clear of each other.
-            source_key: format!("{PROVIDER}:csv:{}:{}", self.account_number, self.source_hash),
+            source_key: format!(
+                "{PROVIDER}:csv:{}:{}",
+                self.account_number, self.source_hash
+            ),
             source_hash: self.source_hash,
             parsed: serde_json::json!({
                 "lines": self.lines.len(),

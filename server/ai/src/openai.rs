@@ -30,14 +30,20 @@ pub struct Model {
 #[derive(Debug)]
 pub enum OpenAiError {
     Http(reqwest::Error),
-    Api { status: u16, message: String, limit: Option<Limit> },
+    Api {
+        status: u16,
+        message: String,
+        limit: Option<Limit>,
+    },
 }
 
 impl std::fmt::Display for OpenAiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             OpenAiError::Http(e) => write!(f, "{e}"),
-            OpenAiError::Api { status, message, .. } => write!(f, "openai-compatible {status}: {message}"),
+            OpenAiError::Api {
+                status, message, ..
+            } => write!(f, "openai-compatible {status}: {message}"),
         }
     }
 }
@@ -54,7 +60,10 @@ impl From<reqwest::Error> for OpenAiError {
 pub enum UserPart {
     Text(String),
     /// Raw base64, labelled with its MIME type; sent as a data URI.
-    Image { mime: String, base64: String },
+    Image {
+        mime: String,
+        base64: String,
+    },
 }
 
 impl Model {
@@ -97,13 +106,21 @@ impl Model {
             .collect();
 
         let strict = self
-            .send(&self.body(system.clone(), &content, json!({
-                "type": "json_schema",
-                "json_schema": { "name": "output", "schema": schema, "strict": false }
-            })))
+            .send(&self.body(
+                system.clone(),
+                &content,
+                json!({
+                    "type": "json_schema",
+                    "json_schema": { "name": "output", "schema": schema, "strict": false }
+                }),
+            ))
             .await;
         match strict {
-            Err(OpenAiError::Api { status: 400, ref message, .. }) => {
+            Err(OpenAiError::Api {
+                status: 400,
+                ref message,
+                ..
+            }) => {
                 tracing::warn!(model = %self.name, %message, "json_schema rejected; retrying with json_object");
                 let system = format!(
                     "{}Answer with a single JSON object matching this JSON Schema, and nothing else:\n{}",
@@ -139,9 +156,17 @@ impl Model {
         let response = request.send().await?;
 
         if !response.status().is_success() {
-            let Rejection { status, message, limit } = rejection(response, &url).await;
+            let Rejection {
+                status,
+                message,
+                limit,
+            } = rejection(response, &url).await;
             tracing::error!(status, %message, model = %self.name, "openai-compatible request rejected");
-            return Err(OpenAiError::Api { status, message, limit });
+            return Err(OpenAiError::Api {
+                status,
+                message,
+                limit,
+            });
         }
 
         let reply: Value = response.json().await?;
@@ -170,7 +195,9 @@ impl Model {
 /// it) is cut back to the root instead of calling the endpoint twice.
 fn normalize_base_url(base_url: &str) -> String {
     let url = base_url.trim().trim_end_matches('/');
-    url.strip_suffix("/chat/completions").unwrap_or(url).to_string()
+    url.strip_suffix("/chat/completions")
+        .unwrap_or(url)
+        .to_string()
 }
 
 fn schema_text(schema: &Value) -> String {

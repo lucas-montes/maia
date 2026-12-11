@@ -88,7 +88,12 @@ const COLUMNS: &str = "id, receipt_id, kind, target_table, target_id, line, befo
 /// threading it through each of those writers it is stamped on afterwards —
 /// in the same transaction, on the rows this receipt recorded at this `now`
 /// with `source = "ai"` and no model yet.
-pub fn tag_model(conn: &Connection, receipt_id: &str, now: i64, model: &str) -> rusqlite::Result<usize> {
+pub fn tag_model(
+    conn: &Connection,
+    receipt_id: &str,
+    now: i64,
+    model: &str,
+) -> rusqlite::Result<usize> {
     conn.execute(
         "UPDATE receipt_effects SET model = ?1
           WHERE receipt_id = ?2 AND created_at = ?3 AND source = 'ai' AND model IS NULL",
@@ -482,7 +487,10 @@ mod tests {
         record(&conn, effect("ai", "now-ai"), 200).unwrap();
         record(&conn, effect("manual", "now-manual"), 200).unwrap();
 
-        assert_eq!(tag_model(&conn, "r1", 200, "gemini-flash (gemini-2.5-flash)").unwrap(), 1);
+        assert_eq!(
+            tag_model(&conn, "r1", 200, "gemini-flash (gemini-2.5-flash)").unwrap(),
+            1
+        );
 
         let models: Vec<(String, Option<String>)> = for_receipt(&conn, "r1")
             .unwrap()
@@ -493,7 +501,10 @@ mod tests {
             models,
             [
                 ("earlier".to_string(), None),
-                ("now-ai".to_string(), Some("gemini-flash (gemini-2.5-flash)".to_string())),
+                (
+                    "now-ai".to_string(),
+                    Some("gemini-flash (gemini-2.5-flash)".to_string())
+                ),
                 ("now-manual".to_string(), None),
             ]
         );

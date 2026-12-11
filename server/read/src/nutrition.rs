@@ -164,7 +164,15 @@ pub fn ingredient_for_push(conn: &Connection, id: &str) -> rusqlite::Result<Opti
         "ingredient_prices",
         "ingredient_id",
         id,
-        &["id", "store_id", "price", "currency_code", "package_grams", "recorded_at", "source_url"],
+        &[
+            "id",
+            "store_id",
+            "price",
+            "currency_code",
+            "package_grams",
+            "recorded_at",
+            "source_url",
+        ],
         "ingredientId",
     )
     .into_iter()
@@ -207,13 +215,26 @@ pub fn stores(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
     // the server has not migrated yet. Deleted stores stay out of the list.
     let migrated = column_exists(conn, "stores", "tax_id");
     let details = [
-        "brand", "legal_name", "country", "tax_id", "tax_id_kind", "vat_number", "address", "city", "postcode",
-        "website", "details_source",
+        "brand",
+        "legal_name",
+        "country",
+        "tax_id",
+        "tax_id_kind",
+        "vat_number",
+        "address",
+        "city",
+        "postcode",
+        "website",
+        "details_source",
     ];
     let columns = if migrated {
         details.join(", ")
     } else {
-        details.iter().map(|_| "NULL").collect::<Vec<_>>().join(", ")
+        details
+            .iter()
+            .map(|_| "NULL")
+            .collect::<Vec<_>>()
+            .join(", ")
     };
     let receipts = if migrated {
         "(SELECT COUNT(*) FROM receipts r WHERE r.store_id = s.id AND r.deleted_at IS NULL)"
@@ -239,7 +260,13 @@ pub fn stores(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
                 let camel: String = column
                     .split('_')
                     .enumerate()
-                    .map(|(j, w)| if j == 0 { w.to_string() } else { w[..1].to_uppercase() + &w[1..] })
+                    .map(|(j, w)| {
+                        if j == 0 {
+                            w.to_string()
+                        } else {
+                            w[..1].to_uppercase() + &w[1..]
+                        }
+                    })
                     .collect();
                 row[camel] = json!(r.get::<_, Option<String>>(5 + i)?);
             }
@@ -265,9 +292,27 @@ pub fn food_nutrition(conn: &Connection, food_id: &str) -> rusqlite::Result<Opti
          WHERE fi.food_id = ?1 AND fi.deleted_at IS NULL",
     )?;
     #[allow(clippy::type_complexity)]
-    let rows: Vec<(f64, f64, f64, f64, f64, Option<f64>, Option<f64>, Option<f64>)> = stmt
+    let rows: Vec<(
+        f64,
+        f64,
+        f64,
+        f64,
+        f64,
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+    )> = stmt
         .query_map([food_id], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+                r.get(7)?,
+            ))
         })?
         .collect::<rusqlite::Result<_>>()?;
 
@@ -283,8 +328,11 @@ pub fn food_nutrition(conn: &Connection, food_id: &str) -> rusqlite::Result<Opti
 
     // Cooking changes the batch's mass, not its calories, so the final weight
     // is the denominator. NULL (legacy recipes) means the raw sum.
-    let cooked_weight: Option<f64> =
-        conn.query_row("SELECT cooked_weight FROM foods WHERE id = ?1", [food_id], |r| r.get(0))?;
+    let cooked_weight: Option<f64> = conn.query_row(
+        "SELECT cooked_weight FROM foods WHERE id = ?1",
+        [food_id],
+        |r| r.get(0),
+    )?;
 
     let mut total_amount = 0.0;
     let (mut cal, mut prot, mut carb, mut fat) = (0.0, 0.0, 0.0, 0.0);
@@ -333,7 +381,9 @@ pub fn foods(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
          WHERE deleted_at IS NULL AND id NOT LIKE 'i:%' ORDER BY name",
     )?;
     let rows: Vec<(String, String, i64, Option<i64>, Option<f64>)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
         .filter_map(|r| r.ok())
         .collect();
     // Parts come back ordered by ingredient name: there is no stored sort
@@ -386,11 +436,17 @@ pub fn food_for_push(conn: &Connection, id: &str) -> rusqlite::Result<Option<Val
         return Ok(None);
     };
     // `food_id` is not part of a component payload; the list is scoped by it.
-    let components: Vec<Value> =
-        sub_rows(conn, "food_ingredients", "food_id", id, &["ingredient_id", "amount"], "food_id")
-            .into_iter()
-            .map(|p| json!({ "ingredientId": field(&p, "ingredient_id"), "amount": field(&p, "amount") }))
-            .collect();
+    let components: Vec<Value> = sub_rows(
+        conn,
+        "food_ingredients",
+        "food_id",
+        id,
+        &["ingredient_id", "amount"],
+        "food_id",
+    )
+    .into_iter()
+    .map(|p| json!({ "ingredientId": field(&p, "ingredient_id"), "amount": field(&p, "amount") }))
+    .collect();
     if let Some(obj) = food.as_object_mut() {
         obj.insert("components".into(), Value::Array(components));
     }

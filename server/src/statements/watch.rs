@@ -809,7 +809,10 @@ mod tests {
         );
         assert_eq!(
             moved,
-            lifecycle.parsed.join("credit_agricole").join("export-2.csv")
+            lifecycle
+                .parsed
+                .join("credit_agricole")
+                .join("export-2.csv")
         );
         assert_eq!(std::fs::read_to_string(&moved).unwrap(), "new content");
     }
@@ -822,7 +825,11 @@ mod tests {
         std::fs::create_dir_all(lifecycle.failed.join("credit_agricole")).unwrap();
         std::fs::create_dir_all(lifecycle.dump.join("credit_agricole")).unwrap();
 
-        let staging = write(&lifecycle.dump.join("credit_agricole"), "export.csv", "broken");
+        let staging = write(
+            &lifecycle.dump.join("credit_agricole"),
+            "export.csv",
+            "broken",
+        );
         // Parking is what attaches the reason log next to the moved file.
         let reason = "unrecognized column in the export";
         park(&state, "credit_agricole", &staging, Some(reason)).unwrap();
@@ -831,9 +838,13 @@ mod tests {
                 .unwrap(),
             "broken"
         );
-        let log =
-            std::fs::read_to_string(lifecycle.failed.join("credit_agricole").join("export.csv.log"))
-                .unwrap();
+        let log = std::fs::read_to_string(
+            lifecycle
+                .failed
+                .join("credit_agricole")
+                .join("export.csv.log"),
+        )
+        .unwrap();
         assert!(log.contains("credit_agricole"), "{log}");
         assert!(log.contains(reason), "{log}");
     }
@@ -847,7 +858,8 @@ mod tests {
         let at = write(&lifecycle.failed.join("firstrade"), "orders.csv", "rows");
         write_failure_log("firstrade", &at, &at, "unrecognized column");
         let log =
-            std::fs::read_to_string(lifecycle.failed.join("firstrade").join("orders.csv.log")).unwrap();
+            std::fs::read_to_string(lifecycle.failed.join("firstrade").join("orders.csv.log"))
+                .unwrap();
         assert!(log.contains("firstrade"), "{log}");
         assert!(log.contains("unrecognized column"), "{log}");
         assert!(log.contains("orders.csv"), "{log}");

@@ -56,8 +56,12 @@ const COLUMNS: &str = "id, name, body_part, equipment, primary_muscle, secondary
 /// By name.
 pub fn list(conn: &Connection) -> rusqlite::Result<Vec<ExerciseRow>> {
     let mut trained = history(conn, None)?;
-    let mut stmt = conn.prepare(&format!("SELECT {COLUMNS} FROM exercises WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE, id"))?;
-    let mut rows = stmt.query_map([], exercise_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COLUMNS} FROM exercises WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE, id"
+    ))?;
+    let mut rows = stmt
+        .query_map([], exercise_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     for row in &mut rows {
         row.workouts = trained.remove(&row.id).unwrap_or_default();
     }
@@ -81,7 +85,9 @@ pub fn detail(conn: &Connection, id: &str) -> rusqlite::Result<Option<ExerciseDe
             },
         )
         .optional()?;
-    let Some(mut exercise) = found else { return Ok(None) };
+    let Some(mut exercise) = found else {
+        return Ok(None);
+    };
     exercise.row.workouts = history(conn, Some(id))?.remove(id).unwrap_or_default();
     Ok(Some(exercise))
 }
@@ -100,13 +106,17 @@ fn exercise_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ExerciseRow> {
 
 /// The catalogue writes a missing value as an empty text or the word "null".
 fn text(r: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<Option<String>> {
-    Ok(r.get::<_, Option<String>>(column)?.filter(|s| !s.trim().is_empty() && !s.trim().eq_ignore_ascii_case("null")))
+    Ok(r.get::<_, Option<String>>(column)?
+        .filter(|s| !s.trim().is_empty() && !s.trim().eq_ignore_ascii_case("null")))
 }
 
 /// The completed sets of every exercise, or of one, by workout, newest first. A
 /// set is completed once it has an actual count, time or distance, as on the
 /// phone; what was only planned is not here.
-fn history(conn: &Connection, exercise: Option<&str>) -> rusqlite::Result<HashMap<String, Vec<TrainedWorkout>>> {
+fn history(
+    conn: &Connection,
+    exercise: Option<&str>,
+) -> rusqlite::Result<HashMap<String, Vec<TrainedWorkout>>> {
     let mut stmt = conn.prepare(
         "SELECT we.exercise_id, w.id, w.name, w.date, s.actual_reps, s.actual_weight_kg, s.actual_duration_minutes, s.actual_distance_meters \
          FROM exercise_sets s \
@@ -124,10 +134,20 @@ fn history(conn: &Connection, exercise: Option<&str>) -> rusqlite::Result<HashMa
         let id: String = r.get(1)?;
         // An exercise can be in a workout twice; that is still one workout.
         if workouts.last().is_none_or(|w| w.id != id) {
-            workouts.push(TrainedWorkout { id, name: r.get(2)?, date: r.get(3)?, sets: Vec::new() });
+            workouts.push(TrainedWorkout {
+                id,
+                name: r.get(2)?,
+                date: r.get(3)?,
+                sets: Vec::new(),
+            });
         }
         if let Some(workout) = workouts.last_mut() {
-            workout.sets.push(DoneSet { reps: r.get(4)?, weight_kg: r.get(5)?, minutes: r.get(6)?, meters: r.get(7)? });
+            workout.sets.push(DoneSet {
+                reps: r.get(4)?,
+                weight_kg: r.get(5)?,
+                minutes: r.get(6)?,
+                meters: r.get(7)?,
+            });
         }
     }
     Ok(by_exercise)
@@ -138,7 +158,12 @@ mod tests {
     use super::*;
 
     fn set(reps: i64, weight_kg: f64) -> DoneSet {
-        DoneSet { reps: Some(reps), weight_kg: Some(weight_kg), minutes: None, meters: None }
+        DoneSet {
+            reps: Some(reps),
+            weight_kg: Some(weight_kg),
+            minutes: None,
+            meters: None,
+        }
     }
 
     #[test]
@@ -164,12 +189,18 @@ mod tests {
         .unwrap();
 
         let rows = list(&conn).unwrap();
-        assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["arnold", "bench"]);
+        assert_eq!(
+            rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ["arnold", "bench"]
+        );
         assert!(rows[0].workouts.is_empty());
         assert_eq!(rows[0].equipment, None);
         assert_eq!(rows[1].equipment, None);
         let workouts = &rows[1].workouts;
-        assert_eq!(workouts.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["new", "old"]);
+        assert_eq!(
+            workouts.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(),
+            ["new", "old"]
+        );
         assert_eq!(workouts[0].sets, [set(5, 80.0), set(5, 90.0), set(9, 60.0)]);
         assert_eq!(workouts[1].sets, [set(6, 85.0)]);
 

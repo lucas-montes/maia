@@ -20,7 +20,10 @@ type Tokens = BTreeMap<String, String>;
 
 impl TokenFile {
     pub fn new(path: PathBuf) -> Self {
-        Self { path, lock: Mutex::new(()) }
+        Self {
+            path,
+            lock: Mutex::new(()),
+        }
     }
 
     pub fn get(&self, account: &str) -> anyhow::Result<Option<String>> {

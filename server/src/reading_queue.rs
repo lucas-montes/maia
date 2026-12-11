@@ -41,8 +41,16 @@ impl ReadingQueue {
         let mut jobs = self.jobs();
         let key = jobs.next_key;
         jobs.next_key += 1;
-        jobs.list.push(Job { key, receipt_id: receipt_id.to_string(), started: None, model: None });
-        Place { queue: self.clone(), key }
+        jobs.list.push(Job {
+            key,
+            receipt_id: receipt_id.to_string(),
+            started: None,
+            model: None,
+        });
+        Place {
+            queue: self.clone(),
+            key,
+        }
     }
 
     /// The receipts a model is reading, how long for in milliseconds, and
@@ -51,13 +59,24 @@ impl ReadingQueue {
         self.jobs()
             .list
             .iter()
-            .filter_map(|j| Some((j.receipt_id.clone(), j.started?.elapsed().as_millis() as u64, j.model.clone())))
+            .filter_map(|j| {
+                Some((
+                    j.receipt_id.clone(),
+                    j.started?.elapsed().as_millis() as u64,
+                    j.model.clone(),
+                ))
+            })
             .collect()
     }
 
     /// The receipts waiting for a turn, next one first.
     pub fn waiting(&self) -> Vec<String> {
-        self.jobs().list.iter().filter(|j| j.started.is_none()).map(|j| j.receipt_id.clone()).collect()
+        self.jobs()
+            .list
+            .iter()
+            .filter(|j| j.started.is_none())
+            .map(|j| j.receipt_id.clone())
+            .collect()
     }
 
     /// The waiting receipts that wait for a model's slot, and which model.
@@ -74,7 +93,13 @@ impl ReadingQueue {
 impl Place {
     /// The job moved on: it waits for [model], or [model] is reading it.
     pub fn observe(&self, model: &str, stage: ai::Stage) {
-        if let Some(job) = self.queue.jobs().list.iter_mut().find(|j| j.key == self.key) {
+        if let Some(job) = self
+            .queue
+            .jobs()
+            .list
+            .iter_mut()
+            .find(|j| j.key == self.key)
+        {
             job.model = Some(model.to_string());
             job.started = (stage == ai::Stage::Asking).then(Instant::now);
         }
@@ -98,12 +123,23 @@ mod tests {
         assert_eq!(queue.waiting(), ["a", "b", "c"]);
         a.observe("local", ai::Stage::Asking);
         b.observe("local", ai::Stage::Waiting);
-        let reading: Vec<_> = queue.reading().into_iter().map(|(id, _, m)| (id, m)).collect();
+        let reading: Vec<_> = queue
+            .reading()
+            .into_iter()
+            .map(|(id, _, m)| (id, m))
+            .collect();
         assert_eq!(reading, [("a".to_string(), Some("local".to_string()))]);
         assert_eq!(queue.waiting(), ["b", "c"]);
-        assert_eq!(queue.waiting_for(), [("b".to_string(), "local".to_string())]);
+        assert_eq!(
+            queue.waiting_for(),
+            [("b".to_string(), "local".to_string())]
+        );
         a.observe("gemini", ai::Stage::Waiting);
-        assert_eq!(queue.waiting(), ["a", "b", "c"], "a job between two models waits again");
+        assert_eq!(
+            queue.waiting(),
+            ["a", "b", "c"],
+            "a job between two models waits again"
+        );
         drop(a);
         assert!(queue.reading().is_empty());
         drop(b);

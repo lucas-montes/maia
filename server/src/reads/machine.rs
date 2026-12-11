@@ -94,7 +94,10 @@ impl State {
 
     /// A model is at work on it, or about to be.
     pub fn busy(self) -> bool {
-        matches!(self, State::Queued | State::Reading | State::Escalating | State::Rereading)
+        matches!(
+            self,
+            State::Queued | State::Reading | State::Escalating | State::Rereading
+        )
     }
 
     fn resting(passes: Option<bool>) -> State {
@@ -114,21 +117,34 @@ pub enum Event {
     Start,
     /// A model answered. [passes]: the reading current after this answer
     /// passes its checks. [better]: better models are set up and may be used.
-    Answered { passes: bool, better: bool },
+    Answered {
+        passes: bool,
+        better: bool,
+    },
     /// Every model failed. [current]: whether the reading it still has
     /// passes, or `None` when it has none.
-    AllFailed { current: Option<bool> },
+    AllFailed {
+        current: Option<bool>,
+    },
     /// Read it with this model, or the better list when `None`.
-    Reread { model: Option<String> },
+    Reread {
+        model: Option<String>,
+    },
     /// The user chose a reading, merged several, or corrected one.
-    Choose { passes: bool },
+    Choose {
+        passes: bool,
+    },
     Lock,
-    Unlock { passes: bool },
+    Unlock {
+        passes: bool,
+    },
     /// The process that was reading it ended: read it again from the start.
     Restart,
     /// The process that was reading it ended: give up that read. [current]
     /// as for `AllFailed`.
-    Abandon { current: Option<bool> },
+    Abandon {
+        current: Option<bool>,
+    },
 }
 
 /// What the driver does after a move.
@@ -163,7 +179,11 @@ impl std::fmt::Display for Refused {
         match self.from {
             Some(s) if s.busy() => write!(f, "it is being read; {what} once that is done"),
             Some(State::Locked) => write!(f, "it is confirmed; reopen it to {what}"),
-            Some(s) => write!(f, "cannot {what} while it is {}", s.as_str().replace('_', " ")),
+            Some(s) => write!(
+                f,
+                "cannot {what} while it is {}",
+                s.as_str().replace('_', " ")
+            ),
             None => write!(f, "it has not been read; cannot {what}"),
         }
     }
@@ -182,13 +202,33 @@ pub fn transition(from: Option<State>, event: Event) -> Result<(State, Vec<Effec
         (Some(Queued), Event::Start) => (Reading, vec![]),
 
         (Some(Reading), Event::Answered { passes: true, .. }) => (Settled, vec![]),
-        (Some(Reading), Event::Answered { passes: false, better: true }) => (Escalating, vec![Effect::ReadBetter]),
-        (Some(Reading), Event::Answered { passes: false, better: false }) => (NeedsReview, vec![]),
-        (Some(Escalating | Rereading), Event::Answered { passes, .. }) => (State::resting(Some(*passes)), vec![]),
-        (Some(Reading | Escalating | Rereading), Event::AllFailed { current }) => (State::resting(*current), vec![]),
+        (
+            Some(Reading),
+            Event::Answered {
+                passes: false,
+                better: true,
+            },
+        ) => (Escalating, vec![Effect::ReadBetter]),
+        (
+            Some(Reading),
+            Event::Answered {
+                passes: false,
+                better: false,
+            },
+        ) => (NeedsReview, vec![]),
+        (Some(Escalating | Rereading), Event::Answered { passes, .. }) => {
+            (State::resting(Some(*passes)), vec![])
+        }
+        (Some(Reading | Escalating | Rereading), Event::AllFailed { current }) => {
+            (State::resting(*current), vec![])
+        }
 
-        (s, Event::Reread { model }) if resting(s) => (Rereading, vec![Effect::ReadWith(model.clone())]),
-        (Some(Settled | NeedsReview), Event::Choose { passes }) => (State::resting(Some(*passes)), vec![Effect::Apply]),
+        (s, Event::Reread { model }) if resting(s) => {
+            (Rereading, vec![Effect::ReadWith(model.clone())])
+        }
+        (Some(Settled | NeedsReview), Event::Choose { passes }) => {
+            (State::resting(Some(*passes)), vec![Effect::Apply])
+        }
         (Some(Settled | NeedsReview), Event::Lock) => (Locked, vec![]),
         (Some(Locked), Event::Unlock { passes }) => (State::resting(Some(*passes)), vec![]),
         (Some(s), Event::Restart) if s.busy() => (Queued, vec![Effect::ReadFirst]),
@@ -224,33 +264,107 @@ mod tests {
     use State::*;
 
     fn to(from: Option<State>, event: Event) -> State {
-        transition(from, event.clone()).unwrap_or_else(|e| panic!("{from:?} --{event:?}--> refused: {e}")).0
+        transition(from, event.clone())
+            .unwrap_or_else(|e| panic!("{from:?} --{event:?}--> refused: {e}"))
+            .0
     }
 
     #[test]
     fn a_first_reading_that_passes_settles() {
-        assert_eq!(transition(None, Enqueue).unwrap(), (Queued, vec![Effect::ReadFirst]));
+        assert_eq!(
+            transition(None, Enqueue).unwrap(),
+            (Queued, vec![Effect::ReadFirst])
+        );
         assert_eq!(to(Some(Queued), Start), Reading);
-        assert_eq!(to(Some(Reading), Answered { passes: true, better: true }), Settled);
+        assert_eq!(
+            to(
+                Some(Reading),
+                Answered {
+                    passes: true,
+                    better: true
+                }
+            ),
+            Settled
+        );
     }
 
     #[test]
     fn a_reading_that_fails_goes_to_the_better_models_when_there_are_some() {
         assert_eq!(
-            transition(Some(Reading), Answered { passes: false, better: true }).unwrap(),
+            transition(
+                Some(Reading),
+                Answered {
+                    passes: false,
+                    better: true
+                }
+            )
+            .unwrap(),
             (Escalating, vec![Effect::ReadBetter])
         );
-        assert_eq!(to(Some(Reading), Answered { passes: false, better: false }), NeedsReview);
-        assert_eq!(to(Some(Escalating), Answered { passes: true, better: true }), Settled);
-        assert_eq!(to(Some(Escalating), Answered { passes: false, better: true }), NeedsReview, "no second escalation");
+        assert_eq!(
+            to(
+                Some(Reading),
+                Answered {
+                    passes: false,
+                    better: false
+                }
+            ),
+            NeedsReview
+        );
+        assert_eq!(
+            to(
+                Some(Escalating),
+                Answered {
+                    passes: true,
+                    better: true
+                }
+            ),
+            Settled
+        );
+        assert_eq!(
+            to(
+                Some(Escalating),
+                Answered {
+                    passes: false,
+                    better: true
+                }
+            ),
+            NeedsReview,
+            "no second escalation"
+        );
     }
 
     #[test]
     fn when_every_model_fails_what_it_had_decides() {
         assert_eq!(to(Some(Reading), AllFailed { current: None }), Failed);
-        assert_eq!(to(Some(Reading), AllFailed { current: Some(true) }), Settled, "a read again keeps its reading");
-        assert_eq!(to(Some(Escalating), AllFailed { current: Some(false) }), NeedsReview);
-        assert_eq!(to(Some(Rereading), AllFailed { current: Some(true) }), Settled);
+        assert_eq!(
+            to(
+                Some(Reading),
+                AllFailed {
+                    current: Some(true)
+                }
+            ),
+            Settled,
+            "a read again keeps its reading"
+        );
+        assert_eq!(
+            to(
+                Some(Escalating),
+                AllFailed {
+                    current: Some(false)
+                }
+            ),
+            NeedsReview
+        );
+        assert_eq!(
+            to(
+                Some(Rereading),
+                AllFailed {
+                    current: Some(true)
+                }
+            ),
+            Settled
+        );
     }
 
     #[test]
@@ -260,40 +374,87 @@ mod tests {
             assert_eq!(to(Some(resting), Enqueue), Queued);
         }
         assert_eq!(
-            transition(Some(Settled), Reread { model: Some("pro".into()) }).unwrap().1,
+            transition(
+                Some(Settled),
+                Reread {
+                    model: Some("pro".into())
+                }
+            )
+            .unwrap()
+            .1,
             [Effect::ReadWith(Some("pro".into()))]
         );
-        assert_eq!(transition(Some(NeedsReview), Choose { passes: true }).unwrap(), (Settled, vec![Effect::Apply]));
+        assert_eq!(
+            transition(Some(NeedsReview), Choose { passes: true }).unwrap(),
+            (Settled, vec![Effect::Apply])
+        );
         assert_eq!(to(Some(Settled), Lock), Locked);
         assert_eq!(to(Some(Locked), Unlock { passes: false }), NeedsReview);
         for busy in [Queued, Reading, Escalating, Rereading] {
-            for event in [Enqueue, Reread { model: None }, Choose { passes: true }, Lock] {
+            for event in [
+                Enqueue,
+                Reread { model: None },
+                Choose { passes: true },
+                Lock,
+            ] {
                 let refused = transition(Some(busy), event).unwrap_err();
                 assert!(refused.to_string().contains("being read"), "{refused}");
             }
         }
         for event in [Enqueue, Reread { model: None }, Choose { passes: true }] {
-            assert!(transition(Some(Locked), event).unwrap_err().to_string().contains("confirmed"));
+            assert!(
+                transition(Some(Locked), event)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("confirmed")
+            );
         }
-        assert!(transition(Some(Failed), Choose { passes: true }).is_err(), "nothing to choose from");
+        assert!(
+            transition(Some(Failed), Choose { passes: true }).is_err(),
+            "nothing to choose from"
+        );
         assert!(transition(Some(Failed), Lock).is_err());
     }
 
     #[test]
     fn a_restart_starts_an_interrupted_job_again() {
         for busy in [Queued, Reading, Escalating, Rereading] {
-            assert_eq!(transition(Some(busy), Restart).unwrap(), (Queued, vec![Effect::ReadFirst]));
+            assert_eq!(
+                transition(Some(busy), Restart).unwrap(),
+                (Queued, vec![Effect::ReadFirst])
+            );
         }
         assert!(transition(Some(Settled), Restart).is_err());
-        assert_eq!(to(Some(Rereading), Abandon { current: Some(false) }), NeedsReview);
+        assert_eq!(
+            to(
+                Some(Rereading),
+                Abandon {
+                    current: Some(false)
+                }
+            ),
+            NeedsReview
+        );
         assert!(transition(Some(Settled), Abandon { current: None }).is_err());
     }
 
     #[test]
     fn answers_only_come_while_reading() {
         for resting in [Settled, NeedsReview, Failed, Locked, Queued] {
-            assert!(transition(Some(resting), Answered { passes: true, better: false }).is_err(), "{resting:?}");
-            assert!(transition(Some(resting), AllFailed { current: None }).is_err(), "{resting:?}");
+            assert!(
+                transition(
+                    Some(resting),
+                    Answered {
+                        passes: true,
+                        better: false
+                    }
+                )
+                .is_err(),
+                "{resting:?}"
+            );
+            assert!(
+                transition(Some(resting), AllFailed { current: None }).is_err(),
+                "{resting:?}"
+            );
         }
         assert!(transition(None, Start).is_err());
     }

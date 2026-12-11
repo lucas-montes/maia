@@ -9,7 +9,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     io::ErrorKind,
     path::{Path, PathBuf},
-    sync::{Mutex, mpsc},
+    sync::{mpsc, Mutex},
     time::Duration,
 };
 
@@ -103,7 +103,10 @@ fn is_managed(path: &Path) -> bool {
 
 fn save(path: &Path, appearance: &Appearance) -> Result<(), String> {
     if is_managed(path) {
-        return Err(format!("{} is managed outside Maia, so it was not changed", path.display()));
+        return Err(format!(
+            "{} is managed outside Maia, so it was not changed",
+            path.display()
+        ));
     }
     // A file with a typo in it is still the user's; do not write over it.
     load(path)?;
@@ -126,7 +129,10 @@ const NAMESPACE: &str = "org.freedesktop.appearance";
 static SYSTEM: Mutex<Option<System>> = Mutex::new(None);
 
 fn system() -> System {
-    SYSTEM.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or_default()
+    SYSTEM
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_default()
 }
 
 impl System {
@@ -161,7 +167,8 @@ fn watch(changed: impl Fn(System)) -> zbus::Result<()> {
     let signals = portal.receive_signal("SettingChanged")?;
 
     let mut system = System::default();
-    let all: HashMap<String, HashMap<String, OwnedValue>> = portal.call("ReadAll", &(vec![NAMESPACE],))?;
+    let all: HashMap<String, HashMap<String, OwnedValue>> =
+        portal.call("ReadAll", &(vec![NAMESPACE],))?;
     for (key, value) in all.get(NAMESPACE).into_iter().flatten() {
         if let Ok(value) = u32::try_from(value) {
             system.set(key, value);
@@ -195,7 +202,13 @@ fn current() -> AppearanceData {
         Ok(appearance) => (appearance, None),
         Err(e) => (Appearance::default(), Some(e)),
     };
-    AppearanceData { appearance, system: system(), read_only: is_managed(&path), error, path }
+    AppearanceData {
+        appearance,
+        system: system(),
+        read_only: is_managed(&path),
+        error,
+        path,
+    }
 }
 
 /// Gives the page its colors before its first paint, and an
@@ -206,7 +219,11 @@ pub(crate) fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
     std::thread::spawn(move || {
         let app = std::cell::OnceCell::new();
         let result = watch(|system| {
-            let first = SYSTEM.lock().unwrap_or_else(|e| e.into_inner()).replace(system).is_none();
+            let first = SYSTEM
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .replace(system)
+                .is_none();
             if first {
                 let _ = first_tx.send(());
             }
@@ -239,14 +256,22 @@ pub(crate) fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
 
 #[tauri::command]
 pub(crate) fn read_appearance() -> CommandResult<AppearanceData> {
-    CommandResult { success: true, data: Some(current()), error: None }
+    CommandResult {
+        success: true,
+        data: Some(current()),
+        error: None,
+    }
 }
 
 #[tauri::command]
 pub(crate) fn save_appearance(appearance: Appearance) -> CommandResult<AppearanceData> {
     match save(&file_path(), &appearance) {
         Ok(()) => read_appearance(),
-        Err(e) => CommandResult { success: false, data: None, error: Some(e) },
+        Err(e) => CommandResult {
+            success: false,
+            data: None,
+            error: Some(e),
+        },
     }
 }
 
@@ -255,7 +280,8 @@ mod tests {
     use super::*;
 
     fn dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("maia-appearance-{name}-{}", uuid::Uuid::now_v7()));
+        let dir =
+            std::env::temp_dir().join(format!("maia-appearance-{name}-{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -265,7 +291,11 @@ mod tests {
         let path = dir("new").join("maia/appearance.json");
         assert_eq!(load(&path).unwrap(), Appearance::default());
 
-        let mut chosen = Appearance { mode: Mode::Light, light: "latte".into(), ..Default::default() };
+        let mut chosen = Appearance {
+            mode: Mode::Light,
+            light: "latte".into(),
+            ..Default::default()
+        };
         chosen.custom_dark.insert("base00".into(), "101010".into());
         save(&path, &chosen).unwrap();
         assert_eq!(load(&path).unwrap(), chosen);
@@ -276,7 +306,13 @@ mod tests {
     fn a_partial_file_keeps_the_other_defaults() {
         let path = dir("partial").join("appearance.json");
         std::fs::write(&path, r#"{ "dark": "nord" }"#).unwrap();
-        assert_eq!(load(&path).unwrap(), Appearance { dark: "nord".into(), ..Default::default() });
+        assert_eq!(
+            load(&path).unwrap(),
+            Appearance {
+                dark: "nord".into(),
+                ..Default::default()
+            }
+        );
     }
 
     #[test]
@@ -314,7 +350,14 @@ mod tests {
         s.set("contrast", 1);
         s.set("reduced-motion", 1);
         s.set("something-new", 1);
-        assert_eq!(s, System { color_scheme: Some(Scheme::Light), high_contrast: true, reduced_motion: true });
+        assert_eq!(
+            s,
+            System {
+                color_scheme: Some(Scheme::Light),
+                high_contrast: true,
+                reduced_motion: true
+            }
+        );
         s.set("color-scheme", 7);
         s.set("contrast", 7);
         assert_eq!((s.color_scheme, s.high_contrast), (None, false));

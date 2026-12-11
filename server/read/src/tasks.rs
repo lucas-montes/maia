@@ -375,24 +375,33 @@ mod tests {
                 [],
             )
             .unwrap();
-            conn.execute("INSERT INTO task_tags (tag_id, task_id) VALUES ('tag1', 't1')", [])
-                .unwrap();
+            conn.execute(
+                "INSERT INTO task_tags (tag_id, task_id) VALUES ('tag1', 't1')",
+                [],
+            )
+            .unwrap();
             conn.execute(
                 "INSERT INTO goals (id, title, start_date, status, created_at, updated_at) \
                  VALUES ('g1', 'Ship it', 500, 'active', 1, 1)",
                 [],
             )
             .unwrap();
-            conn.execute("INSERT INTO task_goals (task_id, goal_id) VALUES ('t1', 'g1')", [])
-                .unwrap();
+            conn.execute(
+                "INSERT INTO task_goals (task_id, goal_id) VALUES ('t1', 'g1')",
+                [],
+            )
+            .unwrap();
             conn.execute(
                 "INSERT INTO notes (id, title, body, updated_at, created_at) \
                  VALUES ('n1', 'Agenda', 'the list', 1, 1)",
                 [],
             )
             .unwrap();
-            conn.execute("INSERT INTO task_notes (task_id, note_id) VALUES ('t1', 'n1')", [])
-                .unwrap();
+            conn.execute(
+                "INSERT INTO task_notes (task_id, note_id) VALUES ('t1', 'n1')",
+                [],
+            )
+            .unwrap();
             conn.execute(
                 "INSERT INTO workouts (id, name, date, created_at, updated_at) \
                  VALUES ('w1', 'Bench press', 900, 1, 1)",
@@ -402,7 +411,9 @@ mod tests {
         }
 
         let conn = crate::open_read_only(&path).expect("read-only open should succeed");
-        let detail = detail(&conn, "t1").unwrap().expect("the task should be found");
+        let detail = detail(&conn, "t1")
+            .unwrap()
+            .expect("the task should be found");
 
         assert_eq!(detail["title"], "Standup");
         assert_eq!(detail["notes"], "Bring the numbers");

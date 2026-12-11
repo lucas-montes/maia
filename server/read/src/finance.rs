@@ -19,7 +19,10 @@ pub fn accounts(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
             // The balance is computed per account with the same
             // opening-plus-net rule the Insights chart uses, so the list view
             // and the charts cannot disagree about what an account is worth.
-            let balance = current_balance(conn, &id).ok().flatten().unwrap_or(f64::NAN);
+            let balance = current_balance(conn, &id)
+                .ok()
+                .flatten()
+                .unwrap_or(f64::NAN);
             Ok(json!({
                 "id": id,
                 "name": r.get::<_, String>(1)?,
@@ -54,7 +57,13 @@ pub fn account_facts(conn: &Connection, id: &str) -> rusqlite::Result<Option<Acc
     conn.query_row(
         "SELECT type, created_at, deleted_at FROM accounts WHERE id = ?1",
         params![id],
-        |r| Ok(AccountFacts { account_type: r.get(0)?, created_at: r.get(1)?, deleted_at: r.get(2)? }),
+        |r| {
+            Ok(AccountFacts {
+                account_type: r.get(0)?,
+                created_at: r.get(1)?,
+                deleted_at: r.get(2)?,
+            })
+        },
     )
     .optional()
 }
@@ -93,8 +102,16 @@ pub fn transactions(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
     // sold. The table is the server's (migration v14); a database from before
     // it simply has no trades, so the join is left out rather than failing.
     let has_trades = table_exists(conn, "trades");
-    let trade_columns = if has_trades { "tr.side, tr.symbol, tr.quantity, tr.price" } else { "NULL, NULL, NULL, NULL" };
-    let trade_join = if has_trades { "LEFT JOIN trades tr ON tr.transaction_id = t.id" } else { "" };
+    let trade_columns = if has_trades {
+        "tr.side, tr.symbol, tr.quantity, tr.price"
+    } else {
+        "NULL, NULL, NULL, NULL"
+    };
+    let trade_join = if has_trades {
+        "LEFT JOIN trades tr ON tr.transaction_id = t.id"
+    } else {
+        ""
+    };
     let mut stmt = conn.prepare(&format!(
         "SELECT t.id, t.type, t.amount, t.currency_code, t.amount_base, t.rate_used,
                 t.category, t.date, t.note, t.receipt_id, t.is_draft,
@@ -143,7 +160,10 @@ pub fn transactions(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
 }
 
 /// The opening balance of a live account.
-pub(crate) fn opening_balance(conn: &Connection, account_id: &str) -> rusqlite::Result<Option<f64>> {
+pub(crate) fn opening_balance(
+    conn: &Connection,
+    account_id: &str,
+) -> rusqlite::Result<Option<f64>> {
     conn.query_row(
         "SELECT opening_balance FROM accounts WHERE id = ?1 AND deleted_at IS NULL",
         params![account_id],
@@ -182,7 +202,13 @@ pub fn net_effect(conn: &Connection, account_id: &str) -> rusqlite::Result<f64> 
         let amount_base: f64 = row.get(1)?;
         let from: Option<String> = row.get(2)?;
         let to: Option<String> = row.get(3)?;
-        net += signed_effect(&type_, amount_base, from.as_deref(), to.as_deref(), account_id);
+        net += signed_effect(
+            &type_,
+            amount_base,
+            from.as_deref(),
+            to.as_deref(),
+            account_id,
+        );
     }
     Ok(net)
 }
@@ -193,7 +219,13 @@ pub fn net_effect(conn: &Connection, account_id: &str) -> rusqlite::Result<f64> 
 /// sign has to come from `type` and from which side of a transfer this account
 /// is on: `account_id` is the transfer's source (debit) and `to_account_id` is
 /// its destination (credit).
-pub(crate) fn signed_effect(type_: &str, amount_base: f64, from: Option<&str>, to: Option<&str>, account_id: &str) -> f64 {
+pub(crate) fn signed_effect(
+    type_: &str,
+    amount_base: f64,
+    from: Option<&str>,
+    to: Option<&str>,
+    account_id: &str,
+) -> f64 {
     match type_ {
         "income" if from == Some(account_id) => amount_base,
         "expense" if from == Some(account_id) => -amount_base,
@@ -244,13 +276,22 @@ const FX_PAGE_MAX: i64 = 500;
 
 /// Returns `(rows, has_more)`, newest date first. Asks for one row past the
 /// page to learn whether another page exists without a separate COUNT.
-pub fn fx_rates(conn: &Connection, base: &str, f: &FxRateFilter) -> rusqlite::Result<(Vec<Value>, bool)> {
+pub fn fx_rates(
+    conn: &Connection,
+    base: &str,
+    f: &FxRateFilter,
+) -> rusqlite::Result<(Vec<Value>, bool)> {
     let mut sql = String::from(
         "SELECT code, base_code, rate_date, rate_to_base, updated_at, manual FROM fx_rates \
          WHERE base_code = ? AND deleted_at IS NULL",
     );
     let mut args: Vec<rusqlite::types::Value> = vec![base.to_string().into()];
-    let present = |o: &Option<String>| o.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let present = |o: &Option<String>| {
+        o.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
     if let Some(code) = present(&f.code) {
         sql.push_str(" AND code = ?");
         args.push(code.to_uppercase().into());
@@ -326,7 +367,13 @@ mod tests {
 
     fn fx_dates(rows: &[Value]) -> Vec<String> {
         rows.iter()
-            .map(|r| format!("{}@{}", r["code"].as_str().unwrap(), r["rateDate"].as_str().unwrap()))
+            .map(|r| {
+                format!(
+                    "{}@{}",
+                    r["code"].as_str().unwrap(),
+                    r["rateDate"].as_str().unwrap()
+                )
+            })
             .collect()
     }
 
@@ -341,21 +388,52 @@ mod tests {
         fx_rate(&conn, "EUR", "USD", "2026-01-06", false, false); // other base
 
         let all = fx_rates(&conn, "EUR", &FxRateFilter::default()).unwrap();
-        assert_eq!(fx_dates(&all.0), ["GBP@2026-01-06", "USD@2026-01-06", "USD@2026-01-05"]);
+        assert_eq!(
+            fx_dates(&all.0),
+            ["GBP@2026-01-06", "USD@2026-01-06", "USD@2026-01-05"]
+        );
         assert!(!all.1);
 
-        let usd = FxRateFilter { code: Some("usd".into()), ..Default::default() };
-        assert_eq!(fx_dates(&fx_rates(&conn, "EUR", &usd).unwrap().0), ["USD@2026-01-06", "USD@2026-01-05"]);
+        let usd = FxRateFilter {
+            code: Some("usd".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            fx_dates(&fx_rates(&conn, "EUR", &usd).unwrap().0),
+            ["USD@2026-01-06", "USD@2026-01-05"]
+        );
 
-        let range = FxRateFilter { from: Some("2026-01-06".into()), to: Some("2026-01-06".into()), ..Default::default() };
-        assert_eq!(fx_dates(&fx_rates(&conn, "EUR", &range).unwrap().0), ["GBP@2026-01-06", "USD@2026-01-06"]);
+        let range = FxRateFilter {
+            from: Some("2026-01-06".into()),
+            to: Some("2026-01-06".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            fx_dates(&fx_rates(&conn, "EUR", &range).unwrap().0),
+            ["GBP@2026-01-06", "USD@2026-01-06"]
+        );
 
-        let open_end = FxRateFilter { to: Some("2026-01-05".into()), ..Default::default() };
-        assert_eq!(fx_dates(&fx_rates(&conn, "EUR", &open_end).unwrap().0), ["USD@2026-01-05"]);
+        let open_end = FxRateFilter {
+            to: Some("2026-01-05".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            fx_dates(&fx_rates(&conn, "EUR", &open_end).unwrap().0),
+            ["USD@2026-01-05"]
+        );
 
-        let manual = FxRateFilter { source: Some("manual".into()), ..Default::default() };
-        assert_eq!(fx_dates(&fx_rates(&conn, "EUR", &manual).unwrap().0), ["USD@2026-01-06"]);
-        let auto = FxRateFilter { source: Some("auto".into()), ..Default::default() };
+        let manual = FxRateFilter {
+            source: Some("manual".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            fx_dates(&fx_rates(&conn, "EUR", &manual).unwrap().0),
+            ["USD@2026-01-06"]
+        );
+        let auto = FxRateFilter {
+            source: Some("auto".into()),
+            ..Default::default()
+        };
         assert_eq!(fx_rates(&conn, "EUR", &auto).unwrap().0.len(), 2);
 
         let codes = fx_rate_codes(&conn, "EUR").unwrap();
@@ -370,9 +448,20 @@ mod tests {
         let pool = maia::db::init_memory().unwrap();
         let conn = pool.get().unwrap();
         for day in 1..=5 {
-            fx_rate(&conn, "USD", "EUR", &format!("2026-02-0{day}"), false, false);
+            fx_rate(
+                &conn,
+                "USD",
+                "EUR",
+                &format!("2026-02-0{day}"),
+                false,
+                false,
+            );
         }
-        let page = |offset| FxRateFilter { limit: Some(2), offset: Some(offset), ..Default::default() };
+        let page = |offset| FxRateFilter {
+            limit: Some(2),
+            offset: Some(offset),
+            ..Default::default()
+        };
         let (p1, more1) = fx_rates(&conn, "EUR", &page(0)).unwrap();
         assert_eq!(fx_dates(&p1), ["USD@2026-02-05", "USD@2026-02-04"]);
         assert!(more1);

@@ -59,9 +59,11 @@ async fn main_loop(state: AppState) {
 pub async fn refresh(State(state): State<AppState>) -> axum::response::Response {
     match run_once(&state).await {
         Ok(written) => Json(serde_json::json!({ "written": written })).into_response(),
-        Err(error) => {
-            error_response(StatusCode::BAD_GATEWAY, format!("fx pull failed: {error:#}")).into_response()
-        }
+        Err(error) => error_response(
+            StatusCode::BAD_GATEWAY,
+            format!("fx pull failed: {error:#}"),
+        )
+        .into_response(),
     }
 }
 
@@ -148,18 +150,31 @@ pub fn plan(conn: &Connection, base: &str, today: NaiveDate) -> anyhow::Result<V
             )
             .optional()?
             .unwrap_or((None, None));
-        let parse = |s: Option<String>| s.and_then(|s| NaiveDate::parse_from_str(&s, "%Y-%m-%d").ok());
+        let parse =
+            |s: Option<String>| s.and_then(|s| NaiveDate::parse_from_str(&s, "%Y-%m-%d").ok());
 
         match (parse(min), parse(max)) {
             (Some(min), Some(max)) => {
                 if earliest < min {
-                    out.push(Fetch { code: code.clone(), start: earliest, end: min.pred_opt().unwrap_or(min) });
+                    out.push(Fetch {
+                        code: code.clone(),
+                        start: earliest,
+                        end: min.pred_opt().unwrap_or(min),
+                    });
                 }
                 if max < today {
-                    out.push(Fetch { code: code.clone(), start: max.succ_opt().unwrap_or(max), end: today });
+                    out.push(Fetch {
+                        code: code.clone(),
+                        start: max.succ_opt().unwrap_or(max),
+                        end: today,
+                    });
                 }
             }
-            _ => out.push(Fetch { code, start: earliest, end: today }),
+            _ => out.push(Fetch {
+                code,
+                start: earliest,
+                end: today,
+            }),
         }
     }
     Ok(out)
@@ -220,7 +235,10 @@ async fn fetch_range(
     let status = response.status();
     let body = response.text().await?;
     if !status.is_success() {
-        anyhow::bail!("{url} answered {status}: {}", body.chars().take(200).collect::<String>());
+        anyhow::bail!(
+            "{url} answered {status}: {}",
+            body.chars().take(200).collect::<String>()
+        );
     }
     parse_time_series(&body, base)
 }
@@ -231,7 +249,13 @@ async fn fetch_range(
 /// alone. Its `updated_at` stays put, so the phone's incremental pull does not
 /// see it again. An older hand-entered row (`manual = 1`, from when the phone
 /// could push) is replaced: the server is the source now.
-pub fn store(conn: &Connection, code: &str, base: &str, rates: &[(String, f64)], now: i64) -> anyhow::Result<usize> {
+pub fn store(
+    conn: &Connection,
+    code: &str,
+    base: &str,
+    rates: &[(String, f64)],
+    now: i64,
+) -> anyhow::Result<usize> {
     let tx = conn.unchecked_transaction()?;
     let mut changed = 0usize;
     {
@@ -264,7 +288,11 @@ mod tests {
     }
 
     fn ms(s: &str) -> i64 {
-        day(s).and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp_millis()
+        day(s)
+            .and_hms_opt(0, 0, 0)
+            .unwrap()
+            .and_utc()
+            .timestamp_millis()
     }
 
     fn insert_tx(conn: &Connection, id: &str, code: &str, date: &str) {
@@ -298,7 +326,11 @@ mod tests {
         let plan = plan(&conn, "EUR", day("2026-11-20")).unwrap();
         assert_eq!(
             plan,
-            vec![Fetch { code: "USD".into(), start: day("2021-08-06"), end: day("2026-11-20") }]
+            vec![Fetch {
+                code: "USD".into(),
+                start: day("2021-08-06"),
+                end: day("2026-11-20")
+            }]
         );
     }
 
@@ -316,8 +348,16 @@ mod tests {
         assert_eq!(
             plan,
             vec![
-                Fetch { code: "USD".into(), start: day("2021-08-06"), end: day("2023-11-15") },
-                Fetch { code: "USD".into(), start: day("2026-11-11"), end: day("2026-11-20") },
+                Fetch {
+                    code: "USD".into(),
+                    start: day("2021-08-06"),
+                    end: day("2023-11-15")
+                },
+                Fetch {
+                    code: "USD".into(),
+                    start: day("2026-11-11"),
+                    end: day("2026-11-20")
+                },
             ]
         );
     }
@@ -371,7 +411,10 @@ mod tests {
             "rates":{"2021-07-30":{"EUR":0.84097},"2021-08-02":{"EUR":0.84133},"2021-08-03":{"GBP":0.7}}}"#;
         assert_eq!(
             parse_time_series(body, "EUR").unwrap(),
-            vec![("2021-07-30".to_string(), 0.84097), ("2021-08-02".to_string(), 0.84133)]
+            vec![
+                ("2021-07-30".to_string(), 0.84097),
+                ("2021-08-02".to_string(), 0.84133)
+            ]
         );
     }
 
@@ -379,7 +422,10 @@ mod tests {
     fn storing_the_same_value_twice_changes_nothing() {
         let pool = db::init_memory().unwrap();
         let conn = pool.get().unwrap();
-        let rates = vec![("2026-11-13".to_string(), 0.86), ("2026-11-16".to_string(), 0.861)];
+        let rates = vec![
+            ("2026-11-13".to_string(), 0.86),
+            ("2026-11-16".to_string(), 0.861),
+        ];
         assert_eq!(store(&conn, "USD", "EUR", &rates, 10).unwrap(), 2);
         assert_eq!(store(&conn, "USD", "EUR", &rates, 20).unwrap(), 0);
         let updated: i64 = conn
@@ -393,11 +439,16 @@ mod tests {
         let pool = db::init_memory().unwrap();
         let conn = pool.get().unwrap();
         insert_rate(&conn, "USD", "2026-11-13", 0.9, true);
-        assert_eq!(store(&conn, "USD", "EUR", &[("2026-11-13".into(), 0.9)], 30).unwrap(), 1);
+        assert_eq!(
+            store(&conn, "USD", "EUR", &[("2026-11-13".into(), 0.9)], 30).unwrap(),
+            1
+        );
         let (rate, manual): (f64, i64) = conn
-            .query_row("SELECT rate_to_base, manual FROM fx_rates WHERE code='USD'", [], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
+            .query_row(
+                "SELECT rate_to_base, manual FROM fx_rates WHERE code='USD'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .unwrap();
         assert_eq!((rate, manual), (0.9, 0));
     }
@@ -406,10 +457,17 @@ mod tests {
     /// history, and a second pull with nothing new writes nothing.
     #[tokio::test]
     async fn run_once_backfills_from_the_provider() {
-        use axum::{Router, extract::{Path, Query}, routing::get};
+        use axum::{
+            Router,
+            extract::{Path, Query},
+            routing::get,
+        };
         use std::collections::HashMap;
 
-        async fn series(Path(range): Path<String>, Query(q): Query<HashMap<String, String>>) -> String {
+        async fn series(
+            Path(range): Path<String>,
+            Query(q): Query<HashMap<String, String>>,
+        ) -> String {
             assert_eq!(q.get("base").map(String::as_str), Some("USD"));
             assert_eq!(q.get("symbols").map(String::as_str), Some("EUR"));
             let (start, end) = range.split_once("..").unwrap();
@@ -418,7 +476,9 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let stub = tokio::spawn(async move {
-            axum::serve(listener, Router::new().route("/v1/:range", get(series))).await.unwrap();
+            axum::serve(listener, Router::new().route("/v1/:range", get(series)))
+                .await
+                .unwrap();
         });
 
         let pool = db::init_memory().unwrap();
@@ -433,7 +493,10 @@ mod tests {
 
         let first = run_once(&state).await.unwrap();
         // Two or three yearly chunks, each answered with its first and last day.
-        assert!(first >= 3, "history and today should both be stored, got {first}");
+        assert!(
+            first >= 3,
+            "history and today should both be stored, got {first}"
+        );
         // Both ends are covered now, so there is nothing left to ask for.
         assert_eq!(run_once(&state).await.unwrap(), 0);
         let conn = pool.get().unwrap();

@@ -1,7 +1,7 @@
 pub mod auth;
-pub use maia_read::config;
 /// Re-exported so the desktop app builds models with the same crate version.
 pub use ai;
+pub use maia_read::config;
 pub mod db;
 pub mod error;
 pub mod finance_scenarios;
@@ -17,21 +17,21 @@ pub mod notifier;
 pub mod openapi;
 pub mod openfoodfacts;
 pub use maia_read::pricing;
+pub mod reading_queue;
+pub mod reads;
 pub mod receipt_checks;
 pub mod receipt_completeness;
 pub mod receipt_links;
 pub mod receipt_ocr;
 pub mod receipt_readings;
-pub mod reading_queue;
-pub mod reads;
-pub mod statement_readings;
 pub mod seed;
 pub mod server;
+pub mod statement_readings;
 pub mod statements;
 pub mod trades;
 
 pub use config::Config;
-pub use server::{create_router, start_server, AppState};
+pub use server::{AppState, create_router, start_server};
 
 #[cfg(test)]
 mod tests {
@@ -54,7 +54,11 @@ mod tests {
         let base = format!("http://127.0.0.1:{port}");
         let client = reqwest::Client::new();
 
-        let resp = client.get(format!("{base}/protected")).send().await.unwrap();
+        let resp = client
+            .get(format!("{base}/protected"))
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 401);
         let body: serde_json::Value = resp.json().await.unwrap();
         assert!(body["message"].as_str().unwrap().contains("Missing"));
@@ -75,11 +79,7 @@ mod tests {
             .unwrap();
         assert_eq!(resp.status(), 200);
 
-        let resp = client
-            .get(format!("{base}/health"))
-            .send()
-            .await
-            .unwrap();
+        let resp = client.get(format!("{base}/health")).send().await.unwrap();
         assert_eq!(resp.status(), 200);
 
         handle.abort();
@@ -119,7 +119,10 @@ mod tests {
         assert!(body["dueToday"].as_array().unwrap().is_empty());
         assert!(body["events"].as_array().unwrap().is_empty());
         assert!(body["nextEvent"].is_null());
-        assert_eq!(body["waiting"], serde_json::json!({"receiptsToCheck": 0, "receiptsFailed": 0, "statements": 0}));
+        assert_eq!(
+            body["waiting"],
+            serde_json::json!({"receiptsToCheck": 0, "receiptsFailed": 0, "statements": 0})
+        );
 
         handle.abort();
     }
@@ -163,7 +166,13 @@ mod tests {
         assert!(body["server_time"].is_number());
         assert_eq!(body["items"].as_array().unwrap().len(), 2);
         assert_eq!(body["deleted"].as_array().unwrap().len(), 1);
-        assert!(body["deleted"].as_array().unwrap().iter().any(|v| v=="e3"));
+        assert!(
+            body["deleted"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == "e3")
+        );
 
         let resp = client
             .get(format!("{base}/exercises?since=5000"))
@@ -175,7 +184,11 @@ mod tests {
         assert_eq!(body["items"].as_array().unwrap().len(), 0);
         assert_eq!(body["deleted"].as_array().unwrap().len(), 0);
 
-        let resp = client.get(format!("{base}/exercises")).send().await.unwrap();
+        let resp = client
+            .get(format!("{base}/exercises"))
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 401);
 
         handle.abort();
@@ -232,7 +245,12 @@ mod tests {
         let base = format!("http://127.0.0.1:{port}");
         let auth = ("Authorization", "Bearer test-key");
 
-        let resp = client.get(format!("{base}/exercises/catalog")).header(auth.0, auth.1).send().await.unwrap();
+        let resp = client
+            .get(format!("{base}/exercises/catalog"))
+            .header(auth.0, auth.1)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
         let body: serde_json::Value = resp.json().await.unwrap();
         let items = body["items"].as_array().unwrap();
@@ -240,9 +258,17 @@ mod tests {
         assert_eq!(items[0]["id"], "e1");
         assert_eq!(items[0]["name"], "Squat");
         assert!(items[0].get("exerciseType").is_none());
-        assert_eq!(items[0].get("has_image").and_then(|v| v.as_bool()), Some(false));
+        assert_eq!(
+            items[0].get("has_image").and_then(|v| v.as_bool()),
+            Some(false)
+        );
 
-        let resp = client.get(format!("{base}/ingredients/catalog")).header(auth.0, auth.1).send().await.unwrap();
+        let resp = client
+            .get(format!("{base}/ingredients/catalog"))
+            .header(auth.0, auth.1)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
         let body: serde_json::Value = resp.json().await.unwrap();
         let items = body["items"].as_array().unwrap();
@@ -251,18 +277,38 @@ mod tests {
         assert!(items[0].get("pictures").is_none());
         assert!(items[0].get("prices").is_none());
 
-        let resp = client.get(format!("{base}/exercises/item/e1")).header(auth.0, auth.1).send().await.unwrap();
+        let resp = client
+            .get(format!("{base}/exercises/item/e1"))
+            .header(auth.0, auth.1)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
         let body: serde_json::Value = resp.json().await.unwrap();
         assert_eq!(body["name"], "Squat");
         assert!(body.get("hasImage").is_some());
 
-        let resp = client.get(format!("{base}/exercises/item/e9")).header(auth.0, auth.1).send().await.unwrap();
+        let resp = client
+            .get(format!("{base}/exercises/item/e9"))
+            .header(auth.0, auth.1)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 404);
-        let resp = client.get(format!("{base}/exercises/item/missing")).header(auth.0, auth.1).send().await.unwrap();
+        let resp = client
+            .get(format!("{base}/exercises/item/missing"))
+            .header(auth.0, auth.1)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 404);
 
-        let resp = client.get(format!("{base}/ingredients/item/i1")).header(auth.0, auth.1).send().await.unwrap();
+        let resp = client
+            .get(format!("{base}/ingredients/item/i1"))
+            .header(auth.0, auth.1)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
         let body: serde_json::Value = resp.json().await.unwrap();
         assert_eq!(body["barcode"], "123");
@@ -273,10 +319,19 @@ mod tests {
         // so it is not part of an ingredient payload at all.
         assert!(body.get("components").is_none());
 
-        let resp = client.get(format!("{base}/ingredients/item/missing")).header(auth.0, auth.1).send().await.unwrap();
+        let resp = client
+            .get(format!("{base}/ingredients/item/missing"))
+            .header(auth.0, auth.1)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 404);
 
-        let resp = client.get(format!("{base}/exercises/catalog")).send().await.unwrap();
+        let resp = client
+            .get(format!("{base}/exercises/catalog"))
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 401);
 
         handle.abort();
@@ -294,7 +349,9 @@ mod tests {
         let (port, handle) = crate::server::start_test_server_with_db(pool).await;
         let client = reqwest::Client::new();
         let resp = client
-            .get(format!("http://127.0.0.1:{port}/fx-rates?base=USD&date=2026-09-08&since=0"))
+            .get(format!(
+                "http://127.0.0.1:{port}/fx-rates?base=USD&date=2026-09-08&since=0"
+            ))
             .header("Authorization", "Bearer test-key")
             .send()
             .await
@@ -304,7 +361,9 @@ mod tests {
         assert_eq!(body["items"].as_array().unwrap().len(), 2);
 
         let resp = client
-            .get(format!("http://127.0.0.1:{port}/fx-rates?base=USD&date=2026-09-08&since=1500"))
+            .get(format!(
+                "http://127.0.0.1:{port}/fx-rates?base=USD&date=2026-09-08&since=1500"
+            ))
             .header("Authorization", "Bearer test-key")
             .send()
             .await
@@ -381,15 +440,37 @@ mod tests {
             "pictures": [{"id":"p1","ingredientId":"i1","imagePath":"/tmp/a.jpg","sortOrder":0,"createdAt":1000}],
             "prices": [{"id":"pr1","ingredientId":"i1","storeId":"s1","price":2.4,"currencyCode":"EUR","recordedAt":1000}]
         });
-        let resp = client.post(&url).header("Authorization","Bearer test-key").json(&payload).send().await.unwrap();
+        let resp = client
+            .post(&url)
+            .header("Authorization", "Bearer test-key")
+            .json(&payload)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
-        let resp2 = client.post(&url).header("Authorization","Bearer test-key").json(&payload).send().await.unwrap();
+        let resp2 = client
+            .post(&url)
+            .header("Authorization", "Bearer test-key")
+            .json(&payload)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp2.status(), 200);
         {
             let conn = pool.get().unwrap();
-            let count: i64 = conn.query_row("SELECT count(*) FROM ingredients WHERE id='i1'", [], |r| r.get(0)).unwrap();
+            let count: i64 = conn
+                .query_row("SELECT count(*) FROM ingredients WHERE id='i1'", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
             assert_eq!(count, 1);
-            let count_p: i64 = conn.query_row("SELECT count(*) FROM ingredient_pictures WHERE id='p1'", [], |r| r.get(0)).unwrap();
+            let count_p: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM ingredient_pictures WHERE id='p1'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
             assert_eq!(count_p, 1);
         }
         handle.abort();
@@ -427,13 +508,31 @@ mod tests {
         assert_eq!(resp.status(), 200);
         let conn = pool.get().unwrap();
         let row = |id: &str| -> (f64, Option<i64>) {
-            conn.query_row("SELECT price, deleted_at FROM ingredient_prices WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+            conn.query_row(
+                "SELECT price, deleted_at FROM ingredient_prices WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
         };
         assert_eq!(row("gone"), (1.0, Some(5)), "a deleted price stays deleted");
-        assert_eq!(row("rcpt"), (2.0, None), "a receipt's price is not overwritten");
+        assert_eq!(
+            row("rcpt"),
+            (2.0, None),
+            "a receipt's price is not overwritten"
+        );
         assert_eq!(row("new"), (3.0, None), "a new price is added");
-        let clash: i64 = conn.query_row("SELECT COUNT(*) FROM ingredient_prices WHERE id = 'clash'", [], |r| r.get(0)).unwrap();
-        assert_eq!(clash, 0, "a second price at the same store and moment is skipped");
+        let clash: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM ingredient_prices WHERE id = 'clash'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            clash, 0,
+            "a second price at the same store and moment is skipped"
+        );
         handle.abort();
     }
 
@@ -457,14 +556,27 @@ mod tests {
             "recordedAt": 1_700_000_000_000i64,
             "sourceUrl": "https://example.com/oats",
         });
-        let resp = client.post(&url).header("Authorization", "Bearer test-key").json(&payload).send().await.unwrap();
+        let resp = client
+            .post(&url)
+            .header("Authorization", "Bearer test-key")
+            .json(&payload)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
 
         let conn = pool.get().unwrap();
         let (store_id, store_name): (String, String) = conn
-            .query_row("SELECT id, name FROM stores WHERE name = 'Carrefour'", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row(
+                "SELECT id, name FROM stores WHERE name = 'Carrefour'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .unwrap();
-        assert_eq!(store_name, "Carrefour", "the store must be named after the merchant, not its id");
+        assert_eq!(
+            store_name, "Carrefour",
+            "the store must be named after the merchant, not its id"
+        );
 
         let (price, package_grams, source_url): (f64, Option<f64>, Option<String>) = conn
             .query_row(
@@ -494,22 +606,46 @@ mod tests {
             "ingredientId": "i1", "merchant": "Carrefour", "price": 2.4,
             "currencyCode": "EUR", "recordedAt": 1_700_000_000_000i64,
         });
-        client.post(&url).header("Authorization", "Bearer test-key").json(&first).send().await.unwrap();
+        client
+            .post(&url)
+            .header("Authorization", "Bearer test-key")
+            .json(&first)
+            .send()
+            .await
+            .unwrap();
 
         // Same ingredient, same merchant (different case), same day: overwrites.
         let second = serde_json::json!({
             "ingredientId": "i1", "merchant": "CARREFOUR", "price": 3.1,
             "currencyCode": "EUR", "recordedAt": 1_700_000_000_000i64,
         });
-        let resp = client.post(&url).header("Authorization", "Bearer test-key").json(&second).send().await.unwrap();
+        let resp = client
+            .post(&url)
+            .header("Authorization", "Bearer test-key")
+            .json(&second)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
 
         let conn = pool.get().unwrap();
-        let store_count: i64 = conn.query_row("SELECT count(*) FROM stores", [], |r| r.get(0)).unwrap();
-        assert_eq!(store_count, 1, "a case-only difference must match the existing store, not create a second one");
-        let price_count: i64 = conn.query_row("SELECT count(*) FROM ingredient_prices", [], |r| r.get(0)).unwrap();
-        assert_eq!(price_count, 1, "re-matching the same day must overwrite, not duplicate");
-        let price: f64 = conn.query_row("SELECT price FROM ingredient_prices", [], |r| r.get(0)).unwrap();
+        let store_count: i64 = conn
+            .query_row("SELECT count(*) FROM stores", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            store_count, 1,
+            "a case-only difference must match the existing store, not create a second one"
+        );
+        let price_count: i64 = conn
+            .query_row("SELECT count(*) FROM ingredient_prices", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            price_count, 1,
+            "re-matching the same day must overwrite, not duplicate"
+        );
+        let price: f64 = conn
+            .query_row("SELECT price FROM ingredient_prices", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(price, 3.1);
         handle.abort();
     }
@@ -524,7 +660,13 @@ mod tests {
             "ingredientId": "nope", "merchant": "Carrefour", "price": 2.4,
             "currencyCode": "EUR", "recordedAt": 1_700_000_000_000i64,
         });
-        let resp = client.post(&url).header("Authorization", "Bearer test-key").json(&payload).send().await.unwrap();
+        let resp = client
+            .post(&url)
+            .header("Authorization", "Bearer test-key")
+            .json(&payload)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 404);
         handle.abort();
     }
@@ -556,19 +698,41 @@ mod tests {
                 ]
             }]
         });
-        let resp = client.post(&url).header("Authorization","Bearer test-key").json(&payload).send().await.unwrap();
+        let resp = client
+            .post(&url)
+            .header("Authorization", "Bearer test-key")
+            .json(&payload)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
         // Re-pushing must not duplicate the food or its composition.
-        let resp2 = client.post(&url).header("Authorization","Bearer test-key").json(&payload).send().await.unwrap();
+        let resp2 = client
+            .post(&url)
+            .header("Authorization", "Bearer test-key")
+            .json(&payload)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp2.status(), 200);
         {
             let conn = pool.get().unwrap();
-            let count: i64 = conn.query_row("SELECT count(*) FROM foods WHERE id='f1'", [], |r| r.get(0)).unwrap();
+            let count: i64 = conn
+                .query_row("SELECT count(*) FROM foods WHERE id='f1'", [], |r| r.get(0))
+                .unwrap();
             assert_eq!(count, 1);
-            let count_c: i64 = conn.query_row("SELECT count(*) FROM food_ingredients WHERE food_id='f1'", [], |r| r.get(0)).unwrap();
+            let count_c: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM food_ingredients WHERE food_id='f1'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
             assert_eq!(count_c, 2);
             let cooked: Option<f64> = conn
-                .query_row("SELECT cooked_weight FROM foods WHERE id='f1'", [], |r| r.get(0))
+                .query_row("SELECT cooked_weight FROM foods WHERE id='f1'", [], |r| {
+                    r.get(0)
+                })
                 .unwrap();
             assert_eq!(cooked, Some(75.0));
             // The same ingredient twice in one food is impossible by schema,
@@ -587,7 +751,13 @@ mod tests {
                 "components": [{"ingredientId": "i2", "amount": 150.0}]
             }]
         });
-        let resp = client.post(&url).header("Authorization","Bearer test-key").json(&trimmed).send().await.unwrap();
+        let resp = client
+            .post(&url)
+            .header("Authorization", "Bearer test-key")
+            .json(&trimmed)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
         {
             let conn = pool.get().unwrap();
@@ -600,9 +770,15 @@ mod tests {
                 .unwrap();
             assert_eq!(rows, vec![("i2".to_string(), 150.0)]);
             let cooked: Option<f64> = conn
-                .query_row("SELECT cooked_weight FROM foods WHERE id='f1'", [], |r| r.get(0))
+                .query_row("SELECT cooked_weight FROM foods WHERE id='f1'", [], |r| {
+                    r.get(0)
+                })
                 .unwrap();
-            assert_eq!(cooked, Some(75.0), "an omitted cookedWeight must not clear it");
+            assert_eq!(
+                cooked,
+                Some(75.0),
+                "an omitted cookedWeight must not clear it"
+            );
         }
 
         // A part whose ingredient this server has never seen is skipped without
@@ -614,7 +790,13 @@ mod tests {
                 "components": [{"ingredientId": "never-pushed", "amount": 10.0}]
             }]
         });
-        let resp = client.post(&url).header("Authorization","Bearer test-key").json(&unknown).send().await.unwrap();
+        let resp = client
+            .post(&url)
+            .header("Authorization", "Bearer test-key")
+            .json(&unknown)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
         {
             let conn = pool.get().unwrap();
@@ -662,7 +844,6 @@ mod tests {
         handle.abort();
     }
 
-
     #[tokio::test]
     async fn push_urls_upserts_and_tombstones() {
         let pool = crate::db::init_memory().unwrap();
@@ -676,7 +857,13 @@ mod tests {
                 "source": "rss", "tags": "[\"a\"]", "isNew": true, "createdAt": 1000
             }]
         });
-        let resp = client.post(&url).header("Authorization", "Bearer test-key").json(&payload).send().await.unwrap();
+        let resp = client
+            .post(&url)
+            .header("Authorization", "Bearer test-key")
+            .json(&payload)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
 
         // Re-posting the same id must update, not duplicate.
@@ -687,32 +874,57 @@ mod tests {
             }]
         });
         assert_eq!(
-            client.post(&url).header("Authorization", "Bearer test-key").json(&update).send().await.unwrap().status(),
+            client
+                .post(&url)
+                .header("Authorization", "Bearer test-key")
+                .json(&update)
+                .send()
+                .await
+                .unwrap()
+                .status(),
             200
         );
 
         {
             let conn = pool.get().unwrap();
             let (count, title, is_new): (i64, String, i64) = conn
-                .query_row("SELECT count(*), title, is_new FROM urls WHERE id='u1'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .query_row(
+                    "SELECT count(*), title, is_new FROM urls WHERE id='u1'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
                 .unwrap();
             assert_eq!(count, 1, "re-pushing must not duplicate the row");
             assert_eq!(title, "Renamed", "the second push should win");
-            assert_eq!(is_new, 0, "isNew must be updatable, since the app marks read");
+            assert_eq!(
+                is_new, 0,
+                "isNew must be updatable, since the app marks read"
+            );
         }
 
         // A delete is a tombstone, not a hard delete: other clients filter on
         // deleted_at, so removing the row outright would strand them.
         let del = serde_json::json!({ "urls": [], "deleted": ["u1"] });
         assert_eq!(
-            client.post(&url).header("Authorization", "Bearer test-key").json(&del).send().await.unwrap().status(),
+            client
+                .post(&url)
+                .header("Authorization", "Bearer test-key")
+                .json(&del)
+                .send()
+                .await
+                .unwrap()
+                .status(),
             200
         );
         {
             let conn = pool.get().unwrap();
-            let (rows, tombstoned): (i64, i64) = conn.query_row(
-                "SELECT count(*), count(deleted_at) FROM urls WHERE id='u1'", [], |r| Ok((r.get(0)?, r.get(1)?)),
-            ).unwrap();
+            let (rows, tombstoned): (i64, i64) = conn
+                .query_row(
+                    "SELECT count(*), count(deleted_at) FROM urls WHERE id='u1'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
             assert_eq!(rows, 1, "the row must survive as a tombstone");
             assert_eq!(tombstoned, 1);
         }
@@ -745,24 +957,41 @@ mod tests {
             "stores": [{ "id": "s1", "name": "Carrefour", "createdAt": 1000 }]
         });
         assert_eq!(
-            client.post(&url).header("Authorization", "Bearer test-key").json(&payload).send().await.unwrap().status(),
+            client
+                .post(&url)
+                .header("Authorization", "Bearer test-key")
+                .json(&payload)
+                .send()
+                .await
+                .unwrap()
+                .status(),
             200
         );
 
         let conn = pool.get().unwrap();
         // An ingredient price referencing this store must not be able to
         // rename it to its own id, which is what the auto-create path does.
-        conn.execute("UPDATE stores SET name = id WHERE id='s1'", []).unwrap();
+        conn.execute("UPDATE stores SET name = id WHERE id='s1'", [])
+            .unwrap();
         drop(conn);
 
         let again = serde_json::json!({ "stores": [{ "id": "s1", "name": "Carrefour", "createdAt": 1000 }] });
         assert_eq!(
-            client.post(&url).header("Authorization", "Bearer test-key").json(&again).send().await.unwrap().status(),
+            client
+                .post(&url)
+                .header("Authorization", "Bearer test-key")
+                .json(&again)
+                .send()
+                .await
+                .unwrap()
+                .status(),
             200
         );
 
         let conn = pool.get().unwrap();
-        let name: String = conn.query_row("SELECT name FROM stores WHERE id='s1'", [], |r| r.get(0)).unwrap();
+        let name: String = conn
+            .query_row("SELECT name FROM stores WHERE id='s1'", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(name, "Carrefour", "pushing must restore the real name");
         handle.abort();
     }
@@ -775,7 +1004,11 @@ mod tests {
         let pool = crate::db::init_memory().unwrap();
         {
             let conn = pool.get().unwrap();
-            conn.execute("INSERT INTO stores (id, name, created_at, updated_at) VALUES ('lidl','lidl',1,1)", []).unwrap();
+            conn.execute(
+                "INSERT INTO stores (id, name, created_at, updated_at) VALUES ('lidl','lidl',1,1)",
+                [],
+            )
+            .unwrap();
             conn.execute(
                 "INSERT INTO transactions (id, type, amount, currency_code, amount_base, rate_used, date, note, is_draft, created_at, updated_at)
                  VALUES ('t1','expense',23.69,'EUR',23.69,1.0,1785888000000,'Paiement par carte X6510 LIDL HRVATSKA 0196 Z 01/08 - Lidl',0,1,1)",
@@ -798,13 +1031,14 @@ mod tests {
         let base = format!("http://127.0.0.1:{port}");
         let auth = |b: reqwest::RequestBuilder| b.header("Authorization", "Bearer test-key");
 
-        let page: serde_json::Value = auth(client.post(format!("{base}/receipt-pictures/r1/match")))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
+        let page: serde_json::Value =
+            auth(client.post(format!("{base}/receipt-pictures/r1/match")))
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
         assert_eq!(page["store"]["id"], "lidl");
         assert_eq!(page["storeSource"], "auto");
         assert_eq!(page["transactionId"], "t1");
@@ -820,10 +1054,13 @@ mod tests {
             .clone();
         assert_eq!(link["targetLive"], true);
 
-        let undone = auth(client.post(format!("{base}/receipt-pictures/r1/effects/{}/undo", link["id"].as_str().unwrap())))
-            .send()
-            .await
-            .unwrap();
+        let undone = auth(client.post(format!(
+            "{base}/receipt-pictures/r1/effects/{}/undo",
+            link["id"].as_str().unwrap()
+        )))
+        .send()
+        .await
+        .unwrap();
         assert_eq!(undone.status(), 200);
         let page: serde_json::Value = auth(client.post(format!("{base}/receipt-pictures/match")))
             .send()
@@ -832,7 +1069,11 @@ mod tests {
             .json()
             .await
             .unwrap();
-        assert_eq!(page["receipts"][0]["transactionId"], serde_json::Value::Null, "the undo sticks");
+        assert_eq!(
+            page["receipts"][0]["transactionId"],
+            serde_json::Value::Null,
+            "the undo sticks"
+        );
 
         // A rename from the page, with the receipt, is one of its effects.
         let renamed = auth(client.put(format!("{base}/stores/lidl/name")))
@@ -841,14 +1082,21 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(renamed.status(), 200);
-        let page: serde_json::Value = auth(client.get(format!("{base}/receipt-pictures/r1/matching")))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert!(page["effects"].as_array().unwrap().iter().any(|e| e["kind"] == "store_renamed"));
+        let page: serde_json::Value =
+            auth(client.get(format!("{base}/receipt-pictures/r1/matching")))
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+        assert!(
+            page["effects"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["kind"] == "store_renamed")
+        );
         assert_eq!(page["recommendations"].as_array().unwrap().len(), 0);
         handle.abort();
     }
@@ -871,13 +1119,26 @@ mod tests {
             { "id": "s2", "name": "Oops", "createdAt": 1 },
         ]});
         assert_eq!(
-            client.post(&url).header("Authorization", "Bearer test-key").json(&payload).send().await.unwrap().status(),
+            client
+                .post(&url)
+                .header("Authorization", "Bearer test-key")
+                .json(&payload)
+                .send()
+                .await
+                .unwrap()
+                .status(),
             200
         );
         let conn = pool.get().unwrap();
-        let name: String = conn.query_row("SELECT name FROM stores WHERE id='s1'", [], |r| r.get(0)).unwrap();
+        let name: String = conn
+            .query_row("SELECT name FROM stores WHERE id='s1'", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(name, "Lidl Hrvatska");
-        let deleted: Option<i64> = conn.query_row("SELECT deleted_at FROM stores WHERE id='s2'", [], |r| r.get(0)).unwrap();
+        let deleted: Option<i64> = conn
+            .query_row("SELECT deleted_at FROM stores WHERE id='s2'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
         assert_eq!(deleted, Some(2));
         handle.abort();
     }
@@ -929,29 +1190,50 @@ mod tests {
             "tags": [{ "id": "t-uuid", "name": "Health", "color": 4282902608i64, "sortOrder": 0, "createdAt": 2000 }]
         });
         assert_eq!(
-            client.post(&url).header("Authorization", "Bearer test-key").json(&payload).send().await.unwrap().status(),
+            client
+                .post(&url)
+                .header("Authorization", "Bearer test-key")
+                .json(&payload)
+                .send()
+                .await
+                .unwrap()
+                .status(),
             200
         );
 
         {
             let conn = pool.get().unwrap();
             let (name, color): (String, Option<i64>) = conn
-                .query_row("SELECT name, color FROM tags WHERE id='t-uuid'", [], |r| Ok((r.get(0)?, r.get(1)?)))
+                .query_row("SELECT name, color FROM tags WHERE id='t-uuid'", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
                 .unwrap();
-            assert_eq!(name, "Health", "pushing must replace the uuid name with the real one");
+            assert_eq!(
+                name, "Health",
+                "pushing must replace the uuid name with the real one"
+            );
             assert_eq!(color, Some(4282902608i64));
         }
 
         // Deleted[] tombstones.
         let tomb = serde_json::json!({ "deleted": ["t-uuid"] });
         assert_eq!(
-            client.post(&url).header("Authorization", "Bearer test-key").json(&tomb).send().await.unwrap().status(),
+            client
+                .post(&url)
+                .header("Authorization", "Bearer test-key")
+                .json(&tomb)
+                .send()
+                .await
+                .unwrap()
+                .status(),
             200
         );
 
         let conn = pool.get().unwrap();
         let deleted: Option<i64> = conn
-            .query_row("SELECT deleted_at FROM tags WHERE id='t-uuid'", [], |r| r.get(0))
+            .query_row("SELECT deleted_at FROM tags WHERE id='t-uuid'", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert!(deleted.is_some(), "tombstoned tag must be soft-deleted");
         drop(conn);
@@ -1001,7 +1283,11 @@ mod tests {
             ).unwrap();
         }
 
-        let config = crate::Config { db_path, archive_dir: dir.join("receipts_archive"), ..crate::Config::default() };
+        let config = crate::Config {
+            db_path,
+            archive_dir: dir.join("receipts_archive"),
+            ..crate::Config::default()
+        };
         (dir, pool, config)
     }
 
@@ -1013,37 +1299,62 @@ mod tests {
         let folder = dir.join("receipts_archive/r1");
 
         let resp = client
-            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r1/confirm"))
+            .post(format!(
+                "http://127.0.0.1:{port}/receipt-pictures/r1/confirm"
+            ))
             .header("Authorization", "Bearer test-key")
-            .send().await.unwrap();
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
 
-        assert!(folder.join("receipt.jpg").exists(), "the image should have moved into the archive");
-        assert!(!dir.join("receipt_pictures/r1.jpg").exists(), "the image should no longer be live");
-        assert!(folder.join("receipt.json").exists(), "a manifest should sit beside it");
+        assert!(
+            folder.join("receipt.jpg").exists(),
+            "the image should have moved into the archive"
+        );
+        assert!(
+            !dir.join("receipt_pictures/r1.jpg").exists(),
+            "the image should no longer be live"
+        );
+        assert!(
+            folder.join("receipt.json").exists(),
+            "a manifest should sit beside it"
+        );
 
         // Archiving moved the image, it is still the receipt's image.
         let resp = client
-            .get(format!("http://127.0.0.1:{port}/receipt-pictures/r1/picture"))
+            .get(format!(
+                "http://127.0.0.1:{port}/receipt-pictures/r1/picture"
+            ))
             .header("Authorization", "Bearer test-key")
-            .send().await.unwrap();
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
         assert_eq!(resp.bytes().await.unwrap().as_ref(), b"pretend-pixels");
 
         // The manifest has to be readable without the database, since the folder
         // is meant to outlive it.
         let manifest: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(folder.join("receipt.json")).unwrap()).unwrap();
+            serde_json::from_str(&std::fs::read_to_string(folder.join("receipt.json")).unwrap())
+                .unwrap();
         assert_eq!(manifest["id"], "r1");
         assert_eq!(manifest["parsedJson"]["total"], 12.5);
 
         let resp = client
-            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r1/reopen"))
+            .post(format!(
+                "http://127.0.0.1:{port}/receipt-pictures/r1/reopen"
+            ))
             .header("Authorization", "Bearer test-key")
-            .send().await.unwrap();
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
 
-        assert!(dir.join("receipt_pictures/r1.jpg").exists(), "the image should be back");
+        assert!(
+            dir.join("receipt_pictures/r1.jpg").exists(),
+            "the image should be back"
+        );
         assert!(!folder.join("receipt.jpg").exists());
         assert!(!folder.exists(), "the archive folder should be cleaned up");
         handle.abort();
@@ -1057,81 +1368,165 @@ mod tests {
         let url = format!("http://127.0.0.1:{port}/receipt-pictures/r1/confirm");
 
         assert_eq!(
-            client.post(&url).header("Authorization", "Bearer test-key").send().await.unwrap().status(),
+            client
+                .post(&url)
+                .header("Authorization", "Bearer test-key")
+                .send()
+                .await
+                .unwrap()
+                .status(),
             200
         );
-        let resp = client.post(&url).header("Authorization", "Bearer test-key").send().await.unwrap();
+        let resp = client
+            .post(&url)
+            .header("Authorization", "Bearer test-key")
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 409, "a second confirm should be refused");
         handle.abort();
     }
 
     /// Two copies of one receipt; the first made a store and a price, taught
     /// both names and holds the transaction.
-    async fn delete_fixture(tag: &str) -> (std::path::PathBuf, crate::db::DbPool, u16, tokio::task::JoinHandle<()>) {
+    async fn delete_fixture(
+        tag: &str,
+    ) -> (
+        std::path::PathBuf,
+        crate::db::DbPool,
+        u16,
+        tokio::task::JoinHandle<()>,
+    ) {
         let (dir, pool, config) = archive_fixture(tag);
         let reading = serde_json::json!({
             "merchant": "LIDL HRVATSKA d.o.o.", "brand": "Lidl", "country": "HR",
             "date": "2026-11-01T10:00:00", "total": 1.99, "currency": "EUR",
             "items": [{"name": "BANANE", "price": 1.99, "currency": "EUR"}]
-        }).to_string();
+        })
+        .to_string();
         {
             let conn = pool.get().unwrap();
-            conn.execute("UPDATE receipts SET parsed_json = ?1, upload_status = 2 WHERE id = 'r1'", [&reading]).unwrap();
+            conn.execute(
+                "UPDATE receipts SET parsed_json = ?1, upload_status = 2 WHERE id = 'r1'",
+                [&reading],
+            )
+            .unwrap();
             conn.execute(
                 "INSERT INTO receipts (id, local_path, upload_status, parsed, parsed_json, created_at, updated_at)
                  VALUES ('r2', '', 2, 1, ?1, 2000, 2000)", [&reading]).unwrap();
             conn.execute(
                 "INSERT INTO ingredients (id, name, calories_per100g, protein_per100g, carbs_per100g, fat_per100g, created_at, updated_at)
                  VALUES ('banana', 'Banana', 89, 1, 23, 0, 1, 1)", []).unwrap();
-            let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 2).unwrap().and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp_millis();
+            let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 2)
+                .unwrap()
+                .and_hms_opt(0, 0, 0)
+                .unwrap()
+                .and_utc()
+                .timestamp_millis();
             conn.execute(
                 "INSERT INTO transactions (id, type, amount, currency_code, amount_base, rate_used, date, note, is_draft, created_at, updated_at)
                  VALUES ('t1', 'expense', 1.99, 'EUR', 1.99, 1.0, ?1, 'LIDL HRVATSKA', 0, 1, 1)", [day]).unwrap();
         }
-        let (port, handle) = crate::server::start_test_server_with_config(config, pool.clone()).await;
+        let (port, handle) =
+            crate::server::start_test_server_with_config(config, pool.clone()).await;
         for (method, path, body) in [
-            ("POST", "store", serde_json::json!({"name": "Lidl Hrvatska"})),
-            ("PUT", "lines/0", serde_json::json!({"ingredientId": "banana"})),
-            ("PUT", "transaction", serde_json::json!({"transactionId": "t1"})),
+            (
+                "POST",
+                "store",
+                serde_json::json!({"name": "Lidl Hrvatska"}),
+            ),
+            (
+                "PUT",
+                "lines/0",
+                serde_json::json!({"ingredientId": "banana"}),
+            ),
+            (
+                "PUT",
+                "transaction",
+                serde_json::json!({"transactionId": "t1"}),
+            ),
         ] {
             let resp = reqwest::Client::new()
-                .request(method.parse().unwrap(), format!("http://127.0.0.1:{port}/receipt-pictures/r1/{path}"))
-                .header("Authorization", "Bearer test-key").json(&body).send().await.unwrap();
+                .request(
+                    method.parse().unwrap(),
+                    format!("http://127.0.0.1:{port}/receipt-pictures/r1/{path}"),
+                )
+                .header("Authorization", "Bearer test-key")
+                .json(&body)
+                .send()
+                .await
+                .unwrap();
             assert_eq!(resp.status(), 200, "{path}: {}", resp.text().await.unwrap());
         }
         (dir, pool, port, handle)
     }
 
     fn effect_id(pool: &crate::db::DbPool, kind: &str) -> String {
-        pool.get().unwrap()
-            .query_row("SELECT id FROM receipt_effects WHERE receipt_id = 'r1' AND kind = ?1", [kind], |r| r.get(0))
+        pool.get()
+            .unwrap()
+            .query_row(
+                "SELECT id FROM receipt_effects WHERE receipt_id = 'r1' AND kind = ?1",
+                [kind],
+                |r| r.get(0),
+            )
             .unwrap_or_else(|e| panic!("{kind}: {e}"))
     }
 
     async fn delete_r1(port: u16, undo: &[String]) -> (u16, serde_json::Value) {
         let resp = reqwest::Client::new()
-            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r1/delete"))
+            .post(format!(
+                "http://127.0.0.1:{port}/receipt-pictures/r1/delete"
+            ))
             .header("Authorization", "Bearer test-key")
-            .json(&serde_json::json!({ "undo": undo })).send().await.unwrap();
+            .json(&serde_json::json!({ "undo": undo }))
+            .send()
+            .await
+            .unwrap();
         (resp.status().as_u16(), resp.json().await.unwrap())
     }
 
     #[tokio::test]
     async fn deleting_a_receipt_undoes_only_what_was_chosen() {
         let (dir, pool, port, handle) = delete_fixture("delete").await;
-        let count = |sql: &str| -> i64 { pool.get().unwrap().query_row(sql, [], |r| r.get(0)).unwrap() };
-        assert_eq!(count("SELECT count(*) FROM ingredient_prices WHERE deleted_at IS NULL"), 1);
+        let count = |sql: &str| -> i64 {
+            pool.get()
+                .unwrap()
+                .query_row(sql, [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(
+            count("SELECT count(*) FROM ingredient_prices WHERE deleted_at IS NULL"),
+            1
+        );
 
         let (status, body) = delete_r1(port, &[effect_id(&pool, "price_recorded")]).await;
         assert_eq!(status, 200, "{body}");
         assert_eq!(body["pictureRemoved"], true);
         assert!(!dir.join("receipt_pictures/r1.jpg").exists());
-        assert_eq!(count("SELECT count(*) FROM receipts WHERE id = 'r1' AND deleted_at IS NULL"), 0);
-        assert_eq!(count("SELECT count(*) FROM stores WHERE name = 'Lidl Hrvatska' AND deleted_at IS NULL"), 1, "the store stays");
-        assert!(count("SELECT count(*) FROM products WHERE ingredient_id IS NOT NULL") > 0, "so does the learned name");
-        assert_eq!(count("SELECT count(*) FROM transactions WHERE id = 't1' AND deleted_at IS NULL"), 1);
+        assert_eq!(
+            count("SELECT count(*) FROM receipts WHERE id = 'r1' AND deleted_at IS NULL"),
+            0
+        );
+        assert_eq!(
+            count(
+                "SELECT count(*) FROM stores WHERE name = 'Lidl Hrvatska' AND deleted_at IS NULL"
+            ),
+            1,
+            "the store stays"
+        );
+        assert!(
+            count("SELECT count(*) FROM products WHERE ingredient_id IS NOT NULL") > 0,
+            "so does the learned name"
+        );
+        assert_eq!(
+            count("SELECT count(*) FROM transactions WHERE id = 't1' AND deleted_at IS NULL"),
+            1
+        );
         // The other copy takes the transaction the first one held.
-        assert_eq!(count("SELECT count(*) FROM transactions WHERE id = 't1' AND receipt_id = 'r2'"), 1);
+        assert_eq!(
+            count("SELECT count(*) FROM transactions WHERE id = 't1' AND receipt_id = 'r2'"),
+            1
+        );
         assert_eq!(delete_r1(port, &[]).await.0, 404, "it is gone");
         handle.abort();
     }
@@ -1141,16 +1536,26 @@ mod tests {
         let (dir, pool, port, handle) = delete_fixture("delete-conflict").await;
         // The store goes, but its price is kept: the price still needs it.
         let store = effect_id(&pool, "store_created");
-        let (status, body) = delete_r1(port, &[effect_id(&pool, "product_alias_learned"), store.clone()]).await;
+        let (status, body) = delete_r1(
+            port,
+            &[effect_id(&pool, "product_alias_learned"), store.clone()],
+        )
+        .await;
         assert_eq!(status, 409, "{body}");
-        assert!(body["message"].as_str().unwrap().contains("Lidl Hrvatska"), "{body}");
+        assert!(
+            body["message"].as_str().unwrap().contains("Lidl Hrvatska"),
+            "{body}"
+        );
         assert!(dir.join("receipt_pictures/r1.jpg").exists());
         {
             let conn = pool.get().unwrap();
             let kept: i64 = conn.query_row(
                 "SELECT (SELECT count(*) FROM receipts WHERE id = 'r1' AND deleted_at IS NULL AND transaction_id = 't1')
                       + (SELECT count(*) > 0 FROM products WHERE ingredient_id IS NOT NULL)", [], |r| r.get(0)).unwrap();
-            assert_eq!(kept, 2, "the receipt, its link and the name are as they were");
+            assert_eq!(
+                kept, 2,
+                "the receipt, its link and the name are as they were"
+            );
         }
         // With the price, in any order, the store can go.
         let (status, body) = delete_r1(port, &[store, effect_id(&pool, "price_recorded")]).await;
@@ -1165,8 +1570,17 @@ mod tests {
         let (_dir, pool, port, handle) = delete_fixture("confirm-lock").await;
         let call = async |method: &str, path: &str, body: serde_json::Value| -> u16 {
             reqwest::Client::new()
-                .request(method.parse().unwrap(), format!("http://127.0.0.1:{port}/receipt-pictures{path}"))
-                .header("Authorization", "Bearer test-key").json(&body).send().await.unwrap().status().as_u16()
+                .request(
+                    method.parse().unwrap(),
+                    format!("http://127.0.0.1:{port}/receipt-pictures{path}"),
+                )
+                .header("Authorization", "Bearer test-key")
+                .json(&body)
+                .send()
+                .await
+                .unwrap()
+                .status()
+                .as_u16()
         };
         let none = serde_json::json!({});
         let undo = format!("/r1/effects/{}/undo", effect_id(&pool, "price_recorded"));
@@ -1181,7 +1595,11 @@ mod tests {
             ("POST", "/r1/store", serde_json::json!({"name": "Other"})),
             ("DELETE", "/r1/lines/0", none.clone()),
             ("DELETE", "/r1/transaction", none.clone()),
-            ("PUT", "/r1/transaction", serde_json::json!({"transactionId": "t1"})),
+            (
+                "PUT",
+                "/r1/transaction",
+                serde_json::json!({"transactionId": "t1"}),
+            ),
             ("POST", undo.as_str(), none.clone()),
         ] {
             assert_eq!(call(method, path, body).await, 409, "{method} {path}");
@@ -1210,14 +1628,29 @@ mod tests {
             conn.execute_batch(
                 "UPDATE receipts SET deleted_at = 1 WHERE id = 'r1';
                  UPDATE transactions SET receipt_id = NULL, deleted_at = 1 WHERE id = 't1';
-                 UPDATE receipts SET store_id = NULL WHERE id = 'r2';").unwrap();
+                 UPDATE receipts SET store_id = NULL WHERE id = 'r2';",
+            )
+            .unwrap();
         }
         let resp = reqwest::Client::new()
-            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r2/confirm"))
-            .header("Authorization", "Bearer test-key").send().await.unwrap();
-        assert_eq!(resp.status(), 200, "a receipt without a picture can be confirmed");
+            .post(format!(
+                "http://127.0.0.1:{port}/receipt-pictures/r2/confirm"
+            ))
+            .header("Authorization", "Bearer test-key")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            200,
+            "a receipt without a picture can be confirmed"
+        );
         let conn = pool.get().unwrap();
-        conn.execute("UPDATE transactions SET deleted_at = NULL WHERE id = 't1'", []).unwrap();
+        conn.execute(
+            "UPDATE transactions SET deleted_at = NULL WHERE id = 't1'",
+            [],
+        )
+        .unwrap();
         crate::matching::run_all(&conn, 9).unwrap();
         let row: (Option<String>, Option<String>, bool) = conn.query_row(
             "SELECT transaction_id, store_id, confirmed_at IS NOT NULL FROM receipts WHERE id = 'r2'", [],
@@ -1229,11 +1662,22 @@ mod tests {
     #[tokio::test]
     async fn confirming_only_moves_a_picture() {
         let (dir, pool, config) = archive_fixture("confirm-path");
-        pool.get().unwrap().execute("UPDATE receipts SET remote_path = 'maia.db' WHERE id = 'r1'", []).unwrap();
+        pool.get()
+            .unwrap()
+            .execute(
+                "UPDATE receipts SET remote_path = 'maia.db' WHERE id = 'r1'",
+                [],
+            )
+            .unwrap();
         let (port, handle) = crate::server::start_test_server_with_config(config, pool).await;
         let resp = reqwest::Client::new()
-            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r1/confirm"))
-            .header("Authorization", "Bearer test-key").send().await.unwrap();
+            .post(format!(
+                "http://127.0.0.1:{port}/receipt-pictures/r1/confirm"
+            ))
+            .header("Authorization", "Bearer test-key")
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
         assert!(dir.join("maia.db").exists());
         handle.abort();
@@ -1244,10 +1688,19 @@ mod tests {
     #[tokio::test]
     async fn deleting_a_receipt_only_removes_a_picture() {
         let (dir, pool, config) = archive_fixture("delete-path");
-        pool.get().unwrap().execute("UPDATE receipts SET remote_path = 'maia.db' WHERE id = 'r1'", []).unwrap();
+        pool.get()
+            .unwrap()
+            .execute(
+                "UPDATE receipts SET remote_path = 'maia.db' WHERE id = 'r1'",
+                [],
+            )
+            .unwrap();
         let (port, handle) = crate::server::start_test_server_with_config(config, pool).await;
         let (status, body) = delete_r1(port, &[]).await;
-        assert_eq!((status, &body["pictureRemoved"]), (200, &serde_json::json!(false)));
+        assert_eq!(
+            (status, &body["pictureRemoved"]),
+            (200, &serde_json::json!(false))
+        );
         assert!(dir.join("maia.db").exists());
         handle.abort();
     }
@@ -1257,8 +1710,13 @@ mod tests {
         let (dir, pool, config) = archive_fixture("delete-archived");
         let (port, handle) = crate::server::start_test_server_with_config(config, pool).await;
         let resp = reqwest::Client::new()
-            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r1/confirm"))
-            .header("Authorization", "Bearer test-key").send().await.unwrap();
+            .post(format!(
+                "http://127.0.0.1:{port}/receipt-pictures/r1/confirm"
+            ))
+            .header("Authorization", "Bearer test-key")
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
         assert_eq!(delete_r1(port, &[]).await.0, 200);
         assert!(!dir.join("receipts_archive/r1").exists());
@@ -1272,9 +1730,13 @@ mod tests {
         let (port, handle) = crate::server::start_test_server_with_config(config, pool).await;
         let client = reqwest::Client::new();
         let resp = client
-            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r1/reopen"))
+            .post(format!(
+                "http://127.0.0.1:{port}/receipt-pictures/r1/reopen"
+            ))
             .header("Authorization", "Bearer test-key")
-            .send().await.unwrap();
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 409);
         handle.abort();
     }
@@ -1285,14 +1747,19 @@ mod tests {
         // There is nothing to have checked on a receipt that was not read.
         {
             let conn = pool.get().unwrap();
-            conn.execute("UPDATE receipts SET parsed = 0 WHERE id = 'r1'", []).unwrap();
+            conn.execute("UPDATE receipts SET parsed = 0 WHERE id = 'r1'", [])
+                .unwrap();
         }
         let (port, handle) = crate::server::start_test_server_with_config(config, pool).await;
         let client = reqwest::Client::new();
         let resp = client
-            .post(format!("http://127.0.0.1:{port}/receipt-pictures/r1/confirm"))
+            .post(format!(
+                "http://127.0.0.1:{port}/receipt-pictures/r1/confirm"
+            ))
             .header("Authorization", "Bearer test-key")
-            .send().await.unwrap();
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 409);
         assert!(
             !dir.join("receipts_archive/r1").exists(),
@@ -1307,9 +1774,13 @@ mod tests {
         let (port, handle) = crate::server::start_test_server_with_config(config, pool).await;
         let client = reqwest::Client::new();
         let resp = client
-            .post(format!("http://127.0.0.1:{port}/receipt-pictures/nope/confirm"))
+            .post(format!(
+                "http://127.0.0.1:{port}/receipt-pictures/nope/confirm"
+            ))
             .header("Authorization", "Bearer test-key")
-            .send().await.unwrap();
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 404);
         handle.abort();
     }
@@ -1327,15 +1798,37 @@ mod tests {
             "workoutExercises": [{"id":"we1","workoutId":"w1","exerciseId":"e1","sortOrder":0}],
             "exerciseSets": [{"id":"s1","workoutExerciseId":"we1","setNumber":1,"reps":8,"weightKg":80.0}]
         });
-        let resp = client.post(format!("http://127.0.0.1:{port}/workouts")).header("Authorization","Bearer test-key").json(&payload).send().await.unwrap();
+        let resp = client
+            .post(format!("http://127.0.0.1:{port}/workouts"))
+            .header("Authorization", "Bearer test-key")
+            .json(&payload)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
         {
             let conn = pool.get().unwrap();
-            let c: i64 = conn.query_row("SELECT count(*) FROM workouts WHERE id='w1'", [], |r| r.get(0)).unwrap();
+            let c: i64 = conn
+                .query_row("SELECT count(*) FROM workouts WHERE id='w1'", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
             assert_eq!(c, 1);
-            let c: i64 = conn.query_row("SELECT count(*) FROM workout_exercises WHERE id='we1'", [], |r| r.get(0)).unwrap();
+            let c: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM workout_exercises WHERE id='we1'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
             assert_eq!(c, 1);
-            let c: i64 = conn.query_row("SELECT count(*) FROM exercise_sets WHERE id='s1'", [], |r| r.get(0)).unwrap();
+            let c: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM exercise_sets WHERE id='s1'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
             assert_eq!(c, 1);
         }
         handle.abort();
@@ -1358,12 +1851,23 @@ mod tests {
                 "completedAt":1700000000000i64,"durationMinutes":null,"distanceMeters":null,
                 "actualDurationMinutes":21,"actualDistanceMeters":5200.0,"notes":"paused","deletedAt":null}]
         });
-        let resp = client.post(format!("http://127.0.0.1:{port}/workouts")).header("Authorization","Bearer test-key").json(&payload).send().await.unwrap();
+        let resp = client
+            .post(format!("http://127.0.0.1:{port}/workouts"))
+            .header("Authorization", "Bearer test-key")
+            .json(&payload)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
         let pull: serde_json::Value = client
             .get(format!("http://127.0.0.1:{port}/workouts?since=0"))
             .header("Authorization", "Bearer test-key")
-            .send().await.unwrap().json().await.unwrap();
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
         assert_eq!(pull["items"].as_array().unwrap().len(), 1);
         let workout = &pull["items"][0];
         let exercise = &workout["exercises"].as_array().unwrap()[0];
@@ -1388,11 +1892,23 @@ mod tests {
         let payload = serde_json::json!({
             "tasks": [{"id":"t1","date":1000,"title":"Old","done":1,"carryOver":false,"sortOrder":0,"createdAt":1000,"deletedAt":5000}]
         });
-        let resp = client.post(format!("http://127.0.0.1:{port}/tasks")).header("Authorization","Bearer test-key").json(&payload).send().await.unwrap();
+        let resp = client
+            .post(format!("http://127.0.0.1:{port}/tasks"))
+            .header("Authorization", "Bearer test-key")
+            .json(&payload)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
         {
             let conn = pool.get().unwrap();
-            let d: i64 = conn.query_row("SELECT count(*) FROM tasks WHERE id='t1' AND deleted_at IS NOT NULL", [], |r| r.get(0)).unwrap();
+            let d: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM tasks WHERE id='t1' AND deleted_at IS NOT NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
             assert_eq!(d, 1, "wire deletedAt must arm the server tombstone");
         }
         // Same row pushed alive: the phone's local state is truth, so the
@@ -1400,11 +1916,23 @@ mod tests {
         let alive = serde_json::json!({
             "tasks": [{"id":"t1","date":1000,"title":"Old","done":1,"carryOver":false,"sortOrder":0,"createdAt":1000,"deletedAt":null}]
         });
-        let resp = client.post(format!("http://127.0.0.1:{port}/tasks")).header("Authorization","Bearer test-key").json(&alive).send().await.unwrap();
+        let resp = client
+            .post(format!("http://127.0.0.1:{port}/tasks"))
+            .header("Authorization", "Bearer test-key")
+            .json(&alive)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
         {
             let conn = pool.get().unwrap();
-            let d: i64 = conn.query_row("SELECT count(*) FROM tasks WHERE id='t1' AND deleted_at IS NULL", [], |r| r.get(0)).unwrap();
+            let d: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM tasks WHERE id='t1' AND deleted_at IS NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
             assert_eq!(d, 1, "wire deletedAt null must clear the tombstone");
         }
         handle.abort();
@@ -1418,11 +1946,23 @@ mod tests {
         let payload = serde_json::json!({
             "bodyMetrics": [{"id":"bm1","date":1000,"weightKg":80.5,"heightCm":180.0,"createdAt":1000}]
         });
-        let resp = client.post(format!("http://127.0.0.1:{port}/body-metrics")).header("Authorization","Bearer test-key").json(&payload).send().await.unwrap();
+        let resp = client
+            .post(format!("http://127.0.0.1:{port}/body-metrics"))
+            .header("Authorization", "Bearer test-key")
+            .json(&payload)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
         {
             let conn = pool.get().unwrap();
-            let (weight, date): (f64, i64) = conn.query_row("SELECT weight_kg, date FROM body_metrics WHERE id='bm1'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+            let (weight, date): (f64, i64) = conn
+                .query_row(
+                    "SELECT weight_kg, date FROM body_metrics WHERE id='bm1'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
             assert_eq!(weight, 80.5);
             assert_eq!(date, 1000);
         }
@@ -1433,7 +1973,13 @@ mod tests {
         assert_eq!(resp.status(), 200);
         {
             let conn = pool.get().unwrap();
-            let (c, weight): (i64, f64) = conn.query_row("SELECT count(*), weight_kg FROM body_metrics WHERE id='bm1'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+            let (c, weight): (i64, f64) = conn
+                .query_row(
+                    "SELECT count(*), weight_kg FROM body_metrics WHERE id='bm1'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
             assert_eq!(c, 1);
             assert_eq!(weight, 81.0);
         }
@@ -1446,17 +1992,43 @@ mod tests {
         let (port, handle) = crate::server::start_test_server_with_db(pool.clone()).await;
         let client = reqwest::Client::new();
         let noted = || maia_read::sync::times(&pool.get().unwrap()).unwrap().phone;
-        let get = |path: &str, key: &str| client.get(format!("http://127.0.0.1:{port}{path}")).header("Authorization", format!("Bearer {key}")).send();
+        let get = |path: &str, key: &str| {
+            client
+                .get(format!("http://127.0.0.1:{port}{path}"))
+                .header("Authorization", format!("Bearer {key}"))
+                .send()
+        };
 
         // Neither an earlier step nor a stranger is a finished sync.
-        assert_eq!(get("/tags?since=0", "test-key").await.unwrap().status(), 200);
-        assert_eq!(get("/transactions?since=0", "wrong").await.unwrap().status(), 401);
+        assert_eq!(
+            get("/tags?since=0", "test-key").await.unwrap().status(),
+            200
+        );
+        assert_eq!(
+            get("/transactions?since=0", "wrong")
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
         assert_eq!(noted(), None);
 
-        assert_eq!(get("/transactions?since=0", "test-key").await.unwrap().status(), 200);
+        assert_eq!(
+            get("/transactions?since=0", "test-key")
+                .await
+                .unwrap()
+                .status(),
+            200
+        );
         let first = noted().unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        assert_eq!(get("/transactions?since=0", "test-key").await.unwrap().status(), 200);
+        assert_eq!(
+            get("/transactions?since=0", "test-key")
+                .await
+                .unwrap()
+                .status(),
+            200
+        );
         assert!(noted().unwrap() > first);
         handle.abort();
     }
@@ -1465,7 +2037,13 @@ mod tests {
     async fn phone_logs_are_accepted() {
         let (port, handle) = crate::server::start_test_server().await;
         let client = reqwest::Client::new();
-        let resp = client.post(format!("http://127.0.0.1:{port}/phone-logs")).header("Authorization","Bearer test-key").json(&serde_json::json!({"lines":["tip info test line"]})).send().await.unwrap();
+        let resp = client
+            .post(format!("http://127.0.0.1:{port}/phone-logs"))
+            .header("Authorization", "Bearer test-key")
+            .json(&serde_json::json!({"lines":["tip info test line"]}))
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
         handle.abort();
     }
@@ -1484,11 +2062,23 @@ mod tests {
             "workoutTemplateExercises": [{"id":"te1","templateId":"t1","exerciseId":"e1","sortOrder":0}],
             "workoutTemplateSets": [{"id":"ts1","templateExerciseId":"te1","setNumber":1,"reps":8}]
         });
-        let resp = client.post(format!("http://127.0.0.1:{port}/templates")).header("Authorization","Bearer test-key").json(&payload).send().await.unwrap();
+        let resp = client
+            .post(format!("http://127.0.0.1:{port}/templates"))
+            .header("Authorization", "Bearer test-key")
+            .json(&payload)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
         {
             let conn = pool.get().unwrap();
-            let c: i64 = conn.query_row("SELECT count(*) FROM workout_templates WHERE id='t1'", [], |r| r.get(0)).unwrap();
+            let c: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM workout_templates WHERE id='t1'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
             assert_eq!(c, 1);
         }
         handle.abort();
@@ -1508,7 +2098,13 @@ mod tests {
             "workoutTemplateExercises": [{"id":"te1","templateId":"t1","exerciseId":"e1","sortOrder":0}],
             "workoutTemplateSets": [{"id":"ts1","templateExerciseId":"te1","setNumber":1,"reps":8,"restSeconds":90,"weightKg":60.0}]
         });
-        let resp = client.post(format!("http://127.0.0.1:{port}/templates")).header("Authorization","Bearer test-key").json(&payload).send().await.unwrap();
+        let resp = client
+            .post(format!("http://127.0.0.1:{port}/templates"))
+            .header("Authorization", "Bearer test-key")
+            .json(&payload)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
         drop(client);
 
@@ -1541,11 +2137,21 @@ mod tests {
         let (port, handle) = crate::server::start_test_server_with_db(pool.clone()).await;
         let client = reqwest::Client::new();
         let payload = serde_json::json!({"receipts":[{"id":"r1","localPath":"/tmp/a.jpg","uploadStatus":0,"parsed":false,"createdAt":1000}]});
-        let resp = client.post(format!("http://127.0.0.1:{port}/receipt-pictures")).header("Authorization","Bearer test-key").json(&payload).send().await.unwrap();
+        let resp = client
+            .post(format!("http://127.0.0.1:{port}/receipt-pictures"))
+            .header("Authorization", "Bearer test-key")
+            .json(&payload)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
         {
             let conn = pool.get().unwrap();
-            let c: i64 = conn.query_row("SELECT count(*) FROM receipts WHERE id='r1'", [], |r| r.get(0)).unwrap();
+            let c: i64 = conn
+                .query_row("SELECT count(*) FROM receipts WHERE id='r1'", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
             assert_eq!(c, 1);
         }
         handle.abort();
@@ -1576,7 +2182,11 @@ mod tests {
         let link: Option<String> = pool
             .get()
             .unwrap()
-            .query_row("SELECT transaction_id FROM receipts WHERE id='r1'", [], |r| r.get(0))
+            .query_row(
+                "SELECT transaction_id FROM receipts WHERE id='r1'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(link.as_deref(), Some("t1"));
         handle.abort();
@@ -1598,9 +2208,15 @@ mod tests {
                 .send()
         };
         let txn = serde_json::json!({"transactions":[{"id":"t1","type":"expense","amount":12.5,"currencyCode":"EUR","amountBase":12.5,"rateUsed":1.0,"date":1000,"isDraft":false,"createdAt":1000}],"deleted":[]});
-        assert_eq!(post("/transactions", txn.clone()).await.unwrap().status(), 200);
+        assert_eq!(
+            post("/transactions", txn.clone()).await.unwrap().status(),
+            200
+        );
         let receipt = serde_json::json!({"receipts":[{"id":"r1","localPath":"/tmp/a.jpg","uploadStatus":0,"parsed":false,"createdAt":1000}]});
-        assert_eq!(post("/receipt-pictures", receipt).await.unwrap().status(), 200);
+        assert_eq!(
+            post("/receipt-pictures", receipt).await.unwrap().status(),
+            200
+        );
 
         let link = |transaction: &str| {
             client
@@ -1616,10 +2232,18 @@ mod tests {
         let ends = || -> (Option<String>, Option<String>) {
             let conn = pool.get().unwrap();
             (
-                conn.query_row("SELECT transaction_id FROM receipts WHERE id='r1'", [], |r| r.get(0))
-                    .unwrap(),
-                conn.query_row("SELECT receipt_id FROM transactions WHERE id='t1'", [], |r| r.get(0))
-                    .unwrap(),
+                conn.query_row(
+                    "SELECT transaction_id FROM receipts WHERE id='r1'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap(),
+                conn.query_row(
+                    "SELECT receipt_id FROM transactions WHERE id='t1'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap(),
             )
         };
         assert_eq!(ends(), (Some("t1".into()), Some("r1".into())));
@@ -1640,7 +2264,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("maia-test-backup-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let db_path = dir.join("fitfat_sync.db");
-        let config = crate::config::Config::new(db_path.clone(), "test-key".to_string()).with_bind_addr("0.0.0.0:0");
+        let config = crate::config::Config::new(db_path.clone(), "test-key".to_string())
+            .with_bind_addr("0.0.0.0:0");
         let (port, handle) = crate::server::start_server(config).await.unwrap();
         let client = reqwest::Client::new();
         let base = format!("http://127.0.0.1:{port}");
@@ -1666,7 +2291,11 @@ mod tests {
             .send()
             .await
             .unwrap();
-        assert_eq!(resp.status(), 200, "a multi-megabyte backup must be accepted");
+        assert_eq!(
+            resp.status(),
+            200,
+            "a multi-megabyte backup must be accepted"
+        );
 
         let resp = client
             .get(format!("{base}/backup/latest"))
@@ -1683,7 +2312,11 @@ mod tests {
         );
         let returned = resp.bytes().await.unwrap();
         assert_eq!(returned.len(), data.len(), "stored backup was truncated");
-        assert_eq!(returned.as_ref(), data.as_slice(), "backup came back altered");
+        assert_eq!(
+            returned.as_ref(),
+            data.as_slice(),
+            "backup came back altered"
+        );
 
         // The temporary file must not survive a successful upload.
         let backup_dir = dir.join("backup");
@@ -1699,10 +2332,12 @@ mod tests {
 
     #[tokio::test]
     async fn backup_requires_auth() {
-        let dir = std::env::temp_dir().join(format!("maia-test-backup-auth-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("maia-test-backup-auth-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let db_path = dir.join("fitfat_sync.db");
-        let config = crate::config::Config::new(db_path.clone(), "test-key".to_string()).with_bind_addr("0.0.0.0:0");
+        let config = crate::config::Config::new(db_path.clone(), "test-key".to_string())
+            .with_bind_addr("0.0.0.0:0");
         let (port, handle) = crate::server::start_server(config).await.unwrap();
         let client = reqwest::Client::new();
         let base = format!("http://127.0.0.1:{port}");
@@ -1710,7 +2345,11 @@ mod tests {
         // A backup is the whole database, so it must not be readable or writable
         // without the bearer token.
         for resp in [
-            client.get(format!("{base}/backup/latest")).send().await.unwrap(),
+            client
+                .get(format!("{base}/backup/latest"))
+                .send()
+                .await
+                .unwrap(),
             client
                 .post(format!("{base}/backup"))
                 .body(b"data".to_vec())
@@ -1735,11 +2374,14 @@ mod tests {
 
     /// Spins up a server on a temp DB with a (fake) model key so `state.ocr` is
     /// populated, and returns the temp dir so the caller can clean up.
-    async fn start_receipt_ocr_server(model_key: Option<&str>) -> (u16, tokio::task::JoinHandle<()>, std::path::PathBuf) {
+    async fn start_receipt_ocr_server(
+        model_key: Option<&str>,
+    ) -> (u16, tokio::task::JoinHandle<()>, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("maia-test-ocr-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let db_path = dir.join("maia.db");
-        let mut config = crate::config::Config::new(db_path, "test-key".to_string()).with_bind_addr("0.0.0.0:0");
+        let mut config =
+            crate::config::Config::new(db_path, "test-key".to_string()).with_bind_addr("0.0.0.0:0");
         if let Some(k) = model_key {
             config = config.with_model(k, "gemini-2.5-flash");
         }
@@ -1787,7 +2429,10 @@ mod tests {
         assert_eq!(resp.status(), 503);
         let body: serde_json::Value = resp.json().await.unwrap();
         assert!(
-            body["message"].as_str().unwrap().contains("ocr not configured"),
+            body["message"]
+                .as_str()
+                .unwrap()
+                .contains("ocr not configured"),
             "unexpected body {body}"
         );
         handle.abort();
@@ -1850,7 +2495,9 @@ mod tests {
 
         // The image is served back byte-for-byte.
         let resp = client
-            .get(format!("http://127.0.0.1:{port}/receipt-pictures/r-poll/picture"))
+            .get(format!(
+                "http://127.0.0.1:{port}/receipt-pictures/r-poll/picture"
+            ))
             .header("Authorization", "Bearer test-key")
             .send()
             .await
@@ -1868,7 +2515,9 @@ mod tests {
         let mut status = String::new();
         for _ in 0..60 {
             let body: serde_json::Value = client
-                .get(format!("http://127.0.0.1:{port}/receipt-pictures/r-poll/parse"))
+                .get(format!(
+                    "http://127.0.0.1:{port}/receipt-pictures/r-poll/parse"
+                ))
                 .header("Authorization", "Bearer test-key")
                 .send()
                 .await
@@ -1890,7 +2539,9 @@ mod tests {
 
         // Unknown ids 404 rather than erroring.
         let resp = client
-            .get(format!("http://127.0.0.1:{port}/receipt-pictures/nope/parse"))
+            .get(format!(
+                "http://127.0.0.1:{port}/receipt-pictures/nope/parse"
+            ))
             .header("Authorization", "Bearer test-key")
             .send()
             .await
@@ -2001,7 +2652,8 @@ mod tests {
         let config = crate::config::Config::new(db_path.clone(), "test-key".to_string())
             .with_bind_addr("0.0.0.0:0");
         let pool = crate::db::init_db(&config.db_path).unwrap();
-        let (port, handle) = crate::server::start_test_server_with_config(config, pool.clone()).await;
+        let (port, handle) =
+            crate::server::start_test_server_with_config(config, pool.clone()).await;
 
         // Exercise the multipart branch: `receipt` JSON field + `picture` bytes.
         let boundary = "----maiaTestBoundary";
@@ -2096,12 +2748,15 @@ mod tests {
         let mime = crate::handlers::media::content_type_for_ext(&ext);
         println!("input: {} ({} bytes, {mime})", path.display(), bytes.len());
 
-        use ai::Vllm;
         use crate::receipt_ocr::ParsedReceipt;
+        use ai::Vllm;
         let model = ai::Model::with_model(key, MODEL.to_string());
 
         // The whole conversion: bytes → base64 → Gemini → JSON text → struct.
-        let parsed = match model.extract_image_bytes::<ParsedReceipt>(bytes, mime).await {
+        let parsed = match model
+            .extract_image_bytes::<ParsedReceipt>(bytes, mime)
+            .await
+        {
             Ok(Some(p)) => p,
             Ok(None) => panic!("model returned no content for {}", path.display()),
             Err(e) => panic!("model call failed for {}: {e:?}", path.display()),
@@ -2179,8 +2834,8 @@ mod tests {
 
     #[tokio::test]
     async fn receipt_ocr_converts_gemini_response_into_parsed_receipt() {
-        use ai::Vllm;
         use crate::receipt_ocr::ParsedReceipt;
+        use ai::Vllm;
 
         // The JSON the model is expected to emit, embedded as the text part.
         let inner = serde_json::json!({
@@ -2207,9 +2862,13 @@ mod tests {
         )
         .await;
 
-        let model = ai::Model::with_base_url("test-key".into(), "gemini-2.5-flash".into(), base_url);
+        let model =
+            ai::Model::with_base_url("test-key".into(), "gemini-2.5-flash".into(), base_url);
         let parsed = model
-            .extract_image_bytes::<ParsedReceipt>(b"\xff\xd8\xffnot-a-real-jpeg".to_vec(), "image/jpeg")
+            .extract_image_bytes::<ParsedReceipt>(
+                b"\xff\xd8\xffnot-a-real-jpeg".to_vec(),
+                "image/jpeg",
+            )
             .await
             .expect("call stub gemini")
             .expect("stub returned content");
@@ -2236,8 +2895,8 @@ mod tests {
 
     #[tokio::test]
     async fn receipt_ocr_surfaces_gemini_rejection_instead_of_decode_error() {
-        use ai::Vllm;
         use crate::receipt_ocr::ParsedReceipt;
+        use ai::Vllm;
 
         // Gemini answers a bad key with a non-2xx and an `error.message`
         // envelope. Decoding that as a success would hide the real cause.
@@ -2254,7 +2913,11 @@ mod tests {
             .expect_err("a 400 must not be reported as success");
 
         match err {
-            ai::ModelError::Api { status, ref message, .. } => {
+            ai::ModelError::Api {
+                status,
+                ref message,
+                ..
+            } => {
                 assert_eq!(status, 400);
                 assert!(
                     message.contains("API key not valid"),
@@ -2335,8 +2998,11 @@ mod tests {
             "merchant": "Lidl", "date": "2026-11-01 10:00:00", "total": 3.5, "currency": "EUR",
             "items": [{"name": "Bread", "price": 3.5, "currency": "EUR"}], "discounts": []
         });
-        let (openai_url, seen, openai) =
-            stub_openai(vec![(axum::http::StatusCode::OK, chat_reply(&receipt.to_string()))]).await;
+        let (openai_url, seen, openai) = stub_openai(vec![(
+            axum::http::StatusCode::OK,
+            chat_reply(&receipt.to_string()),
+        )])
+        .await;
 
         let chain = ai::ModelChain::new(vec![
             ai::Model::from_spec(&ai::ModelSpec {
@@ -2360,14 +3026,23 @@ mod tests {
         assert_eq!(generated.model.to_string(), "local (qwen2.5vl:7b)");
         assert_eq!(generated.attempts.len(), 1);
         assert_eq!(generated.attempts[0].model.id, "gemini-flash");
-        assert!(generated.attempts[0].error.contains("API key not valid"), "{:?}", generated.attempts);
+        assert!(
+            generated.attempts[0].error.contains("API key not valid"),
+            "{:?}",
+            generated.attempts
+        );
 
         let request = &seen.lock().unwrap()[0];
         assert_eq!(request["model"], "qwen2.5vl:7b");
         assert_eq!(request["response_format"]["type"], "json_schema");
         let schema = request["response_format"]["json_schema"]["schema"].to_string();
-        assert!(!schema.contains("propertyOrdering"), "Gemini's keyword is stripped: {schema}");
-        let image = request["messages"][0]["content"][1]["image_url"]["url"].as_str().unwrap();
+        assert!(
+            !schema.contains("propertyOrdering"),
+            "Gemini's keyword is stripped: {schema}"
+        );
+        let image = request["messages"][0]["content"][1]["image_url"]["url"]
+            .as_str()
+            .unwrap();
         assert!(image.starts_with("data:image/png;base64,"), "{image}");
         gemini.abort();
         openai.abort();
@@ -2382,30 +3057,51 @@ mod tests {
             axum::http::StatusCode::TOO_MANY_REQUESTS,
             serde_json::json!({"error": {"message": "Please try again in 50ms"}}),
         );
-        let reading = r#"{"merchant":"Lidl","date":"2026-11-01","total":1,"currency":"EUR","items":[]}"#;
+        let reading =
+            r#"{"merchant":"Lidl","date":"2026-11-01","total":1,"currency":"EUR","items":[]}"#;
         let ok = (axum::http::StatusCode::OK, chat_reply(reading));
-        let (first_url, first_seen, first) =
-            stub_openai(vec![busy.clone(), ok.clone(), busy.clone(), busy.clone(), busy]).await;
+        let (first_url, first_seen, first) = stub_openai(vec![
+            busy.clone(),
+            ok.clone(),
+            busy.clone(),
+            busy.clone(),
+            busy,
+        ])
+        .await;
         let (second_url, second_seen, second) = stub_openai(vec![ok]).await;
         let chain = ai::ModelChain::new(vec![
             ai::Model::from_spec(&openai_spec("first", first_url)),
             ai::Model::from_spec(&openai_spec("second", second_url)),
         ]);
-        let image = || chain.extract_image_bytes::<ParsedReceipt>(b"\xff\xd8\xff".to_vec(), "image/jpeg");
+        let image =
+            || chain.extract_image_bytes::<ParsedReceipt>(b"\xff\xd8\xff".to_vec(), "image/jpeg");
 
         let read = image().await.unwrap();
-        assert_eq!(read.model.id, "first", "the better model read it after the wait");
+        assert_eq!(
+            read.model.id, "first",
+            "the better model read it after the wait"
+        );
         assert_eq!(read.attempts.len(), 1);
         assert_eq!(read.attempts[0].failure, ai::Failure::RateLimited);
 
         let read = image().await.unwrap();
-        assert_eq!(read.model.id, "second", "limited twice in a row, it falls back");
+        assert_eq!(
+            read.model.id, "second",
+            "limited twice in a row, it falls back"
+        );
         assert_eq!(read.attempts.len(), 2);
 
         let asked = first_seen.lock().unwrap().len();
-        let answer = chain.generate_json("s", "p", &serde_json::json!({"type": "object"})).await.unwrap();
+        let answer = chain
+            .generate_json("s", "p", &serde_json::json!({"type": "object"}))
+            .await
+            .unwrap();
         assert_eq!(answer.model.id, "second");
-        assert_eq!(first_seen.lock().unwrap().len(), asked + 1, "asked once, not waited for");
+        assert_eq!(
+            first_seen.lock().unwrap().len(),
+            asked + 1,
+            "asked once, not waited for"
+        );
         assert_eq!(second_seen.lock().unwrap().len(), 2);
         first.abort();
         second.abort();
@@ -2420,7 +3116,10 @@ mod tests {
             serde_json::json!({"error": {"message": "Rate limit exceeded: free-models-per-day"}}),
         );
         let ok = (axum::http::StatusCode::OK, chat_reply(r#"{"ok": true}"#));
-        let broken = (axum::http::StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({"error": {"message": "down"}}));
+        let broken = (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            serde_json::json!({"error": {"message": "down"}}),
+        );
         let (first_url, first_seen, first) = stub_openai(vec![spent, ok.clone()]).await;
         let (second_url, _, second) = stub_openai(vec![ok.clone(), ok, broken]).await;
         let chain = ai::ModelChain::new(vec![
@@ -2430,7 +3129,10 @@ mod tests {
         let schema = serde_json::json!({"type": "object"});
 
         let one = chain.generate_json("s", "p", &schema).await.unwrap();
-        assert_eq!((one.model.id.as_str(), one.attempts[0].failure), ("second", ai::Failure::QuotaExhausted));
+        assert_eq!(
+            (one.model.id.as_str(), one.attempts[0].failure),
+            ("second", ai::Failure::QuotaExhausted)
+        );
         let two = chain.generate_json("s", "p", &schema).await.unwrap();
         assert_eq!(two.model.id, "second");
         assert!(two.attempts.is_empty(), "the used-up model was not asked");
@@ -2446,29 +3148,59 @@ mod tests {
     /// puts it back in turn.
     #[tokio::test]
     async fn an_unreachable_model_cools_down_and_a_restart_remembers_it() {
-        let down = (axum::http::StatusCode::BAD_GATEWAY, serde_json::json!({"error": {"message": "no upstream"}}));
+        let down = (
+            axum::http::StatusCode::BAD_GATEWAY,
+            serde_json::json!({"error": {"message": "no upstream"}}),
+        );
         let ok = (axum::http::StatusCode::OK, chat_reply(r#"{"ok": true}"#));
         let (first_url, first_seen, first) = stub_openai(vec![down, ok.clone()]).await;
         let (second_url, _, second) = stub_openai(vec![ok]).await;
-        let specs = vec![openai_spec("first", first_url), openai_spec("second", second_url)];
+        let specs = vec![
+            openai_spec("first", first_url),
+            openai_spec("second", second_url),
+        ];
         let pool = crate::db::init_memory().unwrap();
         let ids = vec!["first".to_string(), "second".to_string()];
         let schema = serde_json::json!({"type": "object"});
 
         let set = crate::model_health::model_set(&specs, &pool);
-        let one = set.chain(&ids, false).generate_json("s", "p", &schema).await.unwrap();
-        assert_eq!((one.model.id.as_str(), one.attempts[0].failure), ("second", ai::Failure::Api));
+        let one = set
+            .chain(&ids, false)
+            .generate_json("s", "p", &schema)
+            .await
+            .unwrap();
+        assert_eq!(
+            (one.model.id.as_str(), one.attempts[0].failure),
+            ("second", ai::Failure::Api)
+        );
         let status = set.get("first").unwrap().status();
-        assert_eq!((status.health.state, status.available), (ai::health::State::Cooling, false));
-        assert_eq!(status.health.cooling_until.unwrap() - status.health.updated_at, 30_000);
+        assert_eq!(
+            (status.health.state, status.available),
+            (ai::health::State::Cooling, false)
+        );
+        assert_eq!(
+            status.health.cooling_until.unwrap() - status.health.updated_at,
+            30_000
+        );
 
         let restarted = crate::model_health::model_set(&specs, &pool);
-        let two = restarted.chain(&ids, false).generate_json("s", "p", &schema).await.unwrap();
-        assert!(two.attempts.is_empty(), "the cooling model was skipped after the restart");
+        let two = restarted
+            .chain(&ids, false)
+            .generate_json("s", "p", &schema)
+            .await
+            .unwrap();
+        assert!(
+            two.attempts.is_empty(),
+            "the cooling model was skipped after the restart"
+        );
         assert_eq!(first_seen.lock().unwrap().len(), 1);
 
         restarted.get("first").unwrap().reset_health();
-        let three = restarted.chain(&ids, false).generate_json("s", "p", &schema).await.unwrap();
+        let three = restarted
+            .chain(&ids, false)
+            .generate_json("s", "p", &schema)
+            .await
+            .unwrap();
         assert_eq!(three.model.id, "first", "back in turn after Try now");
         let stored = crate::model_health::load(&pool.get().unwrap()).unwrap();
         assert_eq!(stored[0].state, ai::health::State::Ok);
@@ -2480,7 +3212,10 @@ mod tests {
     /// asked when nothing else answers.
     #[tokio::test]
     async fn a_refused_key_waits_for_a_new_key() {
-        let refused = (axum::http::StatusCode::UNAUTHORIZED, serde_json::json!({"error": {"message": "bad key"}}));
+        let refused = (
+            axum::http::StatusCode::UNAUTHORIZED,
+            serde_json::json!({"error": {"message": "bad key"}}),
+        );
         let (url, seen, stub) = stub_openai(vec![refused]).await;
         let pool = crate::db::init_memory().unwrap();
         let mut spec = openai_spec("paid", url);
@@ -2489,16 +3224,39 @@ mod tests {
         let schema = serde_json::json!({"type": "object"});
 
         let set = crate::model_health::model_set(std::slice::from_ref(&spec), &pool);
-        assert!(set.chain(&ids, false).generate_json("s", "p", &schema).await.is_err());
-        assert_eq!(set.get("paid").unwrap().status().health.state, ai::health::State::Disabled);
-        assert!(set.chain(&ids, false).generate_json("s", "p", &schema).await.is_err());
-        assert_eq!(seen.lock().unwrap().len(), 2, "alone, it is still the last resort");
+        assert!(
+            set.chain(&ids, false)
+                .generate_json("s", "p", &schema)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            set.get("paid").unwrap().status().health.state,
+            ai::health::State::Disabled
+        );
+        assert!(
+            set.chain(&ids, false)
+                .generate_json("s", "p", &schema)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            seen.lock().unwrap().len(),
+            2,
+            "alone, it is still the last resort"
+        );
 
         let same_key = crate::model_health::model_set(std::slice::from_ref(&spec), &pool);
-        assert_eq!(same_key.get("paid").unwrap().status().health.state, ai::health::State::Disabled);
+        assert_eq!(
+            same_key.get("paid").unwrap().status().health.state,
+            ai::health::State::Disabled
+        );
         spec.api_key = "new".into();
         let new_key = crate::model_health::model_set(&[spec], &pool);
-        assert_eq!(new_key.get("paid").unwrap().status().health.state, ai::health::State::Ok);
+        assert_eq!(
+            new_key.get("paid").unwrap().status().health.state,
+            ai::health::State::Ok
+        );
         stub.abort();
     }
 
@@ -2517,7 +3275,8 @@ mod tests {
         async fn answer(
             axum::extract::State((load, reply, ms)): axum::extract::State<(Load, String, u64)>,
         ) -> axum::Json<serde_json::Value> {
-            load.most.fetch_max(load.now.fetch_add(1, SeqCst) + 1, SeqCst);
+            load.most
+                .fetch_max(load.now.fetch_add(1, SeqCst) + 1, SeqCst);
             tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
             load.now.fetch_sub(1, SeqCst);
             axum::Json(chat_reply(&reply))
@@ -2526,8 +3285,16 @@ mod tests {
             let load = Load::default();
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let port = listener.local_addr().unwrap().port();
-            let app = axum::Router::new().fallback(axum::routing::post(answer)).with_state((load.clone(), reply.to_string(), ms));
-            (format!("http://127.0.0.1:{port}/v1"), load, tokio::spawn(async move { let _ = axum::serve(listener, app).await; }))
+            let app = axum::Router::new()
+                .fallback(axum::routing::post(answer))
+                .with_state((load.clone(), reply.to_string(), ms));
+            (
+                format!("http://127.0.0.1:{port}/v1"),
+                load,
+                tokio::spawn(async move {
+                    let _ = axum::serve(listener, app).await;
+                }),
+            )
         }
         // The local model answers something unusable, so every read falls back.
         let (local_url, local, local_stub) = serve("not json", 80).await;
@@ -2535,7 +3302,11 @@ mod tests {
         let mut remote_spec = openai_spec("remote", remote_url);
         remote_spec.max_concurrent = Some(4);
         let specs = vec![openai_spec("local", local_url), remote_spec];
-        assert_eq!(specs[0].effective_max_concurrent(), 1, "a model on this machine takes one call");
+        assert_eq!(
+            specs[0].effective_max_concurrent(),
+            1,
+            "a model on this machine takes one call"
+        );
         let set = ai::ModelSet::new(&specs);
         let ids = vec!["local".to_string(), "remote".to_string()];
         let (ocr, matching) = (set.chain(&ids, false), set.chain(&ids, false));
@@ -2550,13 +3321,27 @@ mod tests {
         );
         let answers = [a, b, c, d];
         let elapsed = started.elapsed();
-        assert!(answers.iter().all(|a| a.as_ref().unwrap().model.id == "remote"));
-        assert_eq!(local.most.load(SeqCst), 1, "one call at a time across both chains");
-        assert!(remote.most.load(SeqCst) >= 2, "the remote model reads several while the local one is busy");
+        assert!(
+            answers
+                .iter()
+                .all(|a| a.as_ref().unwrap().model.id == "remote")
+        );
+        assert_eq!(
+            local.most.load(SeqCst),
+            1,
+            "one call at a time across both chains"
+        );
+        assert!(
+            remote.most.load(SeqCst) >= 2,
+            "the remote model reads several while the local one is busy"
+        );
         // Four local calls one after another (80 ms each), the last remote
         // call (300 ms) after them: about 620 ms. Holding the local slot
         // through the fallback would make it 4 × 380.
-        assert!(elapsed < std::time::Duration::from_millis(1000), "{elapsed:?}");
+        assert!(
+            elapsed < std::time::Duration::from_millis(1000),
+            "{elapsed:?}"
+        );
         local_stub.abort();
         remote_stub.abort();
     }
@@ -2565,16 +3350,22 @@ mod tests {
     /// and the more complete reading becomes the current one; both are kept.
     #[tokio::test]
     async fn a_reading_that_misses_too_much_is_read_again_by_a_better_model() {
-        let poor = r#"{"merchant":"Lidl","date":"2026-11-01","total":0,"currency":"EUR","items":[]}"#;
+        let poor =
+            r#"{"merchant":"Lidl","date":"2026-11-01","total":0,"currency":"EUR","items":[]}"#;
         let good = r#"{"merchant":"Lidl","date":"2026-11-01","total":1.5,"currency":"EUR","tax_id":"66089976432",
             "items":[{"name":"Bread","price":1.5,"currency":"EUR"}]}"#;
-        let (local_url, _, local) = stub_openai(vec![(axum::http::StatusCode::OK, chat_reply(poor))]).await;
-        let (better_url, better_seen, better) = stub_openai(vec![(axum::http::StatusCode::OK, chat_reply(good))]).await;
+        let (local_url, _, local) =
+            stub_openai(vec![(axum::http::StatusCode::OK, chat_reply(poor))]).await;
+        let (better_url, better_seen, better) =
+            stub_openai(vec![(axum::http::StatusCode::OK, chat_reply(good))]).await;
         let dir = std::env::temp_dir().join(format!("maia-test-escalate-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(dir.join("receipt_pictures")).unwrap();
         std::fs::write(dir.join("receipt_pictures/r.jpg"), b"\xff\xd8\xff").unwrap();
         let mut config = crate::config::Config::new(dir.join("maia.db"), "test-key".to_string());
-        config.models = vec![openai_spec("local", local_url), openai_spec("better", better_url)];
+        config.models = vec![
+            openai_spec("local", local_url),
+            openai_spec("better", better_url),
+        ];
         config.tasks.receipt_ocr = vec!["local".into()];
         config.tasks.receipt_ocr_better = vec!["better".into()];
         let pool = crate::db::init_db(&config.db_path).unwrap();
@@ -2582,31 +3373,68 @@ mod tests {
             "INSERT INTO receipts (id, local_path, remote_path, upload_status, parsed, created_at, updated_at, deleted_at) VALUES
                 ('r', '', 'receipt_pictures/r.jpg', 4, 0, 1, 1, NULL);",
         ).unwrap();
-        crate::handlers::receipt_ocr::resume_unfinished(&crate::AppState::new(config, pool.clone()));
+        crate::handlers::receipt_ocr::resume_unfinished(&crate::AppState::new(
+            config,
+            pool.clone(),
+        ));
 
         let row = || -> (i64, Option<String>) {
-            pool.get().unwrap().query_row("SELECT upload_status, parsed_model FROM receipts WHERE id = 'r'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+            pool.get()
+                .unwrap()
+                .query_row(
+                    "SELECT upload_status, parsed_model FROM receipts WHERE id = 'r'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap()
         };
         for _ in 0..100 {
-            if row().1.as_deref().is_some_and(|m| m.starts_with("better")) && row().0 != 4 { break; }
+            if row().1.as_deref().is_some_and(|m| m.starts_with("better")) && row().0 != 4 {
+                break;
+            }
             tokio::time::sleep(std::time::Duration::from_millis(30)).await;
         }
         assert_eq!(row(), (2, Some("better (qwen2.5vl:7b)".to_string())));
         assert_eq!(better_seen.lock().unwrap().len(), 1);
         let readings = crate::receipt_readings::list(&pool.get().unwrap(), "r", true).unwrap();
-        let causes: Vec<(&str, &str)> = readings.iter().map(|r| (r.cause.as_str(), r.model_id.as_str())).collect();
-        assert_eq!(causes, [("escalate", "better"), ("resume", "local")], "both readings are kept, newest first");
+        let causes: Vec<(&str, &str)> = readings
+            .iter()
+            .map(|r| (r.cause.as_str(), r.model_id.as_str()))
+            .collect();
+        assert_eq!(
+            causes,
+            [("escalate", "better"), ("resume", "local")],
+            "both readings are kept, newest first"
+        );
         assert_eq!(readings[1].missing.as_ref().unwrap().missing_key, ["total"]);
         assert!(readings[0].missing.as_ref().unwrap().missing_key.is_empty());
         let conn = pool.get().unwrap();
-        let row = crate::reads::load(&conn, crate::reads::Kind::Receipt, "r").unwrap().unwrap();
+        let row = crate::reads::load(&conn, crate::reads::Kind::Receipt, "r")
+            .unwrap()
+            .unwrap();
         // Better than the first, but it still misses address, payment, number and VAT.
         assert_eq!(row.state, crate::reads::State::NeedsReview);
-        assert_eq!(row.current_reading_id.as_deref(), Some(readings[0].id.as_str()), "the better reading is current");
+        assert_eq!(
+            row.current_reading_id.as_deref(),
+            Some(readings[0].id.as_str()),
+            "the better reading is current"
+        );
         // Confirming while a model reads it is refused.
-        conn.execute("UPDATE document_reads SET state = 'rereading' WHERE key = 'r'", []).unwrap();
-        let state = crate::AppState::new(crate::config::Config::new(dir.join("maia.db"), "k".into()), pool.clone());
-        let refused = crate::handlers::receipt_ocr::move_receipt(&state, &conn, "r", crate::reads::Event::Lock);
+        conn.execute(
+            "UPDATE document_reads SET state = 'rereading' WHERE key = 'r'",
+            [],
+        )
+        .unwrap();
+        let state = crate::AppState::new(
+            crate::config::Config::new(dir.join("maia.db"), "k".into()),
+            pool.clone(),
+        );
+        let refused = crate::handlers::receipt_ocr::move_receipt(
+            &state,
+            &conn,
+            "r",
+            crate::reads::Event::Lock,
+        );
         assert!(refused.unwrap_err().to_string().contains("being read"));
         local.abort();
         better.abort();
@@ -2618,13 +3446,20 @@ mod tests {
     /// is staged, and the user can stage the other one, or a merge, instead.
     #[tokio::test]
     async fn a_statement_keeps_every_model_reading_and_stages_the_chosen_one() {
-        let dir = std::env::temp_dir().join(format!("maia-test-statement-readings-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!(
+            "maia-test-statement-readings-{}",
+            uuid::Uuid::new_v4()
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         // pdftotext stands in: it prints the March 2023 fixture (726.86 → 2,350.47).
-        let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/statements/firstrade-2023-03.txt");
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/fixtures/statements/firstrade-2023-03.txt"
+        );
         let script = dir.join("pdftotext");
         std::fs::write(&script, format!("#!/bin/sh\ncat '{fixture}'\n")).unwrap();
-        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
         let pdf = dir.join("march.pdf");
         std::fs::write(&pdf, b"%PDF-1.4 march").unwrap();
 
@@ -2632,71 +3467,166 @@ mod tests {
         let wire = |amount: f64| {
             serde_json::json!({ "transactions": [{ "date": "2023-03-06", "action": "WIRE", "description": "Wire Funds Received", "credit": amount, "section": "funds" }] }).to_string()
         };
-        let (local_url, _, local) = stub_openai(vec![(axum::http::StatusCode::OK, chat_reply(missing))]).await;
-        let (better_url, _, better) = stub_openai(vec![(axum::http::StatusCode::OK, chat_reply(&wire(1623.61)))]).await;
-        let mut config = crate::config::Config::new(dir.join("maia.db"), "test-key".to_string()).with_bind_addr("127.0.0.1:0");
+        let (local_url, _, local) =
+            stub_openai(vec![(axum::http::StatusCode::OK, chat_reply(missing))]).await;
+        let (better_url, _, better) = stub_openai(vec![(
+            axum::http::StatusCode::OK,
+            chat_reply(&wire(1623.61)),
+        )])
+        .await;
+        let mut config = crate::config::Config::new(dir.join("maia.db"), "test-key".to_string())
+            .with_bind_addr("127.0.0.1:0");
         config.pdftotext_bin = script.display().to_string();
         config.statements.store = dir.join("store");
-        config.models = vec![openai_spec("local", local_url), openai_spec("better", better_url)];
+        config.models = vec![
+            openai_spec("local", local_url),
+            openai_spec("better", better_url),
+        ];
         config.tasks.statement_extraction = vec!["local".into()];
         config.tasks.statement_extraction_better = vec!["better".into()];
         let pool = crate::db::init_db(&config.db_path).unwrap();
         let state = crate::AppState::new(config.clone(), pool.clone());
 
-        let docs = vec![crate::statements::RawDocument::file(crate::statements::DocumentKind::Pdf, std::fs::read(&pdf).unwrap(), pdf.clone())];
-        let staged = crate::statements::run_upload(crate::statements::SourceId::Firstrade, docs, &state).await.unwrap();
+        let docs = vec![crate::statements::RawDocument::file(
+            crate::statements::DocumentKind::Pdf,
+            std::fs::read(&pdf).unwrap(),
+            pdf.clone(),
+        )];
+        let staged =
+            crate::statements::run_upload(crate::statements::SourceId::Firstrade, docs, &state)
+                .await
+                .unwrap();
         let id = staged[0].statement_id.clone();
         let lines = || -> Vec<(f64, String)> {
             let conn = pool.get().unwrap();
             let mut stmt = conn.prepare("SELECT amount, status FROM bank_statement_lines WHERE statement_id = ?1 ORDER BY amount").unwrap();
-            stmt.query_map([&id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect()
+            stmt.query_map([&id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
         };
-        assert_eq!(lines(), [(1623.61, "pending".to_string())], "the reading that adds up was staged");
+        assert_eq!(
+            lines(),
+            [(1623.61, "pending".to_string())],
+            "the reading that adds up was staged"
+        );
 
-        let (port, server) = crate::server::start_test_server_with_config(config, pool.clone()).await;
+        let (port, server) =
+            crate::server::start_test_server_with_config(config, pool.clone()).await;
         let client = reqwest::Client::new();
         let url = |path: &str| format!("http://127.0.0.1:{port}/statements/{id}{path}");
         let get = || async {
-            client.get(url("/readings")).header("Authorization", "Bearer test-key").send().await.unwrap().json::<serde_json::Value>().await.unwrap()
+            client
+                .get(url("/readings"))
+                .header("Authorization", "Bearer test-key")
+                .send()
+                .await
+                .unwrap()
+                .json::<serde_json::Value>()
+                .await
+                .unwrap()
         };
         let page = get().await;
         let readings = page["readings"].as_array().unwrap();
         let summary: Vec<(&str, &str, usize)> = readings
             .iter()
-            .map(|r| (r["cause"].as_str().unwrap(), r["modelId"].as_str().unwrap(), r["checks"].as_array().unwrap().len()))
+            .map(|r| {
+                (
+                    r["cause"].as_str().unwrap(),
+                    r["modelId"].as_str().unwrap(),
+                    r["checks"].as_array().unwrap().len(),
+                )
+            })
             .collect();
-        assert_eq!(summary, [("escalate", "better", 0), ("import", "local", 1)], "{page}");
+        assert_eq!(
+            summary,
+            [("escalate", "better", 0), ("import", "local", 1)],
+            "{page}"
+        );
         assert_eq!(page["current"], readings[0]["id"]);
-        assert_eq!(readings[1]["parsed"], serde_json::json!({ "transactions": [] }), "the model's own JSON is kept");
-        assert!(readings[1]["inputText"].as_str().unwrap().contains("TRANSACTION"), "and the text it was sent");
+        assert_eq!(
+            readings[1]["parsed"],
+            serde_json::json!({ "transactions": [] }),
+            "the model's own JSON is kept"
+        );
+        assert!(
+            readings[1]["inputText"]
+                .as_str()
+                .unwrap()
+                .contains("TRANSACTION"),
+            "and the text it was sent"
+        );
         assert_eq!(page["header"]["closingCash"], 2350.47);
         assert_eq!(page["state"], "settled");
 
         let put = |body: serde_json::Value| {
             let client = client.clone();
             let to = url("/reading");
-            async move { client.put(to).header("Authorization", "Bearer test-key").json(&body).send().await.unwrap() }
+            async move {
+                client
+                    .put(to)
+                    .header("Authorization", "Bearer test-key")
+                    .json(&body)
+                    .send()
+                    .await
+                    .unwrap()
+            }
         };
         let resp = put(serde_json::json!({ "readingId": readings[1]["id"] })).await;
         assert_eq!(resp.status(), 200);
-        assert!(lines().is_empty(), "staged again from the local model's reading: {:?}", lines());
+        assert!(
+            lines().is_empty(),
+            "staged again from the local model's reading: {:?}",
+            lines()
+        );
         assert_eq!(get().await["current"], readings[1]["id"]);
-        assert_eq!(get().await["state"], "needs_review", "the local reading does not add up");
+        assert_eq!(
+            get().await["state"],
+            "needs_review",
+            "the local reading does not add up"
+        );
 
-        let merged = serde_json::from_str::<serde_json::Value>(&wire(1600.0)).unwrap()["transactions"].clone();
+        let merged =
+            serde_json::from_str::<serde_json::Value>(&wire(1600.0)).unwrap()["transactions"]
+                .clone();
         let resp = put(serde_json::json!({ "transactions": merged })).await;
         let body: serde_json::Value = resp.json().await.unwrap();
-        assert!(body["warnings"][0].as_str().unwrap().contains("do not reconcile"), "{body}");
+        assert!(
+            body["warnings"][0]
+                .as_str()
+                .unwrap()
+                .contains("do not reconcile"),
+            "{body}"
+        );
         assert_eq!(lines(), [(1600.0, "pending".to_string())]);
         assert_eq!(get().await["current"], "merged");
-        assert_eq!(get().await["state"], "needs_review", "a merge that does not add up needs review");
+        assert_eq!(
+            get().await["state"],
+            "needs_review",
+            "a merge that does not add up needs review"
+        );
 
         // While a model reads it, nothing else moves; a restart gives that read up.
-        pool.get().unwrap().execute("UPDATE document_reads SET state = 'rereading' WHERE kind = 'statement'", []).unwrap();
-        assert_eq!(put(serde_json::json!({ "readingId": readings[0]["id"] })).await.status(), 409);
+        pool.get()
+            .unwrap()
+            .execute(
+                "UPDATE document_reads SET state = 'rereading' WHERE kind = 'statement'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(
+            put(serde_json::json!({ "readingId": readings[0]["id"] }))
+                .await
+                .status(),
+            409
+        );
         assert_eq!(get().await["reading"], true);
         crate::statements::firstrade_pdf::abandon_unfinished(&state);
-        assert_eq!(get().await["state"], "needs_review", "it keeps the merge it had");
+        assert_eq!(
+            get().await["state"],
+            "needs_review",
+            "it keeps the merge it had"
+        );
         server.abort();
         local.abort();
         better.abort();
@@ -2707,8 +3637,10 @@ mod tests {
     /// that had finished are not.
     #[tokio::test]
     async fn unfinished_receipts_are_resumed_at_startup() {
-        let reading = r#"{"merchant":"Lidl","date":"2026-11-01","total":1,"currency":"EUR","items":[]}"#;
-        let (url, seen, stub) = stub_openai(vec![(axum::http::StatusCode::OK, chat_reply(reading))]).await;
+        let reading =
+            r#"{"merchant":"Lidl","date":"2026-11-01","total":1,"currency":"EUR","items":[]}"#;
+        let (url, seen, stub) =
+            stub_openai(vec![(axum::http::StatusCode::OK, chat_reply(reading))]).await;
         let dir = std::env::temp_dir().join(format!("maia-test-resume-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(dir.join("receipt_pictures")).unwrap();
         std::fs::write(dir.join("receipt_pictures/cut.jpg"), b"\xff\xd8\xff").unwrap();
@@ -2723,26 +3655,49 @@ mod tests {
                 ('failed', '', 'receipt_pictures/cut.jpg', 3, 0, 3, 3, NULL),
                 ('deleted', '', 'receipt_pictures/cut.jpg', 4, 0, 4, 4, 4);",
         ).unwrap();
-        crate::handlers::receipt_ocr::resume_unfinished(&crate::AppState::new(config, pool.clone()));
+        crate::handlers::receipt_ocr::resume_unfinished(&crate::AppState::new(
+            config,
+            pool.clone(),
+        ));
 
         let row = |id: &str| -> (i64, i64, Option<String>) {
-            pool.get().unwrap().query_row(
-                "SELECT upload_status, parsed, parse_error FROM receipts WHERE id = ?1", [id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            ).unwrap()
+            pool.get()
+                .unwrap()
+                .query_row(
+                    "SELECT upload_status, parsed, parse_error FROM receipts WHERE id = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap()
         };
         for _ in 0..100 {
-            if row("cut").0 != 4 && row("gone").0 != 4 { break; }
+            if row("cut").0 != 4 && row("gone").0 != 4 {
+                break;
+            }
             tokio::time::sleep(std::time::Duration::from_millis(30)).await;
         }
         assert_eq!(row("cut"), (2, 1, None));
         let (status, _, error) = row("gone");
-        assert_eq!(status, 3, "a missing picture ends as an error, not parsing forever");
+        assert_eq!(
+            status, 3,
+            "a missing picture ends as an error, not parsing forever"
+        );
         assert!(error.unwrap().contains("cannot read the image"));
-        assert_eq!(row("failed"), (3, 0, None), "a finished failure is the user's to retry");
+        assert_eq!(
+            row("failed"),
+            (3, 0, None),
+            "a finished failure is the user's to retry"
+        );
         assert_eq!(seen.lock().unwrap().len(), 1);
-        let cause: String = pool.get().unwrap()
-            .query_row("SELECT cause FROM receipt_readings WHERE receipt_id = 'cut'", [], |r| r.get(0)).unwrap();
+        let cause: String = pool
+            .get()
+            .unwrap()
+            .query_row(
+                "SELECT cause FROM receipt_readings WHERE receipt_id = 'cut'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert_eq!(cause, "resume");
         stub.abort();
         let _ = std::fs::remove_dir_all(&dir);
@@ -2759,12 +3714,16 @@ mod tests {
             MOST.fetch_max(NOW.fetch_add(1, SeqCst) + 1, SeqCst);
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             NOW.fetch_sub(1, SeqCst);
-            axum::Json(chat_reply(r#"{"merchant":"Lidl","date":"2026-11-01","total":1,"currency":"EUR","items":[]}"#))
+            axum::Json(chat_reply(
+                r#"{"merchant":"Lidl","date":"2026-11-01","total":1,"currency":"EUR","items":[]}"#,
+            ))
         }
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let stub_port = listener.local_addr().unwrap().port();
         let app = axum::Router::new().fallback(axum::routing::post(slow));
-        let stub = tokio::spawn(async move { let _ = axum::serve(listener, app).await; });
+        let stub = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
 
         let dir = std::env::temp_dir().join(format!("maia-test-queue-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -2775,44 +3734,71 @@ mod tests {
         config.models = vec![spec];
         config.tasks.receipt_ocr = vec!["m".into()];
         let pool = crate::db::init_db(&config.db_path).unwrap();
-        let (port, server) = crate::server::start_test_server_with_config(config, pool.clone()).await;
+        let (port, server) =
+            crate::server::start_test_server_with_config(config, pool.clone()).await;
         let client = reqwest::Client::new();
         for i in 0..6 {
             let resp = client
                 .post(format!("http://127.0.0.1:{port}/receipt-pictures/upload"))
                 .header("Authorization", "Bearer test-key")
                 .multipart(ocr_form(&format!("q{i}"), b"\xff\xd8\xff", "image/jpeg"))
-                .send().await.unwrap();
+                .send()
+                .await
+                .unwrap();
             assert_eq!(resp.status(), 202, "an upload never waits for the queue");
         }
         let progress = async || -> serde_json::Value {
-            client.get(format!("http://127.0.0.1:{port}/receipt-pictures/progress"))
-                .header("Authorization", "Bearer test-key").send().await.unwrap().json().await.unwrap()
+            client
+                .get(format!("http://127.0.0.1:{port}/receipt-pictures/progress"))
+                .header("Authorization", "Bearer test-key")
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap()
         };
         let mut seen_both = false;
         for _ in 0..40 {
             let p = progress().await;
-            let (reading, waiting) = (p["reading"].as_array().unwrap(), p["waiting"].as_array().unwrap());
+            let (reading, waiting) = (
+                p["reading"].as_array().unwrap(),
+                p["waiting"].as_array().unwrap(),
+            );
             assert!(reading.len() <= 2, "{p}");
             seen_both |= !reading.is_empty() && !waiting.is_empty();
-            if seen_both { break; }
+            if seen_both {
+                break;
+            }
             tokio::time::sleep(std::time::Duration::from_millis(3)).await;
         }
         assert!(seen_both, "some are read while the others wait");
         let mut read = 0;
         for _ in 0..100 {
-            read = pool.get().unwrap()
-                .query_row("SELECT count(*) FROM receipts WHERE parsed = 1", [], |r| r.get::<_, i64>(0)).unwrap();
-            if read == 6 { break; }
+            read = pool
+                .get()
+                .unwrap()
+                .query_row("SELECT count(*) FROM receipts WHERE parsed = 1", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .unwrap();
+            if read == 6 {
+                break;
+            }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         assert_eq!(read, 6);
         for _ in 0..40 {
-            if progress().await["reading"] == serde_json::json!([]) { break; }
+            if progress().await["reading"] == serde_json::json!([]) {
+                break;
+            }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         let p = progress().await;
-        assert_eq!((&p["reading"], &p["waiting"]), (&serde_json::json!([]), &serde_json::json!([])));
+        assert_eq!(
+            (&p["reading"], &p["waiting"]),
+            (&serde_json::json!([]), &serde_json::json!([]))
+        );
         assert_eq!(p["review"].as_object().unwrap().len(), 6);
         assert!(MOST.load(SeqCst) <= 2, "{} at once", MOST.load(SeqCst));
         server.abort();
@@ -2839,20 +3825,39 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut config = crate::config::Config::new(dir.join("maia.db"), "test-key".to_string())
             .with_bind_addr("127.0.0.1:0");
-        config.models = vec![openai_spec("first", bad_url), openai_spec("second", good_url)];
+        config.models = vec![
+            openai_spec("first", bad_url),
+            openai_spec("second", good_url),
+        ];
         config.tasks.receipt_ocr = vec!["first".into(), "second".into()];
         let pool = crate::db::init_db(&config.db_path).unwrap();
-        let (port, server) = crate::server::start_test_server_with_config(config, pool.clone()).await;
+        let (port, server) =
+            crate::server::start_test_server_with_config(config, pool.clone()).await;
         let client = reqwest::Client::new();
         let url = |path: &str| format!("http://127.0.0.1:{port}/receipt-pictures{path}");
         let get = async |path: &str| -> serde_json::Value {
-            client.get(url(path)).header("Authorization", "Bearer test-key").send().await.unwrap().json().await.unwrap()
+            client
+                .get(url(path))
+                .header("Authorization", "Bearer test-key")
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap()
         };
         let wait_for = async |n: usize| -> serde_json::Value {
             for _ in 0..100 {
                 let page = get("/r1/matching").await;
-                let idle: i64 = pool.get().unwrap()
-                    .query_row("SELECT upload_status FROM receipts WHERE id = 'r1'", [], |r| r.get(0)).unwrap();
+                let idle: i64 = pool
+                    .get()
+                    .unwrap()
+                    .query_row(
+                        "SELECT upload_status FROM receipts WHERE id = 'r1'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
                 if idle != 4 && page["readings"].as_array().unwrap().len() == n {
                     return get("/r1/matching").await;
                 }
@@ -2861,24 +3866,47 @@ mod tests {
             panic!("never saw {n} attempts");
         };
 
-        let resp = client.post(url("/upload")).header("Authorization", "Bearer test-key")
-            .multipart(ocr_form("r1", b"\xff\xd8\xff", "image/jpeg")).send().await.unwrap();
+        let resp = client
+            .post(url("/upload"))
+            .header("Authorization", "Bearer test-key")
+            .multipart(ocr_form("r1", b"\xff\xd8\xff", "image/jpeg"))
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 202);
         let page = wait_for(2).await;
         assert_eq!(page["readBy"], "second (qwen2.5vl:7b)");
         assert_eq!(page["checks"][0]["name"], "lines_total");
-        assert_eq!(page["checks"][0]["status"], "failed", "3.50 of lines, 4.50 in total");
-        assert!(page["readings"][0].get("rawText").is_none(), "the page leaves the texts out");
+        assert_eq!(
+            page["checks"][0]["status"], "failed",
+            "3.50 of lines, 4.50 in total"
+        );
+        assert!(
+            page["readings"][0].get("rawText").is_none(),
+            "the page leaves the texts out"
+        );
         let progress = get("/progress").await;
-        assert_eq!(progress["review"]["r1"]["failedChecks"][0]["name"], "lines_total");
-        assert_eq!(progress["review"]["r1"]["failedChecks"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            progress["review"]["r1"]["failedChecks"][0]["name"],
+            "lines_total"
+        );
+        assert_eq!(
+            progress["review"]["r1"]["failedChecks"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
         assert_eq!(progress["review"]["r1"]["unmatchedLines"], 1);
 
         let full = get("/r1/readings").await;
         let (first, second) = (&full["readings"][0], &full["readings"][1]);
         assert_eq!(first["modelId"], "first");
         assert_eq!(first["outcome"], "schema_mismatch");
-        assert!(first["error"].as_str().unwrap().contains("date"), "names the missing field: {first}");
+        assert!(
+            first["error"].as_str().unwrap().contains("date"),
+            "names the missing field: {first}"
+        );
         assert_eq!(first["rawText"], r#"{"merchant":"Lidl"}"#);
         assert_eq!(second["outcome"], "ok");
         assert_eq!(second["inputTokens"], 900);
@@ -2889,7 +3917,12 @@ mod tests {
         assert_eq!(second["imageBytes"], 3);
         assert_eq!(first["runId"], second["runId"]);
 
-        let resp = client.post(url("/r1/parse")).header("Authorization", "Bearer test-key").send().await.unwrap();
+        let resp = client
+            .post(url("/r1/parse"))
+            .header("Authorization", "Bearer test-key")
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 202);
         let page = wait_for(4).await;
         assert_eq!(page["readings"][0]["cause"], "reread", "latest run first");
@@ -2925,20 +3958,27 @@ mod tests {
             .await
             .expect("the retry answers");
         assert_eq!(generated.value, serde_json::json!({"ok": true}));
-        assert!(generated.attempts.is_empty(), "a retry inside one model is not a fallback");
+        assert!(
+            generated.attempts.is_empty(),
+            "a retry inside one model is not a fallback"
+        );
 
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 2);
         assert_eq!(seen[1]["response_format"]["type"], "json_object");
         let system = seen[1]["messages"][0]["content"].as_str().unwrap();
         assert!(system.starts_with("You check things."), "{system}");
-        assert!(system.contains("\"boolean\""), "the schema is in the prompt: {system}");
+        assert!(
+            system.contains("\"boolean\""),
+            "the schema is in the prompt: {system}"
+        );
         handle.abort();
     }
 
     #[tokio::test]
     async fn a_chain_where_every_model_fails_names_each_failure() {
-        let (url, _seen, handle) = stub_openai(vec![(axum::http::StatusCode::OK, chat_reply("not json"))]).await;
+        let (url, _seen, handle) =
+            stub_openai(vec![(axum::http::StatusCode::OK, chat_reply("not json"))]).await;
         let chain = ai::ModelChain::new(vec![
             ai::Model::from_spec(&openai_spec("a", url.clone())),
             ai::Model::from_spec(&openai_spec("b", url)),
@@ -2947,10 +3987,27 @@ mod tests {
             .generate_json("s", "p", &serde_json::json!({"type": "object"}))
             .await
             .expect_err("nobody answered with JSON");
-        let ai::ChainError::AllFailed(attempts) = &err else { panic!("{err:?}") };
-        assert_eq!(attempts.iter().map(|a| a.model.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
-        assert!(err.to_string().contains("a (qwen2.5vl:7b): the model gave no usable answer"), "{err}");
-        assert!(matches!(ai::ModelChain::default().generate_json("s", "p", &serde_json::json!({})).await, Err(ai::ChainError::Empty)));
+        let ai::ChainError::AllFailed(attempts) = &err else {
+            panic!("{err:?}")
+        };
+        assert_eq!(
+            attempts
+                .iter()
+                .map(|a| a.model.id.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "b"]
+        );
+        assert!(
+            err.to_string()
+                .contains("a (qwen2.5vl:7b): the model gave no usable answer"),
+            "{err}"
+        );
+        assert!(matches!(
+            ai::ModelChain::default()
+                .generate_json("s", "p", &serde_json::json!({}))
+                .await,
+            Err(ai::ChainError::Empty)
+        ));
         handle.abort();
     }
 
@@ -2960,27 +4017,59 @@ mod tests {
         std::fs::create_dir_all(dir.join("exercise_media")).unwrap();
         std::fs::write(dir.join("exercise_media/test-id.jpg"), b"fake jpg").unwrap();
         let db_path = dir.join("fitfat_sync.db");
-        let config = crate::config::Config::new(db_path, "test-key".to_string()).with_bind_addr("0.0.0.0:0");
+        let config =
+            crate::config::Config::new(db_path, "test-key".to_string()).with_bind_addr("0.0.0.0:0");
         let (port, handle) = crate::server::start_server(config).await.unwrap();
         let client = reqwest::Client::new();
-        let resp = client.get(format!("http://127.0.0.1:{port}/exercises/test-id.jpg")).header("Authorization","Bearer test-key").send().await.unwrap();
+        let resp = client
+            .get(format!("http://127.0.0.1:{port}/exercises/test-id.jpg"))
+            .header("Authorization", "Bearer test-key")
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
         assert_eq!(resp.headers().get("content-type").unwrap(), "image/jpeg");
-        let resp2 = client.get(format!("http://127.0.0.1:{port}/media/test-id.jpg")).header("Authorization","Bearer test-key").send().await.unwrap();
+        let resp2 = client
+            .get(format!("http://127.0.0.1:{port}/media/test-id.jpg"))
+            .header("Authorization", "Bearer test-key")
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp2.status(), 200);
         assert_eq!(resp2.headers().get("content-type").unwrap(), "image/jpeg");
-        let resp = client.get(format!("http://127.0.0.1:{port}/media/missing.jpg")).header("Authorization","Bearer test-key").send().await.unwrap();
+        let resp = client
+            .get(format!("http://127.0.0.1:{port}/media/missing.jpg"))
+            .header("Authorization", "Bearer test-key")
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 404);
         // Exercise media is public so plain <img>/<video> tags (no
         // Authorization header) can load it; JSON routes stay protected.
-        let resp = client.get(format!("http://127.0.0.1:{port}/media/test-id.jpg")).send().await.unwrap();
+        let resp = client
+            .get(format!("http://127.0.0.1:{port}/media/test-id.jpg"))
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
         assert_eq!(resp.headers().get("content-type").unwrap(), "image/jpeg");
-        let resp = client.get(format!("http://127.0.0.1:{port}/exercises/test-id.jpg")).send().await.unwrap();
+        let resp = client
+            .get(format!("http://127.0.0.1:{port}/exercises/test-id.jpg"))
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
-        let resp = client.get(format!("http://127.0.0.1:{port}/exercises?since=0")).send().await.unwrap();
+        let resp = client
+            .get(format!("http://127.0.0.1:{port}/exercises?since=0"))
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 401);
-        let resp = client.post(format!("http://127.0.0.1:{port}/ingredients")).send().await.unwrap();
+        let resp = client
+            .post(format!("http://127.0.0.1:{port}/ingredients"))
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 401);
         handle.abort();
         let _ = std::fs::remove_dir_all(&dir);
@@ -3005,17 +4094,24 @@ mod tests {
         }
         let (port, handle) = crate::server::start_test_server_with_db(pool).await;
         let client = reqwest::Client::new();
-        let resp = client.get(format!("http://127.0.0.1:{port}/workouts?since=0")).header("Authorization","Bearer test-key").send().await.unwrap();
+        let resp = client
+            .get(format!("http://127.0.0.1:{port}/workouts?since=0"))
+            .header("Authorization", "Bearer test-key")
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
         let body: serde_json::Value = resp.json().await.unwrap();
         assert_eq!(body["items"].as_array().unwrap().len(), 1);
         let workout = &body["items"][0];
         assert_eq!(workout["exercises"].as_array().unwrap().len(), 1);
-        assert_eq!(
-            workout["exercises"][0]["sets"].as_array().unwrap().len(),
-            1
-        );
-        let resp = client.get(format!("http://127.0.0.1:{port}/meals?since=0")).header("Authorization","Bearer test-key").send().await.unwrap();
+        assert_eq!(workout["exercises"][0]["sets"].as_array().unwrap().len(), 1);
+        let resp = client
+            .get(format!("http://127.0.0.1:{port}/meals?since=0"))
+            .header("Authorization", "Bearer test-key")
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
         let body: serde_json::Value = resp.json().await.unwrap();
         assert_eq!(body["meals"].as_array().unwrap().len(), 1);
@@ -3027,7 +4123,12 @@ mod tests {
         assert_eq!(meal_foods[0]["foodName"], "Oats bowl");
         assert_eq!(meal_foods[0]["amount"], 200.0);
         assert_eq!(meal_foods[0]["calories"], 200.0);
-        let resp = client.get(format!("http://127.0.0.1:{port}/body-metrics?since=0")).header("Authorization","Bearer test-key").send().await.unwrap();
+        let resp = client
+            .get(format!("http://127.0.0.1:{port}/body-metrics?since=0"))
+            .header("Authorization", "Bearer test-key")
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), 200);
         let body: serde_json::Value = resp.json().await.unwrap();
         assert_eq!(body["items"].as_array().unwrap().len(), 1);
@@ -3045,7 +4146,11 @@ mod tests {
         let client = reqwest::Client::new();
         let url = |p: &str| format!("http://127.0.0.1:{port}{p}");
         let post = |p: &str, body: serde_json::Value| {
-            client.post(url(p)).header("Authorization", "Bearer test-key").json(&body).send()
+            client
+                .post(url(p))
+                .header("Authorization", "Bearer test-key")
+                .json(&body)
+                .send()
         };
         let resp = post("/ingredients", serde_json::json!({
             "id":"ing1","name":"Rice","caloriesPer100g":130,"proteinPer100g":2.7,"carbsPer100g":28,
@@ -3065,8 +4170,15 @@ mod tests {
         })).await.unwrap();
         assert_eq!(resp.status(), 200);
 
-        let body: serde_json::Value = client.get(url("/meals?since=0"))
-            .header("Authorization", "Bearer test-key").send().await.unwrap().json().await.unwrap();
+        let body: serde_json::Value = client
+            .get(url("/meals?since=0"))
+            .header("Authorization", "Bearer test-key")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
         let items = body["mealFoods"].as_array().unwrap();
         assert_eq!(items.len(), 2);
         let total: f64 = items.iter().map(|i| i["calories"].as_f64().unwrap()).sum();
@@ -3080,9 +4192,21 @@ mod tests {
             .unwrap();
         assert_eq!(amount, 100.0);
         // ...but it is not a recipe, so it stays out of the shared food list.
-        let foods: serde_json::Value = client.get(url("/foods?since=0"))
-            .header("Authorization", "Bearer test-key").send().await.unwrap().json().await.unwrap();
-        let ids: Vec<&str> = foods["items"].as_array().unwrap().iter().map(|f| f["id"].as_str().unwrap()).collect();
+        let foods: serde_json::Value = client
+            .get(url("/foods?since=0"))
+            .header("Authorization", "Bearer test-key")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let ids: Vec<&str> = foods["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["id"].as_str().unwrap())
+            .collect();
         assert_eq!(ids, vec!["r1"]);
 
         // Renaming the ingredient renames the wrapper, as on the phone.
@@ -3090,8 +4214,11 @@ mod tests {
             "id":"ing1","name":"White rice","caloriesPer100g":130,"proteinPer100g":2.7,"carbsPer100g":28,
             "fatPer100g":0.3,"isArchived":false,"createdAt":1
         })).await.unwrap();
-        let name: String = pool.get().unwrap()
-            .query_row("SELECT name FROM foods WHERE id='i:ing1'", [], |r| r.get(0)).unwrap();
+        let name: String = pool
+            .get()
+            .unwrap()
+            .query_row("SELECT name FROM foods WHERE id='i:ing1'", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(name, "White rice");
         handle.abort();
     }
@@ -3124,14 +4251,27 @@ mod tests {
         assert_eq!(resp.status(), 422);
         let body: serde_json::Value = resp.json().await.unwrap();
         let message = body["message"].as_str().unwrap();
-        assert!(message.contains("never-pushed") && message.contains("i:no-such-ingredient"), "{message}");
+        assert!(
+            message.contains("never-pushed") && message.contains("i:no-such-ingredient"),
+            "{message}"
+        );
 
         let conn = pool.get().unwrap();
         let (name, updated): (String, i64) = conn
-            .query_row("SELECT name, updated_at FROM meals WHERE id='m1'", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row(
+                "SELECT name, updated_at FROM meals WHERE id='m1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .unwrap();
         assert_eq!((name.as_str(), updated), ("Lunch", 1000));
-        let count: i64 = conn.query_row("SELECT count(*) FROM meal_foods WHERE meal_id='m1'", [], |r| r.get(0)).unwrap();
+        let count: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM meal_foods WHERE meal_id='m1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert_eq!(count, 1);
         handle.abort();
     }
@@ -3281,7 +4421,9 @@ mod tests {
         {
             let conn = pool.get().unwrap();
             let name: String = conn
-                .query_row("SELECT name FROM exercises WHERE id='custom1'", [], |r| r.get(0))
+                .query_row("SELECT name FROM exercises WHERE id='custom1'", [], |r| {
+                    r.get(0)
+                })
                 .unwrap();
             assert_eq!(name, "Sled push");
         }
@@ -3298,7 +4440,11 @@ mod tests {
         {
             let conn = pool.get().unwrap();
             let deleted: Option<i64> = conn
-                .query_row("SELECT deleted_at FROM exercises WHERE id='custom1'", [], |r| r.get(0))
+                .query_row(
+                    "SELECT deleted_at FROM exercises WHERE id='custom1'",
+                    [],
+                    |r| r.get(0),
+                )
                 .unwrap();
             assert!(deleted.is_some());
         }
@@ -3558,7 +4704,10 @@ mod statement_tests {
         };
         let (amount, status, metadata) = stored("Bought 7 VOO");
         assert_eq!(amount, -3_500.0);
-        assert_eq!(status, "pending", "a trade with its details is offered for import");
+        assert_eq!(
+            status, "pending",
+            "a trade with its details is offered for import"
+        );
         assert_eq!(store::stored_trade(metadata.as_deref()), buy.trade);
         let metadata: serde_json::Value =
             serde_json::from_str(metadata.as_deref().unwrap()).unwrap();
@@ -3569,7 +4718,13 @@ mod statement_tests {
         assert_eq!(store::stored_trade(metadata.as_deref()), sale.trade);
     }
 
-    fn traded(description: &str, amount: f64, posted_at: i64, key: &str, side: TradeSide) -> StatementLineDraft {
+    fn traded(
+        description: &str,
+        amount: f64,
+        posted_at: i64,
+        key: &str,
+        side: TradeSide,
+    ) -> StatementLineDraft {
         let mut line = trade_line(description, posted_at, key);
         line.amount = amount;
         line.trade = Some(TradeDetails {
@@ -3582,7 +4737,12 @@ mod statement_tests {
     }
 
     fn firstrade(hash: &str, lines: Vec<StatementLineDraft>) -> StatementDraft {
-        let mut statement = draft(&format!("firstrade:firstrade:{hash}"), hash, "firstrade", lines);
+        let mut statement = draft(
+            &format!("firstrade:firstrade:{hash}"),
+            hash,
+            "firstrade",
+            lines,
+        );
         statement.source = SourceId::Firstrade;
         statement.institution = "Firstrade".to_string();
         statement.account_name = "Firstrade".to_string();
@@ -3623,8 +4783,20 @@ mod statement_tests {
             vec![firstrade(
                 "hash",
                 vec![
-                    traded("Bought 1 VOO", -500.0, ms(2026, 9, 10), "buy", TradeSide::Buy),
-                    traded("Sold 1 VOO", 520.0, ms(2026, 9, 20), "sale", TradeSide::Sell),
+                    traded(
+                        "Bought 1 VOO",
+                        -500.0,
+                        ms(2026, 9, 10),
+                        "buy",
+                        TradeSide::Buy,
+                    ),
+                    traded(
+                        "Sold 1 VOO",
+                        520.0,
+                        ms(2026, 9, 20),
+                        "sale",
+                        TradeSide::Sell,
+                    ),
                 ],
             )],
         );
@@ -3679,7 +4851,11 @@ mod statement_tests {
             )]
         );
         let cash_type: String = conn
-            .query_row("SELECT type FROM accounts WHERE name='Firstrade'", [], |r| r.get(0))
+            .query_row(
+                "SELECT type FROM accounts WHERE name='Firstrade'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(cash_type, "cash");
     }
@@ -3693,7 +4869,13 @@ mod statement_tests {
             &pool,
             vec![firstrade(
                 "hash",
-                vec![traded("Bought 1 VOO", -500.0, ms(2026, 9, 10), "buy", TradeSide::Buy)],
+                vec![traded(
+                    "Bought 1 VOO",
+                    -500.0,
+                    ms(2026, 9, 10),
+                    "buy",
+                    TradeSide::Buy,
+                )],
             )],
         );
         let line_id = line_ids(&pool, &outcomes[0].statement_id).remove(0);
@@ -3722,14 +4904,20 @@ mod statement_tests {
         let pool = db::init_memory().unwrap();
         let outcomes = save(
             &pool,
-            vec![firstrade("hash", vec![trade_line("Sold 3 NVDA", ms(2026, 9, 10), "sale")])],
+            vec![firstrade(
+                "hash",
+                vec![trade_line("Sold 3 NVDA", ms(2026, 9, 10), "sale")],
+            )],
         );
         let statement_id = &outcomes[0].statement_id;
         assert_eq!(line_states(&pool, statement_id)[0].0, "informational");
         // As if an older build had left it importable.
         pool.get()
             .unwrap()
-            .execute("UPDATE bank_statement_lines SET status='pending', amount=359.75", [])
+            .execute(
+                "UPDATE bank_statement_lines SET status='pending', amount=359.75",
+                [],
+            )
             .unwrap();
         let outcome = import(&pool, statement_id, empty_request());
         assert_eq!(outcome.errors, 1);
@@ -3756,7 +4944,12 @@ mod statement_tests {
             &pool,
             vec![
                 firstrade("hash", vec![sale]),
-                draft("credit_agricole:1:h", "h", "1", vec![line("VIREMENT FIRSTRADE", -359.75, day, "debit")]),
+                draft(
+                    "credit_agricole:1:h",
+                    "h",
+                    "1",
+                    vec![line("VIREMENT FIRSTRADE", -359.75, day, "debit")],
+                ),
             ],
         );
         let matches: i64 = pool
@@ -3809,7 +5002,10 @@ mod statement_tests {
             ],
         );
         let outcomes = save(&pool, vec![again]);
-        assert_eq!(outcomes[0].skipped_reason.as_deref(), Some("already ingested"));
+        assert_eq!(
+            outcomes[0].skipped_reason.as_deref(),
+            Some("already ingested")
+        );
     }
 
     #[test]
@@ -3851,7 +5047,9 @@ mod statement_tests {
         let roots = store::root_choices(requests.iter().map(|(id, r)| (id.as_str(), r)));
         let mut outcomes = Vec::new();
         for (id, request) in requests {
-            outcomes.push(store::import_statement_with(&tx, &id, request, &roots, "EUR")?);
+            outcomes.push(store::import_statement_with(
+                &tx, &id, request, &roots, "EUR",
+            )?);
         }
         tx.commit().unwrap();
         Ok(outcomes)
@@ -3916,8 +5114,14 @@ mod statement_tests {
         let created = import_batch(
             &pool,
             vec![
-                (outcomes[0].statement_id.clone(), request_under(Some("mine"))),
-                (outcomes[1].statement_id.clone(), request_under(Some("mine"))),
+                (
+                    outcomes[0].statement_id.clone(),
+                    request_under(Some("mine")),
+                ),
+                (
+                    outcomes[1].statement_id.clone(),
+                    request_under(Some("mine")),
+                ),
             ],
         )
         .unwrap();
@@ -3926,7 +5130,11 @@ mod statement_tests {
         assert_eq!(
             roots_of_accounts(&pool),
             vec![
-                ("Eko".to_string(), Some("mine".to_string()), Some("credit_agricole".to_string())),
+                (
+                    "Eko".to_string(),
+                    Some("mine".to_string()),
+                    Some("credit_agricole".to_string())
+                ),
                 (
                     "Livret A".to_string(),
                     Some("mine".to_string()),
@@ -3977,7 +5185,11 @@ mod statement_tests {
         import(&pool, &outcomes[0].statement_id, empty_request());
 
         let accounts = roots_of_accounts(&pool);
-        assert_eq!(accounts.len(), 1, "the hand-made account was used, not a new one");
+        assert_eq!(
+            accounts.len(),
+            1,
+            "the hand-made account was used, not a new one"
+        );
         let (name, root, source) = &accounts[0];
         assert_eq!(name, "My current account");
         assert!(root.is_some(), "it is filed under the institution");
@@ -4006,7 +5218,10 @@ mod statement_tests {
             vec![(outcomes[0].statement_id.clone(), request_under(Some("ft")))],
         )
         .unwrap();
-        assert_eq!(refused[0].created, 0, "a Crédit Agricole statement cannot go under Firstrade");
+        assert_eq!(
+            refused[0].created, 0,
+            "a Crédit Agricole statement cannot go under Firstrade"
+        );
         let error = refused[0].lines[0].error.clone().unwrap_or_default();
         assert!(error.contains("Firstrade"), "the entry says why: {error}");
         assert!(roots_of_accounts(&pool).is_empty(), "no account was made");
@@ -4038,7 +5253,11 @@ mod statement_tests {
         let deleted: Option<i64> = pool
             .get()
             .unwrap()
-            .query_row("SELECT deleted_at FROM account_roots WHERE id='ca'", [], |r| r.get(0))
+            .query_row(
+                "SELECT deleted_at FROM account_roots WHERE id='ca'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(deleted, None, "the institution is live again");
         assert_eq!(roots_of_accounts(&pool)[0].1.as_deref(), Some("ca"));
@@ -4072,19 +5291,34 @@ mod statement_tests {
 
         import_batch(
             &pool,
-            vec![(outcomes[0].statement_id.clone(), request_under(Some("mine")))],
+            vec![(
+                outcomes[0].statement_id.clone(),
+                request_under(Some("mine")),
+            )],
         )
         .unwrap();
 
         let source: Option<String> = pool
             .get()
             .unwrap()
-            .query_row("SELECT source FROM account_roots WHERE id='mine'", [], |r| r.get(0))
+            .query_row(
+                "SELECT source FROM account_roots WHERE id='mine'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(source.as_deref(), Some("credit_agricole"));
         for (name, root, source) in roots_of_accounts(&pool) {
-            assert_eq!(root.as_deref(), Some("mine"), "{name} is under the chosen institution");
-            assert_eq!(source.as_deref(), Some("credit_agricole"), "{name} took its source");
+            assert_eq!(
+                root.as_deref(),
+                Some("mine"),
+                "{name} is under the chosen institution"
+            );
+            assert_eq!(
+                source.as_deref(),
+                Some("credit_agricole"),
+                "{name} took its source"
+            );
         }
     }
 
@@ -5084,7 +6318,8 @@ mod statement_tests {
     async fn start_notes_test_server_with_mirror(
         notes_dir: &std::path::Path,
     ) -> (u16, tokio::task::JoinHandle<()>, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("maia-test-notes-mirror-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("maia-test-notes-mirror-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut config = crate::config::Config::new(dir.join("maia.db"), "test-key".to_string())
             .with_bind_addr("0.0.0.0:0");
@@ -5096,7 +6331,10 @@ mod statement_tests {
 
     #[tokio::test]
     async fn pushing_a_note_writes_its_markdown_file_immediately_and_delete_removes_it() {
-        let notes_root = std::env::temp_dir().join(format!("maia-test-notes-mirror-dir-{}", uuid::Uuid::new_v4()));
+        let notes_root = std::env::temp_dir().join(format!(
+            "maia-test-notes-mirror-dir-{}",
+            uuid::Uuid::new_v4()
+        ));
         std::fs::create_dir_all(&notes_root).unwrap();
         let (port, handle, db_dir) = start_notes_test_server_with_mirror(&notes_root).await;
         let client = reqwest::Client::new();
@@ -5124,8 +6362,15 @@ mod statement_tests {
 
         // No watcher sweep or debounce wait needed: the push handler itself
         // reconciles the mirror synchronously before responding.
-        let files: Vec<_> = std::fs::read_dir(&notes_root).unwrap().filter_map(|e| e.ok()).collect();
-        assert_eq!(files.len(), 1, "note must be mirrored to disk immediately after the push");
+        let files: Vec<_> = std::fs::read_dir(&notes_root)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .collect();
+        assert_eq!(
+            files.len(),
+            1,
+            "note must be mirrored to disk immediately after the push"
+        );
         let content = std::fs::read_to_string(files[0].path()).unwrap();
         assert!(content.contains("id: note-mirror-1"));
         assert!(content.contains("hello"));
@@ -5225,7 +6470,10 @@ mod statement_tests {
         assert_eq!(note_audio[0]["id"], "clip-1");
         assert_eq!(note_audio[0]["noteId"], "note-1");
         assert_eq!(note_audio[0]["durationMs"], 4200);
-        assert!(note_audio[0].get("audioPath").is_none(), "bytes stay server-side");
+        assert!(
+            note_audio[0].get("audioPath").is_none(),
+            "bytes stay server-side"
+        );
 
         // The clip is served back byte-for-byte.
         let resp = client
@@ -5235,7 +6483,10 @@ mod statement_tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), 200);
-        assert_eq!(resp.headers()["content-type"].to_str().unwrap(), "audio/mpeg");
+        assert_eq!(
+            resp.headers()["content-type"].to_str().unwrap(),
+            "audio/mpeg"
+        );
         assert_eq!(resp.bytes().await.unwrap().as_ref(), clip_bytes);
 
         // A missing/wrong id 404s rather than erroring.

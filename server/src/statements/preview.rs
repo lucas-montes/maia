@@ -23,8 +23,8 @@ use serde::Serialize;
 
 use super::root_for_source;
 use super::store::{
-    ImportOutcome, ImportRequest, default_account_type, import_statement_with, lookup_external_account,
-    lookup_root, root_choices,
+    ImportOutcome, ImportRequest, default_account_type, import_statement_with,
+    lookup_external_account, lookup_root, root_choices,
 };
 
 /// One statement of the batch, with the decisions the user has made so far.
@@ -183,10 +183,7 @@ pub fn preview_import(
 
     let accounts_before = id_set(&tx, "SELECT id FROM accounts")?;
     let roots_before = id_set(&tx, "SELECT id FROM account_roots")?;
-    let linked_before = id_set(
-        &tx,
-        "SELECT id FROM transfer_matches WHERE status='linked'",
-    )?;
+    let linked_before = id_set(&tx, "SELECT id FROM transfer_matches WHERE status='linked'")?;
 
     let statement_ids: Vec<String> = requests.iter().map(|r| r.id.clone()).collect();
     // The same batch-wide choice the import makes, so a pair spanning two
@@ -306,13 +303,8 @@ fn describe_accounts(
                 None => None,
             },
         };
-        let (institution, institution_is_new) = describe_institution(
-            tx,
-            resolved.as_deref(),
-            &statement,
-            roots,
-            roots_before,
-        )?;
+        let (institution, institution_is_new) =
+            describe_institution(tx, resolved.as_deref(), &statement, roots, roots_before)?;
 
         let transactions = booked.get(statement.id.as_str()).copied().unwrap_or(0);
         // An account this run minted inside the rollback does not exist from
@@ -466,10 +458,7 @@ fn describe_accounts(
     Ok(groups.into_values().collect())
 }
 
-fn load_statement_after(
-    tx: &Transaction<'_>,
-    id: &str,
-) -> anyhow::Result<Option<StatementAfter>> {
+fn load_statement_after(tx: &Transaction<'_>, id: &str) -> anyhow::Result<Option<StatementAfter>> {
     let row = tx
         .query_row(
             "SELECT id, source, account_name, account_number, account_id, source_path
@@ -517,7 +506,11 @@ fn describe_institution(
 ) -> anyhow::Result<(String, bool)> {
     let account_root: Option<String> = match account_id {
         Some(id) => tx
-            .query_row("SELECT root_id FROM accounts WHERE id=?1", params![id], |r| r.get(0))
+            .query_row(
+                "SELECT root_id FROM accounts WHERE id=?1",
+                params![id],
+                |r| r.get(0),
+            )
             .optional()?
             .flatten(),
         None => None,
@@ -530,7 +523,11 @@ fn describe_institution(
         return Ok((root_for_source(&statement.source).0, true));
     };
     let name: Option<String> = tx
-        .query_row("SELECT name FROM account_roots WHERE id=?1", params![root_id], |r| r.get(0))
+        .query_row(
+            "SELECT name FROM account_roots WHERE id=?1",
+            params![root_id],
+            |r| r.get(0),
+        )
         .optional()?;
     Ok(match name {
         Some(name) => (name, !roots_before.contains(&root_id)),
@@ -751,8 +748,7 @@ mod tests {
     use super::*;
     use crate::statements::{
         DocumentKind, ParseContext, Parser, RawDocument, ToDatabaseRecord, hash_documents,
-        store::ImportAction,
-        t212_csv::Trading212CsvSource,
+        store::ImportAction, t212_csv::Trading212CsvSource,
     };
 
     const HEADER: &str = "Action,Time (UTC),ISIN,Ticker,Name,Notes,ID,No. of shares,Price / share,Currency (Price / share),Exchange rate,Total,Currency (Total),Currency conversion fee,Currency (Currency conversion fee),Merchant name,Merchant category";
@@ -793,12 +789,7 @@ mod tests {
 
     fn preview(pool: &crate::db::DbPool, ids: &[&str]) -> ImportPreview {
         let mut conn = pool.get().unwrap();
-        preview_import(
-            &mut conn,
-            ids.iter().map(|id| request(id)).collect(),
-            "EUR",
-        )
-        .unwrap()
+        preview_import(&mut conn, ids.iter().map(|id| request(id)).collect(), "EUR").unwrap()
     }
 
     /// Every row of every table an import can touch, as JSON.
@@ -1024,11 +1015,18 @@ mod tests {
         assert_eq!(result.accounts.len(), 1);
         let account = &result.accounts[0];
         assert_eq!(account.institution, "My broker");
-        assert!(!account.institution_is_new, "the chosen institution already exists");
+        assert!(
+            !account.institution_is_new,
+            "the chosen institution already exists"
+        );
         assert_eq!(account.resolution, AccountResolution::WillCreate);
 
         let source: Option<String> = conn
-            .query_row("SELECT source FROM account_roots WHERE id='chosen'", [], |r| r.get(0))
+            .query_row(
+                "SELECT source FROM account_roots WHERE id='chosen'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(source, None, "a dry run adopts nothing for real");
     }
@@ -1170,7 +1168,12 @@ mod tests {
             let tx = conn.transaction().unwrap();
             let out = save_statement(
                 &tx,
-                draft("ca:cheques", "Compte de chèques", -50.0, LineKind::TransferOut),
+                draft(
+                    "ca:cheques",
+                    "Compte de chèques",
+                    -50.0,
+                    LineKind::TransferOut,
+                ),
             )
             .unwrap();
             let into = save_statement(

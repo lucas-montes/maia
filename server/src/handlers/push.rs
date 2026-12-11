@@ -1,4 +1,10 @@
-use axum::{body::Bytes, extract::State, http::{HeaderMap, StatusCode}, response::IntoResponse, Json};
+use axum::{
+    Json,
+    body::Bytes,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::IntoResponse,
+};
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 
@@ -299,9 +305,18 @@ pub async fn push_ingredient(
         .unwrap();
     }
     for id in payload.deleted {
-        let _ = tx.execute("UPDATE ingredients SET deleted_at=?1, updated_at=?1 WHERE id=?2", rusqlite::params![server_time, id]);
-        let _ = tx.execute("UPDATE ingredient_pictures SET deleted_at=?1, updated_at=?1 WHERE id=?2", rusqlite::params![server_time, id]);
-        let _ = tx.execute("UPDATE ingredient_prices SET deleted_at=?1, updated_at=?1 WHERE id=?2", rusqlite::params![server_time, id]);
+        let _ = tx.execute(
+            "UPDATE ingredients SET deleted_at=?1, updated_at=?1 WHERE id=?2",
+            rusqlite::params![server_time, id],
+        );
+        let _ = tx.execute(
+            "UPDATE ingredient_pictures SET deleted_at=?1, updated_at=?1 WHERE id=?2",
+            rusqlite::params![server_time, id],
+        );
+        let _ = tx.execute(
+            "UPDATE ingredient_prices SET deleted_at=?1, updated_at=?1 WHERE id=?2",
+            rusqlite::params![server_time, id],
+        );
     }
 
     tx.commit().unwrap();
@@ -625,12 +640,7 @@ pub struct TagPush {
 /// pull then sent back and used to overwrite the real local name. When the name
 /// is missing or already equal to the id we keep the old placeholder behaviour;
 /// the full `/tags` push still replaces it because that upsert is by id.
-fn ensure_tag(
-    tx: &rusqlite::Transaction<'_>,
-    id: &str,
-    name: Option<&str>,
-    server_time: i64,
-) {
+fn ensure_tag(tx: &rusqlite::Transaction<'_>, id: &str, name: Option<&str>, server_time: i64) {
     match name.filter(|n| !n.is_empty() && *n != id) {
         Some(name) => {
             let _ = tx.execute(
@@ -719,9 +729,18 @@ pub async fn push_workouts(
         ).unwrap();
     }
     for id in payload.deleted {
-        let _ = tx.execute("UPDATE workouts SET deleted_at=?1, updated_at=?1 WHERE id=?2", rusqlite::params![server_time, id]);
-        let _ = tx.execute("UPDATE workout_exercises SET deleted_at=?1, updated_at=?1 WHERE id=?2", rusqlite::params![server_time, id]);
-        let _ = tx.execute("UPDATE exercise_sets SET deleted_at=?1, updated_at=?1 WHERE id=?2", rusqlite::params![server_time, id]);
+        let _ = tx.execute(
+            "UPDATE workouts SET deleted_at=?1, updated_at=?1 WHERE id=?2",
+            rusqlite::params![server_time, id],
+        );
+        let _ = tx.execute(
+            "UPDATE workout_exercises SET deleted_at=?1, updated_at=?1 WHERE id=?2",
+            rusqlite::params![server_time, id],
+        );
+        let _ = tx.execute(
+            "UPDATE exercise_sets SET deleted_at=?1, updated_at=?1 WHERE id=?2",
+            rusqlite::params![server_time, id],
+        );
     }
 
     tx.commit().unwrap();
@@ -758,9 +777,18 @@ pub async fn push_templates(
         .unwrap();
     }
     for id in payload.deleted {
-        let _ = tx.execute("UPDATE workout_templates SET deleted_at=?1, updated_at=?1 WHERE id=?2", rusqlite::params![server_time, id]);
-        let _ = tx.execute("UPDATE workout_template_exercises SET deleted_at=?1, updated_at=?1 WHERE id=?2", rusqlite::params![server_time, id]);
-        let _ = tx.execute("UPDATE workout_template_sets SET deleted_at=?1, updated_at=?1 WHERE id=?2", rusqlite::params![server_time, id]);
+        let _ = tx.execute(
+            "UPDATE workout_templates SET deleted_at=?1, updated_at=?1 WHERE id=?2",
+            rusqlite::params![server_time, id],
+        );
+        let _ = tx.execute(
+            "UPDATE workout_template_exercises SET deleted_at=?1, updated_at=?1 WHERE id=?2",
+            rusqlite::params![server_time, id],
+        );
+        let _ = tx.execute(
+            "UPDATE workout_template_sets SET deleted_at=?1, updated_at=?1 WHERE id=?2",
+            rusqlite::params![server_time, id],
+        );
     }
 
     tx.commit().unwrap();
@@ -943,25 +971,53 @@ pub async fn push_notes(
     headers: HeaderMap,
     body: Bytes,
 ) -> impl IntoResponse {
-    let content_type = headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let content_type = headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
     let server_time = db::server_time_ms();
     if content_type.starts_with("multipart/") {
-        let boundary = content_type.split("boundary=").nth(1).unwrap_or("").trim_matches('"').trim().to_string();
+        let boundary = content_type
+            .split("boundary=")
+            .nth(1)
+            .unwrap_or("")
+            .trim_matches('"')
+            .trim()
+            .to_string();
         if boundary.is_empty() {
-            return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"message":"missing boundary"}))).into_response();
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"message":"missing boundary"})),
+            )
+                .into_response();
         }
         let (note_audio_opt, audio_bytes) = parse_multipart_note_audio(&body, &boundary);
         let note_audio: NoteAudioPush = if let Some(s) = note_audio_opt {
             match serde_json::from_str(&s) {
                 Ok(v) => v,
-                Err(e) => return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"message": e.to_string()}))).into_response(),
+                Err(e) => {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(serde_json::json!({"message": e.to_string()})),
+                    )
+                        .into_response();
+                }
             }
         } else {
-            return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"message":"missing noteAudio field"}))).into_response();
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"message":"missing noteAudio field"})),
+            )
+                .into_response();
         };
         let conn = state.db.get().unwrap();
         if let Some(bytes) = audio_bytes {
-            let base = state.config.db_path.parent().unwrap_or(std::path::Path::new("/tmp"));
+            let base = state
+                .config
+                .db_path
+                .parent()
+                .unwrap_or(std::path::Path::new("/tmp"));
             let dir = base.join("note_audio");
             let _ = std::fs::create_dir_all(&dir);
             let path = dir.join(format!("{}.mp3", note_audio.id));
@@ -977,11 +1033,21 @@ pub async fn push_notes(
                 rusqlite::params![note_audio.id, note_audio.note_id, note_audio.audio_path, note_audio.duration_ms, note_audio.position, note_audio.created_at, server_time, note_audio.deleted_at],
             ).unwrap();
         }
-        return (StatusCode::OK, Json(serde_json::json!({"server_time": server_time}))).into_response();
+        return (
+            StatusCode::OK,
+            Json(serde_json::json!({"server_time": server_time})),
+        )
+            .into_response();
     }
     let payload: NotesPush = match serde_json::from_slice(&body) {
         Ok(v) => v,
-        Err(e) => return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"message": e.to_string()}))).into_response(),
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"message": e.to_string()})),
+            )
+                .into_response();
+        }
     };
     let conn = state.db.get().unwrap();
     let tx = conn.unchecked_transaction().unwrap();
@@ -1016,9 +1082,18 @@ pub async fn push_notes(
         .unwrap();
     }
     for id in payload.deleted {
-        let _ = tx.execute("UPDATE notes SET deleted_at=?1, updated_at=?1 WHERE id=?2", rusqlite::params![server_time, id]);
-        let _ = tx.execute("UPDATE note_audio SET deleted_at=?1, updated_at=?1 WHERE id=?2", rusqlite::params![server_time, id]);
-        let _ = tx.execute("DELETE FROM note_tags WHERE tag_id=?1 OR note_id=?1", rusqlite::params![id]);
+        let _ = tx.execute(
+            "UPDATE notes SET deleted_at=?1, updated_at=?1 WHERE id=?2",
+            rusqlite::params![server_time, id],
+        );
+        let _ = tx.execute(
+            "UPDATE note_audio SET deleted_at=?1, updated_at=?1 WHERE id=?2",
+            rusqlite::params![server_time, id],
+        );
+        let _ = tx.execute(
+            "DELETE FROM note_tags WHERE tag_id=?1 OR note_id=?1",
+            rusqlite::params![id],
+        );
     }
     tx.commit().unwrap();
     if let Some(notes_dir) = &state.config.notes_dir {
@@ -1030,42 +1105,66 @@ pub async fn push_notes(
             tracing::warn!(error = %e, "notes mirror: failed to reconcile after push");
         }
     }
-    (StatusCode::OK, Json(serde_json::json!({"server_time": server_time}))).into_response()
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({"server_time": server_time})),
+    )
+        .into_response()
 }
 
 fn parse_multipart_note_audio(body: &[u8], boundary: &str) -> (Option<String>, Option<Vec<u8>>) {
     let boundary_bytes = format!("--{boundary}").into_bytes();
     let parts = split_bytes(body, &boundary_bytes);
-    let mut note_audio_opt=None; let mut audio_opt=None;
+    let mut note_audio_opt = None;
+    let mut audio_opt = None;
     for part in parts {
         let text = String::from_utf8_lossy(part);
         if text.contains("name=\"noteAudio\"") || text.contains("name=noteAudio") {
             if let Some(start) = find_double_crlf(part) {
                 let json_bytes = &part[start..];
                 let end = find_boundary_end(json_bytes);
-                let s = String::from_utf8_lossy(&json_bytes[..end]).trim().trim_matches('\r').trim_matches('\n').to_string();
-                if !s.is_empty() { note_audio_opt=Some(s); }
+                let s = String::from_utf8_lossy(&json_bytes[..end])
+                    .trim()
+                    .trim_matches('\r')
+                    .trim_matches('\n')
+                    .to_string();
+                if !s.is_empty() {
+                    note_audio_opt = Some(s);
+                }
             }
         } else if text.contains("name=\"audio\"") || text.contains("name=audio") {
             if let Some(start) = find_double_crlf(part) {
                 let pic_bytes = &part[start..];
                 let end = find_boundary_end(pic_bytes);
-                audio_opt=Some(pic_bytes[..end].to_vec());
+                audio_opt = Some(pic_bytes[..end].to_vec());
             }
         }
     }
     (note_audio_opt, audio_opt)
 }
 fn split_bytes<'a>(data: &'a [u8], pattern: &[u8]) -> Vec<&'a [u8]> {
-    let mut res=Vec::new(); let mut start=0; let mut i=0;
-    while i+pattern.len() <= data.len() {
-        if &data[i..i+pattern.len()] == pattern { res.push(&data[start..i]); i+=pattern.len(); start=i; } else { i+=1; }
+    let mut res = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i + pattern.len() <= data.len() {
+        if &data[i..i + pattern.len()] == pattern {
+            res.push(&data[start..i]);
+            i += pattern.len();
+            start = i;
+        } else {
+            i += 1;
+        }
     }
-    if start < data.len() { res.push(&data[start..]); }
+    if start < data.len() {
+        res.push(&data[start..]);
+    }
     res
 }
 fn find_double_crlf(data: &[u8]) -> Option<usize> {
-    data.windows(4).position(|w| w==b"\r\n\r\n").map(|p| p+4).or_else(|| data.windows(2).position(|w| w==b"\n\n").map(|p| p+2))
+    data.windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|p| p + 4)
+        .or_else(|| data.windows(2).position(|w| w == b"\n\n").map(|p| p + 2))
 }
 /// `split_bytes` already consumed the `--boundary` marker itself, so a part
 /// that runs up to the *next* boundary never has `\r\n--` left inside it to
@@ -1094,7 +1193,8 @@ pub async fn push_tasks(
     let server_time = db::server_time_ms();
     let conn = state.db.get().unwrap();
     // Immediate: it reads before it writes, and must not lose the lock between.
-    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate).unwrap();
+    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
     let mut task_ids: Vec<String> = Vec::new();
     // Deleted on the desktop, though this phone still has them.
     let mut deleted_here = std::collections::HashSet::new();
@@ -1131,8 +1231,14 @@ pub async fn push_tasks(
         .unwrap();
     }
     for id in payload.deleted {
-        let _ = tx.execute("UPDATE tasks SET deleted_at=?1, updated_at=?1 WHERE id=?2", rusqlite::params![server_time, id]);
-        let _ = tx.execute("DELETE FROM task_tags WHERE tag_id=?1 OR task_id=?1", rusqlite::params![id]);
+        let _ = tx.execute(
+            "UPDATE tasks SET deleted_at=?1, updated_at=?1 WHERE id=?2",
+            rusqlite::params![server_time, id],
+        );
+        let _ = tx.execute(
+            "DELETE FROM task_tags WHERE tag_id=?1 OR task_id=?1",
+            rusqlite::params![id],
+        );
     }
     tx.commit().unwrap();
     Json(SyncAck { server_time })
@@ -1180,9 +1286,18 @@ pub async fn push_goals(
         .unwrap();
     }
     for id in payload.deleted {
-        let _ = tx.execute("UPDATE goals SET deleted_at=?1, updated_at=?1 WHERE id=?2", rusqlite::params![server_time, id]);
-        let _ = tx.execute("UPDATE goal_progress_entries SET deleted_at=?1, updated_at=?1 WHERE id=?2", rusqlite::params![server_time, id]);
-        let _ = tx.execute("DELETE FROM goal_tags WHERE tag_id=?1 OR goal_id=?1", rusqlite::params![id]);
+        let _ = tx.execute(
+            "UPDATE goals SET deleted_at=?1, updated_at=?1 WHERE id=?2",
+            rusqlite::params![server_time, id],
+        );
+        let _ = tx.execute(
+            "UPDATE goal_progress_entries SET deleted_at=?1, updated_at=?1 WHERE id=?2",
+            rusqlite::params![server_time, id],
+        );
+        let _ = tx.execute(
+            "DELETE FROM goal_tags WHERE tag_id=?1 OR goal_id=?1",
+            rusqlite::params![id],
+        );
     }
     tx.commit().unwrap();
     Json(SyncAck { server_time })
@@ -1377,8 +1492,14 @@ pub async fn push_meals(
         .unwrap();
     }
     for id in payload.deleted {
-        let _ = tx.execute("UPDATE meals SET deleted_at=?1, updated_at=?1 WHERE id=?2", rusqlite::params![server_time, id]);
-        let _ = tx.execute("UPDATE meal_foods SET deleted_at=?1, updated_at=?1 WHERE id=?2", rusqlite::params![server_time, id]);
+        let _ = tx.execute(
+            "UPDATE meals SET deleted_at=?1, updated_at=?1 WHERE id=?2",
+            rusqlite::params![server_time, id],
+        );
+        let _ = tx.execute(
+            "UPDATE meal_foods SET deleted_at=?1, updated_at=?1 WHERE id=?2",
+            rusqlite::params![server_time, id],
+        );
     }
     tx.commit().unwrap();
     Json(SyncAck { server_time }).into_response()
@@ -1408,7 +1529,11 @@ fn ensure_food(tx: &rusqlite::Connection, food_id: &str, server_time: i64) -> bo
         return false;
     };
     let name: Option<String> = tx
-        .query_row("SELECT name FROM ingredients WHERE id=?1", [ingredient_id], |r| r.get(0))
+        .query_row(
+            "SELECT name FROM ingredients WHERE id=?1",
+            [ingredient_id],
+            |r| r.get(0),
+        )
         .optional()
         .unwrap();
     let Some(name) = name else {
@@ -1443,7 +1568,10 @@ pub async fn push_transactions(
         ).unwrap();
     }
     for id in payload.deleted {
-        let _ = tx.execute("UPDATE transactions SET deleted_at=?1, updated_at=?1 WHERE id=?2", rusqlite::params![server_time, id]);
+        let _ = tx.execute(
+            "UPDATE transactions SET deleted_at=?1, updated_at=?1 WHERE id=?2",
+            rusqlite::params![server_time, id],
+        );
     }
     tx.commit().unwrap();
     Json(SyncAck { server_time })
@@ -1461,17 +1589,17 @@ pub async fn push_budget_accounts(
         // The phone does not push it at all — the pull sends it down — and a
         // phone that still carries the old vocabulary must not be able to
         // revert the rename.
-        let type_ = a
-            .type_
-            .as_deref()
-            .filter(|t| ACCOUNT_TYPES.contains(t));
+        let type_ = a.type_.as_deref().filter(|t| ACCOUNT_TYPES.contains(t));
         tx.execute(
             "INSERT INTO accounts (id, name, type, opening_balance, note, created_at, updated_at, deleted_at) VALUES (?1, ?2, COALESCE(?3, 'cash'), ?4, ?5, ?6, ?7, ?8) ON CONFLICT(id) DO UPDATE SET name=excluded.name, type=COALESCE(?3, accounts.type), opening_balance=excluded.opening_balance, note=excluded.note, created_at=excluded.created_at, updated_at=excluded.updated_at, deleted_at=excluded.deleted_at",
             rusqlite::params![a.id, a.name, type_, a.opening_balance, a.note, a.created_at, server_time, a.deleted_at],
         ).unwrap();
     }
     for id in payload.deleted {
-        let _ = tx.execute("UPDATE accounts SET deleted_at=?1, updated_at=?1 WHERE id=?2", rusqlite::params![server_time, id]);
+        let _ = tx.execute(
+            "UPDATE accounts SET deleted_at=?1, updated_at=?1 WHERE id=?2",
+            rusqlite::params![server_time, id],
+        );
     }
     tx.commit().unwrap();
     Json(SyncAck { server_time })
@@ -1513,7 +1641,10 @@ pub async fn push_body_metrics(
         ).unwrap();
     }
     for id in payload.deleted {
-        let _ = tx.execute("UPDATE body_metrics SET deleted_at=?1, updated_at=?1 WHERE id=?2", rusqlite::params![server_time, id]);
+        let _ = tx.execute(
+            "UPDATE body_metrics SET deleted_at=?1, updated_at=?1 WHERE id=?2",
+            rusqlite::params![server_time, id],
+        );
     }
     tx.commit().unwrap();
     Json(SyncAck { server_time })
@@ -1677,7 +1808,8 @@ pub async fn match_receipt_item(
     }
     let merchant = req.merchant.trim();
     if merchant.is_empty() {
-        return error_response(StatusCode::BAD_REQUEST, "merchant must not be empty").into_response();
+        return error_response(StatusCode::BAD_REQUEST, "merchant must not be empty")
+            .into_response();
     }
 
     let conn = state.db.get().unwrap();
@@ -1691,8 +1823,11 @@ pub async fn match_receipt_item(
         .optional()
         .unwrap();
     if ingredient_exists.is_none() {
-        return error_response(StatusCode::NOT_FOUND, format!("ingredient {} not found", req.ingredient_id))
-            .into_response();
+        return error_response(
+            StatusCode::NOT_FOUND,
+            format!("ingredient {} not found", req.ingredient_id),
+        )
+        .into_response();
     }
 
     let server_time = db::server_time_ms();

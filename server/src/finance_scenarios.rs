@@ -229,7 +229,11 @@ pub struct Projection {
 ///
 /// The desktop runs the same rules in `desktop/src/lib/simulation.ts`, so its
 /// Simulations pages follow every keystroke: change both together.
-pub fn project(baseline: &Baseline, assumptions: &Assumptions, starting_net_worth: f64) -> Projection {
+pub fn project(
+    baseline: &Baseline,
+    assumptions: &Assumptions,
+    starting_net_worth: f64,
+) -> Projection {
     let inflation_monthly = assumptions.inflation_annual_pct / 100.0 / 12.0;
     let investment_monthly = assumptions.investment_return_annual_pct / 100.0 / 12.0;
 
@@ -294,7 +298,12 @@ pub fn project(baseline: &Baseline, assumptions: &Assumptions, starting_net_wort
 mod tests {
     use super::*;
 
-    fn tx(type_: &str, amount_base: f64, category: Option<&str>, date_ms: i64) -> TransactionForBaseline {
+    fn tx(
+        type_: &str,
+        amount_base: f64,
+        category: Option<&str>,
+        date_ms: i64,
+    ) -> TransactionForBaseline {
         TransactionForBaseline {
             type_: type_.to_string(),
             amount_base,

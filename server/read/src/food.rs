@@ -26,7 +26,11 @@ struct Prices<'a> {
 
 impl<'a> Prices<'a> {
     fn new(conn: &'a Connection, base: &'a str) -> Self {
-        Self { conn, base, months: HashMap::new() }
+        Self {
+            conn,
+            base,
+            months: HashMap::new(),
+        }
     }
 
     fn per_100g(&mut self, ingredient: &str, at: i64) -> rusqlite::Result<Option<f64>> {
@@ -34,7 +38,14 @@ impl<'a> Prices<'a> {
         if let Some(found) = self.months.get(&key) {
             return Ok(*found);
         }
-        let found = pricing::nearest_period_price(self.conn, ingredient, self.base, Period::Month, at, MEAL_COST_LOOKBACK_MONTHS)?;
+        let found = pricing::nearest_period_price(
+            self.conn,
+            ingredient,
+            self.base,
+            Period::Month,
+            at,
+            MEAL_COST_LOOKBACK_MONTHS,
+        )?;
         self.months.insert(key, found);
         Ok(found)
     }
@@ -50,27 +61,52 @@ struct Cost {
 }
 
 impl Cost {
-    const NONE: Cost = Cost { total: 0.0, priced: false, complete: true };
+    const NONE: Cost = Cost {
+        total: 0.0,
+        priced: false,
+        complete: true,
+    };
 
     fn add(self, other: Cost) -> Cost {
-        Cost { total: self.total + other.total, priced: self.priced || other.priced, complete: self.complete && other.complete }
+        Cost {
+            total: self.total + other.total,
+            priced: self.priced || other.priced,
+            complete: self.complete && other.complete,
+        }
     }
 
     fn json(self) -> (Value, bool) {
-        (if self.priced { json!(self.total) } else { Value::Null }, self.priced && self.complete)
+        (
+            if self.priced {
+                json!(self.total)
+            } else {
+                Value::Null
+            },
+            self.priced && self.complete,
+        )
     }
 }
 
 /// `amount` grams of a food eaten at `at`.
 fn food_cost(prices: &mut Prices, food_id: &str, amount: f64, at: i64) -> rusqlite::Result<Cost> {
     let Some(parts) = pricing::food_components(prices.conn, food_id)? else {
-        return Ok(Cost { complete: false, ..Cost::NONE });
+        return Ok(Cost {
+            complete: false,
+            ..Cost::NONE
+        });
     };
     let mut cost = Cost::NONE;
     for (ingredient, fraction) in parts {
         cost = cost.add(match prices.per_100g(&ingredient, at)? {
-            Some(price) => Cost { total: amount * fraction * price / 100.0, priced: true, complete: true },
-            None => Cost { complete: false, ..Cost::NONE },
+            Some(price) => Cost {
+                total: amount * fraction * price / 100.0,
+                priced: true,
+                complete: true,
+            },
+            None => Cost {
+                complete: false,
+                ..Cost::NONE
+            },
         });
     }
     Ok(cost)
@@ -80,9 +116,12 @@ fn food_cost(prices: &mut Prices, food_id: &str, amount: f64, at: i64) -> rusqli
 /// and the whole cost. A logged food is a recipe, or an ingredient the phone
 /// logged on its own (a food whose id is `i:` and the ingredient's).
 pub fn meals(conn: &Connection, base: &str) -> rusqlite::Result<Vec<Value>> {
-    let mut stmt = conn.prepare("SELECT id, name, eaten_at FROM meals WHERE deleted_at IS NULL ORDER BY eaten_at DESC")?;
-    let meals: Vec<(String, Option<String>, i64)> =
-        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+    let mut stmt = conn.prepare(
+        "SELECT id, name, eaten_at FROM meals WHERE deleted_at IS NULL ORDER BY eaten_at DESC",
+    )?;
+    let meals: Vec<(String, Option<String>, i64)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
     // The numbers were frozen when the meal was logged; the name is read live,
     // so a renamed food shows its new name.
     let mut foods_stmt = conn.prepare(
@@ -95,7 +134,18 @@ pub fn meals(conn: &Connection, base: &str) -> rusqlite::Result<Vec<Value>> {
     for (id, name, eaten_at) in meals {
         #[allow(clippy::type_complexity)]
         let rows: Vec<(String, String, Option<String>, f64, f64, f64, f64, f64)> = foods_stmt
-            .query_map([&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))?
+            .query_map([&id], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                ))
+            })?
             .collect::<rusqlite::Result<_>>()?;
         let mut total = Cost::NONE;
         let mut foods = Vec::with_capacity(rows.len());
@@ -147,15 +197,27 @@ pub fn recipes(conn: &Connection, base: &str, now: i64) -> rusqlite::Result<Vec<
         let mut raw = 0.0;
         if let Some(parts) = food["components"].as_array_mut() {
             for part in parts {
-                let ingredient_id = part["ingredientId"].as_str().unwrap_or_default().to_string();
+                let ingredient_id = part["ingredientId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
                 let amount = part["amount"].as_f64().unwrap_or(0.0);
                 raw += amount;
                 let per_100g: Option<(f64, f64, f64, f64)> = ingredient
-                    .query_row([&ingredient_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                    .query_row([&ingredient_id], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                    })
                     .ok();
                 let cost = match prices.per_100g(&ingredient_id, now)? {
-                    Some(price) => Cost { total: amount * price / 100.0, priced: true, complete: true },
-                    None => Cost { complete: false, ..Cost::NONE },
+                    Some(price) => Cost {
+                        total: amount * price / 100.0,
+                        priced: true,
+                        complete: true,
+                    },
+                    None => Cost {
+                        complete: false,
+                        ..Cost::NONE
+                    },
                 };
                 total = total.add(cost);
                 let (cost, _) = cost.json();
@@ -173,15 +235,27 @@ pub fn recipes(conn: &Connection, base: &str, now: i64) -> rusqlite::Result<Vec<
         }
         // The finished dish weighs what the scale said after cooking; a recipe
         // without that weight is its raw total.
-        let batch = food["cookedWeight"].as_f64().filter(|w| *w > 0.0).unwrap_or(raw);
-        let (last, times, grams): (Option<i64>, i64, f64) =
-            eaten.query_row(params![id, now - 30 * DAY_MS, now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let batch = food["cookedWeight"]
+            .as_f64()
+            .filter(|w| *w > 0.0)
+            .unwrap_or(raw);
+        let (last, times, grams): (Option<i64>, i64, f64) = eaten
+            .query_row(params![id, now - 30 * DAY_MS, now], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?;
         let (cost, complete) = total.json();
         if let Some(obj) = food.as_object_mut() {
             obj.insert("rawWeight".into(), json!(raw));
             obj.insert("batchWeight".into(), json!(batch));
             obj.insert("cost".into(), cost);
-            obj.insert("costPer100g".into(), if total.priced && batch > 0.0 { json!(total.total / batch * 100.0) } else { Value::Null });
+            obj.insert(
+                "costPer100g".into(),
+                if total.priced && batch > 0.0 {
+                    json!(total.total / batch * 100.0)
+                } else {
+                    Value::Null
+                },
+            );
             obj.insert("costComplete".into(), json!(complete));
             obj.insert("lastEaten".into(), json!(last));
             obj.insert("timesEaten30d".into(), json!(times));
@@ -194,9 +268,17 @@ pub fn recipes(conn: &Connection, base: &str, now: i64) -> rusqlite::Result<Vec<
 /// What each ingredient cost per 100 g in the `period` that holds `at`, in the
 /// base currency: what was paid over what was eaten, as the price comparison
 /// works it out. Ingredients with no such price are left out.
-pub fn period_prices(conn: &Connection, base: &str, period: Period, at: i64) -> rusqlite::Result<Vec<Value>> {
-    let mut stmt = conn.prepare("SELECT id FROM ingredients WHERE deleted_at IS NULL AND is_archived = 0")?;
-    let ids: Vec<String> = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+pub fn period_prices(
+    conn: &Connection,
+    base: &str,
+    period: Period,
+    at: i64,
+) -> rusqlite::Result<Vec<Value>> {
+    let mut stmt =
+        conn.prepare("SELECT id FROM ingredients WHERE deleted_at IS NULL AND is_archived = 0")?;
+    let ids: Vec<String> = stmt
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
     let mut out = Vec::new();
     for id in ids {
         if let Some(price) = pricing::price_per_100g_for_period(conn, &id, base, period, at)? {
@@ -207,7 +289,12 @@ pub fn period_prices(conn: &Connection, base: &str, period: Period, at: i64) -> 
 }
 
 /// Grams of an ingredient eaten from `since` until `until`, in every food it is in.
-pub fn grams_eaten(conn: &Connection, ingredient: &str, since: i64, until: i64) -> rusqlite::Result<f64> {
+pub fn grams_eaten(
+    conn: &Connection,
+    ingredient: &str,
+    since: i64,
+    until: i64,
+) -> rusqlite::Result<f64> {
     pricing::total_grams_eaten(conn, ingredient, since, until)
 }
 
@@ -235,7 +322,10 @@ mod tests {
             [JUNE],
         )
         .unwrap();
-        for (id, food, amount, at) in [("m1", "bowl", 300.0, JUNE), ("m2", "i:rice", 100.0, JUNE + DAY_MS)] {
+        for (id, food, amount, at) in [
+            ("m1", "bowl", 300.0, JUNE),
+            ("m2", "i:rice", 100.0, JUNE + DAY_MS),
+        ] {
             conn.execute(
                 "INSERT INTO meals (id, name, eaten_at, created_at, updated_at) VALUES (?1, '', ?2, 1, 1)",
                 params![id, at],
@@ -261,7 +351,9 @@ mod tests {
         let rice = &meals[0];
         assert_eq!(rice["foods"][0]["kind"], "ingredient");
         assert_eq!(rice["foods"][0]["itemId"], "rice");
-        let price = pricing::price_per_100g_for_period(&conn, "rice", "EUR", Period::Month, JUNE).unwrap().unwrap();
+        let price = pricing::price_per_100g_for_period(&conn, "rice", "EUR", Period::Month, JUNE)
+            .unwrap()
+            .unwrap();
         assert!((rice["cost"].as_f64().unwrap() - price).abs() < 1e-9);
         assert_eq!(rice["costComplete"], true);
         // The bowl: the rice in it is priced, the salt is not.
@@ -270,7 +362,9 @@ mod tests {
         assert!((bowl["cost"].as_f64().unwrap() - price).abs() < 1e-9);
         assert_eq!(bowl["costComplete"], false);
         // The same numbers as the estimate the rest of the app uses.
-        let estimate = pricing::meal_cost_estimate(&conn, "m1", "EUR").unwrap().unwrap();
+        let estimate = pricing::meal_cost_estimate(&conn, "m1", "EUR")
+            .unwrap()
+            .unwrap();
         assert!((estimate.total_base - bowl["cost"].as_f64().unwrap()).abs() < 1e-9);
     }
 
@@ -281,9 +375,15 @@ mod tests {
         seed(&conn);
         let now = JUNE + 2 * DAY_MS;
         let recipes = recipes(&conn, "EUR", now).unwrap();
-        assert_eq!(recipes.len(), 1, "an ingredient logged alone is not a recipe");
+        assert_eq!(
+            recipes.len(),
+            1,
+            "an ingredient logged alone is not a recipe"
+        );
         let bowl = &recipes[0];
-        let price = pricing::price_per_100g_for_period(&conn, "rice", "EUR", Period::Month, JUNE).unwrap().unwrap();
+        let price = pricing::price_per_100g_for_period(&conn, "rice", "EUR", Period::Month, JUNE)
+            .unwrap()
+            .unwrap();
         assert!((bowl["cost"].as_f64().unwrap() - price).abs() < 1e-9);
         assert!((bowl["costPer100g"].as_f64().unwrap() - price / 3.0).abs() < 1e-9);
         assert_eq!(bowl["costComplete"], false);

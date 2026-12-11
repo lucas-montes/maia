@@ -1,8 +1,8 @@
 use axum::{
+    Json,
     extract::{Query, State},
     http::StatusCode,
     response::IntoResponse,
-    Json,
 };
 use serde::{Deserialize, Serialize};
 
@@ -31,7 +31,10 @@ struct LookupResponse {
 }
 
 fn bad_request(msg: &str) -> (StatusCode, Json<serde_json::Value>) {
-    (StatusCode::BAD_REQUEST, Json(serde_json::json!({"message": msg})))
+    (
+        StatusCode::BAD_REQUEST,
+        Json(serde_json::json!({"message": msg})),
+    )
 }
 
 fn upstream_error() -> (StatusCode, Json<serde_json::Value>) {
@@ -82,14 +85,39 @@ fn find_local(conn: &rusqlite::Connection, barcode: &str) -> Option<serde_json::
             "SELECT id, name, calories_per100g, protein_per100g, carbs_per100g, fat_per100g, sodium_per100g, fiber_per100g, sugar_per100g, is_archived, brand, barcode, created_at, updated_at FROM ingredients WHERE barcode = ?1 AND deleted_at IS NULL LIMIT 1",
         )
         .ok()?;
-    let row: rusqlite::Result<(String, String, f64, f64, f64, f64, Option<f64>, Option<f64>, Option<f64>, i64, Option<String>, Option<String>, i64, i64)> =
-        stmt.query_row([barcode], |r| {
-            Ok((
-                r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?,
-                r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?,
-                r.get(11)?, r.get(12)?, r.get(13)?,
-            ))
-        });
+    let row: rusqlite::Result<(
+        String,
+        String,
+        f64,
+        f64,
+        f64,
+        f64,
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+        i64,
+        Option<String>,
+        Option<String>,
+        i64,
+        i64,
+    )> = stmt.query_row([barcode], |r| {
+        Ok((
+            r.get(0)?,
+            r.get(1)?,
+            r.get(2)?,
+            r.get(3)?,
+            r.get(4)?,
+            r.get(5)?,
+            r.get(6)?,
+            r.get(7)?,
+            r.get(8)?,
+            r.get(9)?,
+            r.get(10)?,
+            r.get(11)?,
+            r.get(12)?,
+            r.get(13)?,
+        ))
+    });
     row.ok().map(
         |(id, name, cal, prot, carb, fat, sod, fiber, sugar, arch, brand, bc, ca, ua)| {
             read_ingredient_row(
@@ -113,13 +141,16 @@ pub async fn lookup_ingredient(
         if let Some(item) = find_local(&conn, &barcode) {
             return (
                 StatusCode::OK,
-                Json(serde_json::to_value(LookupResponse {
-                    source: "local",
-                    barcode: barcode.clone(),
-                    openfood_url,
-                    ingredient: Some(item),
-                    draft: None,
-                }).unwrap()),
+                Json(
+                    serde_json::to_value(LookupResponse {
+                        source: "local",
+                        barcode: barcode.clone(),
+                        openfood_url,
+                        ingredient: Some(item),
+                        draft: None,
+                    })
+                    .unwrap(),
+                ),
             )
                 .into_response();
         }

@@ -61,7 +61,8 @@ impl SourceId {
         let mut found: Option<Self> = None;
         for width in (1..=tokens.len()).rev() {
             for window in tokens.windows(width) {
-                let source = Self::parse(&window.join("_")).or_else(|| Self::parse(&window.join("-")));
+                let source =
+                    Self::parse(&window.join("_")).or_else(|| Self::parse(&window.join("-")));
                 let Some(source) = source else { continue };
                 match found {
                     // Two different sources in one name: not a guess worth

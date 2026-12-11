@@ -80,7 +80,11 @@ pub fn new_signature_map() -> SignatureMap {
 /// recorded for them), exports notes whose file is missing or stale, adopts
 /// files with no recognized id as new notes, and deletes the file for any
 /// note that is tombstoned in the DB.
-pub fn reconcile(conn: &Connection, notes_dir: &Path, signatures: &SignatureMap) -> anyhow::Result<()> {
+pub fn reconcile(
+    conn: &Connection,
+    notes_dir: &Path,
+    signatures: &SignatureMap,
+) -> anyhow::Result<()> {
     std::fs::create_dir_all(notes_dir)?;
     let scanned = scan_dir(notes_dir)?;
     let mut by_id: HashMap<String, ScannedFile> = HashMap::new();
@@ -109,7 +113,8 @@ pub fn reconcile(conn: &Connection, notes_dir: &Path, signatures: &SignatureMap)
         }
         match by_id.remove(&note.id) {
             Some(file) => {
-                let changed = file.mtime_ms > note.updated_at || hash_differs(signatures, &note.id, &file.path);
+                let changed = file.mtime_ms > note.updated_at
+                    || hash_differs(signatures, &note.id, &file.path);
                 if changed {
                     import_file(conn, &note.id, &file)?;
                     if let Some(refreshed) = load_note(conn, &note.id)? {
@@ -282,8 +287,8 @@ fn load_note(conn: &Connection, id: &str) -> anyhow::Result<Option<NoteRecord>> 
             },
         )
         .optional()?;
-    Ok(row.map(
-        |(id, title, body, created_at, updated_at, deleted_at)| {
+    Ok(
+        row.map(|(id, title, body, created_at, updated_at, deleted_at)| {
             let tags = load_note_tags(conn, &id);
             NoteRecord {
                 id,
@@ -294,8 +299,8 @@ fn load_note(conn: &Connection, id: &str) -> anyhow::Result<Option<NoteRecord>> 
                 updated_at,
                 deleted_at,
             }
-        },
-    ))
+        }),
+    )
 }
 
 /// Updates an existing note's title/body/tags from a changed file, bumping
@@ -348,7 +353,12 @@ fn non_empty_title(title: &str) -> &str {
 /// Replaces a note's tag links wholesale from a list of names — the same
 /// full-state semantics `push_notes` uses, since the file is the complete set
 /// of tags for that note, not a diff.
-fn upsert_tags(conn: &Connection, note_id: &str, tag_names: &[String], now: i64) -> anyhow::Result<()> {
+fn upsert_tags(
+    conn: &Connection,
+    note_id: &str,
+    tag_names: &[String],
+    now: i64,
+) -> anyhow::Result<()> {
     conn.execute(
         "DELETE FROM note_tags WHERE note_id = ?1",
         rusqlite::params![note_id],
@@ -639,7 +649,14 @@ mod tests {
         }
     }
 
-    fn insert_note(conn: &Connection, id: &str, title: &str, body: &str, created_at: i64, updated_at: i64) {
+    fn insert_note(
+        conn: &Connection,
+        id: &str,
+        title: &str,
+        body: &str,
+        created_at: i64,
+        updated_at: i64,
+    ) {
         conn.execute(
             "INSERT INTO notes (id, title, body, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
             rusqlite::params![id, title, body, created_at, updated_at],
@@ -670,12 +687,31 @@ mod tests {
         let pool = crate::db::init_memory().unwrap();
         let conn = pool.get().unwrap();
         let signatures = new_signature_map();
-        insert_note(&conn, "11111111-1111-1111-1111-111111111111", "Hello, World!", "first line\nsecond line\n", 1_000, 2_000);
-        upsert_tags(&conn, "11111111-1111-1111-1111-111111111111", &["work".to_string(), "idea".to_string()], 2_000).unwrap();
+        insert_note(
+            &conn,
+            "11111111-1111-1111-1111-111111111111",
+            "Hello, World!",
+            "first line\nsecond line\n",
+            1_000,
+            2_000,
+        );
+        upsert_tags(
+            &conn,
+            "11111111-1111-1111-1111-111111111111",
+            &["work".to_string(), "idea".to_string()],
+            2_000,
+        )
+        .unwrap();
 
         reconcile(&conn, &tmp.0, &signatures).unwrap();
         let path = one_md_file(&tmp.0);
-        assert!(path.file_name().unwrap().to_str().unwrap().contains("hello-world"));
+        assert!(
+            path.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .contains("hello-world")
+        );
         let first_pass = std::fs::read_to_string(&path).unwrap();
 
         // Re-running reconcile with nothing changed must not touch the file:
@@ -685,7 +721,10 @@ mod tests {
         assert_eq!(first_pass, second_pass);
 
         let parsed = parse_markdown(&first_pass);
-        assert_eq!(parsed.id, Some("11111111-1111-1111-1111-111111111111".to_string()));
+        assert_eq!(
+            parsed.id,
+            Some("11111111-1111-1111-1111-111111111111".to_string())
+        );
         assert_eq!(parsed.title, "Hello, World!");
         assert_eq!(parsed.body, "first line\nsecond line\n");
         let mut tags = parsed.tags.clone();
@@ -702,7 +741,14 @@ mod tests {
         let tmp = TempDir::new("fresh-map");
         let pool = crate::db::init_memory().unwrap();
         let conn = pool.get().unwrap();
-        insert_note(&conn, "55555555-5555-5555-5555-555555555555", "Stable Title", "stable body\n", 1_000, 1_000);
+        insert_note(
+            &conn,
+            "55555555-5555-5555-5555-555555555555",
+            "Stable Title",
+            "stable body\n",
+            1_000,
+            1_000,
+        );
 
         reconcile(&conn, &tmp.0, &new_signature_map()).unwrap();
         let (title, body, updated_at): (String, String, i64) = conn
@@ -714,7 +760,10 @@ mod tests {
             .unwrap();
         assert_eq!(title, "Stable Title");
         assert_eq!(body, "stable body\n");
-        assert_eq!(updated_at, 1_000, "an unrelated restart must not bump updated_at");
+        assert_eq!(
+            updated_at, 1_000,
+            "an unrelated restart must not bump updated_at"
+        );
     }
 
     #[test]
@@ -724,7 +773,10 @@ mod tests {
         assert_eq!(parsed.id, Some("abc-123".to_string()));
         assert_eq!(parsed.title, "Colon: still works");
         assert_eq!(parsed.created_at, Some(500));
-        assert_eq!(parsed.tags, vec!["one".to_string(), "two, with comma".to_string()]);
+        assert_eq!(
+            parsed.tags,
+            vec!["one".to_string(), "two, with comma".to_string()]
+        );
         assert_eq!(parsed.body, "body text\n");
     }
 
@@ -742,10 +794,14 @@ mod tests {
 
         reconcile(&conn, &tmp.0, &new_signature_map()).unwrap();
 
-        let count: i64 = conn.query_row("SELECT count(*) FROM notes", [], |r| r.get(0)).unwrap();
+        let count: i64 = conn
+            .query_row("SELECT count(*) FROM notes", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(count, 1);
         let (id, title, body): (String, String, String) = conn
-            .query_row("SELECT id, title, body FROM notes", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .query_row("SELECT id, title, body FROM notes", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
             .unwrap();
         assert_eq!(title, "From the editor");
         assert_eq!(body, "written outside the app\n");
@@ -763,7 +819,14 @@ mod tests {
         let pool = crate::db::init_memory().unwrap();
         let conn = pool.get().unwrap();
         let signatures = new_signature_map();
-        insert_note(&conn, "22222222-2222-2222-2222-222222222222", "Gone Soon", "body\n", 1_000, 1_000);
+        insert_note(
+            &conn,
+            "22222222-2222-2222-2222-222222222222",
+            "Gone Soon",
+            "body\n",
+            1_000,
+            1_000,
+        );
         reconcile(&conn, &tmp.0, &signatures).unwrap();
         assert_eq!(std::fs::read_dir(&tmp.0).unwrap().count(), 1);
 
@@ -773,8 +836,18 @@ mod tests {
         )
         .unwrap();
         reconcile(&conn, &tmp.0, &signatures).unwrap();
-        assert_eq!(std::fs::read_dir(&tmp.0).unwrap().count(), 0, "tombstoned note's file must not be recreated");
-        assert!(signatures.lock().unwrap().get("22222222-2222-2222-2222-222222222222").is_none());
+        assert_eq!(
+            std::fs::read_dir(&tmp.0).unwrap().count(),
+            0,
+            "tombstoned note's file must not be recreated"
+        );
+        assert!(
+            signatures
+                .lock()
+                .unwrap()
+                .get("22222222-2222-2222-2222-222222222222")
+                .is_none()
+        );
     }
 
     #[test]
@@ -786,12 +859,32 @@ mod tests {
             [],
         )
         .unwrap();
-        insert_note(&conn, "33333333-3333-3333-3333-333333333333", "Note", "body\n", 100, 100);
+        insert_note(
+            &conn,
+            "33333333-3333-3333-3333-333333333333",
+            "Note",
+            "body\n",
+            100,
+            100,
+        );
 
-        upsert_tags(&conn, "33333333-3333-3333-3333-333333333333", &["work".to_string()], 200).unwrap();
+        upsert_tags(
+            &conn,
+            "33333333-3333-3333-3333-333333333333",
+            &["work".to_string()],
+            200,
+        )
+        .unwrap();
 
-        let tag_count: i64 = conn.query_row("SELECT count(*) FROM tags WHERE name = 'work'", [], |r| r.get(0)).unwrap();
-        assert_eq!(tag_count, 1, "must not create a duplicate tag for an existing name");
+        let tag_count: i64 = conn
+            .query_row("SELECT count(*) FROM tags WHERE name = 'work'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(
+            tag_count, 1,
+            "must not create a duplicate tag for an existing name"
+        );
         let linked_id: String = conn
             .query_row("SELECT tag_id FROM note_tags WHERE note_id = '33333333-3333-3333-3333-333333333333'", [], |r| r.get(0))
             .unwrap();
@@ -804,7 +897,14 @@ mod tests {
         let pool = crate::db::init_memory().unwrap();
         let conn = pool.get().unwrap();
         let signatures = new_signature_map();
-        insert_note(&conn, "44444444-4444-4444-4444-444444444444", "Original Title", "body\n", 1_000, 1_000);
+        insert_note(
+            &conn,
+            "44444444-4444-4444-4444-444444444444",
+            "Original Title",
+            "body\n",
+            1_000,
+            1_000,
+        );
         reconcile(&conn, &tmp.0, &signatures).unwrap();
         let old_path = one_md_file(&tmp.0);
 
@@ -818,8 +918,23 @@ mod tests {
         let new_path = one_md_file(&tmp.0);
         assert_ne!(old_path, new_path);
         assert!(!old_path.exists());
-        assert!(new_path.file_name().unwrap().to_str().unwrap().contains("renamed-title"));
-        assert_eq!(signatures.lock().unwrap().get("44444444-4444-4444-4444-444444444444").unwrap().path, new_path);
+        assert!(
+            new_path
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .contains("renamed-title")
+        );
+        assert_eq!(
+            signatures
+                .lock()
+                .unwrap()
+                .get("44444444-4444-4444-4444-444444444444")
+                .unwrap()
+                .path,
+            new_path
+        );
     }
 
     /// A pure filesystem rename (same bytes, new path — e.g. the user
@@ -832,7 +947,14 @@ mod tests {
         let pool = crate::db::init_memory().unwrap();
         let conn = pool.get().unwrap();
         let signatures = new_signature_map();
-        insert_note(&conn, "66666666-6666-6666-6666-666666666666", "Keep Me", "same body\n", 1_000, 1_000);
+        insert_note(
+            &conn,
+            "66666666-6666-6666-6666-666666666666",
+            "Keep Me",
+            "same body\n",
+            1_000,
+            1_000,
+        );
         reconcile(&conn, &tmp.0, &signatures).unwrap();
         let exported_path = one_md_file(&tmp.0);
 
@@ -845,7 +967,9 @@ mod tests {
 
         reconcile(&conn, &tmp.0, &signatures).unwrap();
 
-        let count: i64 = conn.query_row("SELECT count(*) FROM notes", [], |r| r.get(0)).unwrap();
+        let count: i64 = conn
+            .query_row("SELECT count(*) FROM notes", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(count, 1, "a rename must not create a second note");
         let (title, updated_at): (String, i64) = conn
             .query_row(
@@ -855,6 +979,9 @@ mod tests {
             )
             .unwrap();
         assert_eq!(title, "Keep Me");
-        assert_eq!(updated_at, 1_000, "unchanged content must not bump updated_at");
+        assert_eq!(
+            updated_at, 1_000,
+            "unchanged content must not bump updated_at"
+        );
     }
 }

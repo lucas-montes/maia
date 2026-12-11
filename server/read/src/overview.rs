@@ -105,13 +105,19 @@ pub fn overview<Tz: TimeZone>(conn: &Connection, now: &DateTime<Tz>) -> rusqlite
 }
 
 fn day_of<Tz: TimeZone>(tz: &Tz, epoch_ms: i64) -> NaiveDate {
-    DateTime::from_timestamp_millis(epoch_ms).unwrap_or_default().with_timezone(tz).date_naive()
+    DateTime::from_timestamp_millis(epoch_ms)
+        .unwrap_or_default()
+        .with_timezone(tz)
+        .date_naive()
 }
 
 /// When `day` starts. Where the clocks skip midnight, the first hour there is.
 fn start_of<Tz: TimeZone>(tz: &Tz, day: NaiveDate) -> i64 {
     (0..24)
-        .filter_map(|h| tz.from_local_datetime(&day.and_hms_opt(h, 0, 0)?).earliest())
+        .filter_map(|h| {
+            tz.from_local_datetime(&day.and_hms_opt(h, 0, 0)?)
+                .earliest()
+        })
         .map(|t| t.timestamp_millis())
         .next()
         .unwrap_or_default()
@@ -145,17 +151,32 @@ fn food<Tz: TimeZone>(conn: &Connection, now: &DateTime<Tz>) -> rusqlite::Result
     let days: Vec<FoodDay> = first
         .iter_days()
         .take(FOOD_DAYS as usize)
-        .map(|day| FoodDay { day, total: by_day.get(&day).cloned() })
+        .map(|day| FoodDay {
+            day,
+            total: by_day.get(&day).cloned(),
+        })
         .collect();
-    let logged: Vec<&Nutrients> = days.iter().rev().take(AVERAGE_DAYS).filter_map(|d| d.total.as_ref()).collect();
-    let mean = |pick: fn(&Nutrients) -> f64| logged.iter().map(|n| pick(n)).sum::<f64>() / logged.len() as f64;
+    let logged: Vec<&Nutrients> = days
+        .iter()
+        .rev()
+        .take(AVERAGE_DAYS)
+        .filter_map(|d| d.total.as_ref())
+        .collect();
+    let mean = |pick: fn(&Nutrients) -> f64| {
+        logged.iter().map(|n| pick(n)).sum::<f64>() / logged.len() as f64
+    };
     let average = (!logged.is_empty()).then(|| Nutrients {
         calories: mean(|n| n.calories),
         protein: mean(|n| n.protein),
         carbs: mean(|n| n.carbs),
         fat: mean(|n| n.fat),
     });
-    Ok(Food { average, average_days: logged.len(), today: by_day.get(&today).cloned(), days })
+    Ok(Food {
+        average,
+        average_days: logged.len(),
+        today: by_day.get(&today).cloned(),
+        days,
+    })
 }
 
 // ---- Training ----
@@ -204,14 +225,19 @@ pub(crate) fn energy(w: &Workout, weight_kg: Option<f64>) -> (f64, bool) {
     let sets: u32 = strength.iter().map(|b| b.sets).sum();
     for b in &strength {
         match b.met {
-            Some(met) if left > 0.0 => kcal += met * kg * (left * f64::from(b.sets) / f64::from(sets)) / 60.0,
+            Some(met) if left > 0.0 => {
+                kcal += met * kg * (left * f64::from(b.sets) / f64::from(sets)) / 60.0
+            }
             _ => partial = true,
         }
     }
     (kcal, partial)
 }
 
-fn training<Tz: TimeZone>(conn: &Connection, now: &DateTime<Tz>) -> rusqlite::Result<Vec<TrainingWeek>> {
+fn training<Tz: TimeZone>(
+    conn: &Connection,
+    now: &DateTime<Tz>,
+) -> rusqlite::Result<Vec<TrainingWeek>> {
     let tz = now.timezone();
     let this_week = monday(now.date_naive());
     let first = this_week - Days::new(7 * (TRAINING_WEEKS - 1));
@@ -220,11 +246,24 @@ fn training<Tz: TimeZone>(conn: &Connection, now: &DateTime<Tz>) -> rusqlite::Re
 
     let mut weeks: BTreeMap<NaiveDate, TrainingWeek> = (0..TRAINING_WEEKS)
         .map(|i| first + Days::new(7 * i))
-        .map(|week| (week, TrainingWeek { week, workouts: 0, volume_kg: 0.0, kcal: 0.0, not_estimated: 0 }))
+        .map(|week| {
+            (
+                week,
+                TrainingWeek {
+                    week,
+                    workouts: 0,
+                    volume_kg: 0.0,
+                    kcal: 0.0,
+                    not_estimated: 0,
+                },
+            )
+        })
         .collect();
     for w in workouts.values() {
         // A workout dated after this week has no place here yet.
-        let Some(week) = weeks.get_mut(&monday(day_of(&tz, w.date))) else { continue };
+        let Some(week) = weeks.get_mut(&monday(day_of(&tz, w.date))) else {
+            continue;
+        };
         let (kcal, partial) = energy(w, weight_kg);
         week.workouts += 1;
         week.volume_kg += w.volume_kg;
@@ -245,8 +284,16 @@ pub(crate) fn latest_weight(conn: &Connection) -> Option<f64> {
 }
 
 /// The completed sets of every workout from `since` on, or of one, by workout.
-pub(crate) fn done_workouts(conn: &Connection, since: i64, only: Option<&str>) -> rusqlite::Result<HashMap<String, Workout>> {
-    let met = if column_exists(conn, "exercises", "met") { "e.met" } else { "NULL" };
+pub(crate) fn done_workouts(
+    conn: &Connection,
+    since: i64,
+    only: Option<&str>,
+) -> rusqlite::Result<HashMap<String, Workout>> {
+    let met = if column_exists(conn, "exercises", "met") {
+        "e.met"
+    } else {
+        "NULL"
+    };
     let mut stmt = conn.prepare(&format!(
         "SELECT w.id, w.date, w.started_at, w.completed_at, e.exercise_type, {met}, COUNT(*), \
                 COALESCE(SUM(s.actual_duration_minutes), 0), \
@@ -267,7 +314,9 @@ pub(crate) fn done_workouts(conn: &Connection, since: i64, only: Option<&str>) -
         let w = workouts.entry(r.get(0)?).or_default();
         w.date = r.get(1)?;
         let (started, completed): (Option<i64>, Option<i64>) = (r.get(2)?, r.get(3)?);
-        w.elapsed_minutes = started.zip(completed).map(|(a, b)| (b - a) as f64 / 60_000.0);
+        w.elapsed_minutes = started
+            .zip(completed)
+            .map(|(a, b)| (b - a) as f64 / 60_000.0);
         let minutes: f64 = r.get(7)?;
         w.volume_kg += r.get::<_, f64>(8)?;
         w.meters += r.get::<_, f64>(9)?;
@@ -309,8 +358,12 @@ fn spending<Tz: TimeZone>(conn: &Connection, now: &DateTime<Tz>) -> rusqlite::Re
         let amount: f64 = r.get(2)?;
         *by_day.entry(day).or_default() += amount;
         if day >= month {
-            let category = r.get::<_, Option<String>>(1)?.filter(|c| !c.trim().is_empty());
-            *by_category.entry(category.unwrap_or_else(|| "Uncategorized".into())).or_default() += amount;
+            let category = r
+                .get::<_, Option<String>>(1)?
+                .filter(|c| !c.trim().is_empty());
+            *by_category
+                .entry(category.unwrap_or_else(|| "Uncategorized".into()))
+                .or_default() += amount;
         }
     }
     let added_up = |from: NaiveDate, until: NaiveDate| -> Vec<f64> {
@@ -322,9 +375,15 @@ fn spending<Tz: TimeZone>(conn: &Connection, now: &DateTime<Tz>) -> rusqlite::Re
             })
             .collect()
     };
-    let mut categories: Vec<CategoryTotal> =
-        by_category.into_iter().map(|(category, total)| CategoryTotal { category, total }).collect();
-    categories.sort_by(|a, b| b.total.total_cmp(&a.total).then_with(|| a.category.cmp(&b.category)));
+    let mut categories: Vec<CategoryTotal> = by_category
+        .into_iter()
+        .map(|(category, total)| CategoryTotal { category, total })
+        .collect();
+    categories.sort_by(|a, b| {
+        b.total
+            .total_cmp(&a.total)
+            .then_with(|| a.category.cmp(&b.category))
+    });
     categories.truncate(TOP_CATEGORIES);
     Ok(Spending {
         current: added_up(month, end),
@@ -338,7 +397,10 @@ fn spending<Tz: TimeZone>(conn: &Connection, now: &DateTime<Tz>) -> rusqlite::Re
 
 /// Unfinished tasks of earlier days that are meant to be carried over. Events
 /// and repeating tasks are not: their day is over.
-fn overdue<Tz: TimeZone>(conn: &Connection, now: &DateTime<Tz>) -> rusqlite::Result<Vec<OverdueTask>> {
+fn overdue<Tz: TimeZone>(
+    conn: &Connection,
+    now: &DateTime<Tz>,
+) -> rusqlite::Result<Vec<OverdueTask>> {
     let tz = now.timezone();
     let mut stmt = conn.prepare(
         "SELECT id, title, COALESCE(due_date, date) AS day FROM tasks \
@@ -347,7 +409,11 @@ fn overdue<Tz: TimeZone>(conn: &Connection, now: &DateTime<Tz>) -> rusqlite::Res
          ORDER BY day, title",
     )?;
     let rows = stmt.query_map([start_of(&tz, now.date_naive())], |r| {
-        Ok(OverdueTask { id: r.get(0)?, title: r.get(1)?, day: day_of(&tz, r.get(2)?) })
+        Ok(OverdueTask {
+            id: r.get(0)?,
+            title: r.get(1)?,
+            day: day_of(&tz, r.get(2)?),
+        })
     })?;
     rows.collect()
 }
@@ -363,7 +429,10 @@ mod tests {
     }
 
     fn at(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<FixedOffset> {
-        FixedOffset::east_opt(7200).unwrap().with_ymd_and_hms(y, m, d, h, min, 0).unwrap()
+        FixedOffset::east_opt(7200)
+            .unwrap()
+            .with_ymd_and_hms(y, m, d, h, min, 0)
+            .unwrap()
     }
 
     fn day(y: i32, m: u32, d: u32) -> NaiveDate {
@@ -385,10 +454,22 @@ mod tests {
     fn an_empty_database_still_has_its_days_weeks_and_months() {
         seeded("", |conn| {
             let o = overview(conn, &now()).unwrap();
-            assert_eq!((o.food.days.len(), o.food.average, o.food.today), (14, None, None));
-            assert_eq!((o.food.days[0].day, o.food.days[13].day), (day(2026, 11, 25), day(2026, 12, 8)));
-            assert_eq!((o.training.len(), o.training[11].week), (12, day(2026, 12, 7)));
-            assert_eq!((o.spending.current.len(), o.spending.previous.len()), (9, 30));
+            assert_eq!(
+                (o.food.days.len(), o.food.average, o.food.today),
+                (14, None, None)
+            );
+            assert_eq!(
+                (o.food.days[0].day, o.food.days[13].day),
+                (day(2026, 11, 25), day(2026, 12, 8))
+            );
+            assert_eq!(
+                (o.training.len(), o.training[11].week),
+                (12, day(2026, 12, 7))
+            );
+            assert_eq!(
+                (o.spending.current.len(), o.spending.previous.len()),
+                (9, 30)
+            );
             assert!(o.overdue.is_empty());
         });
     }
@@ -403,7 +484,8 @@ mod tests {
             )
         };
         let sql = [
-            "INSERT INTO foods (id, name, created_at, updated_at) VALUES ('f', 'Food', 1, 1);".to_string(),
+            "INSERT INTO foods (id, name, created_at, updated_at) VALUES ('f', 'Food', 1, 1);"
+                .to_string(),
             // 00:30 on the 8th here is still the 7th in UTC.
             meal("a", at(2026, 12, 8, 0, 30), 1000),
             meal("b", at(2026, 12, 8, 20, 0), 1200),
@@ -416,42 +498,89 @@ mod tests {
         ];
         seeded(&sql.concat(), |conn| {
             let f = food(conn, &now()).unwrap();
-            let kcal: Vec<Option<f64>> = f.days.iter().rev().take(4).map(|d| d.total.as_ref().map(|n| n.calories)).collect();
+            let kcal: Vec<Option<f64>> = f
+                .days
+                .iter()
+                .rev()
+                .take(4)
+                .map(|d| d.total.as_ref().map(|n| n.calories))
+                .collect();
             assert_eq!(kcal, [Some(2200.0), None, None, Some(1800.0)]);
             assert_eq!(f.days[0].total, None);
             assert_eq!(f.today.unwrap().calories, 400.0);
             assert_eq!(f.average_days, 2);
-            assert_eq!(f.average.unwrap(), Nutrients { calories: 2000.0, protein: 15.0, carbs: 30.0, fat: 7.5 });
+            assert_eq!(
+                f.average.unwrap(),
+                Nutrients {
+                    calories: 2000.0,
+                    protein: 15.0,
+                    carbs: 30.0,
+                    fat: 7.5
+                }
+            );
         });
     }
 
     // The phone's own cases, in mobile/test/workout_energy_test.dart.
 
     fn cardio(met: Option<f64>, minutes: f64) -> Block {
-        Block { cardio: true, met, sets: 1, minutes }
+        Block {
+            cardio: true,
+            met,
+            sets: 1,
+            minutes,
+        }
     }
 
     fn strength(met: f64, sets: u32) -> Block {
-        Block { cardio: false, met: Some(met), sets, minutes: 0.0 }
+        Block {
+            cardio: false,
+            met: Some(met),
+            sets,
+            minutes: 0.0,
+        }
     }
 
     fn estimate(elapsed_minutes: Option<f64>, blocks: Vec<Block>, kg: Option<f64>) -> (f64, bool) {
-        let (kcal, partial) = energy(&Workout { elapsed_minutes, blocks, ..Default::default() }, kg);
+        let (kcal, partial) = energy(
+            &Workout {
+                elapsed_minutes,
+                blocks,
+                ..Default::default()
+            },
+            kg,
+        );
         ((kcal * 100.0).round() / 100.0, partial)
     }
 
     #[test]
     fn energy_matches_the_phone() {
         // Cardio uses its own duration.
-        assert_eq!(estimate(None, vec![cardio(Some(7.0), 45.0)], Some(70.0)), (367.5, false));
+        assert_eq!(
+            estimate(None, vec![cardio(Some(7.0), 45.0)], Some(70.0)),
+            (367.5, false)
+        );
         // Strength splits the remaining time by completed sets.
         let blocks = vec![cardio(Some(8.0), 20.0), strength(3.5, 3), strength(3.8, 1)];
         assert_eq!(estimate(Some(60.0), blocks, Some(80.0)), (404.0, false));
         // An unrated exercise keeps its time and is reported.
-        assert_eq!(estimate(Some(60.0), vec![cardio(None, 30.0), strength(3.5, 1)], Some(70.0)), (122.5, true));
+        assert_eq!(
+            estimate(
+                Some(60.0),
+                vec![cardio(None, 30.0), strength(3.5, 1)],
+                Some(70.0)
+            ),
+            (122.5, true)
+        );
         // Strength in an untimed workout, and no body weight.
-        assert_eq!(estimate(None, vec![strength(3.5, 1)], Some(70.0)), (0.0, true));
-        assert_eq!(estimate(None, vec![cardio(Some(7.0), 45.0)], None), (0.0, true));
+        assert_eq!(
+            estimate(None, vec![strength(3.5, 1)], Some(70.0)),
+            (0.0, true)
+        );
+        assert_eq!(
+            estimate(None, vec![cardio(Some(7.0), 45.0)], None),
+            (0.0, true)
+        );
     }
 
     #[test]
@@ -479,7 +608,13 @@ mod tests {
         ];
         seeded(&sql.concat(), |conn| {
             let weeks = training(conn, &now()).unwrap();
-            let expected = |week, workouts, volume_kg, kcal| TrainingWeek { week, workouts, volume_kg, kcal, not_estimated: 0 };
+            let expected = |week, workouts, volume_kg, kcal| TrainingWeek {
+                week,
+                workouts,
+                volume_kg,
+                kcal,
+                not_estimated: 0,
+            };
             assert_eq!(weeks[11], expected(day(2026, 12, 7), 1, 720.0, 320.0));
             assert_eq!(weeks[10], expected(day(2026, 11, 30), 0, 0.0, 0.0));
             assert_eq!(weeks[9], expected(day(2026, 11, 23), 1, 250.0, 320.0));
@@ -510,17 +645,46 @@ mod tests {
         seeded(&sql.concat(), |conn| {
             let s = spending(conn, &now()).unwrap();
             assert_eq!(s.month, day(2026, 12, 1));
-            assert_eq!(s.current, [800.0, 800.0, 835.0, 835.0, 835.0, 835.0, 835.0, 835.0, 855.0]);
+            assert_eq!(
+                s.current,
+                [
+                    800.0, 800.0, 835.0, 835.0, 835.0, 835.0, 835.0, 835.0, 855.0
+                ]
+            );
             assert_eq!((s.previous[28], s.previous[29]), (0.0, 100.0));
-            let top: Vec<(&str, f64)> = s.categories.iter().map(|c| (c.category.as_str(), c.total)).collect();
-            assert_eq!(top, [("Housing", 800.0), ("Groceries", 50.0), ("Uncategorized", 5.0)]);
+            let top: Vec<(&str, f64)> = s
+                .categories
+                .iter()
+                .map(|c| (c.category.as_str(), c.total))
+                .collect();
+            assert_eq!(
+                top,
+                [
+                    ("Housing", 800.0),
+                    ("Groceries", 50.0),
+                    ("Uncategorized", 5.0)
+                ]
+            );
 
             // Before December's statement is in, November is the one to show.
-            conn.execute("DELETE FROM transactions WHERE date >= ?1", [ms(at(2026, 12, 1, 0, 0))]).unwrap();
+            conn.execute(
+                "DELETE FROM transactions WHERE date >= ?1",
+                [ms(at(2026, 12, 1, 0, 0))],
+            )
+            .unwrap();
             let s = spending(conn, &now()).unwrap();
-            assert_eq!((s.month, s.current.len(), s.previous.len()), (day(2026, 11, 1), 30, 31));
+            assert_eq!(
+                (s.month, s.current.len(), s.previous.len()),
+                (day(2026, 11, 1), 30, 31)
+            );
             assert_eq!((s.current[29], s.previous[30]), (100.0, 999.0));
-            assert_eq!(s.categories, [CategoryTotal { category: "Groceries".into(), total: 100.0 }]);
+            assert_eq!(
+                s.categories,
+                [CategoryTotal {
+                    category: "Groceries".into(),
+                    total: 100.0
+                }]
+            );
         });
     }
 
@@ -539,7 +703,14 @@ mod tests {
                 ('repeating', {monday}, 'x', 0, 0, 1, 0, NULL, '{{}}', 1);"
         );
         seeded(&sql, |conn| {
-            assert_eq!(overdue(conn, &now()).unwrap(), [OverdueTask { id: "late".into(), title: "Call".into(), day: day(2026, 12, 7) }]);
+            assert_eq!(
+                overdue(conn, &now()).unwrap(),
+                [OverdueTask {
+                    id: "late".into(),
+                    title: "Call".into(),
+                    day: day(2026, 12, 7)
+                }]
+            );
         });
     }
 }

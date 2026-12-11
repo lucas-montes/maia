@@ -31,8 +31,12 @@ pub struct Waiting {
 /// as zero, so one missing table does not blank the whole dashboard.
 pub fn counts(conn: &Connection) -> Counts {
     let count = |table: &str| -> i64 {
-        conn.query_row(&format!("SELECT COUNT(*) FROM {table} WHERE deleted_at IS NULL"), [], |r| r.get(0))
-            .unwrap_or(0)
+        conn.query_row(
+            &format!("SELECT COUNT(*) FROM {table} WHERE deleted_at IS NULL"),
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0)
     };
     Counts {
         tasks: count("tasks"),
@@ -48,9 +52,15 @@ pub fn counts(conn: &Connection) -> Counts {
 /// `lib/receiptProgress.ts` and "Awaiting approval" on the Statements page.
 pub fn waiting(conn: &Connection) -> Waiting {
     let count = |sql: String| -> i64 { conn.query_row(&sql, [], |r| r.get(0)).unwrap_or(0) };
-    let open = if column_exists(conn, "receipts", "confirmed_at") { "confirmed_at IS NULL" } else { "1" };
+    let open = if column_exists(conn, "receipts", "confirmed_at") {
+        "confirmed_at IS NULL"
+    } else {
+        "1"
+    };
     // Status 4 is in the server's hands, whatever an earlier reading left.
-    let receipts = format!("SELECT COUNT(*) FROM receipts WHERE deleted_at IS NULL AND upload_status <> 4 AND {open}");
+    let receipts = format!(
+        "SELECT COUNT(*) FROM receipts WHERE deleted_at IS NULL AND upload_status <> 4 AND {open}"
+    );
     Waiting {
         receipts_to_check: count(format!("{receipts} AND parsed = 1")),
         receipts_failed: count(format!("{receipts} AND parsed = 0 AND (upload_status = 3 OR COALESCE(parse_error, '') <> '')")),
@@ -86,7 +96,10 @@ mod tests {
             )
             .unwrap();
         }
-        for (i, status) in ["staged", "partial", "error", "imported", "ignored"].iter().enumerate() {
+        for (i, status) in ["staged", "partial", "error", "imported", "ignored"]
+            .iter()
+            .enumerate()
+        {
             conn.execute(
                 "INSERT INTO bank_statements (id, source, institution, account_name, currency_code, source_hash, source_key, status, created_at)
                  VALUES (?1, 'x', 'x', 'x', 'EUR', ?1, ?1, ?2, 1)",
@@ -94,6 +107,13 @@ mod tests {
             )
             .unwrap();
         }
-        assert_eq!(waiting(&conn), Waiting { receipts_to_check: 2, receipts_failed: 2, statements: 3 });
+        assert_eq!(
+            waiting(&conn),
+            Waiting {
+                receipts_to_check: 2,
+                receipts_failed: 2,
+                statements: 3
+            }
+        );
     }
 }

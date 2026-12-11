@@ -6,7 +6,6 @@
 //! the transaction. A transaction with no row here is a movement. Positions
 //! are derived from these rows, never stored.
 
-
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -89,7 +88,6 @@ impl TradeSide {
         }
     }
 }
-
 
 /// What `transaction_id` traded, or `None` when it is a movement.
 pub fn trade_of(conn: &Connection, transaction_id: &str) -> rusqlite::Result<Option<TradeDetails>> {

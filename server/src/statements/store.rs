@@ -9,9 +9,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     LINE_NS, STATEMENT_NS, TRANSACTION_NS, TRANSFER_NS,
-    draft::{SaveOutcome, StatementDraft, StatementLineDraft, SuggestedType, TradeDetails, TradeSide},
-    root_for_source,
-    stable_uuid,
+    draft::{
+        SaveOutcome, StatementDraft, StatementLineDraft, SuggestedType, TradeDetails, TradeSide,
+    },
+    root_for_source, stable_uuid,
 };
 use crate::db;
 
@@ -83,7 +84,11 @@ pub fn save_statement(tx: &Transaction<'_>, draft: StatementDraft) -> anyhow::Re
     save_statement_as(tx, draft, Staging::Normal)
 }
 
-pub fn save_statement_as(tx: &Transaction<'_>, draft: StatementDraft, staging: Staging) -> anyhow::Result<SaveOutcome> {
+pub fn save_statement_as(
+    tx: &Transaction<'_>,
+    draft: StatementDraft,
+    staging: Staging,
+) -> anyhow::Result<SaveOutcome> {
     let now = db::server_time_ms();
     let parsed_json = serde_json::to_string(&draft.parsed).unwrap_or_else(|_| "null".into());
     let warnings_json = serde_json::to_string(&draft.warnings).unwrap_or_else(|_| "[]".into());
@@ -1227,8 +1232,7 @@ fn import_single(
             .counterpart_account_id
             .as_deref()
             .or(statement_counterpart_override);
-        let counterpart_id =
-            resolve_counterpart_account(tx, &account_id, counterpart_override)?;
+        let counterpart_id = resolve_counterpart_account(tx, &account_id, counterpart_override)?;
         let Some(counterpart_id) = counterpart_id else {
             // No counterpart the user ever mapped: money moving with the
             // outside world, not between own accounts. Book it as a plain
@@ -1324,7 +1328,12 @@ fn import_trade(
             params![cash_id],
             |r| r.get::<_, Option<String>>(0),
         )?
-        .with_context(|| format!("{} is not filed under an institution", statement.account_name))?;
+        .with_context(|| {
+            format!(
+                "{} is not filed under an institution",
+                statement.account_name
+            )
+        })?;
     let securities_id = resolve_securities_account(tx, &root_id, &statement.source, now)?;
     if securities_id == cash_id {
         bail!(
@@ -1448,7 +1457,7 @@ fn import_pair(
         roots.get(&credit_statement.id).map(String::as_str),
         now,
     )?
-        .with_context(|| format!("no account for {}", credit_statement.account_name))?;
+    .with_context(|| format!("no account for {}", credit_statement.account_name))?;
 
     let (first, second) = if debit.dedupe_key <= credit.dedupe_key {
         (&debit.dedupe_key, &credit.dedupe_key)
@@ -2043,7 +2052,9 @@ mod tests {
             "the id must not be derived from the provider identity"
         );
         assert_eq!(
-            uuid::Uuid::parse_str(&account_id).unwrap().get_version_num(),
+            uuid::Uuid::parse_str(&account_id)
+                .unwrap()
+                .get_version_num(),
             7,
             "ordinary accounts are v7, the project's convention"
         );
@@ -2140,7 +2151,10 @@ mod tests {
 
         let first = stage_export(&pool, &early, "export.csv");
         let again = stage_export(&pool, &early, "export-renamed.csv");
-        assert_eq!(first, again, "the bytes identify the statement, not the name");
+        assert_eq!(
+            first, again,
+            "the bytes identify the statement, not the name"
+        );
         assert_eq!(lines_in_month(&pool, "2026-02"), 2);
     }
 }

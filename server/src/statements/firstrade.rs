@@ -20,9 +20,9 @@ use std::{collections::BTreeMap, future::Future, path::PathBuf};
 use chrono::{Datelike, NaiveDate};
 
 use super::{
-    firstrade_pdf::{self, PdfExtract, PdfTransaction},
     DocumentKind, ParseContext, Parser, RawDocument, SourceError, SourceId, ToDatabaseRecord,
     draft::{LineKind, StatementDraft, StatementLineDraft, SuggestedType, TradeDetails, TradeSide},
+    firstrade_pdf::{self, PdfExtract, PdfTransaction},
     sha256_hex,
 };
 
@@ -101,7 +101,11 @@ impl Parser for FirstradeSource {
                         ));
                     }
                 };
-                (rows_from_pdf(extract), firstrade_pdf::reconcile(extract), Some(extract))
+                (
+                    rows_from_pdf(extract),
+                    firstrade_pdf::reconcile(extract),
+                    Some(extract),
+                )
             }
             DocumentKind::Json => {
                 return Err(SourceError::Unsupported(
@@ -380,7 +384,11 @@ fn rows_from_pdf(extract: &PdfExtract) -> Vec<FirstradeRow> {
 fn pdf_row(t: &PdfTransaction) -> FirstradeRow {
     let amount = t.net();
     let upper = t.action.trim().to_uppercase();
-    let description = t.description.split_whitespace().collect::<Vec<_>>().join(" ");
+    let description = t
+        .description
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     let security_only = t.moves_no_cash() && !matches!(upper.as_str(), "BOUGHT" | "SOLD");
     let action = if security_only {
         upper.clone()
@@ -388,7 +396,9 @@ fn pdf_row(t: &PdfTransaction) -> FirstradeRow {
         match upper.as_str() {
             "WIRE" | "ACH" | "FUNDS" if amount >= 0.0 => "Wire In".to_string(),
             "WIRE" | "ACH" | "FUNDS" => "Wire Out".to_string(),
-            "JOURNAL" if amount < 0.0 || description.to_uppercase().contains("FEE") => "Fee".to_string(),
+            "JOURNAL" if amount < 0.0 || description.to_uppercase().contains("FEE") => {
+                "Fee".to_string()
+            }
             _ => upper.clone(),
         }
     };
@@ -989,7 +999,11 @@ mod tests {
                     price: Some(98.0447),
                     credit: Some(1568.70),
                     section: Some("buy_sell".into()),
-                    ..pdf_row("2023-03-30", "SOLD", "ALIBABA GROUP HOLDING LTD  SPONSORED ADR")
+                    ..pdf_row(
+                        "2023-03-30",
+                        "SOLD",
+                        "ALIBABA GROUP HOLDING LTD  SPONSORED ADR",
+                    )
                 },
                 PdfTransaction {
                     symbol: Some("INTC".into()),
@@ -1004,17 +1018,27 @@ mod tests {
                 },
                 PdfTransaction {
                     debit: Some(0.32),
-                    ..pdf_row("2023-03-12", "JOURNAL", "ALIBABA GROUP HOLDING LTD ADR Fee 2022-03-31")
+                    ..pdf_row(
+                        "2023-03-12",
+                        "JOURNAL",
+                        "ALIBABA GROUP HOLDING LTD ADR Fee 2022-03-31",
+                    )
                 },
                 PdfTransaction {
                     quantity: Some(-37.0),
-                    ..pdf_row("2023-03-18", "JOURNAL", "INDUSTRIAS BACHOCO FROM TYPE 1 TO TYPE 7")
+                    ..pdf_row(
+                        "2023-03-18",
+                        "JOURNAL",
+                        "INDUSTRIAS BACHOCO FROM TYPE 1 TO TYPE 7",
+                    )
                 },
             ],
         }
     }
 
-    fn parse_pdf(reading: Result<Option<PdfExtract>, SourceError>) -> Result<Vec<FirstradeStatement>, SourceError> {
+    fn parse_pdf(
+        reading: Result<Option<PdfExtract>, SourceError>,
+    ) -> Result<Vec<FirstradeStatement>, SourceError> {
         let doc = RawDocument::file(DocumentKind::Pdf, b"%PDF".to_vec(), PathBuf::from("s.pdf"));
         FirstradeSource::new(PathBuf::from("s.pdf"))
             .with_extract(reading)
@@ -1040,7 +1064,11 @@ mod tests {
         // Net of withholding, like the CSV records it.
         let dividend = &lines[1];
         assert_eq!(dividend.line_kind, LineKind::Dividend);
-        assert!((dividend.amount - 49.64).abs() < 1e-9, "{}", dividend.amount);
+        assert!(
+            (dividend.amount - 49.64).abs() < 1e-9,
+            "{}",
+            dividend.amount
+        );
         assert_eq!(dividend.metadata["withheld"], 8.76);
         assert_eq!(dividend.metadata["cusip"], "458140100");
 
@@ -1057,7 +1085,10 @@ mod tests {
 
     #[test]
     fn a_pdf_statement_keeps_its_printed_period_and_cash() {
-        let draft = parse_pdf(Ok(Some(pdf_reading()))).unwrap().into_drafts().remove(0);
+        let draft = parse_pdf(Ok(Some(pdf_reading())))
+            .unwrap()
+            .into_drafts()
+            .remove(0);
         assert_eq!(draft.period_start.as_deref(), Some("2023-03-01"));
         assert_eq!(draft.period_end.as_deref(), Some("2023-03-31"));
         assert_eq!(draft.opening_balance, Some(100.0));
@@ -1072,7 +1103,10 @@ mod tests {
         reading.transactions.remove(2);
         let statement = parse_pdf(Ok(Some(reading))).unwrap().remove(0);
         assert!(
-            statement.warnings.iter().any(|w| w.contains("do not reconcile")),
+            statement
+                .warnings
+                .iter()
+                .any(|w| w.contains("do not reconcile")),
             "{:?}",
             statement.warnings
         );

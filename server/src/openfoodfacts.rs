@@ -84,10 +84,7 @@ where
         fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
             Ok(None)
         }
-        fn visit_some<D2: serde::Deserializer<'de>>(
-            self,
-            d: D2,
-        ) -> Result<Self::Value, D2::Error> {
+        fn visit_some<D2: serde::Deserializer<'de>>(self, d: D2) -> Result<Self::Value, D2::Error> {
             d.deserialize_any(V)
         }
         fn visit_f64<E: de::Error>(self, v: f64) -> Result<Self::Value, E> {
@@ -100,9 +97,10 @@ where
             Ok(Some(v as f64))
         }
         fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
-            v.trim().parse::<f64>().map(Some).map_err(|_| {
-                E::custom(format!("invalid number: {v}"))
-            })
+            v.trim()
+                .parse::<f64>()
+                .map(Some)
+                .map_err(|_| E::custom(format!("invalid number: {v}")))
         }
         fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
             self.visit_str(&v)
@@ -134,7 +132,10 @@ pub fn draft_from_off(barcode: &str, body: &serde_json::Value) -> Option<Ingredi
     let sodium_raw = nutr.salt_100g;
     Some(IngredientDraft {
         name: name.trim().to_string(),
-        brand: p.brands.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+        brand: p
+            .brands
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
         barcode: barcode.to_string(),
         calories_per100g: nutr.energy_kcal_100g.unwrap_or(0.0),
         protein_per100g: nutr.proteins_100g.unwrap_or(0.0),

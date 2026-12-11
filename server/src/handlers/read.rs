@@ -1,7 +1,7 @@
 use axum::{
+    Json,
     extract::{Query, State},
     response::IntoResponse,
-    Json,
 };
 use serde::{Deserialize, Serialize};
 
@@ -292,9 +292,13 @@ pub async fn pull_meals(
     let mut mis = Vec::new();
     if !meal_ids.is_empty() {
         let ph = meal_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-        let sql = format!("SELECT mf.id, mf.meal_id, mf.food_id, f.name, mf.amount, mf.calories, mf.protein, mf.carbs, mf.fat, mf.sodium, mf.fiber, mf.sugar FROM meal_foods mf LEFT JOIN foods f ON f.id = mf.food_id WHERE mf.meal_id IN ({}) AND mf.deleted_at IS NULL", ph);
+        let sql = format!(
+            "SELECT mf.id, mf.meal_id, mf.food_id, f.name, mf.amount, mf.calories, mf.protein, mf.carbs, mf.fat, mf.sodium, mf.fiber, mf.sugar FROM meal_foods mf LEFT JOIN foods f ON f.id = mf.food_id WHERE mf.meal_id IN ({}) AND mf.deleted_at IS NULL",
+            ph
+        );
         let mut stmt2 = conn.prepare(&sql).unwrap();
-        let params: Vec<&dyn rusqlite::ToSql> = meal_ids.iter().map(|s| s as &dyn rusqlite::ToSql).collect();
+        let params: Vec<&dyn rusqlite::ToSql> =
+            meal_ids.iter().map(|s| s as &dyn rusqlite::ToSql).collect();
         mis = stmt2
             .query_map(params.as_slice(), |row| {
                 Ok(MealFoodRead {

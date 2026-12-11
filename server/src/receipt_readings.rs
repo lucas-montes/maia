@@ -102,7 +102,8 @@ pub fn record(
         Err(ai::ChainError::Empty) => (&[], None),
     };
     let prompt_hash = fingerprint(ai::RECEIPT_INSTRUCTION);
-    let schema_hash = fingerprint(&<ParsedReceipt as ai::StructuredOutput>::to_schema().to_string());
+    let schema_hash =
+        fingerprint(&<ParsedReceipt as ai::StructuredOutput>::to_schema().to_string());
     let run_id = uuid::Uuid::now_v7().to_string();
 
     let tx = conn.unchecked_transaction()?;
@@ -156,9 +157,18 @@ pub fn record(
         Ok(id)
     };
     for (i, a) in failed.iter().enumerate() {
-        insert(i, &a.model, &a.call, a.failure.as_str(), Some(&a.error), None)?;
+        insert(
+            i,
+            &a.model,
+            &a.call,
+            a.failure.as_str(),
+            Some(&a.error),
+            None,
+        )?;
     }
-    let answered = answered.map(|g| insert(failed.len(), &g.model, &g.call, OK, None, Some(&g.value))).transpose()?;
+    let answered = answered
+        .map(|g| insert(failed.len(), &g.model, &g.call, OK, None, Some(&g.value)))
+        .transpose()?;
     tx.commit()?;
     Ok(answered)
 }
@@ -194,10 +204,16 @@ pub fn list(conn: &Connection, receipt_id: &str, full: bool) -> rusqlite::Result
             image_bytes: r.get(15)?,
             image_mime: r.get(16)?,
             created_at: r.get(17)?,
-            checks: r.get::<_, Option<String>>(18)?.and_then(|j| serde_json::from_str(&j).ok()),
+            checks: r
+                .get::<_, Option<String>>(18)?
+                .and_then(|j| serde_json::from_str(&j).ok()),
             raw_text: r.get(19)?,
-            parsed: r.get::<_, Option<String>>(20)?.and_then(|j| serde_json::from_str(&j).ok()),
-            missing: r.get::<_, Option<String>>(21)?.and_then(|j| serde_json::from_str(&j).ok()),
+            parsed: r
+                .get::<_, Option<String>>(20)?
+                .and_then(|j| serde_json::from_str(&j).ok()),
+            missing: r
+                .get::<_, Option<String>>(21)?
+                .and_then(|j| serde_json::from_str(&j).ok()),
         })
     })?
     .collect()

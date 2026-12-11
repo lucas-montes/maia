@@ -173,7 +173,8 @@ pub fn lines(
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .collect::<Result<_, _>>()?
     };
-    let mut products: std::collections::HashMap<usize, LineProduct> = catalog::of_lines(conn, receipt_id)?.into_iter().collect();
+    let mut products: std::collections::HashMap<usize, LineProduct> =
+        catalog::of_lines(conn, receipt_id)?.into_iter().collect();
     let mut out = Vec::with_capacity(reading.items.len());
     for (i, item) in reading.items.iter().enumerate() {
         let matched = current_match(conn, receipt_id, i, item)?;
@@ -244,7 +245,11 @@ pub fn lines(
 
 /// How many product lines have no ingredient yet: [`lines`] without the search
 /// for candidates, cheap enough to run over every receipt to review.
-pub fn unmatched(conn: &Connection, receipt_id: &str, reading: &ParsedReceipt) -> rusqlite::Result<usize> {
+pub fn unmatched(
+    conn: &Connection,
+    receipt_id: &str,
+    reading: &ParsedReceipt,
+) -> rusqlite::Result<usize> {
     let mut count = 0;
     for (i, item) in reading.items.iter().enumerate() {
         if item.kind() == "product" && current_match(conn, receipt_id, i, item)?.is_none() {
@@ -458,11 +463,22 @@ fn learn(conn: &Connection, l: Learn<'_>, now: i64) -> rusqlite::Result<()> {
     let product = match catalog::by_key(conn, l.store_id, l.key)? {
         Some(p) => p,
         None => {
-            catalog::add_key(conn, l.store_id, l.key, l.line_product, Some(l.receipt_id), now)?;
+            catalog::add_key(
+                conn,
+                l.store_id,
+                l.key,
+                l.line_product,
+                Some(l.receipt_id),
+                now,
+            )?;
             l.line_product.to_string()
         }
     };
-    let (before_ingredient, before_grams, before_source): (Option<String>, Option<f64>, Option<String>) = conn.query_row(
+    let (before_ingredient, before_grams, before_source): (
+        Option<String>,
+        Option<f64>,
+        Option<String>,
+    ) = conn.query_row(
         "SELECT ingredient_id, package_grams, link_source FROM products WHERE id = ?1",
         params![product],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
@@ -483,7 +499,9 @@ fn learn(conn: &Connection, l: Learn<'_>, now: i64) -> rusqlite::Result<()> {
             target_id: &format!("{}|{}", l.store_id, l.key),
             line: Some(l.line as i64),
             before: match before_ingredient {
-                Some(i) => json!({ "ingredientId": i, "packageGrams": before_grams, "linkSource": before_source }),
+                Some(i) => {
+                    json!({ "ingredientId": i, "packageGrams": before_grams, "linkSource": before_source })
+                }
                 None => json!({ "packageGrams": before_grams }),
             },
             after: json!({
@@ -503,7 +521,10 @@ fn linked_product(conn: &Connection, effect: &Effect) -> rusqlite::Result<Option
     if let Some(p) = effect.after.get("productId").and_then(Value::as_str) {
         return Ok(Some(p.to_string()));
     }
-    match (effect.after.get("storeId").and_then(Value::as_str), effect.after.get("key").and_then(Value::as_str)) {
+    match (
+        effect.after.get("storeId").and_then(Value::as_str),
+        effect.after.get("key").and_then(Value::as_str),
+    ) {
         (Some(store), Some(key)) => catalog::by_key(conn, store, key),
         _ => Ok(None),
     }
@@ -644,9 +665,14 @@ fn undo_price(conn: &Connection, effect: &Effect, forget: bool, now: i64) -> Res
                 effect.after.get("storeId").and_then(Value::as_str),
                 effect.after.get("printed").and_then(Value::as_str),
             ) {
-                let mut products: Vec<String> = catalog::by_key(conn, store, &normalize(printed))?.into_iter().collect();
+                let mut products: Vec<String> = catalog::by_key(conn, store, &normalize(printed))?
+                    .into_iter()
+                    .collect();
                 for learned in effects::for_receipt(conn, &effect.receipt_id)? {
-                    if learned.undone_at.is_none() && learned.line == Some(line) && learned.kind == effects::PRODUCT_ALIAS_LEARNED {
+                    if learned.undone_at.is_none()
+                        && learned.line == Some(line)
+                        && learned.kind == effects::PRODUCT_ALIAS_LEARNED
+                    {
                         products.extend(linked_product(conn, &learned)?);
                     }
                 }
@@ -909,7 +935,11 @@ mod tests {
         effects::undo(&conn, &auto.id, 7).unwrap();
         assert_eq!(price(&conn, &auto.target_id).2, Some(7));
         let left: i64 = conn
-            .query_row("SELECT COUNT(*) FROM products WHERE ingredient_id IS NOT NULL", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM products WHERE ingredient_id IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(left, 0, "the name is forgotten");
         assert_eq!(resolve(&conn, "r2", &later, 8).unwrap(), 0);

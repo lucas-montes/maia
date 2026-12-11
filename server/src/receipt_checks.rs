@@ -57,25 +57,40 @@ fn check(name: &str, outcome: Outcome) -> Check {
         Some(Ok(())) => (Status::Ok, String::new()),
         Some(Err(detail)) => (Status::Failed, detail),
     };
-    Check { name: name.into(), status, detail }
+    Check {
+        name: name.into(),
+        status,
+        detail,
+    }
 }
 
 /// The lines, less the receipt-wide discounts, come to the total.
 fn lines_total(r: &ParsedReceipt) -> Outcome {
-    let foreign = |c: &str| !c.trim().is_empty() && !c.trim().eq_ignore_ascii_case(r.currency.trim());
+    let foreign =
+        |c: &str| !c.trim().is_empty() && !c.trim().eq_ignore_ascii_case(r.currency.trim());
     if r.items.is_empty() || r.items.iter().any(|i| foreign(&i.currency)) {
         return None;
     }
     let lines: f64 = r.items.iter().map(|i| i.price).sum();
     let discounts: f64 = r.discounts.iter().map(|d| d.amount).sum();
     let sum = lines - discounts;
-    let tolerance = if r.payment_method.as_deref() == Some("cash") { CASH_ROUNDING } else { CENT };
+    let tolerance = if r.payment_method.as_deref() == Some("cash") {
+        CASH_ROUNDING
+    } else {
+        CENT
+    };
     Some(if (sum - r.total).abs() <= tolerance {
         Ok(())
     } else if discounts != 0.0 {
-        Err(format!("lines {lines:.2} less discounts {discounts:.2} make {sum:.2}, but the total is {:.2}", r.total))
+        Err(format!(
+            "lines {lines:.2} less discounts {discounts:.2} make {sum:.2}, but the total is {:.2}",
+            r.total
+        ))
     } else {
-        Err(format!("lines make {sum:.2}, but the total is {:.2}", r.total))
+        Err(format!(
+            "lines make {sum:.2}, but the total is {:.2}",
+            r.total
+        ))
     })
 }
 
@@ -95,9 +110,16 @@ fn line_prices(r: &ParsedReceipt) -> Outcome {
             _ => &[quantity],
         };
         // A printed weight is itself rounded, to a gram.
-        let tolerance = if unit == "pcs" { CENT } else { CENT + unit_price.abs() * 0.0005 };
+        let tolerance = if unit == "pcs" {
+            CENT
+        } else {
+            CENT + unit_price.abs() * 0.0005
+        };
         let expected = |q: &f64| q * unit_price - item.discount.unwrap_or(0.0);
-        if !quantities.iter().any(|q| (expected(q) - item.price).abs() <= tolerance) {
+        if !quantities
+            .iter()
+            .any(|q| (expected(q) - item.price).abs() <= tolerance)
+        {
             wrong.push(format!(
                 "{}: {quantity} × {unit_price} should be {:.2}, not {:.2}",
                 item.name,
@@ -106,7 +128,13 @@ fn line_prices(r: &ParsedReceipt) -> Outcome {
             ));
         }
     }
-    checked.then(|| if wrong.is_empty() { Ok(()) } else { Err(wrong.join("; ")) })
+    checked.then(|| {
+        if wrong.is_empty() {
+            Ok(())
+        } else {
+            Err(wrong.join("; "))
+        }
+    })
 }
 
 /// Each VAT amount is its rate of its base.
@@ -118,10 +146,19 @@ fn vat(r: &ParsedReceipt) -> Outcome {
         checked = true;
         let expected = base * v.rate / 100.0;
         if (expected - v.amount).abs() > VAT_ROUNDING {
-            wrong.push(format!("{}% of {base:.2} should be {expected:.2}, not {:.2}", v.rate, v.amount));
+            wrong.push(format!(
+                "{}% of {base:.2} should be {expected:.2}, not {:.2}",
+                v.rate, v.amount
+            ));
         }
     }
-    checked.then(|| if wrong.is_empty() { Ok(()) } else { Err(wrong.join("; ")) })
+    checked.then(|| {
+        if wrong.is_empty() {
+            Ok(())
+        } else {
+            Err(wrong.join("; "))
+        }
+    })
 }
 
 /// The date can be read and is not in the future. A day of slack covers a
@@ -146,7 +183,11 @@ fn tax_id(r: &ParsedReceipt) -> Outcome {
         "siren" => ("SIREN", valid(|d| d.len() == 9 && luhn(d))),
         _ => return None,
     };
-    Some(if ok { Ok(()) } else { Err(format!("{raw} is not a valid {kind}")) })
+    Some(if ok {
+        Ok(())
+    } else {
+        Err(format!("{raw} is not a valid {kind}"))
+    })
 }
 
 /// ISO 7064 MOD 11,10 over eleven digits.
@@ -189,11 +230,22 @@ mod tests {
     use crate::receipt_ocr::{ParsedDiscount, ParsedItem, ParsedVat};
 
     fn item(price: f64) -> ParsedItem {
-        ParsedItem { name: "X".into(), price, currency: "EUR".into(), ..Default::default() }
+        ParsedItem {
+            name: "X".into(),
+            price,
+            currency: "EUR".into(),
+            ..Default::default()
+        }
     }
 
     fn receipt(total: f64, items: Vec<ParsedItem>) -> ParsedReceipt {
-        ParsedReceipt { total, currency: "EUR".into(), date: "2026-08-01T18:02:00".into(), items, ..Default::default() }
+        ParsedReceipt {
+            total,
+            currency: "EUR".into(),
+            date: "2026-08-01T18:02:00".into(),
+            items,
+            ..Default::default()
+        }
     }
 
     fn status(r: &ParsedReceipt, name: &str) -> (Status, String) {
@@ -207,10 +259,19 @@ mod tests {
         let mut r = receipt(2.5, vec![item(1.2), item(1.8)]);
         let (s, detail) = status(&r, "lines_total");
         assert_eq!(s, Status::Failed);
-        assert!(detail.contains("3.00") && detail.contains("2.50"), "{detail}");
-        r.discounts = vec![ParsedDiscount { description: "card".into(), amount: 0.5 }];
+        assert!(
+            detail.contains("3.00") && detail.contains("2.50"),
+            "{detail}"
+        );
+        r.discounts = vec![ParsedDiscount {
+            description: "card".into(),
+            amount: 0.5,
+        }];
         assert_eq!(status(&r, "lines_total").0, Status::Ok);
-        assert_eq!(status(&receipt(2.5, vec![]), "lines_total").0, Status::Skipped);
+        assert_eq!(
+            status(&receipt(2.5, vec![]), "lines_total").0,
+            Status::Skipped
+        );
     }
 
     #[test]
@@ -232,7 +293,11 @@ mod tests {
         };
         let test = |i| status(&receipt(0.0, vec![i]), "line_prices").0;
         assert_eq!(test(line(1.234, "kg", 1.29, None, 1.59)), Status::Ok);
-        assert_eq!(test(line(250.0, "g", 8.0, None, 2.0)), Status::Ok, "priced per kg");
+        assert_eq!(
+            test(line(250.0, "g", 8.0, None, 2.0)),
+            Status::Ok,
+            "priced per kg"
+        );
         assert_eq!(test(line(2.0, "pcs", 1.5, Some(0.5), 2.5)), Status::Ok);
         assert_eq!(test(line(2.0, "pcs", 1.5, None, 1.5)), Status::Failed);
         assert_eq!(test(item(1.0)), Status::Skipped);
@@ -242,7 +307,11 @@ mod tests {
     fn vat_is_its_rate_of_its_base() {
         let mut r = receipt(0.0, vec![]);
         assert_eq!(status(&r, "vat").0, Status::Skipped);
-        r.vat = vec![ParsedVat { rate: 25.0, base: Some(18.95), amount: 4.74 }];
+        r.vat = vec![ParsedVat {
+            rate: 25.0,
+            base: Some(18.95),
+            amount: 4.74,
+        }];
         assert_eq!(status(&r, "vat").0, Status::Ok);
         r.vat[0].amount = 7.44;
         assert_eq!(status(&r, "vat").0, Status::Failed);
@@ -268,7 +337,11 @@ mod tests {
         };
         assert_eq!(test("oib", "66089976432"), Status::Ok);
         assert_eq!(test("oib", "HR66089976432"), Status::Ok);
-        assert_eq!(test("oib", "66089976423"), Status::Failed, "two digits swapped");
+        assert_eq!(
+            test("oib", "66089976423"),
+            Status::Failed,
+            "two digits swapped"
+        );
         assert_eq!(test("siren", "732 829 320"), Status::Ok);
         assert_eq!(test("siret", "732 829 320 00074"), Status::Ok);
         assert_eq!(test("siret", "732 829 320 00075"), Status::Failed);

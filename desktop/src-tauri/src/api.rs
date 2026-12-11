@@ -38,9 +38,9 @@ pub enum ApiError {
 impl ApiError {
     pub fn to_message(&self) -> String {
         match self {
-            ApiError::Unreachable(detail) => format!(
-                "Could not reach the sync server. Is maia.service running? ({detail})"
-            ),
+            ApiError::Unreachable(detail) => {
+                format!("Could not reach the sync server. Is maia.service running? ({detail})")
+            }
             ApiError::Status { code, message } => format!("Sync server returned {code}: {message}"),
         }
     }
@@ -86,21 +86,23 @@ fn error_message(status: u16, body: &str) -> ApiError {
         // axum's extractor rejections are plain text.
         trimmed.to_string()
     };
-    ApiError::Status { code: status, message }
+    ApiError::Status {
+        code: status,
+        message,
+    }
 }
 
 /// POSTs [body] to [path] relative to the configured server and returns the
 /// response, which every push endpoint answers with a small JSON object.
-pub async fn post<B: Serialize, R: DeserializeOwned>(
-    path: &str,
-    body: &B,
-) -> Result<R, ApiError> {
-    send(reqwest::Method::POST, path, Some(serde_json::to_value(body).map_err(|e| {
-        ApiError::Status {
+pub async fn post<B: Serialize, R: DeserializeOwned>(path: &str, body: &B) -> Result<R, ApiError> {
+    send(
+        reqwest::Method::POST,
+        path,
+        Some(serde_json::to_value(body).map_err(|e| ApiError::Status {
             code: 0,
             message: format!("could not encode the request: {e}"),
-        }
-    })?))
+        })?),
+    )
     .await
 }
 
@@ -110,10 +112,7 @@ pub async fn get<R: DeserializeOwned>(path: &str) -> Result<R, ApiError> {
 }
 
 /// PUTs [body] to [path] and decodes the JSON body.
-pub async fn put<B: Serialize, R: DeserializeOwned>(
-    path: &str,
-    body: &B,
-) -> Result<R, ApiError> {
+pub async fn put<B: Serialize, R: DeserializeOwned>(path: &str, body: &B) -> Result<R, ApiError> {
     send(
         reqwest::Method::PUT,
         path,
@@ -177,7 +176,10 @@ pub async fn get_bytes(path: &str) -> Result<(Vec<u8>, Option<String>), ApiError
         .await
         .map_err(|e| ApiError::Unreachable(e.to_string()))?;
     if !status.is_success() {
-        return Err(error_message(status.as_u16(), &String::from_utf8_lossy(&bytes)));
+        return Err(error_message(
+            status.as_u16(),
+            &String::from_utf8_lossy(&bytes),
+        ));
     }
     Ok((bytes.to_vec(), kind))
 }
@@ -217,8 +219,7 @@ pub async fn post_multipart<R: DeserializeOwned>(
     }
     form = form.part(
         "picture",
-        reqwest::multipart::Part::bytes(file.bytes.clone())
-            .file_name(file.name.clone()),
+        reqwest::multipart::Part::bytes(file.bytes.clone()).file_name(file.name.clone()),
     );
 
     let response = client()?
@@ -237,9 +238,7 @@ pub fn strip_data_url(data: &str) -> &str {
 }
 
 /// Status/text/decode tail shared by every request shape.
-async fn decode_response<R: DeserializeOwned>(
-    response: reqwest::Response,
-) -> Result<R, ApiError> {
+async fn decode_response<R: DeserializeOwned>(response: reqwest::Response) -> Result<R, ApiError> {
     let status = response.status();
     let text = response.text().await.unwrap_or_default();
 
@@ -289,13 +288,18 @@ mod tests {
     #[test]
     fn json_error_bodies_yield_their_message() {
         let err = error_message(409, r#"{"message":"Receipt is already archived"}"#);
-        assert!(matches!(&err, ApiError::Status { code: 409, message } if message == "Receipt is already archived"));
+        assert!(
+            matches!(&err, ApiError::Status { code: 409, message } if message == "Receipt is already archived")
+        );
     }
 
     /// axum's extractors reject with plain text, not the app's JSON envelope.
     #[test]
     fn plain_text_error_bodies_are_kept() {
-        let err = error_message(415, "Expected request with `Content-Type: application/json`");
+        let err = error_message(
+            415,
+            "Expected request with `Content-Type: application/json`",
+        );
         match err {
             ApiError::Status { code, message } => {
                 assert_eq!(code, 415);

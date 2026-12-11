@@ -1,14 +1,17 @@
 use std::{net::SocketAddr, sync::Arc};
 
-use axum::{extract::ConnectInfo, http::HeaderName, middleware, routing::get, response::IntoResponse, Router};
 use axum::extract::DefaultBodyLimit;
 use axum::http::Method;
 use axum::routing::post;
+use axum::{
+    Router, extract::ConnectInfo, http::HeaderName, middleware, response::IntoResponse,
+    routing::get,
+};
 use tokio::{net::TcpListener, task::JoinHandle};
 use tower_http::cors::{Any, CorsLayer};
 
-use utoipa::OpenApi as _;
 use crate::{auth, config::Config, db, handlers::health, logs, openapi::ApiDoc};
+use utoipa::OpenApi as _;
 
 /// Ceiling for a single receipt upload. Comfortably above a modern phone photo
 /// while still bounded, so a bad actor cannot stream indefinitely.
@@ -81,7 +84,10 @@ impl AppState {
             .user_agent("maia")
             .build()
             .unwrap_or_default();
-        let accounts = Arc::new(crate::mail_accounts::Accounts::new(config.mail.clone(), config.mail_tokens_file.clone()));
+        let accounts = Arc::new(crate::mail_accounts::Accounts::new(
+            config.mail.clone(),
+            config.mail_tokens_file.clone(),
+        ));
         Self {
             config: Arc::new(config),
             db,
@@ -116,46 +122,117 @@ pub fn create_router(state: AppState) -> Router {
         .route("/health", get(health::health))
         .merge(utoipa_swagger_ui::SwaggerUi::new("/docs").url("/api-docs/openapi.json", openapi))
         .route("/protected", get(|| async { "protected ok" }))
-        .route("/exercises", get(crate::handlers::pull::pull_exercises).post(crate::handlers::push::push_exercises))
-        .route("/exercises/catalog", get(crate::handlers::pull::pull_exercise_catalog))
-        .route("/exercises/item/:id", get(crate::handlers::pull::get_exercise_item))
-        .route("/ingredients", get(crate::handlers::pull::pull_ingredients).post(crate::handlers::push::push_ingredient))
+        .route(
+            "/exercises",
+            get(crate::handlers::pull::pull_exercises).post(crate::handlers::push::push_exercises),
+        )
+        .route(
+            "/exercises/catalog",
+            get(crate::handlers::pull::pull_exercise_catalog),
+        )
+        .route(
+            "/exercises/item/:id",
+            get(crate::handlers::pull::get_exercise_item),
+        )
+        .route(
+            "/ingredients",
+            get(crate::handlers::pull::pull_ingredients)
+                .post(crate::handlers::push::push_ingredient),
+        )
         .route(
             "/urls",
             get(crate::handlers::pull::pull_urls)
                 .post(crate::handlers::push::push_urls)
                 .layer(DefaultBodyLimit::max(MAX_URL_CONTENT_BYTES)),
         )
-        .route("/urls/:id/content", get(crate::handlers::pull::get_url_content))
-        .route("/stores", get(crate::handlers::pull::pull_stores).post(crate::handlers::push::push_stores))
-        .route("/ingredient-prices/match", post(crate::handlers::push::match_receipt_item))
-        .route("/ingredients/catalog", get(crate::handlers::pull::pull_ingredient_catalog))
-        .route("/ingredients/lookup", get(crate::handlers::lookup::lookup_ingredient))
-        .route("/ingredients/import-from-barcode", axum::routing::post(crate::handlers::lookup::import_from_barcode))
-        .route("/ingredients/item/:id", get(crate::handlers::pull::get_ingredient_item))
-        .route("/foods", get(crate::handlers::pull::pull_foods).post(crate::handlers::push::push_foods))
+        .route(
+            "/urls/:id/content",
+            get(crate::handlers::pull::get_url_content),
+        )
+        .route(
+            "/stores",
+            get(crate::handlers::pull::pull_stores).post(crate::handlers::push::push_stores),
+        )
+        .route(
+            "/ingredient-prices/match",
+            post(crate::handlers::push::match_receipt_item),
+        )
+        .route(
+            "/ingredients/catalog",
+            get(crate::handlers::pull::pull_ingredient_catalog),
+        )
+        .route(
+            "/ingredients/lookup",
+            get(crate::handlers::lookup::lookup_ingredient),
+        )
+        .route(
+            "/ingredients/import-from-barcode",
+            axum::routing::post(crate::handlers::lookup::import_from_barcode),
+        )
+        .route(
+            "/ingredients/item/:id",
+            get(crate::handlers::pull::get_ingredient_item),
+        )
+        .route(
+            "/foods",
+            get(crate::handlers::pull::pull_foods).post(crate::handlers::push::push_foods),
+        )
         .route("/fx-rates", get(crate::handlers::pull::pull_fx_rates))
         // The server is the only writer of rates (see `crate::fx`); the phone
         // only pulls them. Refresh runs one pull now instead of waiting a tick.
         .route("/fx-rates/refresh", post(crate::fx::refresh))
         .route("/models/health", get(crate::model_health::list))
         .route("/models/:id/health/reset", post(crate::model_health::reset))
-        .route("/workouts", get(crate::handlers::read::pull_workouts).post(crate::handlers::push::push_workouts))
-        .route("/templates", get(crate::handlers::pull::pull_templates).post(crate::handlers::push::push_templates))
-        .route("/notes", get(crate::handlers::pull::pull_notes).post(crate::handlers::push::push_notes))
-        .route("/notes/audio/:id", get(crate::handlers::pull::get_note_audio))
-        .route("/tasks", get(crate::handlers::pull::pull_tasks).post(crate::handlers::push::push_tasks))
+        .route(
+            "/workouts",
+            get(crate::handlers::read::pull_workouts).post(crate::handlers::push::push_workouts),
+        )
+        .route(
+            "/templates",
+            get(crate::handlers::pull::pull_templates).post(crate::handlers::push::push_templates),
+        )
+        .route(
+            "/notes",
+            get(crate::handlers::pull::pull_notes).post(crate::handlers::push::push_notes),
+        )
+        .route(
+            "/notes/audio/:id",
+            get(crate::handlers::pull::get_note_audio),
+        )
+        .route(
+            "/tasks",
+            get(crate::handlers::pull::pull_tasks).post(crate::handlers::push::push_tasks),
+        )
         // Desktop-only: the phone pushes its whole list to /tasks instead.
         .route(
             "/tasks/:id",
-            axum::routing::put(crate::handlers::tasks::put_task).delete(crate::handlers::tasks::delete_task),
+            axum::routing::put(crate::handlers::tasks::put_task)
+                .delete(crate::handlers::tasks::delete_task),
         )
         .route("/agenda", get(crate::handlers::agenda::get_agenda))
-        .route("/goals", get(crate::handlers::pull::pull_goals).post(crate::handlers::push::push_goals))
-        .route("/meals", get(crate::handlers::read::pull_meals).post(crate::handlers::push::push_meals))
-        .route("/body-metrics", get(crate::handlers::read::pull_body_metrics).post(crate::handlers::push::push_body_metrics))
-        .route("/transactions", get(crate::handlers::pull::pull_transactions).post(crate::handlers::push::push_transactions))
-        .route("/budget-accounts", get(crate::handlers::pull::pull_accounts).post(crate::handlers::push::push_budget_accounts))
+        .route(
+            "/goals",
+            get(crate::handlers::pull::pull_goals).post(crate::handlers::push::push_goals),
+        )
+        .route(
+            "/meals",
+            get(crate::handlers::read::pull_meals).post(crate::handlers::push::push_meals),
+        )
+        .route(
+            "/body-metrics",
+            get(crate::handlers::read::pull_body_metrics)
+                .post(crate::handlers::push::push_body_metrics),
+        )
+        .route(
+            "/transactions",
+            get(crate::handlers::pull::pull_transactions)
+                .post(crate::handlers::push::push_transactions),
+        )
+        .route(
+            "/budget-accounts",
+            get(crate::handlers::pull::pull_accounts)
+                .post(crate::handlers::push::push_budget_accounts),
+        )
         // Desktop-only, and deliberately not part of /budget-accounts: the
         // provider identity must stay off the phone sync surface.
         .route(
@@ -183,26 +260,53 @@ pub fn create_router(state: AppState) -> Router {
             axum::routing::put(crate::handlers::positions::put_opening_position)
                 .delete(crate::handlers::positions::delete_opening_position),
         )
-        .route("/statements", get(crate::handlers::statements::list_statements))
-        .route("/statements/scan", post(crate::handlers::statements::scan_statements))
+        .route(
+            "/statements",
+            get(crate::handlers::statements::list_statements),
+        )
+        .route(
+            "/statements/scan",
+            post(crate::handlers::statements::scan_statements),
+        )
         .route(
             "/statements/upload",
             post(crate::handlers::statements::upload_statement)
                 .layer(DefaultBodyLimit::max(MAX_STATEMENT_BYTES)),
         )
-        .route("/statements/import", post(crate::handlers::statements::import_statements))
+        .route(
+            "/statements/import",
+            post(crate::handlers::statements::import_statements),
+        )
         // The same body as /statements/import, run and rolled back.
-        .route("/statements/preview", post(crate::handlers::statements::preview_statements))
-        .route("/statements/delete", post(crate::handlers::statements::delete_statements))
-        .route("/statements/file", get(crate::handlers::statements::get_statement_file))
+        .route(
+            "/statements/preview",
+            post(crate::handlers::statements::preview_statements),
+        )
+        .route(
+            "/statements/delete",
+            post(crate::handlers::statements::delete_statements),
+        )
+        .route(
+            "/statements/file",
+            get(crate::handlers::statements::get_statement_file),
+        )
         .route(
             "/statements/:id",
             get(crate::handlers::statements::get_statement)
                 .delete(crate::handlers::statements::delete_statement),
         )
-        .route("/statements/:id/readings", get(crate::handlers::statement_readings::list))
-        .route("/statements/:id/read", post(crate::handlers::statement_readings::read_again))
-        .route("/statements/:id/reading", axum::routing::put(crate::handlers::statement_readings::choose))
+        .route(
+            "/statements/:id/readings",
+            get(crate::handlers::statement_readings::list),
+        )
+        .route(
+            "/statements/:id/read",
+            post(crate::handlers::statement_readings::read_again),
+        )
+        .route(
+            "/statements/:id/reading",
+            axum::routing::put(crate::handlers::statement_readings::choose),
+        )
         .route(
             "/statements/:id/import",
             post(crate::handlers::statements::import_statement),
@@ -221,9 +325,18 @@ pub fn create_router(state: AppState) -> Router {
             axum::routing::put(crate::handlers::finance_scenarios::update_scenario)
                 .delete(crate::handlers::finance_scenarios::delete_scenario),
         )
-        .route("/finance-scenarios/baseline", get(crate::handlers::finance_scenarios::get_baseline))
-        .route("/finance-scenarios/project", post(crate::handlers::finance_scenarios::project_scenario))
-        .route("/statement-feeds", get(crate::handlers::statements::list_feeds))
+        .route(
+            "/finance-scenarios/baseline",
+            get(crate::handlers::finance_scenarios::get_baseline),
+        )
+        .route(
+            "/finance-scenarios/project",
+            post(crate::handlers::finance_scenarios::project_scenario),
+        )
+        .route(
+            "/statement-feeds",
+            get(crate::handlers::statements::list_feeds),
+        )
         .route(
             "/statement-feeds/settings",
             // Read-only: feed behaviour comes from the Nix settings and the
@@ -234,7 +347,11 @@ pub fn create_router(state: AppState) -> Router {
             "/statement-feeds/:provider/sync",
             post(crate::handlers::statements::sync_feed),
         )
-        .route("/receipt-pictures", get(crate::handlers::pull::pull_receipts).post(crate::handlers::receipts::push_receipt_pictures))
+        .route(
+            "/receipt-pictures",
+            get(crate::handlers::pull::pull_receipts)
+                .post(crate::handlers::receipts::push_receipt_pictures),
+        )
         .route(
             "/receipt-pictures/upload",
             post(crate::handlers::receipt_ocr::upload_receipt_picture)
@@ -242,65 +359,140 @@ pub fn create_router(state: AppState) -> Router {
                 // camera produces. Raise it for the upload route only.
                 .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)),
         )
-        .route("/receipt-pictures/:id/parse", get(crate::handlers::receipt_ocr::get_receipt_parse).post(crate::handlers::receipt_ocr::reparse_receipt_picture))
-        .route("/receipt-pictures/:id/picture", get(crate::handlers::receipt_ocr::get_receipt_picture))
-        .route("/receipt-pictures/:id/readings", get(crate::handlers::receipt_ocr::get_receipt_readings))
-        .route("/receipt-pictures/:id/read", post(crate::handlers::receipt_ocr::read_with_better_model))
-        .route("/receipt-pictures/:id/reading", axum::routing::put(crate::handlers::matching::put_reading))
-        .route("/receipt-pictures/:id/confirm", post(crate::handlers::receipt_confirm::confirm_receipt))
-        .route("/receipt-pictures/:id/delete", post(crate::handlers::receipt_delete::delete_receipt))
-        .route("/receipt-pictures/:id/reopen", post(crate::handlers::receipt_confirm::reopen_receipt))
-        .route("/receipt-pictures/progress", get(crate::handlers::matching::get_progress))
-        .route("/receipt-pictures/match", post(crate::handlers::matching::match_all))
-        .route("/receipt-pictures/:id/match", post(crate::handlers::matching::match_one))
-        .route("/receipt-pictures/:id/matching", get(crate::handlers::matching::get_matching))
+        .route(
+            "/receipt-pictures/:id/parse",
+            get(crate::handlers::receipt_ocr::get_receipt_parse)
+                .post(crate::handlers::receipt_ocr::reparse_receipt_picture),
+        )
+        .route(
+            "/receipt-pictures/:id/picture",
+            get(crate::handlers::receipt_ocr::get_receipt_picture),
+        )
+        .route(
+            "/receipt-pictures/:id/readings",
+            get(crate::handlers::receipt_ocr::get_receipt_readings),
+        )
+        .route(
+            "/receipt-pictures/:id/read",
+            post(crate::handlers::receipt_ocr::read_with_better_model),
+        )
+        .route(
+            "/receipt-pictures/:id/reading",
+            axum::routing::put(crate::handlers::matching::put_reading),
+        )
+        .route(
+            "/receipt-pictures/:id/confirm",
+            post(crate::handlers::receipt_confirm::confirm_receipt),
+        )
+        .route(
+            "/receipt-pictures/:id/delete",
+            post(crate::handlers::receipt_delete::delete_receipt),
+        )
+        .route(
+            "/receipt-pictures/:id/reopen",
+            post(crate::handlers::receipt_confirm::reopen_receipt),
+        )
+        .route(
+            "/receipt-pictures/progress",
+            get(crate::handlers::matching::get_progress),
+        )
+        .route(
+            "/receipt-pictures/match",
+            post(crate::handlers::matching::match_all),
+        )
+        .route(
+            "/receipt-pictures/:id/match",
+            post(crate::handlers::matching::match_one),
+        )
+        .route(
+            "/receipt-pictures/:id/matching",
+            get(crate::handlers::matching::get_matching),
+        )
         .route(
             "/receipt-pictures/:id/store",
-            axum::routing::put(crate::handlers::matching::put_store).post(crate::handlers::matching::post_store),
+            axum::routing::put(crate::handlers::matching::put_store)
+                .post(crate::handlers::matching::post_store),
         )
         .route(
             "/receipt-pictures/:id/lines/:line",
-            axum::routing::put(crate::handlers::matching::put_line).delete(crate::handlers::matching::delete_line),
+            axum::routing::put(crate::handlers::matching::put_line)
+                .delete(crate::handlers::matching::delete_line),
         )
         .route(
             "/receipt-pictures/:id/effects/:effect/undo",
             post(crate::handlers::matching::undo_effect),
         )
-        .route("/receipt-pictures/:id/assist", post(crate::handlers::matching::assist))
-        .route("/receipt-effects", get(crate::handlers::matching::get_target_effects))
-        .route("/stores/:id/name", axum::routing::put(crate::handlers::matching::put_store_name))
-        .route("/stores/:id/details", axum::routing::put(crate::handlers::matching::put_store_details))
+        .route(
+            "/receipt-pictures/:id/assist",
+            post(crate::handlers::matching::assist),
+        )
+        .route(
+            "/receipt-effects",
+            get(crate::handlers::matching::get_target_effects),
+        )
+        .route(
+            "/stores/:id/name",
+            axum::routing::put(crate::handlers::matching::put_store_name),
+        )
+        .route(
+            "/stores/:id/details",
+            axum::routing::put(crate::handlers::matching::put_store_details),
+        )
         .route("/products", get(crate::handlers::products::list_products))
-        .route("/products/:id", get(crate::handlers::products::get_product).put(crate::handlers::products::put_product))
-        .route("/products/:id/lookup", post(crate::handlers::products::lookup_product))
+        .route(
+            "/products/:id",
+            get(crate::handlers::products::get_product).put(crate::handlers::products::put_product),
+        )
+        .route(
+            "/products/:id/lookup",
+            post(crate::handlers::products::lookup_product),
+        )
         .route(
             "/products/:id/ingredient",
             axum::routing::put(crate::handlers::products::put_product_ingredient)
                 .delete(crate::handlers::products::delete_product_ingredient),
         )
-        .route("/products/:id/ignore", post(crate::handlers::products::ignore_product))
-        .route("/products/:id/unignore", post(crate::handlers::products::unignore_product))
-        .route("/products/:id/merge", post(crate::handlers::products::merge_product))
+        .route(
+            "/products/:id/ignore",
+            post(crate::handlers::products::ignore_product),
+        )
+        .route(
+            "/products/:id/unignore",
+            post(crate::handlers::products::unignore_product),
+        )
+        .route(
+            "/products/:id/merge",
+            post(crate::handlers::products::merge_product),
+        )
         .route(
             "/receipt-pictures/:id/transaction",
             axum::routing::put(crate::handlers::receipts::put_receipt_transaction)
                 .delete(crate::handlers::receipts::delete_receipt_transaction),
         )
-        .route("/tags", get(crate::handlers::pull::pull_tags).post(crate::handlers::push::push_tags))
+        .route(
+            "/tags",
+            get(crate::handlers::pull::pull_tags).post(crate::handlers::push::push_tags),
+        )
         .route("/phone-logs", post(phone_logs))
-        .route("/backup", post(crate::handlers::backup::post_backup)
-            // A compressed JSON backup of the whole dataset can exceed axum's
-            // 2 MB default. This is the upload ceiling rather than an exact
-            // fit: rejecting a large but legitimate backup is worse than
-            // accepting a slightly larger one, and the request is bounded by
-            // the auth token in front of it.
-            .layer(DefaultBodyLimit::max(MAX_BACKUP_BYTES)))
+        .route(
+            "/backup",
+            post(crate::handlers::backup::post_backup)
+                // A compressed JSON backup of the whole dataset can exceed axum's
+                // 2 MB default. This is the upload ceiling rather than an exact
+                // fit: rejecting a large but legitimate backup is worse than
+                // accepting a slightly larger one, and the request is bounded by
+                // the auth token in front of it.
+                .layer(DefaultBodyLimit::max(MAX_BACKUP_BYTES)),
+        )
         .route("/backup/latest", get(crate::handlers::backup::get_backup))
         .merge(crate::handlers::mail_accounts::routes())
         .route("/media/:id", get(crate::handlers::media::get_media))
         .route("/exercises/:id", get(crate::handlers::media::get_media))
         .layer(middleware::from_fn_with_state(state.clone(), log_requests))
-        .layer(middleware::from_fn_with_state(state.clone(), auth::bearer_auth))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::bearer_auth,
+        ))
         .layer(cors)
         .with_state(state)
 }
@@ -322,7 +514,9 @@ async fn log_requests(
     } else {
         peer.clone()
     };
-    let auth_present = req.headers().contains_key(axum::http::header::AUTHORIZATION);
+    let auth_present = req
+        .headers()
+        .contains_key(axum::http::header::AUTHORIZATION);
     let auth_hint = req
         .headers()
         .get(axum::http::header::AUTHORIZATION)
@@ -451,7 +645,9 @@ where
             // was never consulted (or a file edited while the service was
             // down) must be reconciled before any client can observe a stale
             // half of it.
-            if let Err(e) = crate::notes_mirror::reconcile(&conn, notes_dir, &state.notes_signatures) {
+            if let Err(e) =
+                crate::notes_mirror::reconcile(&conn, notes_dir, &state.notes_signatures)
+            {
                 tracing::warn!(error = %e, "notes mirror reconcile failed");
             }
         }
@@ -489,9 +685,7 @@ where
 /// Phone diagnostics: the mobile app ships its recent log lines here on every
 /// sync/push, and each line is traced to the server's stdout (tagged
 /// `phone`), so debugging a device no longer needs `adb logcat` attached.
-async fn phone_logs(
-    axum::Json(payload): axum::Json<serde_json::Value>,
-) -> impl IntoResponse {
+async fn phone_logs(axum::Json(payload): axum::Json<serde_json::Value>) -> impl IntoResponse {
     if let Some(lines) = payload.get("lines").and_then(|l| l.as_array()) {
         for line in lines {
             tracing::info!(target: "phone", "{}", line.as_str().unwrap_or(""));

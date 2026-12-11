@@ -20,14 +20,20 @@ use super::products::{self, MatchInput};
 use super::stores::{self, Issuer};
 use super::transactions::{self, parse_day, receipt_day};
 use super::{AUTO, reading, run, text::tax_key};
-use crate::receipt_ocr::{ITEM_KINDS, PAYMENT_METHODS, ParsedItem, ParsedReceipt, TAX_ID_KINDS, UNITS};
+use crate::receipt_ocr::{
+    ITEM_KINDS, PAYMENT_METHODS, ParsedItem, ParsedReceipt, TAX_ID_KINDS, UNITS,
+};
 
 /// More lines than any receipt has: where lines wait while they are renumbered.
 const PARKED: i64 = 1_000_000;
 
 /// Tidies a correction, or says what is wrong with it. `from` gives, for each
 /// line, the line of the old reading it was, or `None` for a new one.
-pub fn validate(new: &mut ParsedReceipt, from: &[Option<usize>], old_lines: usize) -> Result<(), String> {
+pub fn validate(
+    new: &mut ParsedReceipt,
+    from: &[Option<usize>],
+    old_lines: usize,
+) -> Result<(), String> {
     new.merchant = new.merchant.trim().to_string();
     new.currency = new.currency.trim().to_uppercase();
     if new.merchant.is_empty() {
@@ -60,7 +66,11 @@ pub fn validate(new: &mut ParsedReceipt, from: &[Option<usize>], old_lines: usiz
         return Err("every line must say which line it was".into());
     }
     let mut seen = std::collections::HashSet::new();
-    if from.iter().flatten().any(|i| *i >= old_lines || !seen.insert(*i)) {
+    if from
+        .iter()
+        .flatten()
+        .any(|i| *i >= old_lines || !seen.insert(*i))
+    {
         return Err("a line refers to one that does not exist, or twice to the same".into());
     }
     Ok(())
@@ -86,7 +96,8 @@ pub fn apply(
     let Some(old) = reading(conn, receipt_id)? else {
         anyhow::bail!("the receipt has not been read");
     };
-    let identity = from.len() == old.items.len() && from.iter().enumerate().all(|(i, f)| *f == Some(i));
+    let identity =
+        from.len() == old.items.len() && from.iter().enumerate().all(|(i, f)| *f == Some(i));
     if *new == old && identity {
         return Ok(());
     }
@@ -97,9 +108,18 @@ pub fn apply(
             let effect = effects
                 .iter()
                 .rev()
-                .find(|e| e.undone_at.is_none() && e.kind == effects::PRICE_RECORDED && e.line == Some(i as i64))
+                .find(|e| {
+                    e.undone_at.is_none()
+                        && e.kind == effects::PRICE_RECORDED
+                        && e.line == Some(i as i64)
+                })
                 .cloned();
-            matched.push(Matched { old: i, ingredient_id: m.ingredient_id, source: m.source, effect });
+            matched.push(Matched {
+                old: i,
+                ingredient_id: m.ingredient_id,
+                source: m.source,
+                effect,
+            });
         }
     }
 
@@ -124,9 +144,13 @@ pub fn apply(
     }
     let store = stores::current(conn, receipt_id)?.and_then(|(store, _)| store);
 
-    let created_at: i64 =
-        conn.query_row("SELECT created_at FROM receipts WHERE id = ?1", params![receipt_id], |r| r.get(0))?;
-    let moved = store != store_before || receipt_day(&old, created_at) != receipt_day(new, created_at);
+    let created_at: i64 = conn.query_row(
+        "SELECT created_at FROM receipts WHERE id = ?1",
+        params![receipt_id],
+        |r| r.get(0),
+    )?;
+    let moved =
+        store != store_before || receipt_day(&old, created_at) != receipt_day(new, created_at);
     for m in kept {
         let Some(line) = place(m.old) else { continue };
         let (was, is) = (&old.items[m.old], &new.items[line]);
@@ -144,8 +168,14 @@ pub fn apply(
             "UPDATE receipt_line_matches SET printed = ?1 WHERE receipt_id = ?2 AND line = ?3",
             params![products::printed_key(is), receipt_id, line as i64],
         )?;
-        let Some((price, source_url)) = recorded(conn, &effect.target_id)? else { continue };
-        let edited = effect.after.get("price").and_then(|p| p.as_f64()).is_some_and(|p| (p - price).abs() > 1e-9);
+        let Some((price, source_url)) = recorded(conn, &effect.target_id)? else {
+            continue;
+        };
+        let edited = effect
+            .after
+            .get("price")
+            .and_then(|p| p.as_f64())
+            .is_some_and(|p| (p - price).abs() > 1e-9);
         if edited {
             continue;
         }
@@ -177,9 +207,18 @@ pub fn apply(
 
 /// Stores the correction, and what the model read beside it, or nothing beside
 /// it when the correction brought the model's reading back.
-fn save(conn: &Connection, receipt_id: &str, old: &ParsedReceipt, new: &ParsedReceipt, now: i64) -> anyhow::Result<()> {
-    let by_model: Option<String> =
-        conn.query_row("SELECT model_json FROM receipts WHERE id = ?1", params![receipt_id], |r| r.get(0))?;
+fn save(
+    conn: &Connection,
+    receipt_id: &str,
+    old: &ParsedReceipt,
+    new: &ParsedReceipt,
+    now: i64,
+) -> anyhow::Result<()> {
+    let by_model: Option<String> = conn.query_row(
+        "SELECT model_json FROM receipts WHERE id = ?1",
+        params![receipt_id],
+        |r| r.get(0),
+    )?;
     let by_model = match by_model {
         Some(json) => json,
         None => serde_json::to_string(old)?,
@@ -187,7 +226,12 @@ fn save(conn: &Connection, receipt_id: &str, old: &ParsedReceipt, new: &ParsedRe
     let same = serde_json::from_str::<ParsedReceipt>(&by_model).is_ok_and(|m| m == *new);
     conn.execute(
         "UPDATE receipts SET parsed_json = ?1, model_json = ?2, updated_at = ?3 WHERE id = ?4",
-        params![serde_json::to_string(new)?, (!same).then_some(by_model), now, receipt_id],
+        params![
+            serde_json::to_string(new)?,
+            (!same).then_some(by_model),
+            now,
+            receipt_id
+        ],
     )?;
     Ok(())
 }
@@ -237,7 +281,10 @@ fn drop_match(
         match products::undo_price_only(conn, effect, now) {
             Ok(()) => {}
             Err(UndoError::Changed(_)) => {
-                conn.execute("UPDATE receipt_effects SET undone_at = ?1 WHERE id = ?2", params![now, effect.id])?;
+                conn.execute(
+                    "UPDATE receipt_effects SET undone_at = ?1 WHERE id = ?2",
+                    params![now, effect.id],
+                )?;
             }
             Err(e) => return Err(e.into()),
         }
@@ -249,9 +296,18 @@ fn drop_match(
     Ok(())
 }
 
-fn priced_differently(was: &ParsedItem, is: &ParsedItem, old_currency: &str, new_currency: &str) -> bool {
+fn priced_differently(
+    was: &ParsedItem,
+    is: &ParsedItem,
+    old_currency: &str,
+    new_currency: &str,
+) -> bool {
     let currency = |item: &ParsedItem, receipt: &str| {
-        if item.currency.is_empty() { receipt.to_string() } else { item.currency.clone() }
+        if item.currency.is_empty() {
+            receipt.to_string()
+        } else {
+            item.currency.clone()
+        }
     };
     products::price_of(was) != products::price_of(is)
         || products::printed_key(was) != products::printed_key(is)
@@ -285,7 +341,11 @@ fn teach_again(
     effects: &[Effect],
     now: i64,
 ) -> anyhow::Result<()> {
-    let live = |kind: &'static str| effects.iter().filter(move |e| e.undone_at.is_none() && e.kind == kind);
+    let live = |kind: &'static str| {
+        effects
+            .iter()
+            .filter(move |e| e.undone_at.is_none() && e.kind == kind)
+    };
     for effect in live(effects::STORE_FILLED).chain(live(effects::ALIAS_LEARNED)) {
         match effects::undo(conn, &effect.id, now) {
             // Edited since, so it is the user's.
@@ -293,7 +353,9 @@ fn teach_again(
             Err(e) => return Err(e.into()),
         }
     }
-    let Some((store, source)) = stores::current(conn, receipt_id)? else { return Ok(()) };
+    let Some((store, source)) = stores::current(conn, receipt_id)? else {
+        return Ok(());
+    };
     if let Some(store) = &store {
         // A store made from this receipt holds the misread values themselves.
         if live(effects::STORE_CREATED).any(|e| e.target_id == *store) {
@@ -304,14 +366,29 @@ fn teach_again(
         (Some(store), Some(source)) if source != AUTO => {
             stores::assign(conn, receipt_id, &store, Some(issuer), &source, now)
         }
-        _ => stores::resolve(conn, receipt_id, &reading(conn, receipt_id)?.unwrap_or_default(), now).map(|_| ()),
+        _ => stores::resolve(
+            conn,
+            receipt_id,
+            &reading(conn, receipt_id)?.unwrap_or_default(),
+            now,
+        )
+        .map(|_| ()),
     }
 }
 
 /// Replaces the store's details that still hold what was misread.
-fn correct_store(conn: &Connection, store_id: &str, old: &Issuer, new: &Issuer) -> rusqlite::Result<()> {
+fn correct_store(
+    conn: &Connection,
+    store_id: &str,
+    old: &Issuer,
+    new: &Issuer,
+) -> rusqlite::Result<()> {
     for (column, was) in &old.details {
-        let is = new.details.iter().find(|(c, _)| c == column).map(|(_, v)| v);
+        let is = new
+            .details
+            .iter()
+            .find(|(c, _)| c == column)
+            .map(|(_, v)| v);
         if is == Some(was) {
             continue;
         }
@@ -336,7 +413,12 @@ fn correct_store(conn: &Connection, store_id: &str, old: &Issuer, new: &Issuer) 
 }
 
 /// Unlinks a transaction the rules chose for what was misread.
-fn drop_stale_link(conn: &Connection, receipt_id: &str, new: &ParsedReceipt, now: i64) -> anyhow::Result<()> {
+fn drop_stale_link(
+    conn: &Connection,
+    receipt_id: &str,
+    new: &ParsedReceipt,
+    now: i64,
+) -> anyhow::Result<()> {
     let linked: Option<String> = conn
         .query_row(
             "SELECT transaction_id FROM receipts WHERE id = ?1 AND link_source = ?2",
@@ -350,7 +432,8 @@ fn drop_stale_link(conn: &Connection, receipt_id: &str, new: &ParsedReceipt, now
         .iter()
         .any(|c| c.transaction_id == linked && c.passes);
     if !passes {
-        crate::receipt_links::unlink_in(conn, receipt_id, now).map_err(|e| anyhow::anyhow!("{e}"))?;
+        crate::receipt_links::unlink_in(conn, receipt_id, now)
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
     }
     Ok(())
 }
@@ -364,7 +447,12 @@ mod tests {
     type Conn = r2d2::PooledConnection<r2d2_sqlite::SqliteConnectionManager>;
 
     fn item(name: &str, price: f64) -> ParsedItem {
-        ParsedItem { name: name.into(), price, currency: "EUR".into(), ..Default::default() }
+        ParsedItem {
+            name: name.into(),
+            price,
+            currency: "EUR".into(),
+            ..Default::default()
+        }
     }
 
     fn misread() -> ParsedReceipt {
@@ -376,7 +464,11 @@ mod tests {
             date: "2026-11-01T10:00:00".into(),
             total: 7.49,
             currency: "EUR".into(),
-            items: vec![item("SMECE", 1.0), item("BANANE", 1.59), item("MLIJEKO", 4.9)],
+            items: vec![
+                item("SMECE", 1.0),
+                item("BANANE", 1.59),
+                item("MLIJEKO", 4.9),
+            ],
             ..Default::default()
         }
     }
@@ -414,7 +506,11 @@ mod tests {
 
     fn matches(conn: &Connection) -> Vec<Option<String>> {
         let reading = reading(conn, "r").unwrap().unwrap();
-        products::lines(conn, "r", &reading).unwrap().into_iter().map(|l| l.matched.map(|m| m.ingredient_id)).collect()
+        products::lines(conn, "r", &reading)
+            .unwrap()
+            .into_iter()
+            .map(|l| l.matched.map(|m| m.ingredient_id))
+            .collect()
     }
 
     fn correct(conn: &Connection, mut new: ParsedReceipt, from: &[Option<usize>]) {
@@ -432,8 +528,17 @@ mod tests {
         new.items[2].price = 1.49;
         new.items[2].name = "MLIJEKO SVJEZE".into();
         correct(&conn, new, &SAME);
-        assert_eq!(prices(&conn), [("banana".into(), 1.59, None), ("milk".into(), 1.49, Some(1000.0))]);
-        assert_eq!(matches(&conn), [None, Some("banana".into()), Some("milk".into())]);
+        assert_eq!(
+            prices(&conn),
+            [
+                ("banana".into(), 1.59, None),
+                ("milk".into(), 1.49, Some(1000.0))
+            ]
+        );
+        assert_eq!(
+            matches(&conn),
+            [None, Some("banana".into()), Some("milk".into())]
+        );
         let learned: bool = conn
             .query_row("SELECT EXISTS(SELECT 1 FROM product_keys k JOIN products p ON p.id = k.product_id WHERE k.key = 'mlijeko svjeze' AND p.ingredient_id = 'milk')", [], |r| r.get(0))
             .unwrap();
@@ -445,15 +550,26 @@ mod tests {
         let conn = conn();
         let mut new = misread();
         // The first line was no line at all, and one was missed at the end.
-        new.items = vec![new.items[2].clone(), item("KRUH", 1.0), new.items[1].clone()];
+        new.items = vec![
+            new.items[2].clone(),
+            item("KRUH", 1.0),
+            new.items[1].clone(),
+        ];
         correct(&conn, new.clone(), &[Some(2), None, Some(1)]);
-        assert_eq!(matches(&conn), [Some("milk".into()), None, Some("banana".into())]);
+        assert_eq!(
+            matches(&conn),
+            [Some("milk".into()), None, Some("banana".into())]
+        );
         assert_eq!(prices(&conn).len(), 2);
 
         new.items.remove(0);
         correct(&conn, new, &[Some(1), Some(2)]);
         assert_eq!(matches(&conn), [None, Some("banana".into())]);
-        assert_eq!(prices(&conn), [("banana".into(), 1.59, None)], "the price went with its line");
+        assert_eq!(
+            prices(&conn),
+            [("banana".into(), 1.59, None)],
+            "the price went with its line"
+        );
     }
 
     #[test]
@@ -472,7 +588,11 @@ mod tests {
     #[test]
     fn a_price_edited_by_hand_is_left_alone() {
         let conn = conn();
-        conn.execute("UPDATE ingredient_prices SET price = 1.39 WHERE ingredient_id = 'milk'", []).unwrap();
+        conn.execute(
+            "UPDATE ingredient_prices SET price = 1.39 WHERE ingredient_id = 'milk'",
+            [],
+        )
+        .unwrap();
         let mut new = misread();
         new.items[2].price = 1.49;
         correct(&conn, new, &SAME);
@@ -483,7 +603,12 @@ mod tests {
     #[test]
     fn a_misread_tax_number_is_taken_back_from_the_store() {
         let conn = conn();
-        let tax = || -> Option<String> { conn.query_row("SELECT tax_id FROM stores WHERE id = 'lidl'", [], |r| r.get(0)).unwrap() };
+        let tax = || -> Option<String> {
+            conn.query_row("SELECT tax_id FROM stores WHERE id = 'lidl'", [], |r| {
+                r.get(0)
+            })
+            .unwrap()
+        };
         assert_eq!(tax().as_deref(), Some("66089976423"));
         let mut new = misread();
         new.tax_id = Some("66089976432".into());
@@ -504,27 +629,48 @@ mod tests {
             )
             .unwrap();
         }
-        let linked = || -> Option<String> { conn.query_row("SELECT transaction_id FROM receipts WHERE id = 'r'", [], |r| r.get(0)).unwrap() };
+        let linked = || -> Option<String> {
+            conn.query_row(
+                "SELECT transaction_id FROM receipts WHERE id = 'r'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
         run(&conn, "r", 5).unwrap();
         assert_eq!(linked().as_deref(), Some("wrong"));
         let mut new = misread();
         new.total = 4.08;
         correct(&conn, new, &SAME);
         assert_eq!(linked().as_deref(), Some("right"));
-        let freed: bool = conn.query_row("SELECT receipt_id IS NULL FROM transactions WHERE id = 'wrong'", [], |r| r.get(0)).unwrap();
+        let freed: bool = conn
+            .query_row(
+                "SELECT receipt_id IS NULL FROM transactions WHERE id = 'wrong'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert!(freed);
     }
 
     #[test]
     fn what_the_model_read_is_kept_until_it_is_the_reading_again() {
         let conn = conn();
-        let model = || -> Option<String> { conn.query_row("SELECT model_json FROM receipts WHERE id = 'r'", [], |r| r.get(0)).unwrap() };
+        let model = || -> Option<String> {
+            conn.query_row("SELECT model_json FROM receipts WHERE id = 'r'", [], |r| {
+                r.get(0)
+            })
+            .unwrap()
+        };
         assert_eq!(model(), None);
         for total in [1.0, 2.0] {
             let mut new = misread();
             new.total = total;
             correct(&conn, new, &SAME);
-            assert_eq!(serde_json::from_str::<ParsedReceipt>(&model().unwrap()).unwrap(), misread());
+            assert_eq!(
+                serde_json::from_str::<ParsedReceipt>(&model().unwrap()).unwrap(),
+                misread()
+            );
         }
         correct(&conn, misread(), &SAME);
         assert_eq!(model(), None);

@@ -8,8 +8,8 @@
 //! due-task notifier in [`crate::notifier`] is the only thing that writes
 //! `tasks.notified_at`.
 
-use axum::{extract::State, response::IntoResponse, Json};
-use maia_read::dashboard::{waiting, Waiting};
+use axum::{Json, extract::State, response::IntoResponse};
+use maia_read::dashboard::{Waiting, waiting};
 use rusqlite::Connection;
 use serde::Serialize;
 
@@ -144,7 +144,11 @@ pub(crate) fn build_agenda(conn: &Connection, now_ms: i64) -> AgendaResponse {
     due_today.sort_by_key(|t| due_instant_ms(t.due_date, t.due_time_minutes));
 
     let upcoming = upcoming_events(conn, now_ms);
-    let events = upcoming.iter().filter(|e| e.date >= day_start && e.date < day_end).cloned().collect();
+    let events = upcoming
+        .iter()
+        .filter(|e| e.date >= day_start && e.date < day_end)
+        .cloned()
+        .collect();
 
     AgendaResponse {
         overdue,
@@ -303,9 +307,20 @@ mod tests {
         assert_eq!(agenda.waiting, Waiting::default());
     }
 
-    fn insert_event(conn: &Connection, id: &str, date: i64, start: i64, end: Option<i64>, done: i64) {
+    fn insert_event(
+        conn: &Connection,
+        id: &str,
+        date: i64,
+        start: i64,
+        end: Option<i64>,
+        done: i64,
+    ) {
         insert_task(conn, id, id, None, None, date, Some(start), done);
-        conn.execute("UPDATE tasks SET end_time_minutes = ?2 WHERE id = ?1", params![id, end]).unwrap();
+        conn.execute(
+            "UPDATE tasks SET end_time_minutes = ?2 WHERE id = ?1",
+            params![id, end],
+        )
+        .unwrap();
     }
 
     #[test]

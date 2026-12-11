@@ -9,10 +9,10 @@
 use std::path::PathBuf;
 
 use axum::{
+    Json,
     extract::{Multipart, Path, State},
     http::StatusCode,
     response::IntoResponse,
-    Json,
 };
 use rusqlite::OptionalExtension;
 use serde_json::json;
@@ -22,8 +22,8 @@ use super::media::{content_type_for_ext, is_safe_id, serve_file};
 use crate::{
     db,
     error::error_response,
-    receipt_ocr::ParsedReceipt,
     reads,
+    receipt_ocr::ParsedReceipt,
     receipt_readings::{self, Cause},
     server::AppState,
 };
@@ -56,7 +56,12 @@ pub(super) fn picture_dir(state: &AppState) -> PathBuf {
 /// Maps a client-supplied MIME to a stored extension. Unknown image types fall
 /// back to `.jpg`, which is what the model is told to expect.
 fn extension_for_mime(mime: &str, file_name: Option<&str>) -> (String, &'static str) {
-    let normalized = mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let normalized = mime
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
     let ext = match normalized.as_str() {
         "image/png" => "png",
         "image/webp" => "webp",
@@ -86,7 +91,7 @@ pub async fn upload_receipt_picture(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "ocr not configured: set a model api key on the server",
             )
-            .into_response()
+            .into_response();
         }
     };
 
@@ -99,7 +104,7 @@ pub async fn upload_receipt_picture(
             Ok(None) => break,
             Err(e) => {
                 return error_response(StatusCode::BAD_REQUEST, format!("malformed body: {e}"))
-                    .into_response()
+                    .into_response();
             }
         };
         let name = field.name().unwrap_or("").to_string();
@@ -109,7 +114,7 @@ pub async fn upload_receipt_picture(
                 Ok(t) => requested_id = Some(t.trim().to_string()),
                 Err(e) => {
                     return error_response(StatusCode::BAD_REQUEST, format!("receiptId: {e}"))
-                        .into_response()
+                        .into_response();
                 }
             }
         } else if name == "picture" || name == "image" || name == "file" {
@@ -124,12 +129,13 @@ pub async fn upload_receipt_picture(
                     Ok(None) => break,
                     Err(e) => {
                         return error_response(StatusCode::BAD_REQUEST, format!("picture: {e}"))
-                            .into_response()
+                            .into_response();
                     }
                 }
             }
             if bytes.is_empty() {
-                return error_response(StatusCode::BAD_REQUEST, "picture part was empty").into_response();
+                return error_response(StatusCode::BAD_REQUEST, "picture part was empty")
+                    .into_response();
             }
             picture = Some((bytes, ext, mime));
         } else {
@@ -147,7 +153,9 @@ pub async fn upload_receipt_picture(
     // server-generated v7 when absent.
     let id = match requested_id {
         Some(v) if is_safe_id(&v) => v,
-        Some(_) => return error_response(StatusCode::BAD_REQUEST, "invalid receiptId").into_response(),
+        Some(_) => {
+            return error_response(StatusCode::BAD_REQUEST, "invalid receiptId").into_response();
+        }
         None => uuid::Uuid::now_v7().to_string(),
     };
 
@@ -159,7 +167,10 @@ pub async fn upload_receipt_picture(
     };
     if confirmed {
         let now = db::server_time_ms();
-        return (StatusCode::ACCEPTED, Json(json!({ "id": id, "status": "parsed", "server_time": now })))
+        return (
+            StatusCode::ACCEPTED,
+            Json(json!({ "id": id, "status": "parsed", "server_time": now })),
+        )
             .into_response();
     }
 
@@ -167,14 +178,25 @@ pub async fn upload_receipt_picture(
     // while waiting. Accept, as for a confirmed one, so it stops sending.
     let enqueued = {
         let conn = state.db.get().unwrap();
-        move_receipt(&state, &conn, &id, reads::Event::Enqueue)
-            .and_then(|_| Ok(reads::set_current(&conn, reads::Kind::Receipt, &id, None, None, None)?))
+        move_receipt(&state, &conn, &id, reads::Event::Enqueue).and_then(|_| {
+            Ok(reads::set_current(
+                &conn,
+                reads::Kind::Receipt,
+                &id,
+                None,
+                None,
+                None,
+            )?)
+        })
     };
     match enqueued {
         Ok(()) => {}
         Err(reads::MoveError::Refused(_)) => {
             let now = db::server_time_ms();
-            return (StatusCode::ACCEPTED, Json(json!({ "id": id, "status": "parsing", "server_time": now })))
+            return (
+                StatusCode::ACCEPTED,
+                Json(json!({ "id": id, "status": "parsing", "server_time": now })),
+            )
                 .into_response();
         }
         Err(e) => return refused(e),
@@ -191,8 +213,11 @@ pub async fn upload_receipt_picture(
     let file_name = format!("{id}.{ext}");
     let stored = dir.join(&file_name);
     if let Err(e) = write_file_atomic(&stored, &bytes).await {
-        return error_response(StatusCode::INTERNAL_SERVER_ERROR, format!("cannot store image: {e}"))
-            .into_response();
+        return error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("cannot store image: {e}"),
+        )
+        .into_response();
     }
 
     // Relative, not absolute: this value is shipped to clients by `pull_receipts`
@@ -222,11 +247,19 @@ pub async fn upload_receipt_picture(
         )
     };
     if let Err(e) = result {
-        return error_response(StatusCode::INTERNAL_SERVER_ERROR, format!("db: {e}")).into_response();
+        return error_response(StatusCode::INTERNAL_SERVER_ERROR, format!("db: {e}"))
+            .into_response();
     }
 
     // Detached: the model call outlives this request.
-    tokio::spawn(run_job(state, id.clone(), stored, mime.to_string(), reads::Effect::ReadFirst, Cause::Upload));
+    tokio::spawn(run_job(
+        state,
+        id.clone(),
+        stored,
+        mime.to_string(),
+        reads::Effect::ReadFirst,
+        Cause::Upload,
+    ));
 
     (
         StatusCode::ACCEPTED,
@@ -250,7 +283,11 @@ pub(crate) fn passes(state: &AppState, json: &str) -> bool {
 }
 
 /// The receipt's row in the machine, inferred for one read before it existed.
-pub(crate) fn record(state: &AppState, conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<Option<reads::Record>> {
+pub(crate) fn record(
+    state: &AppState,
+    conn: &rusqlite::Connection,
+    id: &str,
+) -> rusqlite::Result<Option<reads::Record>> {
     reads::load_receipt(conn, id, |json| passes(state, json))
 }
 
@@ -262,30 +299,53 @@ pub(crate) fn move_receipt(
     event: reads::Event,
 ) -> Result<(reads::Record, Vec<reads::Effect>), reads::MoveError> {
     let from = record(state, conn, id)?;
-    reads::apply(conn, reads::Kind::Receipt, id, from, event, db::server_time_ms())
+    reads::apply(
+        conn,
+        reads::Kind::Receipt,
+        id,
+        from,
+        event,
+        db::server_time_ms(),
+    )
 }
 
 fn refused(e: reads::MoveError) -> axum::response::Response {
     match e {
-        reads::MoveError::Refused(r) => error_response(StatusCode::CONFLICT, r.to_string()).into_response(),
-        reads::MoveError::Db(e) => error_response(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")).into_response(),
+        reads::MoveError::Refused(r) => {
+            error_response(StatusCode::CONFLICT, r.to_string()).into_response()
+        }
+        reads::MoveError::Db(e) => {
+            error_response(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")).into_response()
+        }
     }
 }
 
 /// The stored picture of a receipt and its MIME type.
-fn stored_picture(state: &AppState, id: &str) -> Result<(PathBuf, String), axum::response::Response> {
+fn stored_picture(
+    state: &AppState,
+    id: &str,
+) -> Result<(PathBuf, String), axum::response::Response> {
     let base = db_dir(state);
     let stored = {
         let conn = state.db.get().unwrap();
         picture_paths(&conn, id).ok().flatten()
     };
     let Some((remote_path, archived_path)) = stored else {
-        return Err(error_response(StatusCode::NOT_FOUND, format!("receipt {id} not found")).into_response());
+        return Err(
+            error_response(StatusCode::NOT_FOUND, format!("receipt {id} not found"))
+                .into_response(),
+        );
     };
     let Some(path) = image_file(&base, remote_path.as_deref(), archived_path.as_deref()) else {
-        return Err(error_response(StatusCode::NOT_FOUND, "the receipt has no stored image").into_response());
+        return Err(
+            error_response(StatusCode::NOT_FOUND, "the receipt has no stored image")
+                .into_response(),
+        );
     };
-    let ext = path.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "jpg".to_string());
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_string())
+        .unwrap_or_else(|| "jpg".to_string());
     Ok((path.clone(), content_type_for_ext(&ext).to_string()))
 }
 
@@ -314,7 +374,8 @@ pub async fn reparse_receipt_picture(
         Err(response) => return response,
     };
     if let Err(e) = tokio::fs::metadata(&path).await {
-        return error_response(StatusCode::NOT_FOUND, format!("cannot read the image: {e}")).into_response();
+        return error_response(StatusCode::NOT_FOUND, format!("cannot read the image: {e}"))
+            .into_response();
     }
     let moved = {
         let conn = state.db.get().unwrap();
@@ -323,8 +384,18 @@ pub async fn reparse_receipt_picture(
     if let Err(e) = moved {
         return refused(e);
     }
-    tokio::spawn(run_job(state, id.clone(), path, mime, reads::Effect::ReadFirst, Cause::Reread));
-    (StatusCode::ACCEPTED, Json(json!({ "id": id, "status": "parsing", "server_time": db::server_time_ms() })))
+    tokio::spawn(run_job(
+        state,
+        id.clone(),
+        path,
+        mime,
+        reads::Effect::ReadFirst,
+        Cause::Reread,
+    ));
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({ "id": id, "status": "parsing", "server_time": db::server_time_ms() })),
+    )
         .into_response()
 }
 
@@ -366,7 +437,14 @@ pub fn resume_unfinished(state: &AppState) {
         }
         match stored_picture(state, &id) {
             Ok((path, mime)) => {
-                tokio::spawn(run_job(state.clone(), id, path, mime, reads::Effect::ReadFirst, Cause::Resume));
+                tokio::spawn(run_job(
+                    state.clone(),
+                    id,
+                    path,
+                    mime,
+                    reads::Effect::ReadFirst,
+                    Cause::Resume,
+                ));
             }
             Err(_) => finish_failed(state, &id, "the receipt has no stored image"),
         }
@@ -382,7 +460,14 @@ pub fn resume_unfinished(state: &AppState) {
 /// for that model's own slot (`ai::ModelSet`), not this job's. Every move
 /// goes through the machine, which always ends the job in a resting state,
 /// so a client polling `/:id/parse` never hangs on `parsing`.
-async fn run_job(state: AppState, id: String, path: PathBuf, mime: String, first: reads::Effect, cause: Cause) {
+async fn run_job(
+    state: AppState,
+    id: String,
+    path: PathBuf,
+    mime: String,
+    first: reads::Effect,
+    cause: Cause,
+) {
     let place = state.ocr_queue.join(&id);
     // Only a closed semaphore fails, and nothing closes this one.
     let _slot = state.ocr_slots.acquire().await;
@@ -406,7 +491,11 @@ async fn run_job(state: AppState, id: String, path: PathBuf, mime: String, first
             }
             reads::Effect::ReadBetter => (state.ocr_better.clone(), Cause::Escalate),
             reads::Effect::ReadWith(Some(model)) => (
-                state.models.get(model).filter(|m| m.vision()).map(|m| std::sync::Arc::new(ai::ModelChain::new(vec![m.clone()]))),
+                state
+                    .models
+                    .get(model)
+                    .filter(|m| m.vision())
+                    .map(|m| std::sync::Arc::new(ai::ModelChain::new(vec![m.clone()]))),
                 Cause::Escalate,
             ),
             reads::Effect::ReadWith(None) => (state.ocr_better.clone(), Cause::Escalate),
@@ -418,7 +507,10 @@ async fn run_job(state: AppState, id: String, path: PathBuf, mime: String, first
         tracing::info!(id = %id, bytes = bytes.len(), mime = %mime, ?cause, "reading a receipt");
         let result = read_once(&state, &chain, &id, &bytes, &mime, cause, &observe).await;
         match answered(&state, &id, result) {
-            Ok(effects) => match effects.into_iter().find(|e| matches!(e, reads::Effect::ReadBetter)) {
+            Ok(effects) => match effects
+                .into_iter()
+                .find(|e| matches!(e, reads::Effect::ReadBetter))
+            {
                 Some(next) => effect = next,
                 None => return,
             },
@@ -436,19 +528,26 @@ async fn read_once(
     mime: &str,
     cause: Cause,
     observe: ai::Observer<'_>,
-) -> (Result<ai::Generated<ParsedReceipt>, ai::ChainError>, Option<String>) {
+) -> (
+    Result<ai::Generated<ParsedReceipt>, ai::ChainError>,
+    Option<String>,
+) {
     let run = receipt_readings::Run {
         receipt_id: id.to_string(),
         cause,
         image_bytes: bytes.len(),
         image_mime: mime.to_string(),
     };
-    let result = chain.extract_image_bytes_observed::<ParsedReceipt>(bytes.to_vec(), mime, observe).await;
+    let result = chain
+        .extract_image_bytes_observed::<ParsedReceipt>(bytes.to_vec(), mime, observe)
+        .await;
     // The log of attempts is for comparing readings; losing it must not lose
     // the reading.
     let conn = state.db.get().unwrap();
     let row = receipt_readings::record(&conn, &run, &result, db::server_time_ms())
-        .inspect_err(|e| tracing::warn!(id = %id, error = %e, "could not record the reading attempts"))
+        .inspect_err(
+            |e| tracing::warn!(id = %id, error = %e, "could not record the reading attempts"),
+        )
         .ok()
         .flatten();
     (result, row)
@@ -460,24 +559,43 @@ async fn read_once(
 fn answered(
     state: &AppState,
     id: &str,
-    (result, row): (Result<ai::Generated<ParsedReceipt>, ai::ChainError>, Option<String>),
+    (result, row): (
+        Result<ai::Generated<ParsedReceipt>, ai::ChainError>,
+        Option<String>,
+    ),
 ) -> Result<Vec<reads::Effect>, reads::MoveError> {
     let conn = state.db.get().map_err(|e| reads::MoveError::Db(e.into()))?;
     let tx = conn.unchecked_transaction()?;
     let now = db::server_time_ms();
     let from = record(state, &tx, id)?;
     let current: Option<String> = tx
-        .query_row("SELECT parsed_json FROM receipts WHERE id = ?1", [id], |r| r.get(0))
+        .query_row(
+            "SELECT parsed_json FROM receipts WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )
         .optional()?
         .flatten();
     let today = chrono::Utc::now().date_naive();
-    let of = |json: &str| serde_json::from_str::<ParsedReceipt>(json).ok().map(|r| crate::receipt_completeness::of(&r, today));
+    let of = |json: &str| {
+        serde_json::from_str::<ParsedReceipt>(json)
+            .ok()
+            .map(|r| crate::receipt_completeness::of(&r, today))
+    };
     let event = match result {
         Ok(generated) => {
-            let corrected = from.as_ref().and_then(|r| r.current_reading_id.as_deref()) == Some("corrected");
+            let corrected =
+                from.as_ref().and_then(|r| r.current_reading_id.as_deref()) == Some("corrected");
             let fresh = crate::receipt_completeness::of(&generated.value, today);
-            let better = !corrected && current.as_deref().and_then(of).is_none_or(|c| fresh.better_than(&c));
-            let state_now = from.as_ref().map(|r| r.state).unwrap_or(reads::State::Reading);
+            let better = !corrected
+                && current
+                    .as_deref()
+                    .and_then(of)
+                    .is_none_or(|c| fresh.better_than(&c));
+            let state_now = from
+                .as_ref()
+                .map(|r| r.state)
+                .unwrap_or(reads::State::Reading);
             let json_text = serde_json::to_string(&generated.value).unwrap_or_default();
             let kept = reads::machine::keeps(state_now, better);
             tracing::info!(id = %id, model = %generated.model, kept, "receipt read");
@@ -492,7 +610,8 @@ fn answered(
                 }
             }
             let settled = if kept { Some(json_text) } else { current };
-            let better_models = state.config.receipt_reading.escalate == maia_read::config::Escalate::Auto
+            let better_models = state.config.receipt_reading.escalate
+                == maia_read::config::Escalate::Auto
                 && state.ocr_better.is_some();
             let event = reads::Event::Answered {
                 passes: settled.as_deref().is_some_and(|json| passes(state, json)),
@@ -509,8 +628,16 @@ fn answered(
         Err(e) => {
             tracing::warn!(id = %id, error = %e, "every model failed to read the receipt");
             reads::set_error(&tx, reads::Kind::Receipt, id, &e.to_string())?;
-            let from = from.map(|r| reads::Record { last_error: Some(e.to_string()), ..r });
-            (reads::Event::AllFailed { current: current.as_deref().map(|json| passes(state, json)) }, from)
+            let from = from.map(|r| reads::Record {
+                last_error: Some(e.to_string()),
+                ..r
+            });
+            (
+                reads::Event::AllFailed {
+                    current: current.as_deref().map(|json| passes(state, json)),
+                },
+                from,
+            )
         }
     };
     let (event, from) = event;
@@ -524,20 +651,54 @@ fn finish_failed(state: &AppState, id: &str, message: &str) {
     tracing::error!(id = %id, error = %message, "receipt parse failed");
     let conn = state.db.get().unwrap();
     let current: Option<String> = conn
-        .query_row("SELECT parsed_json FROM receipts WHERE id = ?1", [id], |r| r.get(0))
+        .query_row(
+            "SELECT parsed_json FROM receipts WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )
         .ok()
         .flatten();
-    let mut from = record(state, &conn, id).ok().flatten().map(|r| reads::Record { last_error: Some(message.into()), ..r });
+    let mut from = record(state, &conn, id)
+        .ok()
+        .flatten()
+        .map(|r| reads::Record {
+            last_error: Some(message.into()),
+            ..r
+        });
     // A job that failed before any model was asked never started.
-    if from.as_ref().is_some_and(|r| r.state == reads::State::Queued) {
-        match reads::apply(&conn, reads::Kind::Receipt, id, from.take(), reads::Event::Start, db::server_time_ms()) {
-            Ok((started, _)) => from = Some(reads::Record { last_error: Some(message.into()), ..started }),
+    if from
+        .as_ref()
+        .is_some_and(|r| r.state == reads::State::Queued)
+    {
+        match reads::apply(
+            &conn,
+            reads::Kind::Receipt,
+            id,
+            from.take(),
+            reads::Event::Start,
+            db::server_time_ms(),
+        ) {
+            Ok((started, _)) => {
+                from = Some(reads::Record {
+                    last_error: Some(message.into()),
+                    ..started
+                })
+            }
             Err(e) => return tracing::warn!(id = %id, error = %e, "receipt failure not recorded"),
         }
     }
     let _ = reads::set_error(&conn, reads::Kind::Receipt, id, message);
-    let event = reads::Event::AllFailed { current: current.as_deref().map(|json| passes(state, json)) };
-    if let Err(e) = reads::apply(&conn, reads::Kind::Receipt, id, from, event, db::server_time_ms()) {
+    let event = reads::Event::AllFailed {
+        current: current.as_deref().map(|json| passes(state, json)),
+    };
+    if let Err(e) = reads::apply(
+        &conn,
+        reads::Kind::Receipt,
+        id,
+        from,
+        event,
+        db::server_time_ms(),
+    ) {
         tracing::warn!(id = %id, error = %e, "receipt failure not recorded");
     }
 }
@@ -557,21 +718,32 @@ pub async fn read_with_better_model(
     if !is_safe_id(&id) {
         return error_response(StatusCode::BAD_REQUEST, "invalid id").into_response();
     }
-    let wanted = body.as_ref().and_then(|b| b.get("model")).and_then(|m| m.as_str()).map(str::to_string);
+    let wanted = body
+        .as_ref()
+        .and_then(|b| b.get("model"))
+        .and_then(|m| m.as_str())
+        .map(str::to_string);
     match &wanted {
         Some(model_id) => match state.models.get(model_id) {
             Some(m) if m.vision() => {}
             Some(_) => {
-                return error_response(StatusCode::BAD_REQUEST, format!("{model_id} cannot read images")).into_response()
+                return error_response(
+                    StatusCode::BAD_REQUEST,
+                    format!("{model_id} cannot read images"),
+                )
+                .into_response();
             }
-            None => return error_response(StatusCode::NOT_FOUND, format!("no model {model_id}")).into_response(),
+            None => {
+                return error_response(StatusCode::NOT_FOUND, format!("no model {model_id}"))
+                    .into_response();
+            }
         },
         None if state.ocr_better.is_none() => {
             return error_response(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "no better model: set services.maia.tasks.receiptOcrBetter",
             )
-            .into_response()
+            .into_response();
         }
         None => {}
     }
@@ -581,15 +753,35 @@ pub async fn read_with_better_model(
     };
     let moved = {
         let conn = state.db.get().unwrap();
-        move_receipt(&state, &conn, &id, reads::Event::Reread { model: wanted.clone() })
+        move_receipt(
+            &state,
+            &conn,
+            &id,
+            reads::Event::Reread {
+                model: wanted.clone(),
+            },
+        )
     };
     let effects = match moved {
         Ok((_, effects)) => effects,
         Err(e) => return refused(e),
     };
-    let effect = effects.into_iter().next().unwrap_or(reads::Effect::ReadWith(wanted));
-    tokio::spawn(run_job(state, id.clone(), path, mime, effect, Cause::Escalate));
-    (StatusCode::ACCEPTED, Json(json!({ "id": id, "status": "parsing", "server_time": db::server_time_ms() })))
+    let effect = effects
+        .into_iter()
+        .next()
+        .unwrap_or(reads::Effect::ReadWith(wanted));
+    tokio::spawn(run_job(
+        state,
+        id.clone(),
+        path,
+        mime,
+        effect,
+        Cause::Escalate,
+    ));
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({ "id": id, "status": "parsing", "server_time": db::server_time_ms() })),
+    )
         .into_response()
 }
 
@@ -704,9 +896,12 @@ pub async fn get_receipt_readings(
     match maia_read::receipts::get(&conn, &id) {
         Ok(Some(_)) => {}
         Ok(None) => {
-            return error_response(StatusCode::NOT_FOUND, format!("receipt {id} not found")).into_response()
+            return error_response(StatusCode::NOT_FOUND, format!("receipt {id} not found"))
+                .into_response();
         }
-        Err(e) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        Err(e) => {
+            return error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+        }
     }
     match receipt_readings::list(&conn, &id, true) {
         Ok(readings) => Json(json!({ "receiptId": id, "readings": readings })).into_response(),
@@ -731,14 +926,26 @@ mod tests {
 
     #[test]
     fn extension_prefers_declared_mime() {
-        assert_eq!(extension_for_mime("image/png", None), ("png".into(), "image/png"));
-        assert_eq!(extension_for_mime("image/jpeg", None), ("jpg".into(), "image/jpeg"));
+        assert_eq!(
+            extension_for_mime("image/png", None),
+            ("png".into(), "image/png")
+        );
+        assert_eq!(
+            extension_for_mime("image/jpeg", None),
+            ("jpg".into(), "image/jpeg")
+        );
         // Parameters are ignored.
-        assert_eq!(extension_for_mime("image/PNG; charset=binary", None).0, "png");
+        assert_eq!(
+            extension_for_mime("image/PNG; charset=binary", None).0,
+            "png"
+        );
         // Falls back to the filename extension when the mime is unhelpful.
         assert_eq!(extension_for_mime("", Some("receipt.webp")).0, "webp");
         // And to jpg when neither helps.
-        assert_eq!(extension_for_mime("application/octet-stream", None).0, "jpg");
+        assert_eq!(
+            extension_for_mime("application/octet-stream", None).0,
+            "jpg"
+        );
     }
 
     #[test]

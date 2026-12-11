@@ -297,7 +297,10 @@ impl Config {
     /// key: what a test or a checkout wants.
     pub fn new(db_path: PathBuf, api_key: String) -> Self {
         let mut cfg = Self::from_parts(
-            File { database: Some(db_path), ..File::default() },
+            File {
+                database: Some(db_path),
+                ..File::default()
+            },
             Secrets::default(),
         );
         cfg.api_key = api_key;
@@ -344,7 +347,10 @@ impl Config {
             Some(path) => read(&path)?.unwrap_or_default(),
             None => File::default(),
         };
-        let secrets_path = file.secrets_file.clone().unwrap_or_else(default_secrets_path);
+        let secrets_path = file
+            .secrets_file
+            .clone()
+            .unwrap_or_else(default_secrets_path);
         let secrets: Secrets = read(&secrets_path)?.unwrap_or_default();
         Ok(Self::from_parts(file, secrets))
     }
@@ -374,7 +380,12 @@ impl Config {
     /// tested without files.
     pub fn from_parts(file: File, secrets: Secrets) -> Self {
         let db_path = file.database.unwrap_or_else(|| PathBuf::from("maia.db"));
-        let beside_db = |name: &str| db_path.parent().unwrap_or_else(|| Path::new(".")).join(name);
+        let beside_db = |name: &str| {
+            db_path
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join(name)
+        };
 
         let mut statements = StatementDirs::under(
             &file
@@ -383,7 +394,10 @@ impl Config {
                 .unwrap_or_else(|| xdg_data_home().join("maia/statements")),
         );
         statements.intake = file.statements.intake_dir;
-        statements.store = file.statements.store_dir.unwrap_or_else(|| beside_db("statements"));
+        statements.store = file
+            .statements
+            .store_dir
+            .unwrap_or_else(|| beside_db("statements"));
 
         let models = file
             .models
@@ -394,7 +408,11 @@ impl Config {
                     return None;
                 };
                 Some(ai::ModelSpec {
-                    api_key: secrets.models.get(&id).map(|k| k.trim().to_string()).unwrap_or_default(),
+                    api_key: secrets
+                        .models
+                        .get(&id)
+                        .map(|k| k.trim().to_string())
+                        .unwrap_or_default(),
                     id,
                     provider,
                     base_url: m.base_url.filter(|u| !u.trim().is_empty()),
@@ -429,7 +447,9 @@ impl Config {
         };
 
         Self {
-            bind_addr: file.bind_addr.unwrap_or_else(|| format!("0.0.0.0:{DEFAULT_PORT}")),
+            bind_addr: file
+                .bind_addr
+                .unwrap_or_else(|| format!("0.0.0.0:{DEFAULT_PORT}")),
             api_key: trimmed(secrets.sync_api_key),
             models,
             tasks: file.tasks,
@@ -441,11 +461,18 @@ impl Config {
                 },
                 min_missing: file.receipt_ocr.min_missing.unwrap_or(3).max(1),
             },
-            media_dir: file.media_dir.unwrap_or_else(|| beside_db("exercise_media")),
+            media_dir: file
+                .media_dir
+                .unwrap_or_else(|| beside_db("exercise_media")),
             seed_dir: file.seed_dir,
             notes_dir: file.notes_dir,
-            archive_dir: file.archive_dir.unwrap_or_else(|| beside_db("receipts_archive")),
-            base_currency: file.base_currency.unwrap_or_else(|| "EUR".into()).to_uppercase(),
+            archive_dir: file
+                .archive_dir
+                .unwrap_or_else(|| beside_db("receipts_archive")),
+            base_currency: file
+                .base_currency
+                .unwrap_or_else(|| "EUR".into())
+                .to_uppercase(),
             statements,
             t212,
             fx,
@@ -507,7 +534,8 @@ impl Default for Config {
     /// An in-memory database on an ephemeral port, for tests. The FX puller is
     /// off: tests never reach the network unless one turns it on against a stub.
     fn default() -> Self {
-        let mut cfg = Self::new(PathBuf::from(":memory:"), "test-key".into()).with_bind_addr("0.0.0.0:0");
+        let mut cfg =
+            Self::new(PathBuf::from(":memory:"), "test-key".into()).with_bind_addr("0.0.0.0:0");
         cfg.fx.enabled = false;
         cfg
     }
@@ -590,10 +618,19 @@ mod tests {
     #[test]
     fn paths_default_beside_the_database() {
         let cfg = Config::new(PathBuf::from("/var/lib/maia/maia.db"), "k".into());
-        assert_eq!(cfg.archive_dir, PathBuf::from("/var/lib/maia/receipts_archive"));
+        assert_eq!(
+            cfg.archive_dir,
+            PathBuf::from("/var/lib/maia/receipts_archive")
+        );
         assert_eq!(cfg.media_dir, PathBuf::from("/var/lib/maia/exercise_media"));
-        assert_eq!(cfg.statements.store, PathBuf::from("/var/lib/maia/statements"));
-        assert_eq!(cfg.mail_tokens_file, PathBuf::from("/var/lib/maia/mail_tokens.json"));
+        assert_eq!(
+            cfg.statements.store,
+            PathBuf::from("/var/lib/maia/statements")
+        );
+        assert_eq!(
+            cfg.mail_tokens_file,
+            PathBuf::from("/var/lib/maia/mail_tokens.json")
+        );
     }
 
     #[test]
@@ -634,13 +671,18 @@ mod tests {
                 "statements": { "root": "/home/u/.local/share/maia/statements", "intake_dir": null },
                 "trading212": { "enabled": true, "environment": "demo", "lookback_days": 30 }
             })),
-            secrets(json!({ "sync_api_key": " k ", "models": { "flash": "g-key" }, "trading212": { "api_key": "tk", "api_secret": "ts" } })),
+            secrets(
+                json!({ "sync_api_key": " k ", "models": { "flash": "g-key" }, "trading212": { "api_key": "tk", "api_secret": "ts" } }),
+            ),
         );
         assert_eq!(cfg.port(), 8080);
         assert_eq!(cfg.api_key, "k");
         assert_eq!(cfg.base_currency, "USD");
         assert_eq!(cfg.media_dir, PathBuf::from("/srv/media"));
-        assert_eq!(cfg.secrets_file, PathBuf::from("/home/u/.config/maia/secrets.json"));
+        assert_eq!(
+            cfg.secrets_file,
+            PathBuf::from("/home/u/.config/maia/secrets.json")
+        );
         assert_eq!(cfg.pdftotext_bin, "/nix/store/x/bin/pdftotext");
         assert_eq!(cfg.models[0].api_key, "g-key");
         assert!(cfg.ocr_enabled());
@@ -648,7 +690,10 @@ mod tests {
         assert!(cfg.t212.enabled);
         assert_eq!(cfg.t212.environment, "demo");
         assert_eq!(cfg.t212.lookback_days, 30);
-        assert_eq!((cfg.t212.api_key.as_str(), cfg.t212.api_secret.as_str()), ("tk", "ts"));
+        assert_eq!(
+            (cfg.t212.api_key.as_str(), cfg.t212.api_secret.as_str()),
+            ("tk", "ts")
+        );
         assert_eq!(cfg.open_firewall, Some(true));
     }
 
@@ -671,12 +716,27 @@ mod tests {
             secrets(json!({ "models": { "gemini-flash": " g-key ", "text-only": "o-key" } })),
         );
         let ids: Vec<&str> = cfg.models.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(ids, ["gemini-flash", "local", "router", "text-only"], "an unknown provider is skipped");
+        assert_eq!(
+            ids,
+            ["gemini-flash", "local", "router", "text-only"],
+            "an unknown provider is skipped"
+        );
         let by_id = |id: &str| cfg.models.iter().find(|m| m.id == id).unwrap();
-        assert_eq!(by_id("gemini-flash").provider, ai::Provider::Gemini, "gemini is the default provider");
+        assert_eq!(
+            by_id("gemini-flash").provider,
+            ai::Provider::Gemini,
+            "gemini is the default provider"
+        );
         assert_eq!(by_id("gemini-flash").api_key, "g-key");
-        assert_eq!(by_id("local").api_key, "", "no key is fine for a local endpoint");
-        assert_eq!(by_id("local").base_url.as_deref(), Some("http://localhost:11434/v1"));
+        assert_eq!(
+            by_id("local").api_key,
+            "",
+            "no key is fine for a local endpoint"
+        );
+        assert_eq!(
+            by_id("local").base_url.as_deref(),
+            Some("http://localhost:11434/v1")
+        );
         assert_eq!(by_id("router").provider, ai::Provider::OpenRouter);
 
         let chain_ids = |chain: ai::ModelChain| -> Vec<String> {
@@ -687,7 +747,10 @@ mod tests {
             ["local", "gemini-flash"],
             "OCR skips a non-vision model and an unknown id, keeping the order"
         );
-        assert_eq!(chain_ids(cfg.receipt_matching_chain()), ["text-only", "router", "gemini-flash"]);
+        assert_eq!(
+            chain_ids(cfg.receipt_matching_chain()),
+            ["text-only", "router", "gemini-flash"]
+        );
         assert!(cfg.statement_extraction_chain().is_empty());
     }
 
@@ -705,16 +768,38 @@ mod tests {
             Secrets::default(),
         );
         let by_id = |id: &str| cfg.models.iter().find(|m| m.id == id).unwrap();
-        assert_eq!(by_id("local").effective_max_concurrent(), 1, "a local endpoint takes one call");
+        assert_eq!(
+            by_id("local").effective_max_concurrent(),
+            1,
+            "a local endpoint takes one call"
+        );
         assert_eq!(by_id("pro").effective_max_concurrent(), 8);
         assert_eq!(by_id("pro").requests_per_minute, Some(10));
         let set = ai::ModelSet::new(&cfg.models);
-        let ids = |chain: ai::ModelChain| chain.models().iter().map(|m| m.id().to_string()).collect::<Vec<_>>();
+        let ids = |chain: ai::ModelChain| {
+            chain
+                .models()
+                .iter()
+                .map(|m| m.id().to_string())
+                .collect::<Vec<_>>()
+        };
         assert_eq!(ids(cfg.task_chain(&set, Task::ReceiptOcrBetter)), ["pro"]);
-        assert_eq!(cfg.receipt_reading, ReceiptReading { escalate: Escalate::Button, min_missing: 1 });
+        assert_eq!(
+            cfg.receipt_reading,
+            ReceiptReading {
+                escalate: Escalate::Button,
+                min_missing: 1
+            }
+        );
 
         let defaults = Config::from_parts(File::default(), Secrets::default());
-        assert_eq!(defaults.receipt_reading, ReceiptReading { escalate: Escalate::Auto, min_missing: 3 });
+        assert_eq!(
+            defaults.receipt_reading,
+            ReceiptReading {
+                escalate: Escalate::Auto,
+                min_missing: 3
+            }
+        );
     }
 
     #[test]
@@ -726,16 +811,24 @@ mod tests {
                 "microsoft": { "client_id": "mid" }
             } })),
         );
-        assert_eq!(cfg.mail.google.unwrap().client_secret.as_deref(), Some("gs"));
+        assert_eq!(
+            cfg.mail.google.unwrap().client_secret.as_deref(),
+            Some("gs")
+        );
         assert_eq!(cfg.mail.microsoft.unwrap().client_id, "mid");
     }
 
     #[test]
     fn unknown_keys_are_errors() {
         assert!(serde_json::from_value::<File>(json!({ "statments": {} })).is_err());
-        assert!(serde_json::from_value::<File>(json!({ "statements": { "dump_dir": "/x" } })).is_err());
+        assert!(
+            serde_json::from_value::<File>(json!({ "statements": { "dump_dir": "/x" } })).is_err()
+        );
         assert!(serde_json::from_value::<Secrets>(json!({ "api_key": "old shape" })).is_err());
-        assert!(serde_json::from_value::<Secrets>(json!({ "models": { "a": { "api_key": "old" } } })).is_err());
+        assert!(
+            serde_json::from_value::<Secrets>(json!({ "models": { "a": { "api_key": "old" } } }))
+                .is_err()
+        );
     }
 
     #[test]
@@ -746,7 +839,11 @@ mod tests {
         let secrets = dir.join("secrets.json");
 
         // Neither the secrets file nor anything else is required.
-        std::fs::write(&config, json!({ "secrets_file": secrets, "database": dir.join("maia.db") }).to_string()).unwrap();
+        std::fs::write(
+            &config,
+            json!({ "secrets_file": secrets, "database": dir.join("maia.db") }).to_string(),
+        )
+        .unwrap();
         let cfg = Config::load(Some(&config)).unwrap();
         assert_eq!(cfg.api_key, "");
         assert_eq!(cfg.secrets_file, secrets);
@@ -757,7 +854,10 @@ mod tests {
         // A broken secrets file stops the load rather than leaving the key out.
         std::fs::write(&secrets, "{ not json").unwrap();
         let err = format!("{:#}", Config::load(Some(&config)).unwrap_err());
-        assert!(err.contains("parsing") && err.contains("secrets.json"), "unhelpful error: {err}");
+        assert!(
+            err.contains("parsing") && err.contains("secrets.json"),
+            "unhelpful error: {err}"
+        );
 
         std::fs::write(&config, r#"{ "bind_addr": 8080 }"#).unwrap();
         assert!(Config::load(Some(&config)).is_err());

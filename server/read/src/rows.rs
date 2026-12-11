@@ -28,7 +28,10 @@ pub(crate) fn sub_rows(
         for (i, name) in columns.iter().enumerate() {
             obj.insert((*name).to_string(), column_value(r, i));
         }
-        obj.insert(parent_field.to_string(), Value::String(parent_id.to_string()));
+        obj.insert(
+            parent_field.to_string(),
+            Value::String(parent_id.to_string()),
+        );
         Ok(Value::Object(obj))
     });
     match mapped {
@@ -43,7 +46,9 @@ fn column_value(row: &rusqlite::Row<'_>, index: usize) -> Value {
         Ok(rusqlite::types::ValueRef::Null) => Value::Null,
         Ok(rusqlite::types::ValueRef::Integer(i)) => serde_json::json!(i),
         Ok(rusqlite::types::ValueRef::Real(f)) => serde_json::json!(f),
-        Ok(rusqlite::types::ValueRef::Text(t)) => Value::String(String::from_utf8_lossy(t).into_owned()),
+        Ok(rusqlite::types::ValueRef::Text(t)) => {
+            Value::String(String::from_utf8_lossy(t).into_owned())
+        }
         // A blob has no sensible JSON form, and none of these tables use one.
         Ok(rusqlite::types::ValueRef::Blob(_)) | Err(_) => Value::Null,
     }

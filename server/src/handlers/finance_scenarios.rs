@@ -46,7 +46,9 @@ const DEFAULT_WINDOW_MONTHS: u32 = 12;
 // Shared DB access
 // ---------------------------------------------------------------------------
 
-fn load_transactions_for_baseline(conn: &Connection) -> rusqlite::Result<Vec<TransactionForBaseline>> {
+fn load_transactions_for_baseline(
+    conn: &Connection,
+) -> rusqlite::Result<Vec<TransactionForBaseline>> {
     let mut stmt = conn.prepare(
         "SELECT type, amount_base, category, date FROM transactions WHERE deleted_at IS NULL",
     )?;
@@ -93,7 +95,11 @@ fn current_net_worth(conn: &Connection) -> rusqlite::Result<f64> {
 
 fn baseline_for(conn: &Connection, window_months: u32) -> rusqlite::Result<Baseline> {
     let transactions = load_transactions_for_baseline(conn)?;
-    Ok(derive_baseline(&transactions, window_months, db::server_time_ms()))
+    Ok(derive_baseline(
+        &transactions,
+        window_months,
+        db::server_time_ms(),
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -131,12 +137,18 @@ fn load_assumptions(conn: &Connection, id: &str) -> Result<Option<Assumptions>, 
         .optional()
         .map_err(db_error)?;
     let Some(json) = json else { return Ok(None) };
-    let assumptions = serde_json::from_str(&json)
-        .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, format!("stored scenario has invalid assumptions: {e}")))?;
+    let assumptions = serde_json::from_str(&json).map_err(|e| {
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("stored scenario has invalid assumptions: {e}"),
+        )
+    })?;
     Ok(Some(assumptions))
 }
 
-pub async fn list_scenarios(State(state): State<AppState>) -> Result<Json<serde_json::Value>, ApiError> {
+pub async fn list_scenarios(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, ApiError> {
     let conn = state.db.get().map_err(db_error)?;
     let mut stmt = conn
         .prepare(
@@ -187,7 +199,12 @@ pub async fn create_scenario(
     )
     .map_err(db_error)?;
     scenario_row(&conn, &id)?
-        .ok_or_else(|| error(StatusCode::INTERNAL_SERVER_ERROR, "scenario vanished after insert"))
+        .ok_or_else(|| {
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "scenario vanished after insert",
+            )
+        })
         .map(Json)
 }
 
@@ -361,8 +378,11 @@ mod tests {
         seed_transaction(&conn, "t2", "expense", 200.0, "acc1", Some("rent"), now);
         // A soft-deleted transaction must not count.
         seed_transaction(&conn, "t3", "expense", 9_999.0, "acc1", Some("rent"), now);
-        conn.execute("UPDATE transactions SET deleted_at=?1 WHERE id='t3'", params![now])
-            .unwrap();
+        conn.execute(
+            "UPDATE transactions SET deleted_at=?1 WHERE id='t3'",
+            params![now],
+        )
+        .unwrap();
 
         let net_worth = current_net_worth(&conn).unwrap();
         assert!((net_worth - (1000.0 + 500.0 - 200.0)).abs() < 1e-9);

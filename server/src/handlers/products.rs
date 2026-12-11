@@ -30,11 +30,15 @@ fn refused(e: Refused) -> ApiError {
 pub async fn list_products(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let conn = state.db.get().map_err(internal)?;
     let products = catalog::list(&conn).map_err(internal)?;
-    Ok(Json(json!({ "products": products, "categories": catalog::CATEGORIES })))
+    Ok(Json(
+        json!({ "products": products, "categories": catalog::CATEGORIES }),
+    ))
 }
 
 fn page(conn: &rusqlite::Connection, id: &str) -> Result<Value, ApiError> {
-    let product = catalog::get(conn, id).map_err(internal)?.ok_or_else(|| error(StatusCode::NOT_FOUND, "no such product"))?;
+    let product = catalog::get(conn, id)
+        .map_err(internal)?
+        .ok_or_else(|| error(StatusCode::NOT_FOUND, "no such product"))?;
     Ok(json!({
         "product": product,
         "facts": catalog::facts(conn, id).map_err(internal)?,
@@ -46,7 +50,10 @@ fn page(conn: &rusqlite::Connection, id: &str) -> Result<Value, ApiError> {
 
 /// `GET /products/:id`: the product, every value it was given and by whom,
 /// the lines it was seen on, and how it is printed.
-pub async fn get_product(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
+pub async fn get_product(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
     let conn = state.db.get().map_err(internal)?;
     Ok(Json(page(&conn, &id)?))
 }
@@ -69,8 +76,14 @@ where
 }
 
 /// `PUT /products/:id`: the user's values. Absent fields stay, null clears.
-pub async fn put_product(State(state): State<AppState>, Path(id): Path<String>, Json(fields): Json<Fields>) -> Result<Json<Value>, ApiError> {
-    change(&state, &id, |conn, now| catalog::set_fields(conn, &id, &fields, catalog::FROM_USER, None, now).map(|_| None))
+pub async fn put_product(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(fields): Json<Fields>,
+) -> Result<Json<Value>, ApiError> {
+    change(&state, &id, |conn, now| {
+        catalog::set_fields(conn, &id, &fields, catalog::FROM_USER, None, now).map(|_| None)
+    })
 }
 
 #[derive(Deserialize, Default)]
@@ -87,22 +100,45 @@ pub async fn lookup_product(
     Path(id): Path<String>,
     body: Option<Json<Lookup>>,
 ) -> Result<Json<Value>, ApiError> {
-    let given = body.and_then(|Json(b)| b.barcode).map(|b| b.trim().to_string()).filter(|b| !b.is_empty());
+    let given = body
+        .and_then(|Json(b)| b.barcode)
+        .map(|b| b.trim().to_string())
+        .filter(|b| !b.is_empty());
     let barcode = match given {
         Some(b) => b,
         None => {
             let conn = state.db.get().map_err(internal)?;
-            let product = catalog::get(&conn, &id).map_err(internal)?.ok_or_else(|| error(StatusCode::NOT_FOUND, "no such product"))?;
-            product.barcode.ok_or_else(|| error(StatusCode::BAD_REQUEST, "the product has no barcode; type one in"))?
+            let product = catalog::get(&conn, &id)
+                .map_err(internal)?
+                .ok_or_else(|| error(StatusCode::NOT_FOUND, "no such product"))?;
+            product.barcode.ok_or_else(|| {
+                error(
+                    StatusCode::BAD_REQUEST,
+                    "the product has no barcode; type one in",
+                )
+            })?
         }
     };
     if !openfoodfacts::valid_barcode(&barcode) {
-        return Err(error(StatusCode::BAD_REQUEST, format!("“{barcode}” is not a barcode: 8 to 14 digits")));
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            format!("“{barcode}” is not a barcode: 8 to 14 digits"),
+        ));
     }
     let draft = openfoodfacts::fetch_product(&barcode)
         .await
-        .map_err(|e| error(StatusCode::BAD_GATEWAY, format!("Open Food Facts did not answer: {e}")))?
-        .ok_or_else(|| error(StatusCode::NOT_FOUND, format!("Open Food Facts does not know {barcode}")))?;
+        .map_err(|e| {
+            error(
+                StatusCode::BAD_GATEWAY,
+                format!("Open Food Facts did not answer: {e}"),
+            )
+        })?
+        .ok_or_else(|| {
+            error(
+                StatusCode::NOT_FOUND,
+                format!("Open Food Facts does not know {barcode}"),
+            )
+        })?;
     let url = openfoodfacts::openfood_url(&barcode);
     let fields = Fields {
         name: Some(Some(draft.name.clone())),
@@ -110,7 +146,17 @@ pub async fn lookup_product(
         barcode: Some(Some(barcode.clone())),
         ..Default::default()
     };
-    let mut body = change(&state, &id, |conn, now| catalog::set_fields(conn, &id, &fields, catalog::FROM_OPENFOODFACTS, Some(&url), now).map(|_| None))?;
+    let mut body = change(&state, &id, |conn, now| {
+        catalog::set_fields(
+            conn,
+            &id,
+            &fields,
+            catalog::FROM_OPENFOODFACTS,
+            Some(&url),
+            now,
+        )
+        .map(|_| None)
+    })?;
     body["draft"] = serde_json::to_value(&draft).map_err(internal)?;
     body["openfoodUrl"] = json!(url);
     Ok(body)
@@ -125,25 +171,46 @@ pub struct Link {
 
 /// `PUT /products/:id/ingredient`: what the product is; every line it was seen
 /// on is priced, confirmed receipts included.
-pub async fn put_product_ingredient(State(state): State<AppState>, Path(id): Path<String>, Json(body): Json<Link>) -> Result<Json<Value>, ApiError> {
+pub async fn put_product_ingredient(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<Link>,
+) -> Result<Json<Value>, ApiError> {
     let source = decided_by(body.source.as_deref())?;
-    change(&state, &id, |conn, now| catalog::link(conn, &id, body.ingredient_id.trim(), source, now).map(Some))
+    change(&state, &id, |conn, now| {
+        catalog::link(conn, &id, body.ingredient_id.trim(), source, now).map(Some)
+    })
 }
 
 /// `DELETE /products/:id/ingredient`: the product is no ingredient after all;
 /// the prices its lines recorded go, except ones edited since.
-pub async fn delete_product_ingredient(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
-    change(&state, &id, |conn, now| catalog::unlink(conn, &id, now).map(|_| None))
+pub async fn delete_product_ingredient(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    change(&state, &id, |conn, now| {
+        catalog::unlink(conn, &id, now).map(|_| None)
+    })
 }
 
 /// `POST /products/:id/ignore`: not worth identifying; no longer open.
-pub async fn ignore_product(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
-    change(&state, &id, |conn, now| catalog::ignore(conn, &id, true, now).map(|_| None))
+pub async fn ignore_product(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    change(&state, &id, |conn, now| {
+        catalog::ignore(conn, &id, true, now).map(|_| None)
+    })
 }
 
 /// `POST /products/:id/unignore`.
-pub async fn unignore_product(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
-    change(&state, &id, |conn, now| catalog::ignore(conn, &id, false, now).map(|_| None))
+pub async fn unignore_product(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    change(&state, &id, |conn, now| {
+        catalog::ignore(conn, &id, false, now).map(|_| None)
+    })
 }
 
 #[derive(Deserialize)]
@@ -153,7 +220,13 @@ pub struct Merge {
 
 /// `POST /products/:id/merge {into}`: the same product printed another way.
 /// Answers with the page of the product kept.
-pub async fn merge_product(State(state): State<AppState>, Path(id): Path<String>, Json(body): Json<Merge>) -> Result<Json<Value>, ApiError> {
+pub async fn merge_product(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<Merge>,
+) -> Result<Json<Value>, ApiError> {
     let into = body.into.trim().to_string();
-    change(&state, &into.clone(), |conn, now| catalog::merge(conn, &id, &into, now).map(Some))
+    change(&state, &into.clone(), |conn, now| {
+        catalog::merge(conn, &id, &into, now).map(Some)
+    })
 }

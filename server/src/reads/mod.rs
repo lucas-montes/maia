@@ -126,7 +126,8 @@ pub fn apply(
         _ => None,
     };
     let failed = matches!(event, Event::AllFailed { .. });
-    let (state, effects) = machine::transition(from.as_ref().map(|r| r.state), event).map_err(MoveError::Refused)?;
+    let (state, effects) =
+        machine::transition(from.as_ref().map(|r| r.state), event).map_err(MoveError::Refused)?;
     let mut record = from.unwrap_or(Record {
         state,
         current_reading_id: None,
@@ -143,7 +144,8 @@ pub fn apply(
     }
     if !failed && state != State::Failed {
         // An error belongs to the read that failed; any other move clears it.
-        if !matches!(state, State::Settled | State::NeedsReview) || effects.contains(&Effect::Apply) {
+        if !matches!(state, State::Settled | State::NeedsReview) || effects.contains(&Effect::Apply)
+        {
             record.last_error = None;
         }
     }
@@ -158,7 +160,10 @@ pub fn set_error(conn: &Connection, kind: Kind, key: &str, error: &str) -> rusql
         params![kind.as_str(), key, error],
     )?;
     if kind == Kind::Receipt {
-        conn.execute("UPDATE receipts SET parse_error = ?2 WHERE id = ?1", params![key, error])?;
+        conn.execute(
+            "UPDATE receipts SET parse_error = ?2 WHERE id = ?1",
+            params![key, error],
+        )?;
     }
     Ok(())
 }
@@ -187,15 +192,24 @@ pub fn busy(conn: &Connection, kind: Kind) -> rusqlite::Result<Vec<(String, Reco
     let mut stmt = conn.prepare(
         "SELECT key FROM document_reads WHERE kind = ?1 AND state IN ('queued', 'reading', 'escalating', 'rereading')",
     )?;
-    let keys: Vec<String> = stmt.query_map([kind.as_str()], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    let keys: Vec<String> = stmt
+        .query_map([kind.as_str()], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
     keys.into_iter()
-        .filter_map(|key| load(conn, kind, &key).transpose().map(|r| r.map(|r| (key, r))))
+        .filter_map(|key| {
+            load(conn, kind, &key)
+                .transpose()
+                .map(|r| r.map(|r| (key, r)))
+        })
         .collect()
 }
 
 /// Forgets a document's row (a statement whose import never finished).
 pub fn forget(conn: &Connection, kind: Kind, key: &str) -> rusqlite::Result<()> {
-    conn.execute("DELETE FROM document_reads WHERE kind = ?1 AND key = ?2", params![kind.as_str(), key])?;
+    conn.execute(
+        "DELETE FROM document_reads WHERE kind = ?1 AND key = ?2",
+        params![kind.as_str(), key],
+    )?;
     Ok(())
 }
 
@@ -219,7 +233,9 @@ pub fn load_receipt(
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .optional()?;
-    let Some((status, json, error, confirmed, corrected)) = row else { return Ok(None) };
+    let Some((status, json, error, confirmed, corrected)) = row else {
+        return Ok(None);
+    };
     let state = match (&json, status) {
         (_, _) if confirmed && json.is_some() => State::Locked,
         (_, 4) => State::Queued,
@@ -242,7 +258,11 @@ pub fn load_receipt(
         .optional()?;
     Ok(Some(Record {
         state,
-        current_reading_id: if corrected { Some("corrected".into()) } else { latest },
+        current_reading_id: if corrected {
+            Some("corrected".into())
+        } else {
+            latest
+        },
         current_json: None,
         reader: None,
         requested_model: None,
@@ -262,7 +282,11 @@ pub fn load_statement(
         return Ok(Some(record));
     }
     Ok(legacy().map(|(json, reader, passes)| Record {
-        state: if passes { State::Settled } else { State::NeedsReview },
+        state: if passes {
+            State::Settled
+        } else {
+            State::NeedsReview
+        },
         current_reading_id: serde_json::from_str::<serde_json::Value>(&json)
             .ok()
             .and_then(|v| v.get("reading_id")?.as_str().map(str::to_string)),
@@ -287,11 +311,22 @@ mod tests {
     #[test]
     fn a_move_is_stored_and_a_refused_one_changes_nothing() {
         let conn = conn();
-        let (record, effects) = apply(&conn, Kind::Statement, "h", None, Event::Enqueue, 1).unwrap();
-        assert_eq!((record.state, effects), (State::Queued, vec![Effect::ReadFirst]));
+        let (record, effects) =
+            apply(&conn, Kind::Statement, "h", None, Event::Enqueue, 1).unwrap();
+        assert_eq!(
+            (record.state, effects),
+            (State::Queued, vec![Effect::ReadFirst])
+        );
         let stored = load(&conn, Kind::Statement, "h").unwrap().unwrap();
         assert_eq!(stored.state, State::Queued);
-        let refused = apply(&conn, Kind::Statement, "h", Some(stored.clone()), Event::Choose { passes: true }, 2);
+        let refused = apply(
+            &conn,
+            Kind::Statement,
+            "h",
+            Some(stored.clone()),
+            Event::Choose { passes: true },
+            2,
+        );
         assert!(matches!(refused, Err(MoveError::Refused(_))));
         assert_eq!(load(&conn, Kind::Statement, "h").unwrap().unwrap(), stored);
     }
@@ -304,14 +339,30 @@ mod tests {
         )
         .unwrap();
         let status = || -> (i64, Option<String>) {
-            conn.query_row("SELECT upload_status, parse_error FROM receipts WHERE id = 'r'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+            conn.query_row(
+                "SELECT upload_status, parse_error FROM receipts WHERE id = 'r'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
         };
         let (queued, _) = apply(&conn, Kind::Receipt, "r", None, Event::Enqueue, 2).unwrap();
         assert_eq!(status().0, 4);
         let (reading, _) = apply(&conn, Kind::Receipt, "r", Some(queued), Event::Start, 3).unwrap();
         set_error(&conn, Kind::Receipt, "r", "every model failed").unwrap();
-        let reading = Record { last_error: Some("every model failed".into()), ..reading };
-        let (failed, _) = apply(&conn, Kind::Receipt, "r", Some(reading), Event::AllFailed { current: None }, 4).unwrap();
+        let reading = Record {
+            last_error: Some("every model failed".into()),
+            ..reading
+        };
+        let (failed, _) = apply(
+            &conn,
+            Kind::Receipt,
+            "r",
+            Some(reading),
+            Event::AllFailed { current: None },
+            4,
+        )
+        .unwrap();
         assert_eq!(failed.state, State::Failed);
         assert_eq!(status(), (3, Some("every model failed".into())));
         let (again, _) = apply(&conn, Kind::Receipt, "r", Some(failed), Event::Enqueue, 5).unwrap();
@@ -331,20 +382,35 @@ mod tests {
                ('phone', '', 1, 0, NULL, NULL, NULL, NULL, 1, 1);",
         )
         .unwrap();
-        let state = |id: &str| load_receipt(&conn, id, |json| json.contains("ok")).unwrap().map(|r| r.state);
+        let state = |id: &str| {
+            load_receipt(&conn, id, |json| json.contains("ok"))
+                .unwrap()
+                .map(|r| r.state)
+        };
         assert_eq!(state("confirmed"), Some(State::Locked));
         assert_eq!(state("parsing"), Some(State::Queued));
         assert_eq!(state("failed"), Some(State::Failed));
         assert_eq!(state("good"), Some(State::Settled));
         assert_eq!(state("poor"), Some(State::NeedsReview));
         assert_eq!(state("phone"), None);
-        assert_eq!(load_receipt(&conn, "good", |_| true).unwrap().unwrap().current_reading_id.as_deref(), Some("corrected"));
+        assert_eq!(
+            load_receipt(&conn, "good", |_| true)
+                .unwrap()
+                .unwrap()
+                .current_reading_id
+                .as_deref(),
+            Some("corrected")
+        );
     }
 
     #[test]
     fn a_statement_from_before_the_machine_starts_from_its_saved_reading() {
         let conn = conn();
-        let record = load_statement(&conn, "h", || Some((r#"{"reading_id":"r1"}"#.into(), "abc".into(), false))).unwrap().unwrap();
+        let record = load_statement(&conn, "h", || {
+            Some((r#"{"reading_id":"r1"}"#.into(), "abc".into(), false))
+        })
+        .unwrap()
+        .unwrap();
         assert_eq!(record.state, State::NeedsReview);
         assert_eq!(record.current_reading_id.as_deref(), Some("r1"));
         assert!(load_statement(&conn, "none", || None).unwrap().is_none());

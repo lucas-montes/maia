@@ -70,7 +70,12 @@ pub fn workouts(conn: &Connection) -> rusqlite::Result<Vec<WorkoutRow>> {
             row.sets_done = w.blocks.iter().map(|b| b.sets).sum();
             row.volume_kg = w.volume_kg;
             row.meters = w.meters;
-            row.cardio_minutes = w.blocks.iter().filter(|b| b.cardio).map(|b| b.minutes).sum();
+            row.cardio_minutes = w
+                .blocks
+                .iter()
+                .filter(|b| b.cardio)
+                .map(|b| b.minutes)
+                .sum();
             row.kcal = (!partial).then_some(kcal);
         }
         Ok(row)
@@ -81,15 +86,22 @@ pub fn workouts(conn: &Connection) -> rusqlite::Result<Vec<WorkoutRow>> {
 /// What one workout burned, as in its list row.
 pub fn workout_kcal(conn: &Connection, id: &str) -> rusqlite::Result<Option<f64>> {
     let done = done_workouts(conn, i64::MIN, Some(id))?;
-    Ok(done.get(id).and_then(|w| match energy(w, latest_weight(conn)) {
-        (kcal, false) => Some(kcal),
-        _ => None,
-    }))
+    Ok(done
+        .get(id)
+        .and_then(|w| match energy(w, latest_weight(conn)) {
+            (kcal, false) => Some(kcal),
+            _ => None,
+        }))
 }
 
 /// A live template's name.
 pub fn template_name(conn: &Connection, id: &str) -> rusqlite::Result<Option<String>> {
-    conn.query_row("SELECT name FROM workout_templates WHERE id = ?1 AND deleted_at IS NULL", [id], |r| r.get(0)).optional()
+    conn.query_row(
+        "SELECT name FROM workout_templates WHERE id = ?1 AND deleted_at IS NULL",
+        [id],
+        |r| r.get(0),
+    )
+    .optional()
 }
 
 /// One template in the list.
@@ -138,7 +150,9 @@ pub fn templates(conn: &Connection, since: i64) -> rusqlite::Result<Vec<Template
          WHERE te.template_id = ?1 AND te.deleted_at IS NULL ORDER BY te.sort_order, te.id",
     )?;
     for row in &mut rows {
-        for part in parts.query_map([&row.id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?)))? {
+        for part in parts.query_map([&row.id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?))
+        })? {
             let (name, sets) = part?;
             row.exercises.push(name);
             row.sets += sets;
@@ -157,7 +171,10 @@ pub struct LastTime {
 }
 
 /// For each exercise, its done sets in the newest workout that has any.
-pub fn last_times(conn: &Connection, exercise_ids: &[String]) -> rusqlite::Result<HashMap<String, LastTime>> {
+pub fn last_times(
+    conn: &Connection,
+    exercise_ids: &[String],
+) -> rusqlite::Result<HashMap<String, LastTime>> {
     let mut stmt = conn.prepare(
         "SELECT w.id, w.date, s.actual_reps, s.actual_weight_kg, s.actual_duration_minutes, s.actual_distance_meters \
          FROM exercise_sets s JOIN workout_exercises we ON we.id = s.workout_exercise_id JOIN workouts w ON w.id = we.workout_id \
@@ -177,11 +194,22 @@ pub fn last_times(conn: &Connection, exercise_ids: &[String]) -> rusqlite::Resul
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, i64>(1)?,
-                DoneSet { reps: r.get(2)?, weight_kg: r.get(3)?, minutes: r.get(4)?, meters: r.get(5)? },
+                DoneSet {
+                    reps: r.get(2)?,
+                    weight_kg: r.get(3)?,
+                    minutes: r.get(4)?,
+                    meters: r.get(5)?,
+                },
             ))
         })? {
             let (workout_id, date, set) = r?;
-            last.get_or_insert_with(|| LastTime { workout_id, date, sets: Vec::new() }).sets.push(set);
+            last.get_or_insert_with(|| LastTime {
+                workout_id,
+                date,
+                sets: Vec::new(),
+            })
+            .sets
+            .push(set);
         }
         if let Some(last) = last {
             found.insert(id.clone(), last);
@@ -204,7 +232,14 @@ pub fn body_metrics(conn: &Connection) -> rusqlite::Result<Vec<BodyMetric>> {
     let mut stmt = conn.prepare(
         "SELECT id, date, weight_kg, height_cm FROM body_metrics WHERE deleted_at IS NULL ORDER BY date DESC, id",
     )?;
-    let rows = stmt.query_map([], |r| Ok(BodyMetric { id: r.get(0)?, date: r.get(1)?, weight_kg: r.get(2)?, height_cm: r.get(3)? }))?;
+    let rows = stmt.query_map([], |r| {
+        Ok(BodyMetric {
+            id: r.get(0)?,
+            date: r.get(1)?,
+            weight_kg: r.get(2)?,
+            height_cm: r.get(3)?,
+        })
+    })?;
     rows.collect()
 }
 
@@ -258,9 +293,15 @@ mod tests {
     fn a_workout_counts_its_done_sets_and_what_they_burned() {
         let conn = gym();
         let rows = workouts(&conn).unwrap();
-        assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["w4", "w3", "w2", "w1"]);
+        assert_eq!(
+            rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ["w4", "w3", "w2", "w1"]
+        );
         let w1 = &rows[3];
-        assert_eq!((w1.exercises, w1.sets, w1.sets_done, w1.volume_kg), (1, 2, 1, 500.0));
+        assert_eq!(
+            (w1.exercises, w1.sets, w1.sets_done, w1.volume_kg),
+            (1, 2, 1, 500.0)
+        );
         assert_eq!(w1.template_name.as_deref(), Some("Push"));
         // MET 4 × 80 kg (the latest live weight) × 1 hour.
         assert_eq!(w1.kcal, Some(320.0));
@@ -268,7 +309,10 @@ mod tests {
         assert_eq!((w2.sets_done, w2.volume_kg, w2.kcal), (2, 460.0, None));
         assert_eq!(w2.template_name, None);
         let w3 = &rows[1];
-        assert_eq!((w3.meters, w3.cardio_minutes, w3.volume_kg), (5000.0, 30.0, 0.0));
+        assert_eq!(
+            (w3.meters, w3.cardio_minutes, w3.volume_kg),
+            (5000.0, 30.0, 0.0)
+        );
         assert_eq!(w3.kcal, Some(400.0));
         let w4 = &rows[0];
         assert_eq!((w4.exercises, w4.sets_done, w4.kcal), (0, 0, None));
@@ -283,7 +327,10 @@ mod tests {
         assert_eq!(rows.len(), 1);
         let push = &rows[0];
         assert_eq!(push.exercises, ["Bench", "Curl"]);
-        assert_eq!(template_name(&conn, "push").unwrap().as_deref(), Some("Push"));
+        assert_eq!(
+            template_name(&conn, "push").unwrap().as_deref(),
+            Some("Push")
+        );
         assert_eq!(template_name(&conn, "old").unwrap(), None);
         assert_eq!(push.sets, 3);
         assert_eq!((push.last_done, push.done_since), (Some(4000), 1));
@@ -295,7 +342,10 @@ mod tests {
         let found = last_times(&conn, &["bench".into(), "curl".into(), "nothing".into()]).unwrap();
         let bench = &found["bench"];
         assert_eq!((bench.workout_id.as_str(), bench.sets.len()), ("w2", 1));
-        assert_eq!((bench.sets[0].reps, bench.sets[0].weight_kg), (Some(3), Some(120.0)));
+        assert_eq!(
+            (bench.sets[0].reps, bench.sets[0].weight_kg),
+            (Some(3), Some(120.0))
+        );
         assert_eq!(found["curl"].workout_id, "w2");
         assert!(!found.contains_key("nothing"));
     }
@@ -304,6 +354,9 @@ mod tests {
     fn weigh_ins_leave_out_deleted_ones() {
         let conn = gym();
         let rows = body_metrics(&conn).unwrap();
-        assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["new", "old"]);
+        assert_eq!(
+            rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ["new", "old"]
+        );
     }
 }

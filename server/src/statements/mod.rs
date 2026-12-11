@@ -194,7 +194,11 @@ pub trait ToDatabaseRecord {
         self.save_as(tx, store::Staging::Normal)
     }
 
-    fn save_as(self, tx: &rusqlite::Transaction<'_>, staging: store::Staging) -> anyhow::Result<Vec<SaveOutcome>>
+    fn save_as(
+        self,
+        tx: &rusqlite::Transaction<'_>,
+        staging: store::Staging,
+    ) -> anyhow::Result<Vec<SaveOutcome>>
     where
         Self: Sized,
     {

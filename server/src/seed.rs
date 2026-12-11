@@ -1,14 +1,12 @@
 use std::path::{Path, PathBuf};
 
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 
 pub fn seed_exercises(conn: &Connection, data_dir: &Path) -> anyhow::Result<usize> {
     let parsed = data_dir.join("parsed");
     let images = data_dir.join("images");
     let videos = data_dir.join("videos");
-    let media_dir = conn
-        .query_row("PRAGMA database_list", [], |_| Ok(()))
-        .ok();
+    let media_dir = conn.query_row("PRAGMA database_list", [], |_| Ok(())).ok();
     let db_path = data_dir.join("../maia.db");
     let media_base = db_path
         .parent()
@@ -55,14 +53,38 @@ pub fn seed_exercises_to(
             Ok(v) => v,
             Err(_) => continue,
         };
-        let name = v.get("name").and_then(|x| x.as_str()).unwrap_or(&stem).to_string();
-        let body_part = v.get("body_part").and_then(|x| x.as_str()).map(|s| s.to_string());
-        let equipment = v.get("equipment").and_then(|x| x.as_str()).map(|s| s.to_string());
-        let primary = v.get("primary").and_then(|x| x.as_str()).unwrap_or("").to_string();
-        let secondary = v.get("secondary").and_then(|x| x.as_str()).unwrap_or("").to_string();
-        let instructions = v.get("instructions").map(|x| x.to_string()).unwrap_or("[]".into());
+        let name = v
+            .get("name")
+            .and_then(|x| x.as_str())
+            .unwrap_or(&stem)
+            .to_string();
+        let body_part = v
+            .get("body_part")
+            .and_then(|x| x.as_str())
+            .map(|s| s.to_string());
+        let equipment = v
+            .get("equipment")
+            .and_then(|x| x.as_str())
+            .map(|s| s.to_string());
+        let primary = v
+            .get("primary")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string();
+        let secondary = v
+            .get("secondary")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string();
+        let instructions = v
+            .get("instructions")
+            .map(|x| x.to_string())
+            .unwrap_or("[]".into());
         let tips = v.get("tips").map(|x| x.to_string()).unwrap_or("[]".into());
-        let faqs = v.get("faqs").and_then(|x| x.as_str()).map(|s| s.to_string());
+        let faqs = v
+            .get("faqs")
+            .and_then(|x| x.as_str())
+            .map(|s| s.to_string());
         let keywords = v.get("keywords").map(|x| x.to_string());
         let exercise_type = exercise_type_for_body_part(body_part.as_deref());
         let met = crate::met::met_for(&stem, body_part.as_deref(), equipment.as_deref());

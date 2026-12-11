@@ -104,10 +104,16 @@ pub fn labels(conn: &Connection) -> rusqlite::Result<Vec<Label>> {
     if !table_exists(conn, "mail_labels") {
         return Ok(Vec::new());
     }
-    let mut stmt = conn
-        .prepare("SELECT id, account_id, name, color FROM mail_labels ORDER BY name COLLATE NOCASE, id")?;
+    let mut stmt = conn.prepare(
+        "SELECT id, account_id, name, color FROM mail_labels ORDER BY name COLLATE NOCASE, id",
+    )?;
     stmt.query_map([], |r| {
-        Ok(Label { id: r.get(0)?, account_id: r.get(1)?, name: r.get(2)?, color: r.get(3)? })
+        Ok(Label {
+            id: r.get(0)?,
+            account_id: r.get(1)?,
+            name: r.get(2)?,
+            color: r.get(3)?,
+        })
     })?
     .collect()
 }
@@ -139,7 +145,12 @@ pub fn messages(conn: &Connection, filter: &MessageFilter) -> rusqlite::Result<V
     if !table_exists(conn, "mail_messages") {
         return Ok(Vec::new());
     }
-    let search = filter.search.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(like_pattern);
+    let search = filter
+        .search
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(like_pattern);
     let mut stmt = conn.prepare(&format!(
         "SELECT {MESSAGE_COLUMNS} FROM mail_messages m \
          WHERE (:account IS NULL OR m.account_id = :account) \
@@ -178,7 +189,10 @@ pub fn message(conn: &Connection, id: &str) -> rusqlite::Result<Option<MessageDe
         ),
         params![id],
         |r| {
-            let people = |i| r.get::<_, String>(i).map(|s| serde_json::from_str(&s).unwrap_or(Value::Null));
+            let people = |i| {
+                r.get::<_, String>(i)
+                    .map(|s| serde_json::from_str(&s).unwrap_or(Value::Null))
+            };
             Ok(MessageDetail {
                 message: map_message(r)?,
                 to: people(12)?,
@@ -194,7 +208,10 @@ pub fn message(conn: &Connection, id: &str) -> rusqlite::Result<Option<MessageDe
 
 /// `text` anywhere, with the characters `LIKE` treats as wildcards escaped.
 fn like_pattern(text: &str) -> String {
-    let escaped = text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+    let escaped = text
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
     format!("%{escaped}%")
 }
 
@@ -224,7 +241,11 @@ mod tests {
     }
 
     fn ids(conn: &Connection, filter: MessageFilter) -> Vec<String> {
-        messages(conn, &filter).unwrap().into_iter().map(|m| m.id).collect()
+        messages(conn, &filter)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.id)
+            .collect()
     }
 
     #[test]
@@ -233,14 +254,78 @@ mod tests {
         let conn = pool.get().unwrap();
         let some = |s: &str| Some(s.to_string());
         assert_eq!(ids(&conn, MessageFilter::default()), ["m3", "m2", "m1"]);
-        assert_eq!(ids(&conn, MessageFilter { offset: 2, ..Default::default() }), ["m1"]);
-        assert_eq!(ids(&conn, MessageFilter { account_id: some("g"), ..Default::default() }), ["m2", "m1"]);
-        assert_eq!(ids(&conn, MessageFilter { folder: some("inbox"), ..Default::default() }), ["m3", "m1"]);
-        assert_eq!(ids(&conn, MessageFilter { label_id: some("l1"), ..Default::default() }), ["m1"]);
-        assert_eq!(ids(&conn, MessageFilter { search: some("HELLO"), ..Default::default() }), ["m1"]);
+        assert_eq!(
+            ids(
+                &conn,
+                MessageFilter {
+                    offset: 2,
+                    ..Default::default()
+                }
+            ),
+            ["m1"]
+        );
+        assert_eq!(
+            ids(
+                &conn,
+                MessageFilter {
+                    account_id: some("g"),
+                    ..Default::default()
+                }
+            ),
+            ["m2", "m1"]
+        );
+        assert_eq!(
+            ids(
+                &conn,
+                MessageFilter {
+                    folder: some("inbox"),
+                    ..Default::default()
+                }
+            ),
+            ["m3", "m1"]
+        );
+        assert_eq!(
+            ids(
+                &conn,
+                MessageFilter {
+                    label_id: some("l1"),
+                    ..Default::default()
+                }
+            ),
+            ["m1"]
+        );
+        assert_eq!(
+            ids(
+                &conn,
+                MessageFilter {
+                    search: some("HELLO"),
+                    ..Default::default()
+                }
+            ),
+            ["m1"]
+        );
         // `%` is a character to look for, not a wildcard; blank is no search.
-        assert_eq!(ids(&conn, MessageFilter { search: some("50% off"), ..Default::default() }), ["m1"]);
-        assert_eq!(ids(&conn, MessageFilter { search: some("  "), ..Default::default() }).len(), 3);
+        assert_eq!(
+            ids(
+                &conn,
+                MessageFilter {
+                    search: some("50% off"),
+                    ..Default::default()
+                }
+            ),
+            ["m1"]
+        );
+        assert_eq!(
+            ids(
+                &conn,
+                MessageFilter {
+                    search: some("  "),
+                    ..Default::default()
+                }
+            )
+            .len(),
+            3
+        );
     }
 
     #[test]

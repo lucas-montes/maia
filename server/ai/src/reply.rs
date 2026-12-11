@@ -68,19 +68,26 @@ impl Reply {
     /// Reads the text as a `T`, or says why it cannot be.
     pub fn decode<T: DeserializeOwned>(&self) -> Result<T, (Failure, String)> {
         if let Some(status) = &self.unfinished {
-            return Err((Failure::Incomplete, format!("the answer was not finished ({status})")));
+            return Err((
+                Failure::Incomplete,
+                format!("the answer was not finished ({status})"),
+            ));
         }
         let text = self.text.as_deref().map(str::trim).unwrap_or_default();
         if text.is_empty() {
             return Err((Failure::Empty, "it said nothing".into()));
         }
-        let value: Value =
-            serde_json::from_str(unfence(text)).map_err(|e| (Failure::BadJson, format!("not JSON: {e}")))?;
+        let value: Value = serde_json::from_str(unfence(text))
+            .map_err(|e| (Failure::BadJson, format!("not JSON: {e}")))?;
         if !value.is_object() {
             return Err((Failure::BadJson, "not a JSON object".into()));
         }
-        serde_json::from_value(value)
-            .map_err(|e| (Failure::SchemaMismatch, format!("does not fit the schema: {e}")))
+        serde_json::from_value(value).map_err(|e| {
+            (
+                Failure::SchemaMismatch,
+                format!("does not fit the schema: {e}"),
+            )
+        })
     }
 }
 
@@ -100,7 +107,12 @@ mod tests {
     use serde_json::json;
 
     fn decode(text: &str) -> Result<Value, Failure> {
-        Reply { text: Some(text.into()), ..Default::default() }.decode().map_err(|(f, _)| f)
+        Reply {
+            text: Some(text.into()),
+            ..Default::default()
+        }
+        .decode()
+        .map_err(|(f, _)| f)
     }
 
     #[test]
@@ -109,7 +121,11 @@ mod tests {
         assert_eq!(decode("```json\n{\"a\":1}\n```"), Ok(json!({"a":1})));
         assert_eq!(decode("```\n{\"a\":1}\n```"), Ok(json!({"a":1})));
         assert_eq!(decode("sure! here it is"), Err(Failure::BadJson));
-        assert_eq!(decode("[1,2]"), Err(Failure::BadJson), "the answer must be an object");
+        assert_eq!(
+            decode("[1,2]"),
+            Err(Failure::BadJson),
+            "the answer must be an object"
+        );
         assert_eq!(decode("  "), Err(Failure::Empty));
     }
 
@@ -120,7 +136,10 @@ mod tests {
             #[allow(dead_code)]
             total: f64,
         }
-        let reply = Reply { text: Some(r#"{"sum":1}"#.into()), ..Default::default() };
+        let reply = Reply {
+            text: Some(r#"{"sum":1}"#.into()),
+            ..Default::default()
+        };
         let (failure, why) = reply.decode::<Wanted>().unwrap_err();
         assert_eq!(failure, Failure::SchemaMismatch);
         assert!(why.contains("total"), "{why}");

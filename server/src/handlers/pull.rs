@@ -1,8 +1,8 @@
 use axum::{
+    Json,
     extract::{Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
-    Json,
 };
 use serde::{Deserialize, Serialize};
 
@@ -107,7 +107,6 @@ pub struct Ingredient {
     pub pictures: Vec<IngredientPicture>,
     pub prices: Vec<IngredientPrice>,
 }
-
 
 #[derive(Serialize)]
 pub struct IngredientPicture {
@@ -239,7 +238,22 @@ pub async fn pull_ingredients(
             "SELECT id, name, calories_per100g, protein_per100g, carbs_per100g, fat_per100g, sodium_per100g, fiber_per100g, sugar_per100g, is_archived, brand, barcode, created_at, updated_at FROM ingredients WHERE deleted_at IS NULL AND (?1 <= 0 OR updated_at > ?1) ORDER BY updated_at",
         )
         .unwrap();
-    let rows: Vec<(String, String, f64, f64, f64, f64, Option<f64>, Option<f64>, Option<f64>, i64, Option<String>, Option<String>, i64, i64)> = stmt
+    let rows: Vec<(
+        String,
+        String,
+        f64,
+        f64,
+        f64,
+        f64,
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+        i64,
+        Option<String>,
+        Option<String>,
+        i64,
+        i64,
+    )> = stmt
         .query_map([since], |row| {
             Ok((
                 row.get(0)?,
@@ -263,7 +277,23 @@ pub async fn pull_ingredients(
         .unwrap_or_default();
 
     let mut items = Vec::new();
-    for (id, name, cal, prot, carb, fat, sod, fiber, sugar, is_arch, brand, barcode, created_at, updated_at) in rows {
+    for (
+        id,
+        name,
+        cal,
+        prot,
+        carb,
+        fat,
+        sod,
+        fiber,
+        sugar,
+        is_arch,
+        brand,
+        barcode,
+        created_at,
+        updated_at,
+    ) in rows
+    {
         let mut pic_stmt = conn
             .prepare("SELECT id, ingredient_id, image_path, sort_order, created_at FROM ingredient_pictures WHERE ingredient_id = ?1 AND deleted_at IS NULL ORDER BY sort_order")
             .unwrap();
@@ -300,7 +330,6 @@ pub async fn pull_ingredients(
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap_or_default();
-
 
         items.push(Ingredient {
             id,
@@ -408,23 +437,69 @@ pub struct PullTemplatesResponse {
     pub deleted_sets: Vec<String>,
 }
 #[derive(Serialize)]
-pub struct PullFoodsResponse { pub server_time: i64, pub items: Vec<serde_json::Value>, pub deleted: Vec<String> }
-        #[derive(Serialize)]
-pub struct PullNotesResponse { pub server_time: i64, pub items: Vec<serde_json::Value>, #[serde(rename = "noteTags")] pub note_tags: Vec<serde_json::Value>, #[serde(rename = "noteAudio")] pub note_audio: Vec<serde_json::Value>, pub deleted: Vec<String> }
+pub struct PullFoodsResponse {
+    pub server_time: i64,
+    pub items: Vec<serde_json::Value>,
+    pub deleted: Vec<String>,
+}
 #[derive(Serialize)]
-pub struct PullTasksResponse { pub server_time: i64, pub items: Vec<serde_json::Value>, #[serde(rename = "taskTags")] pub task_tags: Vec<serde_json::Value>, pub deleted: Vec<String> }
+pub struct PullNotesResponse {
+    pub server_time: i64,
+    pub items: Vec<serde_json::Value>,
+    #[serde(rename = "noteTags")]
+    pub note_tags: Vec<serde_json::Value>,
+    #[serde(rename = "noteAudio")]
+    pub note_audio: Vec<serde_json::Value>,
+    pub deleted: Vec<String>,
+}
 #[derive(Serialize)]
-pub struct PullGoalsResponse { pub server_time: i64, pub items: Vec<serde_json::Value>, #[serde(rename = "progressEntries")] pub progress_entries: Vec<serde_json::Value>, #[serde(rename = "goalTags")] pub goal_tags: Vec<serde_json::Value>, pub deleted: Vec<String> }
+pub struct PullTasksResponse {
+    pub server_time: i64,
+    pub items: Vec<serde_json::Value>,
+    #[serde(rename = "taskTags")]
+    pub task_tags: Vec<serde_json::Value>,
+    pub deleted: Vec<String>,
+}
 #[derive(Serialize)]
-pub struct PullTransactionsResponse { pub server_time: i64, pub items: Vec<serde_json::Value>, pub deleted: Vec<String> }
+pub struct PullGoalsResponse {
+    pub server_time: i64,
+    pub items: Vec<serde_json::Value>,
+    #[serde(rename = "progressEntries")]
+    pub progress_entries: Vec<serde_json::Value>,
+    #[serde(rename = "goalTags")]
+    pub goal_tags: Vec<serde_json::Value>,
+    pub deleted: Vec<String>,
+}
 #[derive(Serialize)]
-pub struct PullAccountsResponse { pub server_time: i64, pub items: Vec<serde_json::Value>, pub deleted: Vec<String> }
+pub struct PullTransactionsResponse {
+    pub server_time: i64,
+    pub items: Vec<serde_json::Value>,
+    pub deleted: Vec<String>,
+}
 #[derive(Serialize)]
-pub struct PullReceiptsResponse { pub server_time: i64, pub items: Vec<serde_json::Value>, pub deleted: Vec<String> }
+pub struct PullAccountsResponse {
+    pub server_time: i64,
+    pub items: Vec<serde_json::Value>,
+    pub deleted: Vec<String>,
+}
 #[derive(Serialize)]
-pub struct PullTagsResponse { pub server_time: i64, pub items: Vec<serde_json::Value>, pub deleted: Vec<String> }
+pub struct PullReceiptsResponse {
+    pub server_time: i64,
+    pub items: Vec<serde_json::Value>,
+    pub deleted: Vec<String>,
+}
 #[derive(Serialize)]
-pub struct PullUrlsResponse { pub server_time: i64, pub items: Vec<serde_json::Value>, pub deleted: Vec<String> }
+pub struct PullTagsResponse {
+    pub server_time: i64,
+    pub items: Vec<serde_json::Value>,
+    pub deleted: Vec<String>,
+}
+#[derive(Serialize)]
+pub struct PullUrlsResponse {
+    pub server_time: i64,
+    pub items: Vec<serde_json::Value>,
+    pub deleted: Vec<String>,
+}
 
 /// Foods, each with its composition nested inside it.
 ///
@@ -435,7 +510,10 @@ pub struct PullUrlsResponse { pub server_time: i64, pub items: Vec<serde_json::V
 /// No nutrition is returned. Foods carry none — the client resolves it from the
 /// ingredients it already has, which keeps the server from storing a number that
 /// goes stale as soon as an ingredient is edited.
-pub async fn pull_foods(State(state): State<AppState>, Query(q): Query<SinceQuery>) -> impl IntoResponse {
+pub async fn pull_foods(
+    State(state): State<AppState>,
+    Query(q): Query<SinceQuery>,
+) -> impl IntoResponse {
     let since = q.since.unwrap_or(0);
     let server_time = db::server_time_ms();
     let conn = state.db.get().unwrap();
@@ -446,7 +524,16 @@ pub async fn pull_foods(State(state): State<AppState>, Query(q): Query<SinceQuer
     let mut stmt = conn.prepare("SELECT id, name, created_at, archived_at, cooked_weight, finished_at FROM foods WHERE deleted_at IS NULL AND id NOT LIKE 'i:%' AND (?1 <= 0 OR updated_at > ?1) ORDER BY updated_at").unwrap();
     #[allow(clippy::type_complexity)]
     let rows: Vec<(String, String, i64, Option<i64>, Option<f64>, Option<i64>)> = stmt
-        .query_map([since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))
+        .query_map([since], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })
         .unwrap()
         .filter_map(|r| r.ok())
         .collect();
@@ -473,15 +560,25 @@ pub async fn pull_foods(State(state): State<AppState>, Query(q): Query<SinceQuer
         .collect();
 
     let deleted: Vec<String> = conn.prepare("SELECT id FROM foods WHERE deleted_at IS NOT NULL AND id NOT LIKE 'i:%' AND deleted_at > ?1").unwrap().query_map([since], |r| r.get(0)).unwrap().filter_map(|r|r.ok()).collect();
-    Json(PullFoodsResponse{server_time, items, deleted})
+    Json(PullFoodsResponse {
+        server_time,
+        items,
+        deleted,
+    })
 }
-pub async fn pull_templates(State(state): State<AppState>, Query(q): Query<SinceQuery>) -> impl IntoResponse {
-    let since = q.since.unwrap_or(0); let server_time = db::server_time_ms(); let conn = state.db.get().unwrap();
+pub async fn pull_templates(
+    State(state): State<AppState>,
+    Query(q): Query<SinceQuery>,
+) -> impl IntoResponse {
+    let since = q.since.unwrap_or(0);
+    let server_time = db::server_time_ms();
+    let conn = state.db.get().unwrap();
     // Same aggregate rule as workouts: return the whole template when the
     // blueprint or any of its exercises/sets changed since the cursor, so a
     // child-only edit is never lost.
-    let mut stmt = conn.prepare(
-        "SELECT t.id, t.name, t.notes, t.start_date, t.recurrence, t.excluded_dates, \
+    let mut stmt = conn
+        .prepare(
+            "SELECT t.id, t.name, t.notes, t.start_date, t.recurrence, t.excluded_dates, \
                 t.source_routine_id, t.created_at, t.updated_at \
          FROM workout_templates t \
          WHERE t.deleted_at IS NULL AND ( \
@@ -493,29 +590,41 @@ pub async fn pull_templates(State(state): State<AppState>, Query(q): Query<Since
                         JOIN workout_template_exercises te ON te.id = ts.template_exercise_id \
                         WHERE te.template_id = t.id AND ts.updated_at > ?1) \
          ) ORDER BY t.updated_at",
-    ).unwrap();
-    let templates: Vec<(String, serde_json::Value)> = stmt.query_map([since], |r| {
-        Ok((
-            r.get::<_,String>(0)?,
-            serde_json::json!({
-                "id":r.get::<_,String>(0)?,
-                "name":r.get::<_,String>(1)?,
-                "notes":r.get::<_,Option<String>>(2)?,
-                "startDate":r.get::<_,i64>(3)?,
-                "recurrence":r.get::<_,Option<String>>(4)?,
-                "excludedDates":r.get::<_,Option<String>>(5)?,
-                "sourceRoutineId":r.get::<_,Option<String>>(6)?,
-                "createdAt":r.get::<_,i64>(7)?,
-                "updatedAt":r.get::<_,i64>(8)?,
-            }),
-        ))
-    }).unwrap().filter_map(|r|r.ok()).collect();
+        )
+        .unwrap();
+    let templates: Vec<(String, serde_json::Value)> = stmt
+        .query_map([since], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                serde_json::json!({
+                    "id":r.get::<_,String>(0)?,
+                    "name":r.get::<_,String>(1)?,
+                    "notes":r.get::<_,Option<String>>(2)?,
+                    "startDate":r.get::<_,i64>(3)?,
+                    "recurrence":r.get::<_,Option<String>>(4)?,
+                    "excludedDates":r.get::<_,Option<String>>(5)?,
+                    "sourceRoutineId":r.get::<_,Option<String>>(6)?,
+                    "createdAt":r.get::<_,i64>(7)?,
+                    "updatedAt":r.get::<_,i64>(8)?,
+                }),
+            ))
+        })
+        .unwrap()
+        .filter_map(|r| r.ok())
+        .collect();
     let mut items: Vec<serde_json::Value> = Vec::with_capacity(templates.len());
     let mut ex_stmt = conn.prepare("SELECT id, exercise_id, sort_order, notes FROM workout_template_exercises WHERE template_id = ?1 AND deleted_at IS NULL ORDER BY sort_order").unwrap();
     let mut set_stmt = conn.prepare("SELECT id, set_number, reps, weight_kg, rest_seconds, duration_minutes, distance_meters FROM workout_template_sets WHERE template_exercise_id = ?1 AND deleted_at IS NULL ORDER BY set_number").unwrap();
     for (tpl_id, mut template) in templates {
         let ids: Vec<(String, String, i64, Option<String>)> = ex_stmt
-            .query_map([tpl_id], |r| Ok((r.get::<_,String>(0)?, r.get::<_,String>(1)?, r.get::<_,i64>(2)?, r.get::<_,Option<String>>(3)?)))
+            .query_map([tpl_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                ))
+            })
             .unwrap()
             .filter_map(|r| r.ok())
             .collect();
@@ -538,16 +647,45 @@ pub async fn pull_templates(State(state): State<AppState>, Query(q): Query<Since
                 .collect();
             exercises.push(serde_json::json!({"id":ex_id,"exerciseId":exercise_id,"sortOrder":sort_order,"notes":notes,"sets":sets}));
         }
-        template.as_object_mut().map(|o| o.insert("exercises".into(), serde_json::Value::Array(exercises)));
+        template
+            .as_object_mut()
+            .map(|o| o.insert("exercises".into(), serde_json::Value::Array(exercises)));
         items.push(template);
     }
-    let deleted: Vec<String> = conn.prepare("SELECT id FROM workout_templates WHERE deleted_at IS NOT NULL AND deleted_at > ?1").unwrap().query_map([since], |r| r.get(0)).unwrap().filter_map(|r|r.ok()).collect();
+    let deleted: Vec<String> = conn
+        .prepare(
+            "SELECT id FROM workout_templates WHERE deleted_at IS NOT NULL AND deleted_at > ?1",
+        )
+        .unwrap()
+        .query_map([since], |r| r.get(0))
+        .unwrap()
+        .filter_map(|r| r.ok())
+        .collect();
     let deleted_exercises: Vec<String> = conn.prepare("SELECT id FROM workout_template_exercises WHERE deleted_at IS NOT NULL AND deleted_at > ?1").unwrap().query_map([since], |r| r.get(0)).unwrap().filter_map(|r|r.ok()).collect();
-    let deleted_sets: Vec<String> = conn.prepare("SELECT id FROM workout_template_sets WHERE deleted_at IS NOT NULL AND deleted_at > ?1").unwrap().query_map([since], |r| r.get(0)).unwrap().filter_map(|r|r.ok()).collect();
-    Json(PullTemplatesResponse{server_time, items, deleted, deleted_exercises, deleted_sets})
+    let deleted_sets: Vec<String> = conn
+        .prepare(
+            "SELECT id FROM workout_template_sets WHERE deleted_at IS NOT NULL AND deleted_at > ?1",
+        )
+        .unwrap()
+        .query_map([since], |r| r.get(0))
+        .unwrap()
+        .filter_map(|r| r.ok())
+        .collect();
+    Json(PullTemplatesResponse {
+        server_time,
+        items,
+        deleted,
+        deleted_exercises,
+        deleted_sets,
+    })
 }
-pub async fn pull_notes(State(state): State<AppState>, Query(q): Query<SinceQuery>) -> impl IntoResponse {
-    let since = q.since.unwrap_or(0); let server_time = db::server_time_ms(); let conn = state.db.get().unwrap();
+pub async fn pull_notes(
+    State(state): State<AppState>,
+    Query(q): Query<SinceQuery>,
+) -> impl IntoResponse {
+    let since = q.since.unwrap_or(0);
+    let server_time = db::server_time_ms();
+    let conn = state.db.get().unwrap();
     let mut stmt = conn.prepare("SELECT id, title, body, updated_at, created_at FROM notes WHERE deleted_at IS NULL AND (?1 <= 0 OR updated_at > ?1) ORDER BY updated_at").unwrap();
     let items: Vec<serde_json::Value> = stmt.query_map([since], |r| Ok(serde_json::json!({"id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"updatedAt":r.get::<_,i64>(3)?,"createdAt":r.get::<_,i64>(4)?}))).unwrap().filter_map(|r|r.ok()).collect();
     // A note is only useful with its tag associations; the tags themselves
@@ -555,30 +693,76 @@ pub async fn pull_notes(State(state): State<AppState>, Query(q): Query<SinceQuer
     // links are returned in full and the client reconciles them against the
     // parent.
     let mut stmt2 = conn.prepare("SELECT nt.tag_id, nt.note_id FROM note_tags nt JOIN notes n ON n.id = nt.note_id WHERE n.deleted_at IS NULL AND (?1 <= 0 OR n.updated_at > ?1)").unwrap();
-    let note_tags: Vec<serde_json::Value> = stmt2.query_map([since], |r| Ok(serde_json::json!({"tagId":r.get::<_,String>(0)?,"noteId":r.get::<_,String>(1)?}))).unwrap().filter_map(|r|r.ok()).collect();
+    let note_tags: Vec<serde_json::Value> = stmt2
+        .query_map([since], |r| {
+            Ok(serde_json::json!({"tagId":r.get::<_,String>(0)?,"noteId":r.get::<_,String>(1)?}))
+        })
+        .unwrap()
+        .filter_map(|r| r.ok())
+        .collect();
     // Metadata only — no `audioPath`. The bytes stay server-side and are
     // fetched on demand from `GET /notes/audio/:id`.
     let mut stmt3 = conn.prepare("SELECT id, note_id, duration_ms, position, created_at, updated_at FROM note_audio WHERE deleted_at IS NULL AND (?1 <= 0 OR updated_at > ?1) ORDER BY updated_at").unwrap();
     let note_audio: Vec<serde_json::Value> = stmt3.query_map([since], |r| Ok(serde_json::json!({"id":r.get::<_,String>(0)?,"noteId":r.get::<_,String>(1)?,"durationMs":r.get::<_,i64>(2)?,"position":r.get::<_,i64>(3)?,"createdAt":r.get::<_,i64>(4)?,"updatedAt":r.get::<_,i64>(5)?}))).unwrap().filter_map(|r|r.ok()).collect();
-    let deleted: Vec<String> = conn.prepare("SELECT id FROM notes WHERE deleted_at IS NOT NULL AND deleted_at > ?1").unwrap().query_map([since], |r| r.get(0)).unwrap().filter_map(|r|r.ok()).collect();
-    Json(PullNotesResponse{server_time, items, note_tags, note_audio, deleted})
+    let deleted: Vec<String> = conn
+        .prepare("SELECT id FROM notes WHERE deleted_at IS NOT NULL AND deleted_at > ?1")
+        .unwrap()
+        .query_map([since], |r| r.get(0))
+        .unwrap()
+        .filter_map(|r| r.ok())
+        .collect();
+    Json(PullNotesResponse {
+        server_time,
+        items,
+        note_tags,
+        note_audio,
+        deleted,
+    })
 }
-pub async fn pull_tasks(State(state): State<AppState>, Query(q): Query<SinceQuery>) -> impl IntoResponse {
-    let since = q.since.unwrap_or(0); let server_time = db::server_time_ms(); let conn = state.db.get().unwrap();
+pub async fn pull_tasks(
+    State(state): State<AppState>,
+    Query(q): Query<SinceQuery>,
+) -> impl IntoResponse {
+    let since = q.since.unwrap_or(0);
+    let server_time = db::server_time_ms();
+    let conn = state.db.get().unwrap();
     // One transaction, so a desktop edit cannot land between reading the rows and
     // noting that the phone has them.
-    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate).unwrap();
+    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
     let mut stmt = conn.prepare("SELECT id, date, title, done, task_status, carry_over, sort_order, due_date, due_time_minutes, start_time_minutes, end_time_minutes, notes, workout_id, workout_template_id, recurrence, series_id, created_at, updated_at FROM tasks WHERE deleted_at IS NULL AND (?1 <= 0 OR updated_at > ?1) ORDER BY updated_at").unwrap();
     let items: Vec<serde_json::Value> = stmt.query_map([since], |r| Ok(serde_json::json!({"id":r.get::<_,String>(0)?,"date":r.get::<_,i64>(1)?,"title":r.get::<_,String>(2)?,"done":r.get::<_,i64>(3)?,"taskStatus":r.get::<_,Option<i64>>(4)?,"carryOver":r.get::<_,i64>(5)?!=0,"sortOrder":r.get::<_,i64>(6)?,"dueDate":r.get::<_,Option<i64>>(7)?,"dueTimeMinutes":r.get::<_,Option<i64>>(8)?,"startTimeMinutes":r.get::<_,Option<i64>>(9)?,"endTimeMinutes":r.get::<_,Option<i64>>(10)?,"notes":r.get::<_,Option<String>>(11)?,"workoutId":r.get::<_,Option<String>>(12)?,"workoutTemplateId":r.get::<_,Option<String>>(13)?,"recurrence":r.get::<_,Option<String>>(14)?,"seriesId":r.get::<_,Option<String>>(15)?,"createdAt":r.get::<_,i64>(16)?,"updatedAt":r.get::<_,i64>(17)?}))).unwrap().filter_map(|r|r.ok()).collect();
     let mut stmt2 = conn.prepare("SELECT tt.tag_id, tt.task_id FROM task_tags tt JOIN tasks t ON t.id = tt.task_id WHERE t.deleted_at IS NULL AND (?1 <= 0 OR t.updated_at > ?1)").unwrap();
-    let task_tags: Vec<serde_json::Value> = stmt2.query_map([since], |r| Ok(serde_json::json!({"tagId":r.get::<_,String>(0)?,"taskId":r.get::<_,String>(1)?}))).unwrap().filter_map(|r|r.ok()).collect();
-    let deleted: Vec<String> = conn.prepare("SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at > ?1").unwrap().query_map([since], |r| r.get(0)).unwrap().filter_map(|r|r.ok()).collect();
+    let task_tags: Vec<serde_json::Value> = stmt2
+        .query_map([since], |r| {
+            Ok(serde_json::json!({"tagId":r.get::<_,String>(0)?,"taskId":r.get::<_,String>(1)?}))
+        })
+        .unwrap()
+        .filter_map(|r| r.ok())
+        .collect();
+    let deleted: Vec<String> = conn
+        .prepare("SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at > ?1")
+        .unwrap()
+        .query_map([since], |r| r.get(0))
+        .unwrap()
+        .filter_map(|r| r.ok())
+        .collect();
     super::tasks::phone_has_pulled(&tx, since).unwrap();
     tx.commit().unwrap();
-    Json(PullTasksResponse{server_time, items, task_tags, deleted})
+    Json(PullTasksResponse {
+        server_time,
+        items,
+        task_tags,
+        deleted,
+    })
 }
-pub async fn pull_goals(State(state): State<AppState>, Query(q): Query<SinceQuery>) -> impl IntoResponse {
-    let since = q.since.unwrap_or(0); let server_time = db::server_time_ms(); let conn = state.db.get().unwrap();
+pub async fn pull_goals(
+    State(state): State<AppState>,
+    Query(q): Query<SinceQuery>,
+) -> impl IntoResponse {
+    let since = q.since.unwrap_or(0);
+    let server_time = db::server_time_ms();
+    let conn = state.db.get().unwrap();
     let mut stmt = conn.prepare("SELECT id, title, description, start_date, end_date, status, target_type, target_value, baseline_value, unit, reminder_enabled, reminder_time_minutes, created_at, updated_at FROM goals WHERE deleted_at IS NULL AND (?1 <= 0 OR updated_at > ?1) ORDER BY updated_at").unwrap();
     let items: Vec<serde_json::Value> = stmt.query_map([since], |r| Ok(serde_json::json!({"id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"description":r.get::<_,Option<String>>(2)?,"startDate":r.get::<_,i64>(3)?,"endDate":r.get::<_,Option<i64>>(4)?,"status":r.get::<_,String>(5)?,"targetType":r.get::<_,String>(6)?,"targetValue":r.get::<_,Option<f64>>(7)?,"baselineValue":r.get::<_,Option<f64>>(8)?,"unit":r.get::<_,Option<String>>(9)?,"reminderEnabled":r.get::<_,i64>(10)?!=0,"reminderTimeMinutes":r.get::<_,i64>(11)?,"createdAt":r.get::<_,i64>(12)?,"updatedAt":r.get::<_,i64>(13)?}))).unwrap().filter_map(|r|r.ok()).collect();
     // A goal without its progress history is a husk; progress entries are
@@ -589,60 +773,164 @@ pub async fn pull_goals(State(state): State<AppState>, Query(q): Query<SinceQuer
     let mut stmt2 = conn.prepare("SELECT id, goal_id, recorded_at, value, note, created_at FROM goal_progress_entries WHERE deleted_at IS NULL AND (?1 <= 0 OR updated_at > ?1) ORDER BY updated_at").unwrap();
     let progress_entries: Vec<serde_json::Value> = stmt2.query_map([since], |r| Ok(serde_json::json!({"id":r.get::<_,String>(0)?,"goalId":r.get::<_,String>(1)?,"recordedAt":r.get::<_,i64>(2)?,"value":r.get::<_,f64>(3)?,"note":r.get::<_,Option<String>>(4)?,"createdAt":r.get::<_,i64>(5)?}))).unwrap().filter_map(|r|r.ok()).collect();
     let mut stmt4 = conn.prepare("SELECT gt.tag_id, gt.goal_id FROM goal_tags gt JOIN goals g ON g.id = gt.goal_id WHERE g.deleted_at IS NULL AND (?1 <= 0 OR g.updated_at > ?1)").unwrap();
-    let goal_tags: Vec<serde_json::Value> = stmt4.query_map([since], |r| Ok(serde_json::json!({"tagId":r.get::<_,String>(0)?,"goalId":r.get::<_,String>(1)?}))).unwrap().filter_map(|r|r.ok()).collect();
-    let mut deleted: Vec<String> = conn.prepare("SELECT id FROM goals WHERE deleted_at IS NOT NULL AND deleted_at > ?1").unwrap().query_map([since], |r| r.get(0)).unwrap().filter_map(|r|r.ok()).collect();
-    let mut stmt3 = conn.prepare("SELECT id FROM goal_progress_entries WHERE deleted_at IS NOT NULL AND deleted_at > ?1").unwrap();
-    let gdel: Vec<String> = stmt3.query_map([since], |r| r.get(0)).unwrap().filter_map(|r|r.ok()).collect();
+    let goal_tags: Vec<serde_json::Value> = stmt4
+        .query_map([since], |r| {
+            Ok(serde_json::json!({"tagId":r.get::<_,String>(0)?,"goalId":r.get::<_,String>(1)?}))
+        })
+        .unwrap()
+        .filter_map(|r| r.ok())
+        .collect();
+    let mut deleted: Vec<String> = conn
+        .prepare("SELECT id FROM goals WHERE deleted_at IS NOT NULL AND deleted_at > ?1")
+        .unwrap()
+        .query_map([since], |r| r.get(0))
+        .unwrap()
+        .filter_map(|r| r.ok())
+        .collect();
+    let mut stmt3 = conn
+        .prepare(
+            "SELECT id FROM goal_progress_entries WHERE deleted_at IS NOT NULL AND deleted_at > ?1",
+        )
+        .unwrap();
+    let gdel: Vec<String> = stmt3
+        .query_map([since], |r| r.get(0))
+        .unwrap()
+        .filter_map(|r| r.ok())
+        .collect();
     deleted.extend(gdel);
-    Json(PullGoalsResponse{server_time, items, progress_entries, goal_tags, deleted})
+    Json(PullGoalsResponse {
+        server_time,
+        items,
+        progress_entries,
+        goal_tags,
+        deleted,
+    })
 }
 /// The last thing a phone fetches in a full sync, and nothing else asks for it,
 /// so this is also where a finished sync is noted.
-pub async fn pull_transactions(State(state): State<AppState>, Query(q): Query<SinceQuery>) -> impl IntoResponse {
-    let since = q.since.unwrap_or(0); let server_time = db::server_time_ms(); let conn = state.db.get().unwrap();
+pub async fn pull_transactions(
+    State(state): State<AppState>,
+    Query(q): Query<SinceQuery>,
+) -> impl IntoResponse {
+    let since = q.since.unwrap_or(0);
+    let server_time = db::server_time_ms();
+    let conn = state.db.get().unwrap();
     let mut stmt = conn.prepare("SELECT id, type, amount, currency_code, amount_base, rate_used, account_id, to_account_id, category, date, note, receipt_id, is_draft, created_at, updated_at FROM transactions WHERE deleted_at IS NULL AND (?1 <= 0 OR updated_at > ?1) ORDER BY updated_at").unwrap();
     let items: Vec<serde_json::Value> = stmt.query_map([since], |r| Ok(serde_json::json!({"id":r.get::<_,String>(0)?,"type":r.get::<_,String>(1)?,"amount":r.get::<_,f64>(2)?,"currencyCode":r.get::<_,String>(3)?,"amountBase":r.get::<_,f64>(4)?,"rateUsed":r.get::<_,f64>(5)?,"accountId":r.get::<_,Option<String>>(6)?,"toAccountId":r.get::<_,Option<String>>(7)?,"category":r.get::<_,Option<String>>(8)?,"date":r.get::<_,i64>(9)?,"note":r.get::<_,Option<String>>(10)?,"receiptId":r.get::<_,Option<String>>(11)?,"isDraft":r.get::<_,i64>(12)?!=0,"createdAt":r.get::<_,i64>(13)?,"updatedAt":r.get::<_,i64>(14)?}))).unwrap().filter_map(|r|r.ok()).collect();
-    let deleted: Vec<String> = conn.prepare("SELECT id FROM transactions WHERE deleted_at IS NOT NULL AND deleted_at > ?1").unwrap().query_map([since], |r| r.get(0)).unwrap().filter_map(|r|r.ok()).collect();
+    let deleted: Vec<String> = conn
+        .prepare("SELECT id FROM transactions WHERE deleted_at IS NOT NULL AND deleted_at > ?1")
+        .unwrap()
+        .query_map([since], |r| r.get(0))
+        .unwrap()
+        .filter_map(|r| r.ok())
+        .collect();
     // Only shown on the desktop, so it never fails the sync itself.
     if let Err(e) = conn.execute("INSERT INTO phone_sync (id, last_at) VALUES (1, ?1) ON CONFLICT(id) DO UPDATE SET last_at = excluded.last_at", [server_time]) {
         tracing::warn!(error = %e, "could not note the phone's sync");
     }
-    Json(PullTransactionsResponse{server_time, items, deleted})
+    Json(PullTransactionsResponse {
+        server_time,
+        items,
+        deleted,
+    })
 }
-pub async fn pull_accounts(State(state): State<AppState>, Query(q): Query<SinceQuery>) -> impl IntoResponse {
-    let since = q.since.unwrap_or(0); let server_time = db::server_time_ms(); let conn = state.db.get().unwrap();
+pub async fn pull_accounts(
+    State(state): State<AppState>,
+    Query(q): Query<SinceQuery>,
+) -> impl IntoResponse {
+    let since = q.since.unwrap_or(0);
+    let server_time = db::server_time_ms();
+    let conn = state.db.get().unwrap();
     let mut stmt = conn.prepare("SELECT id, name, type, opening_balance, note, created_at, updated_at FROM accounts WHERE deleted_at IS NULL AND (?1 <= 0 OR updated_at > ?1) ORDER BY updated_at").unwrap();
     let items: Vec<serde_json::Value> = stmt.query_map([since], |r| Ok(serde_json::json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"type":r.get::<_,String>(2)?,"openingBalance":r.get::<_,f64>(3)?,"note":r.get::<_,Option<String>>(4)?,"createdAt":r.get::<_,i64>(5)?,"updatedAt":r.get::<_,i64>(6)?}))).unwrap().filter_map(|r|r.ok()).collect();
-    let deleted: Vec<String> = conn.prepare("SELECT id FROM accounts WHERE deleted_at IS NOT NULL AND deleted_at > ?1").unwrap().query_map([since], |r| r.get(0)).unwrap().filter_map(|r|r.ok()).collect();
-    Json(PullAccountsResponse{server_time, items, deleted})
+    let deleted: Vec<String> = conn
+        .prepare("SELECT id FROM accounts WHERE deleted_at IS NOT NULL AND deleted_at > ?1")
+        .unwrap()
+        .query_map([since], |r| r.get(0))
+        .unwrap()
+        .filter_map(|r| r.ok())
+        .collect();
+    Json(PullAccountsResponse {
+        server_time,
+        items,
+        deleted,
+    })
 }
-pub async fn pull_receipts(State(state): State<AppState>, Query(q): Query<SinceQuery>) -> impl IntoResponse {
-    let since = q.since.unwrap_or(0); let server_time = db::server_time_ms(); let conn = state.db.get().unwrap();
+pub async fn pull_receipts(
+    State(state): State<AppState>,
+    Query(q): Query<SinceQuery>,
+) -> impl IntoResponse {
+    let since = q.since.unwrap_or(0);
+    let server_time = db::server_time_ms();
+    let conn = state.db.get().unwrap();
     let mut stmt = conn.prepare("SELECT id, local_path, remote_path, upload_status, parsed, parsed_json, transaction_id, created_at, updated_at FROM receipts WHERE deleted_at IS NULL AND (?1 <= 0 OR updated_at > ?1) ORDER BY updated_at").unwrap();
     let items: Vec<serde_json::Value> = stmt.query_map([since], |r| Ok(serde_json::json!({"id":r.get::<_,String>(0)?,"localPath":r.get::<_,String>(1)?,"remotePath":r.get::<_,Option<String>>(2)?,"uploadStatus":r.get::<_,i64>(3)?,"parsed":r.get::<_,i64>(4)?!=0,"parsedJson":r.get::<_,Option<String>>(5)?,"transactionId":r.get::<_,Option<String>>(6)?,"createdAt":r.get::<_,i64>(7)?,"updatedAt":r.get::<_,i64>(8)?}))).unwrap().filter_map(|r|r.ok()).collect();
-    let deleted: Vec<String> = conn.prepare("SELECT id FROM receipts WHERE deleted_at IS NOT NULL AND deleted_at > ?1").unwrap().query_map([since], |r| r.get(0)).unwrap().filter_map(|r|r.ok()).collect();
-    Json(PullReceiptsResponse{server_time, items, deleted})
+    let deleted: Vec<String> = conn
+        .prepare("SELECT id FROM receipts WHERE deleted_at IS NOT NULL AND deleted_at > ?1")
+        .unwrap()
+        .query_map([since], |r| r.get(0))
+        .unwrap()
+        .filter_map(|r| r.ok())
+        .collect();
+    Json(PullReceiptsResponse {
+        server_time,
+        items,
+        deleted,
+    })
 }
-pub async fn pull_tags(State(state): State<AppState>, Query(q): Query<SinceQuery>) -> impl IntoResponse {
-    let since = q.since.unwrap_or(0); let server_time = db::server_time_ms(); let conn = state.db.get().unwrap();
+pub async fn pull_tags(
+    State(state): State<AppState>,
+    Query(q): Query<SinceQuery>,
+) -> impl IntoResponse {
+    let since = q.since.unwrap_or(0);
+    let server_time = db::server_time_ms();
+    let conn = state.db.get().unwrap();
     // Skip placeholder tags (name copied from the id) that older pushes created
     // before the full tag vocabulary was sent: they are not real names, and
     // letting them reach the phone poisons the UNIQUE name index.
     let mut stmt = conn.prepare("SELECT id, name, color, sort_order, created_at, updated_at FROM tags WHERE deleted_at IS NULL AND (?1 <= 0 OR updated_at > ?1) AND name <> id AND name <> '' ORDER BY updated_at").unwrap();
     let items: Vec<serde_json::Value> = stmt.query_map([since], |r| Ok(serde_json::json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"color":r.get::<_,Option<i64>>(2)?,"sortOrder":r.get::<_,i64>(3)?,"createdAt":r.get::<_,i64>(4)?,"updatedAt":r.get::<_,i64>(5)?}))).unwrap().filter_map(|r|r.ok()).collect();
-    let deleted: Vec<String> = conn.prepare("SELECT id FROM tags WHERE deleted_at IS NOT NULL AND deleted_at > ?1").unwrap().query_map([since], |r| r.get(0)).unwrap().filter_map(|r|r.ok()).collect();
-    Json(PullTagsResponse{server_time, items, deleted})
+    let deleted: Vec<String> = conn
+        .prepare("SELECT id FROM tags WHERE deleted_at IS NOT NULL AND deleted_at > ?1")
+        .unwrap()
+        .query_map([since], |r| r.get(0))
+        .unwrap()
+        .filter_map(|r| r.ok())
+        .collect();
+    Json(PullTagsResponse {
+        server_time,
+        items,
+        deleted,
+    })
 }
-pub async fn pull_urls(State(state): State<AppState>, Query(q): Query<SinceQuery>) -> impl IntoResponse {
-    let since = q.since.unwrap_or(0); let server_time = db::server_time_ms(); let conn = state.db.get().unwrap();
+pub async fn pull_urls(
+    State(state): State<AppState>,
+    Query(q): Query<SinceQuery>,
+) -> impl IntoResponse {
+    let since = q.since.unwrap_or(0);
+    let server_time = db::server_time_ms();
+    let conn = state.db.get().unwrap();
     let mut stmt = conn.prepare("SELECT id, title, url, source, tags, is_new, content_path IS NOT NULL, created_at, updated_at FROM urls WHERE deleted_at IS NULL AND (?1 <= 0 OR updated_at > ?1) ORDER BY is_new DESC, updated_at").unwrap();
     let items: Vec<serde_json::Value> = stmt.query_map([since], |r| Ok(serde_json::json!({"id":r.get::<_,String>(0)?,"title":r.get::<_,Option<String>>(1)?,"url":r.get::<_,String>(2)?,"source":r.get::<_,Option<String>>(3)?,"tags":r.get::<_,Option<String>>(4)?,"isNew":r.get::<_,i64>(5)?!=0,"hasContent":r.get::<_,i64>(6)?!=0,"createdAt":r.get::<_,i64>(7)?,"updatedAt":r.get::<_,i64>(8)?}))).unwrap().filter_map(|r|r.ok()).collect();
-    let deleted: Vec<String> = conn.prepare("SELECT id FROM urls WHERE deleted_at IS NOT NULL AND deleted_at > ?1").unwrap().query_map([since], |r| r.get(0)).unwrap().filter_map(|r|r.ok()).collect();
-    Json(PullUrlsResponse{server_time, items, deleted})
+    let deleted: Vec<String> = conn
+        .prepare("SELECT id FROM urls WHERE deleted_at IS NOT NULL AND deleted_at > ?1")
+        .unwrap()
+        .query_map([since], |r| r.get(0))
+        .unwrap()
+        .filter_map(|r| r.ok())
+        .collect();
+    Json(PullUrlsResponse {
+        server_time,
+        items,
+        deleted,
+    })
 }
 
 /// `GET /urls/:id/content` — the HTML a page-capture push stored.
-pub async fn get_url_content(State(state): State<AppState>, Path(id): Path<String>) -> impl IntoResponse {
+pub async fn get_url_content(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
     if !super::media::is_safe_id(&id) {
         return not_found("url not found").into_response();
     }
@@ -671,7 +959,10 @@ pub async fn get_url_content(State(state): State<AppState>, Path(id): Path<Strin
 /// string: every clip the upload endpoint accepts lands at exactly
 /// `<db_dir>/note_audio/<id>.mp3`, so there is nothing to resolve and no
 /// path from the DB to validate against traversal.
-pub async fn get_note_audio(State(state): State<AppState>, Path(id): Path<String>) -> impl IntoResponse {
+pub async fn get_note_audio(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
     if !super::media::is_safe_id(&id) {
         return not_found("note audio not found").into_response();
     }
@@ -735,7 +1026,9 @@ pub async fn pull_exercise_catalog(State(state): State<AppState>) -> impl IntoRe
     let server_time = db::server_time_ms();
     let conn = state.db.get().unwrap();
     let mut stmt = conn
-        .prepare("SELECT id, name, image_path FROM exercises WHERE deleted_at IS NULL ORDER BY name")
+        .prepare(
+            "SELECT id, name, image_path FROM exercises WHERE deleted_at IS NULL ORDER BY name",
+        )
         .unwrap();
     let items = stmt
         .query_map([], |row| {
@@ -773,7 +1066,10 @@ pub async fn pull_ingredient_catalog(State(state): State<AppState>) -> impl Into
 }
 
 fn not_found(message: &str) -> (StatusCode, Json<serde_json::Value>) {
-    (StatusCode::NOT_FOUND, Json(serde_json::json!({"message": message})))
+    (
+        StatusCode::NOT_FOUND,
+        Json(serde_json::json!({"message": message})),
+    )
 }
 
 fn read_exercise_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Exercise> {
@@ -818,7 +1114,9 @@ pub async fn get_exercise_item(
         .unwrap();
     match stmt.query_row([&id], read_exercise_row) {
         Ok(item) => (StatusCode::OK, Json(serde_json::to_value(item).unwrap())).into_response(),
-        Err(rusqlite::Error::QueryReturnedNoRows) => not_found("exercise not found").into_response(),
+        Err(rusqlite::Error::QueryReturnedNoRows) => {
+            not_found("exercise not found").into_response()
+        }
         Err(_) => not_found("exercise not found").into_response(),
     }
 }
@@ -833,20 +1131,61 @@ pub async fn get_ingredient_item(
             "SELECT id, name, calories_per100g, protein_per100g, carbs_per100g, fat_per100g, sodium_per100g, fiber_per100g, sugar_per100g, is_archived, brand, barcode, created_at, updated_at FROM ingredients WHERE id = ?1 AND deleted_at IS NULL",
         )
         .unwrap();
-    let row: rusqlite::Result<(String, String, f64, f64, f64, f64, Option<f64>, Option<f64>, Option<f64>, i64, Option<String>, Option<String>, i64, i64)> =
-        stmt.query_row([&id], |r| {
-            Ok((
-                r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?,
-                r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?,
-                r.get(11)?, r.get(12)?, r.get(13)?,
-            ))
-        });
-    let (id, name, cal, prot, carb, fat, sod, fiber, sugar, is_arch, brand, barcode, created_at, updated_at) =
-        match row {
-            Ok(v) => v,
-            Err(rusqlite::Error::QueryReturnedNoRows) => return not_found("ingredient not found").into_response(),
-            Err(_) => return not_found("ingredient not found").into_response(),
-        };
+    let row: rusqlite::Result<(
+        String,
+        String,
+        f64,
+        f64,
+        f64,
+        f64,
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+        i64,
+        Option<String>,
+        Option<String>,
+        i64,
+        i64,
+    )> = stmt.query_row([&id], |r| {
+        Ok((
+            r.get(0)?,
+            r.get(1)?,
+            r.get(2)?,
+            r.get(3)?,
+            r.get(4)?,
+            r.get(5)?,
+            r.get(6)?,
+            r.get(7)?,
+            r.get(8)?,
+            r.get(9)?,
+            r.get(10)?,
+            r.get(11)?,
+            r.get(12)?,
+            r.get(13)?,
+        ))
+    });
+    let (
+        id,
+        name,
+        cal,
+        prot,
+        carb,
+        fat,
+        sod,
+        fiber,
+        sugar,
+        is_arch,
+        brand,
+        barcode,
+        created_at,
+        updated_at,
+    ) = match row {
+        Ok(v) => v,
+        Err(rusqlite::Error::QueryReturnedNoRows) => {
+            return not_found("ingredient not found").into_response();
+        }
+        Err(_) => return not_found("ingredient not found").into_response(),
+    };
 
     let mut pic_stmt = conn
         .prepare("SELECT id, ingredient_id, image_path, sort_order, created_at FROM ingredient_pictures WHERE ingredient_id = ?1 AND deleted_at IS NULL ORDER BY sort_order")
@@ -864,7 +1203,6 @@ pub async fn get_ingredient_item(
         .unwrap()
         .collect::<Result<Vec<_>, _>>()
         .unwrap_or_default();
-
 
     let body = serde_json::json!({
         "id": id,

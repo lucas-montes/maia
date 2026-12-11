@@ -121,7 +121,12 @@ pub enum Verdict {
 
 /// The verdict on a failed call. [`status`] is the HTTP status when the
 /// provider answered; `None` when no answer came.
-pub fn verdict(failure: Failure, status: Option<u16>, limit: Option<Limit>, max_wait: Duration) -> Verdict {
+pub fn verdict(
+    failure: Failure,
+    status: Option<u16>,
+    limit: Option<Limit>,
+    max_wait: Duration,
+) -> Verdict {
     match (limit, failure) {
         (Some(Limit::Exhausted), _) => Verdict::Trouble(Trouble::Exhausted),
         (Some(Limit::Busy(Some(wait))), _) if wait > max_wait.max(Duration::from_secs(60)) => {
@@ -214,28 +219,41 @@ pub fn key_hash(key: &str) -> String {
 }
 
 pub fn now_ms() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 /// Whether a base URL points at this machine or the local network, where a
 /// model shares one GPU and takes one call at a time.
 pub fn is_local(base_url: &str) -> bool {
-    let rest = base_url.split_once("://").map_or(base_url, |(_, rest)| rest);
+    let rest = base_url
+        .split_once("://")
+        .map_or(base_url, |(_, rest)| rest);
     let authority = rest.split('/').next().unwrap_or_default();
-    let authority = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    let authority = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
     let host = if let Some(bracketed) = authority.strip_prefix('[') {
         bracketed.split(']').next().unwrap_or_default()
     } else {
         authority.split(':').next().unwrap_or_default()
     }
     .to_ascii_lowercase();
-    if host == "localhost" || [".local", ".lan", ".internal", ".home.arpa"].iter().any(|s| host.ends_with(s)) {
+    if host == "localhost"
+        || [".local", ".lan", ".internal", ".home.arpa"]
+            .iter()
+            .any(|s| host.ends_with(s))
+    {
         return true;
     }
     match host.parse::<std::net::IpAddr>() {
         Ok(std::net::IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
         Ok(std::net::IpAddr::V6(ip)) => {
-            ip.is_loopback() || (ip.segments()[0] & 0xfe00) == 0xfc00 || (ip.segments()[0] & 0xffc0) == 0xfe80
+            ip.is_loopback()
+                || (ip.segments()[0] & 0xfe00) == 0xfc00
+                || (ip.segments()[0] & 0xffc0) == 0xfe80
         }
         Err(_) => false,
     }
@@ -250,7 +268,10 @@ pub struct RateWindow {
 
 impl RateWindow {
     pub fn new(limit: u32) -> Self {
-        Self { limit: limit.max(1) as usize, started: Mutex::new(VecDeque::new()) }
+        Self {
+            limit: limit.max(1) as usize,
+            started: Mutex::new(VecDeque::new()),
+        }
     }
 
     /// Waits until a call may start, and counts it.
@@ -258,7 +279,10 @@ impl RateWindow {
         const WINDOW: Duration = Duration::from_secs(60);
         loop {
             let wait = {
-                let mut started = self.started.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut started = self
+                    .started
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 while started.front().is_some_and(|t| t.elapsed() >= WINDOW) {
                     started.pop_front();
                 }
@@ -286,29 +310,74 @@ mod tests {
     #[test]
     fn each_failure_gets_its_verdict() {
         let v = |failure, status, limit| verdict(failure, status, limit, MIN);
-        assert_eq!(v(Failure::QuotaExhausted, Some(429), Some(Limit::Exhausted)), Verdict::Trouble(Trouble::Exhausted));
         assert_eq!(
-            v(Failure::RateLimited, Some(429), Some(Limit::Busy(Some(Duration::from_secs(20))))),
+            v(Failure::QuotaExhausted, Some(429), Some(Limit::Exhausted)),
+            Verdict::Trouble(Trouble::Exhausted)
+        );
+        assert_eq!(
+            v(
+                Failure::RateLimited,
+                Some(429),
+                Some(Limit::Busy(Some(Duration::from_secs(20))))
+            ),
             Verdict::Unknown,
             "a short limit is waited out, not cooled"
         );
-        assert_eq!(v(Failure::RateLimited, Some(429), Some(Limit::Busy(None))), Verdict::Unknown);
         assert_eq!(
-            v(Failure::RateLimited, Some(429), Some(Limit::Busy(Some(Duration::from_secs(600))))),
+            v(Failure::RateLimited, Some(429), Some(Limit::Busy(None))),
+            Verdict::Unknown
+        );
+        assert_eq!(
+            v(
+                Failure::RateLimited,
+                Some(429),
+                Some(Limit::Busy(Some(Duration::from_secs(600))))
+            ),
             Verdict::Trouble(Trouble::LongLimit(Duration::from_secs(600)))
         );
         assert_eq!(
-            v(Failure::RateLimited, Some(429), Some(Limit::Busy(Some(Duration::from_secs(86_400))))),
+            v(
+                Failure::RateLimited,
+                Some(429),
+                Some(Limit::Busy(Some(Duration::from_secs(86_400))))
+            ),
             Verdict::Trouble(Trouble::LongLimit(MAX_LIMIT_REST))
         );
-        assert_eq!(v(Failure::Api, Some(401), None), Verdict::Trouble(Trouble::Refused));
-        assert_eq!(v(Failure::Api, Some(403), None), Verdict::Trouble(Trouble::Refused));
-        assert_eq!(v(Failure::Api, Some(502), None), Verdict::Trouble(Trouble::Unreachable));
-        assert_eq!(v(Failure::Api, Some(404), None), Verdict::Trouble(Trouble::Unreachable));
-        assert_eq!(v(Failure::Timeout, None, None), Verdict::Trouble(Trouble::Unreachable));
-        assert_eq!(v(Failure::Network, None, None), Verdict::Trouble(Trouble::Unreachable));
-        assert_eq!(v(Failure::Api, Some(400), None), Verdict::Reachable, "a bad request is about the input");
-        for answer in [Failure::Empty, Failure::Incomplete, Failure::BadJson, Failure::SchemaMismatch] {
+        assert_eq!(
+            v(Failure::Api, Some(401), None),
+            Verdict::Trouble(Trouble::Refused)
+        );
+        assert_eq!(
+            v(Failure::Api, Some(403), None),
+            Verdict::Trouble(Trouble::Refused)
+        );
+        assert_eq!(
+            v(Failure::Api, Some(502), None),
+            Verdict::Trouble(Trouble::Unreachable)
+        );
+        assert_eq!(
+            v(Failure::Api, Some(404), None),
+            Verdict::Trouble(Trouble::Unreachable)
+        );
+        assert_eq!(
+            v(Failure::Timeout, None, None),
+            Verdict::Trouble(Trouble::Unreachable)
+        );
+        assert_eq!(
+            v(Failure::Network, None, None),
+            Verdict::Trouble(Trouble::Unreachable)
+        );
+        assert_eq!(
+            v(Failure::Api, Some(400), None),
+            Verdict::Reachable,
+            "a bad request is about the input"
+        );
+        for answer in [
+            Failure::Empty,
+            Failure::Incomplete,
+            Failure::BadJson,
+            Failure::SchemaMismatch,
+        ] {
             assert_eq!(v(answer, None, None), Verdict::Reachable, "{answer:?}");
         }
     }
@@ -321,9 +390,26 @@ mod tests {
         assert_eq!(backoff(7), MAX_BACKOFF);
         assert_eq!(backoff(100), MAX_BACKOFF);
 
-        let once = after_trouble(&record(), Trouble::Unreachable, Failure::Timeout, "slow", "k", 1_000);
-        assert_eq!((once.state, once.consecutive, once.cooling_until), (State::Cooling, 1, Some(31_000)));
-        let twice = after_trouble(&once, Trouble::Unreachable, Failure::Network, "down", "k", 40_000);
+        let once = after_trouble(
+            &record(),
+            Trouble::Unreachable,
+            Failure::Timeout,
+            "slow",
+            "k",
+            1_000,
+        );
+        assert_eq!(
+            (once.state, once.consecutive, once.cooling_until),
+            (State::Cooling, 1, Some(31_000))
+        );
+        let twice = after_trouble(
+            &once,
+            Trouble::Unreachable,
+            Failure::Network,
+            "down",
+            "k",
+            40_000,
+        );
         assert_eq!((twice.consecutive, twice.cooling_until), (2, Some(100_000)));
         assert_eq!(twice.failure.as_deref(), Some("network_error"));
         assert_eq!(twice.last_error.as_deref(), Some("down"));
@@ -331,18 +417,42 @@ mod tests {
 
     #[test]
     fn a_quota_and_a_long_limit_cool_for_their_time() {
-        let quota = after_trouble(&record(), Trouble::Exhausted, Failure::QuotaExhausted, "q", "k", 0);
+        let quota = after_trouble(
+            &record(),
+            Trouble::Exhausted,
+            Failure::QuotaExhausted,
+            "q",
+            "k",
+            0,
+        );
         assert_eq!(quota.cooling_until, Some(QUOTA_REST.as_millis() as i64));
-        let limit =
-            after_trouble(&record(), Trouble::LongLimit(Duration::from_secs(90)), Failure::RateLimited, "l", "k", 0);
+        let limit = after_trouble(
+            &record(),
+            Trouble::LongLimit(Duration::from_secs(90)),
+            Failure::RateLimited,
+            "l",
+            "k",
+            0,
+        );
         assert_eq!(limit.cooling_until, Some(90_000));
     }
 
     #[test]
     fn a_refused_key_stays_off_until_it_changes() {
-        let off = after_trouble(&record(), Trouble::Refused, Failure::Api, "401: bad key", "old", 5);
+        let off = after_trouble(
+            &record(),
+            Trouble::Refused,
+            Failure::Api,
+            "401: bad key",
+            "old",
+            5,
+        );
         assert_eq!((off.state, off.cooling_until), (State::Disabled, None));
-        assert_eq!(availability(&off, i64::MAX), Availability::Disabled, "time alone does not bring it back");
+        assert_eq!(
+            availability(&off, i64::MAX),
+            Availability::Disabled,
+            "time alone does not bring it back"
+        );
         assert_eq!(restored(off.clone(), "old", 9).state, State::Disabled);
         let back = restored(off, "new", 9);
         assert_eq!((back.state, back.updated_at), (State::Ok, 9));
@@ -350,8 +460,18 @@ mod tests {
 
     #[test]
     fn a_cool_down_ends_on_time() {
-        let cooling = after_trouble(&record(), Trouble::Unreachable, Failure::Timeout, "t", "k", 0);
-        assert_eq!(availability(&cooling, 29_999), Availability::Cooling(30_000));
+        let cooling = after_trouble(
+            &record(),
+            Trouble::Unreachable,
+            Failure::Timeout,
+            "t",
+            "k",
+            0,
+        );
+        assert_eq!(
+            availability(&cooling, 29_999),
+            Availability::Cooling(30_000)
+        );
         assert_eq!(availability(&cooling, 30_000), Availability::Ready);
         assert!(Availability::Ready < Availability::Cooling(0));
         assert!(Availability::Cooling(i64::MAX) < Availability::Disabled);
@@ -396,6 +516,10 @@ mod tests {
         window.take().await;
         assert!(started.elapsed() < Duration::from_secs(1));
         window.take().await;
-        assert!(started.elapsed() >= Duration::from_secs(59), "{:?}", started.elapsed());
+        assert!(
+            started.elapsed() >= Duration::from_secs(59),
+            "{:?}",
+            started.elapsed()
+        );
     }
 }

@@ -36,7 +36,8 @@ pub struct Note {
     pub clips: Vec<Clip>,
 }
 
-const COLUMNS: &str = "SELECT id, title, body, created_at, updated_at FROM notes WHERE deleted_at IS NULL";
+const COLUMNS: &str =
+    "SELECT id, title, body, created_at, updated_at FROM notes WHERE deleted_at IS NULL";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
     Ok(Note {
@@ -56,14 +57,26 @@ fn attach(conn: &Connection, note: &mut Note) -> rusqlite::Result<()> {
          WHERE nt.note_id = ?1 AND t.deleted_at IS NULL ORDER BY t.sort_order, t.name",
     )?;
     note.tags = tags
-        .query_map(params![note.id], |r| Ok(NoteTag { id: r.get(0)?, name: r.get(1)?, color: r.get(2)? }))?
+        .query_map(params![note.id], |r| {
+            Ok(NoteTag {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                color: r.get(2)?,
+            })
+        })?
         .collect::<rusqlite::Result<_>>()?;
     let mut clips = conn.prepare_cached(
         "SELECT id, duration_ms, created_at FROM note_audio \
          WHERE note_id = ?1 AND deleted_at IS NULL ORDER BY position, created_at",
     )?;
     note.clips = clips
-        .query_map(params![note.id], |r| Ok(Clip { id: r.get(0)?, duration_ms: r.get(1)?, created_at: r.get(2)? }))?
+        .query_map(params![note.id], |r| {
+            Ok(Clip {
+                id: r.get(0)?,
+                duration_ms: r.get(1)?,
+                created_at: r.get(2)?,
+            })
+        })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(())
 }
@@ -71,7 +84,9 @@ fn attach(conn: &Connection, note: &mut Note) -> rusqlite::Result<()> {
 /// The live notes, most recently changed first.
 pub fn list(conn: &Connection) -> rusqlite::Result<Vec<Note>> {
     let mut stmt = conn.prepare(&format!("{COLUMNS} ORDER BY updated_at DESC"))?;
-    let mut notes = stmt.query_map([], row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut notes = stmt
+        .query_map([], row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     for note in &mut notes {
         attach(conn, note)?;
     }
@@ -118,18 +133,41 @@ mod tests {
         let conn = crate::open_read_only(&path).unwrap();
 
         let all = list(&conn).unwrap();
-        assert_eq!(all.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["n1", "n2"]);
-        assert_eq!(all[0].tags, [NoteTag { id: "t1".into(), name: "Travel".into(), color: Some(4282339765) }]);
-        assert_eq!(all[0].clips.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["a1", "a2"]);
+        assert_eq!(
+            all.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+            ["n1", "n2"]
+        );
+        assert_eq!(
+            all[0].tags,
+            [NoteTag {
+                id: "t1".into(),
+                name: "Travel".into(),
+                color: Some(4282339765)
+            }]
+        );
+        assert_eq!(
+            all[0]
+                .clips
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<Vec<_>>(),
+            ["a1", "a2"]
+        );
         assert!(all[1].tags.is_empty() && all[1].clips.is_empty());
 
         let one = get(&conn, "n1").unwrap().unwrap();
-        assert_eq!((one.body.as_str(), one.clips[0].duration_ms), ("# Porto", 42000));
+        assert_eq!(
+            (one.body.as_str(), one.clips[0].duration_ms),
+            ("# Porto", 42000)
+        );
         assert!(get(&conn, "n3").unwrap().is_none());
 
         let tags = crate::tasks::tags(&conn).unwrap();
         assert_eq!(tags.len(), 1);
-        assert_eq!((tags[0]["noteCount"].as_i64(), tags[0]["createdAt"].as_i64()), (Some(1), Some(1)));
+        assert_eq!(
+            (tags[0]["noteCount"].as_i64(), tags[0]["createdAt"].as_i64()),
+            (Some(1), Some(1))
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

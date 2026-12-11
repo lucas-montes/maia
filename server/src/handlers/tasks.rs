@@ -102,7 +102,11 @@ pub async fn put_task(
         return Err(bad("a task needs a title"));
     }
     let (start, end) = (edit.start_time_minutes, edit.end_time_minutes);
-    if [start, end].into_iter().flatten().any(|m| !(0..DAY_MINUTES).contains(&m)) {
+    if [start, end]
+        .into_iter()
+        .flatten()
+        .any(|m| !(0..DAY_MINUTES).contains(&m))
+    {
         return Err(bad("a time is in minutes since midnight"));
     }
     if end.is_some_and(|end| start.is_none_or(|start| end <= start)) {
@@ -115,7 +119,10 @@ pub async fn put_task(
     let moved = edit.date != before.day();
     let mut after = TaskRow {
         title: title.to_string(),
-        notes: edit.notes.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()),
+        notes: edit
+            .notes
+            .map(|n| n.trim().to_string())
+            .filter(|n| !n.is_empty()),
         start,
         end,
         ..before.clone()
@@ -155,7 +162,10 @@ pub async fn put_task(
 }
 
 /// `DELETE /tasks/:id`: a tombstone, which the phone pulls.
-pub async fn delete_task(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
+pub async fn delete_task(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
     let conn = state.db.get().map_err(internal)?;
     let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate).map_err(internal)?;
     let before = changeable(&tx, &id)?;
@@ -181,10 +191,16 @@ fn changeable(conn: &Connection, id: &str) -> Result<TaskRow, ApiError> {
         .map_err(internal)?;
     if repeats {
         // The phone makes the occurrences, and asks which of them a change is for.
-        return Err(error(StatusCode::CONFLICT, "a repeating task is changed on the phone"));
+        return Err(error(
+            StatusCode::CONFLICT,
+            "a repeating task is changed on the phone",
+        ));
     }
     if synced {
-        return Err(error(StatusCode::CONFLICT, "this event is changed in the calendar it comes from"));
+        return Err(error(
+            StatusCode::CONFLICT,
+            "this event is changed in the calendar it comes from",
+        ));
     }
     Ok(row)
 }
@@ -192,14 +208,20 @@ fn changeable(conn: &Connection, id: &str) -> Result<TaskRow, ApiError> {
 /// Keeps `row` as what the phone has, unless an earlier change already did.
 fn remember(conn: &Connection, id: &str, row: &TaskRow) -> anyhow::Result<()> {
     let row = serde_json::to_string(row)?;
-    conn.execute("INSERT OR IGNORE INTO task_phone_rows (task_id, row_json) VALUES (?1, ?2)", params![id, row])?;
+    conn.execute(
+        "INSERT OR IGNORE INTO task_phone_rows (task_id, row_json) VALUES (?1, ?2)",
+        params![id, row],
+    )?;
     Ok(())
 }
 
 /// Deletes a task for good, on the phone too.
 fn bury(conn: &Connection, id: &str, row: &TaskRow) -> anyhow::Result<()> {
     remember(conn, id, row)?;
-    conn.execute("UPDATE tasks SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1", params![id, db::server_time_ms()])?;
+    conn.execute(
+        "UPDATE tasks SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1",
+        params![id, db::server_time_ms()],
+    )?;
     conn.execute("DELETE FROM task_tags WHERE task_id = ?1", params![id])?;
     Ok(())
 }
@@ -215,7 +237,10 @@ pub(crate) fn delete_events_of(conn: &Connection, account: &str) -> anyhow::Resu
             bury(conn, &id, &row)?;
         }
     }
-    conn.execute("DELETE FROM task_events WHERE account_id = ?1", params![account])?;
+    conn.execute(
+        "DELETE FROM task_events WHERE account_id = ?1",
+        params![account],
+    )?;
     Ok(())
 }
 
@@ -226,11 +251,17 @@ pub(crate) fn delete_events_of(conn: &Connection, account: &str) -> anyhow::Resu
 /// hand, while the phone also moves and cancels past tasks on its own.
 pub(super) fn merge_push(conn: &Connection, mut t: TaskPush) -> anyhow::Result<Option<TaskPush>> {
     let seen: Option<String> = conn
-        .query_row("SELECT row_json FROM task_phone_rows WHERE task_id = ?1", params![t.id], |r| r.get(0))
+        .query_row(
+            "SELECT row_json FROM task_phone_rows WHERE task_id = ?1",
+            params![t.id],
+            |r| r.get(0),
+        )
         .optional()?;
     let Some(seen) = seen else { return Ok(Some(t)) };
     let seen: TaskRow = serde_json::from_str(&seen)?;
-    let Some((ours, deleted)) = TaskRow::load(conn, &t.id)? else { return Ok(Some(t)) };
+    let Some((ours, deleted)) = TaskRow::load(conn, &t.id)? else {
+        return Ok(Some(t));
+    };
     if deleted {
         return Ok(None);
     }
@@ -242,7 +273,8 @@ pub(super) fn merge_push(conn: &Connection, mut t: TaskPush) -> anyhow::Result<O
 
     let moved = ours.day() != seen.day();
     // Cancelled for being on a day it is no longer on.
-    let cancelled_too_late = moved && t.task_status == Some(CANCELLED) && seen.status != Some(CANCELLED);
+    let cancelled_too_late =
+        moved && t.task_status == Some(CANCELLED) && seen.status != Some(CANCELLED);
     if ours.status != seen.status || cancelled_too_late {
         (t.done, t.task_status) = (ours.done, ours.status);
     }
@@ -290,7 +322,10 @@ mod tests {
     impl Server {
         fn new() -> Self {
             let pool: DbPool = db::init_memory().unwrap();
-            Self(AppState::new(Config::new(":memory:".into(), "k".into()), pool))
+            Self(AppState::new(
+                Config::new(":memory:".into(), "k".into()),
+                pool,
+            ))
         }
 
         /// A phone sync's first half: every task the phone has.
@@ -307,15 +342,23 @@ mod tests {
 
         async fn edit(&self, edit: Value) -> Result<(), StatusCode> {
             let edit = serde_json::from_value(edit).unwrap();
-            put_task(State(self.0.clone()), Path("t".into()), Json(edit)).await.map(|_| ()).map_err(|e| e.0)
+            put_task(State(self.0.clone()), Path("t".into()), Json(edit))
+                .await
+                .map(|_| ())
+                .map_err(|e| e.0)
         }
 
         async fn delete(&self) -> Result<(), StatusCode> {
-            delete_task(State(self.0.clone()), Path("t".into())).await.map(|_| ()).map_err(|e| e.0)
+            delete_task(State(self.0.clone()), Path("t".into()))
+                .await
+                .map(|_| ())
+                .map_err(|e| e.0)
         }
 
         fn row(&self) -> (TaskRow, bool) {
-            TaskRow::load(&self.0.db.get().unwrap(), "t").unwrap().unwrap()
+            TaskRow::load(&self.0.db.get().unwrap(), "t")
+                .unwrap()
+                .unwrap()
         }
 
         fn sql(&self, sql: &str) {
@@ -329,7 +372,9 @@ mod tests {
     }
 
     fn with(mut task: Value, changes: Value) -> Value {
-        task.as_object_mut().unwrap().extend(changes.as_object().unwrap().clone());
+        task.as_object_mut()
+            .unwrap()
+            .extend(changes.as_object().unwrap().clone());
         task
     }
 
@@ -356,11 +401,17 @@ mod tests {
         let s = Server::new();
         s.push(&task(TODAY)).await;
         s.edit(to("Orthodontist", TODAY)).await.unwrap();
-        let theirs = with(task(TODAY), json!({ "done": 1, "taskStatus": 1, "notes": "Bring card", "title": "Teeth" }));
+        let theirs = with(
+            task(TODAY),
+            json!({ "done": 1, "taskStatus": 1, "notes": "Bring card", "title": "Teeth" }),
+        );
         for _ in 0..2 {
             s.push(&theirs).await;
             let (row, _) = s.row();
-            assert_eq!((row.done, row.status, row.notes.as_deref()), (1, Some(1), Some("Bring card")));
+            assert_eq!(
+                (row.done, row.status, row.notes.as_deref()),
+                (1, Some(1), Some("Bring card"))
+            );
             assert_eq!(row.title, "Orthodontist", "both changed the title");
         }
     }
@@ -387,17 +438,29 @@ mod tests {
         let s = Server::new();
         s.push(&task(YESTERDAY)).await;
         s.edit(to("Dentist", FRIDAY)).await.unwrap();
-        s.push(&with(task(YESTERDAY), json!({ "taskStatus": 2 }))).await;
+        s.push(&with(task(YESTERDAY), json!({ "taskStatus": 2 })))
+            .await;
         let (row, _) = s.row();
         assert_eq!((row.date, row.status), (FRIDAY, Some(0)));
 
         // Nor when the phone had cancelled it before the move.
         let s = Server::new();
-        s.push(&with(task(YESTERDAY), json!({ "taskStatus": 2, "dueDate": YESTERDAY }))).await;
+        s.push(&with(
+            task(YESTERDAY),
+            json!({ "taskStatus": 2, "dueDate": YESTERDAY }),
+        ))
+        .await;
         s.edit(to("Dentist", FRIDAY)).await.unwrap();
-        s.push(&with(task(YESTERDAY), json!({ "taskStatus": 2, "dueDate": YESTERDAY }))).await;
+        s.push(&with(
+            task(YESTERDAY),
+            json!({ "taskStatus": 2, "dueDate": YESTERDAY }),
+        ))
+        .await;
         let (row, _) = s.row();
-        assert_eq!((row.date, row.due_date, row.status), (FRIDAY, Some(FRIDAY), Some(0)));
+        assert_eq!(
+            (row.date, row.due_date, row.status),
+            (FRIDAY, Some(FRIDAY), Some(0))
+        );
     }
 
     #[tokio::test]
@@ -427,8 +490,18 @@ mod tests {
     async fn repeating_and_synced_tasks_are_refused_and_so_are_bad_times() {
         let s = Server::new();
         s.push(&task(TODAY)).await;
-        let times = |start: Value, end: Value| with(to("Dentist", TODAY), json!({ "startTimeMinutes": start, "endTimeMinutes": end }));
-        for bad in [times(json!(600), json!(540)), times(json!(null), json!(540)), times(json!(1440), json!(null)), to(" ", TODAY)] {
+        let times = |start: Value, end: Value| {
+            with(
+                to("Dentist", TODAY),
+                json!({ "startTimeMinutes": start, "endTimeMinutes": end }),
+            )
+        };
+        for bad in [
+            times(json!(600), json!(540)),
+            times(json!(null), json!(540)),
+            times(json!(1440), json!(null)),
+            to(" ", TODAY),
+        ] {
             assert_eq!(s.edit(bad).await, Err(StatusCode::BAD_REQUEST));
         }
         s.sql("UPDATE tasks SET series_id = 't'");

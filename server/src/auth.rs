@@ -1,10 +1,10 @@
 use axum::{
+    Json,
     body::Body,
     extract::State,
     http::{Request, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
-    Json,
 };
 use serde::Serialize;
 
@@ -32,13 +32,19 @@ fn is_public_media(method: &axum::http::Method, path: &str) -> bool {
     false
 }
 
-pub async fn bearer_auth(State(state): State<AppState>, req: Request<Body>, next: Next) -> Response {
+pub async fn bearer_auth(
+    State(state): State<AppState>,
+    req: Request<Body>,
+    next: Next,
+) -> Response {
     if req.uri().path() == "/health" {
         return next.run(req).await;
     }
     // A browser coming back from signing in to a mail account. The handler only
     // accepts it with the one-time state maia gave that sign-in.
-    if req.method() == axum::http::Method::GET && req.uri().path() == crate::mail_accounts::CALLBACK_PATH {
+    if req.method() == axum::http::Method::GET
+        && req.uri().path() == crate::mail_accounts::CALLBACK_PATH
+    {
         return next.run(req).await;
     }
     if is_public_media(req.method(), req.uri().path()) {

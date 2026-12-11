@@ -39,7 +39,10 @@ impl Period {
     fn bounds_in<Tz: chrono::TimeZone>(self, tz: &Tz, at_ms: i64) -> (i64, i64) {
         use chrono::{DateTime, Datelike, Duration};
 
-        let date = DateTime::from_timestamp_millis(at_ms).unwrap_or_default().with_timezone(tz).date_naive();
+        let date = DateTime::from_timestamp_millis(at_ms)
+            .unwrap_or_default()
+            .with_timezone(tz)
+            .date_naive();
         let (start_date, end_date) = match self {
             Period::Day => (date, date + Duration::days(1)),
             Period::Week => {
@@ -67,7 +70,11 @@ impl Period {
         // then starts at 01:00.
         let to_ms = |d: chrono::NaiveDate| {
             (0..2)
-                .find_map(|hour| d.and_hms_opt(hour, 0, 0)?.and_local_timezone(tz.clone()).earliest())
+                .find_map(|hour| {
+                    d.and_hms_opt(hour, 0, 0)?
+                        .and_local_timezone(tz.clone())
+                        .earliest()
+                })
                 .map(|dt| dt.timestamp_millis())
                 .unwrap_or_else(|| d.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp_millis())
         };
@@ -119,7 +126,11 @@ pub fn food_batch_weight(conn: &Connection, food_id: &str) -> rusqlite::Result<O
 /// [`food_batch_weight`]'s result for that food. Pure and separately tested
 /// from the DB-touching apportionment below, since this is the arithmetic the
 /// whole feature stands on.
-pub fn grams_of_ingredient_in_meal_food(meal_amount: f64, ingredient_amount: f64, batch_weight: f64) -> f64 {
+pub fn grams_of_ingredient_in_meal_food(
+    meal_amount: f64,
+    ingredient_amount: f64,
+    batch_weight: f64,
+) -> f64 {
     if batch_weight <= 0.0 {
         return 0.0;
     }
@@ -129,7 +140,10 @@ pub fn grams_of_ingredient_in_meal_food(meal_amount: f64, ingredient_amount: f64
 /// Every ingredient a food is built from, with its grams-per-unit-batch
 /// fraction already resolved against [`food_batch_weight`]. `None` when the
 /// food has no usable batch weight (see `food_batch_weight`).
-pub fn food_components(conn: &Connection, food_id: &str) -> rusqlite::Result<Option<Vec<(String, f64)>>> {
+pub fn food_components(
+    conn: &Connection,
+    food_id: &str,
+) -> rusqlite::Result<Option<Vec<(String, f64)>>> {
     let Some(batch) = food_batch_weight(conn, food_id)? else {
         return Ok(None);
     };
@@ -144,7 +158,9 @@ pub fn food_components(conn: &Connection, food_id: &str) -> rusqlite::Result<Opt
         return Ok(None);
     }
     Ok(Some(
-        rows.into_iter().map(|(ingredient_id, amount)| (ingredient_id, amount / batch)).collect(),
+        rows.into_iter()
+            .map(|(ingredient_id, amount)| (ingredient_id, amount / batch))
+            .collect(),
     ))
 }
 
@@ -155,7 +171,12 @@ pub fn food_components(conn: &Connection, food_id: &str) -> rusqlite::Result<Opt
 /// `meal_foods` row rather than erroring the whole sum -- the same
 /// "best-effort, not all-or-nothing" choice `resolve_food_nutrition` makes on
 /// the desktop side.
-pub fn total_grams_eaten(conn: &Connection, ingredient_id: &str, start_ms: i64, end_ms: i64) -> rusqlite::Result<f64> {
+pub fn total_grams_eaten(
+    conn: &Connection,
+    ingredient_id: &str,
+    start_ms: i64,
+    end_ms: i64,
+) -> rusqlite::Result<f64> {
     let mut stmt = conn.prepare(
         "SELECT mf.amount, fi.amount, mf.food_id
          FROM meal_foods mf
@@ -165,7 +186,9 @@ pub fn total_grams_eaten(conn: &Connection, ingredient_id: &str, start_ms: i64, 
            AND m.eaten_at >= ?2 AND m.eaten_at < ?3",
     )?;
     let rows: Vec<(f64, f64, String)> = stmt
-        .query_map(params![ingredient_id, start_ms, end_ms], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .query_map(params![ingredient_id, start_ms, end_ms], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
         .filter_map(Result::ok)
         .collect();
 
@@ -193,7 +216,9 @@ pub fn rate_to_base(conn: &Connection, code: &str, base: &str, at_ms: i64) -> Op
     if code.eq_ignore_ascii_case(base) {
         return Some(1.0);
     }
-    let date = chrono::DateTime::from_timestamp_millis(at_ms)?.format("%Y-%m-%d").to_string();
+    let date = chrono::DateTime::from_timestamp_millis(at_ms)?
+        .format("%Y-%m-%d")
+        .to_string();
     conn.query_row(
         "SELECT rate_to_base FROM fx_rates
          WHERE code = ?1 AND base_code = ?2 AND rate_date <= ?3 AND deleted_at IS NULL
@@ -224,7 +249,9 @@ fn total_paid_base(
            AND recorded_at >= ?2 AND recorded_at < ?3",
     )?;
     let rows: Vec<(f64, String, i64)> = stmt
-        .query_map(params![ingredient_id, start_ms, end_ms], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .query_map(params![ingredient_id, start_ms, end_ms], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
         .filter_map(Result::ok)
         .collect();
 
@@ -329,7 +356,11 @@ pub struct MealCostEstimate {
 /// qualify; a meal built entirely from unpriced ingredients has nothing to
 /// show instead of a misleading zero. `complete` on the `Some` case tells the
 /// caller whether every ingredient contributed, vs. a best-effort partial sum.
-pub fn meal_cost_estimate(conn: &Connection, meal_id: &str, base_currency: &str) -> rusqlite::Result<Option<MealCostEstimate>> {
+pub fn meal_cost_estimate(
+    conn: &Connection,
+    meal_id: &str,
+    base_currency: &str,
+) -> rusqlite::Result<Option<MealCostEstimate>> {
     let eaten_at: Option<i64> = conn
         .query_row(
             "SELECT eaten_at FROM meals WHERE id = ?1 AND deleted_at IS NULL",
@@ -360,7 +391,14 @@ pub fn meal_cost_estimate(conn: &Connection, meal_id: &str, base_currency: &str)
         };
         for (ingredient_id, fraction) in components {
             let grams = meal_amount * fraction;
-            match nearest_period_price(conn, &ingredient_id, base_currency, Period::Month, eaten_at, MEAL_COST_LOOKBACK_MONTHS)? {
+            match nearest_period_price(
+                conn,
+                &ingredient_id,
+                base_currency,
+                Period::Month,
+                eaten_at,
+                MEAL_COST_LOOKBACK_MONTHS,
+            )? {
                 Some(price_per_100g) => {
                     total += grams * price_per_100g / 100.0;
                     any_priced = true;
@@ -373,14 +411,17 @@ pub fn meal_cost_estimate(conn: &Connection, meal_id: &str, base_currency: &str)
     if !any_priced {
         return Ok(None);
     }
-    Ok(Some(MealCostEstimate { total_base: total, complete }))
+    Ok(Some(MealCostEstimate {
+        total_base: total,
+        complete,
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use maia::db;
     use chrono::Datelike;
+    use maia::db;
 
     fn seed_ingredient(conn: &Connection, id: &str, cal: f64, protein: f64) {
         conn.execute(
@@ -391,7 +432,12 @@ mod tests {
         .unwrap();
     }
 
-    fn seed_food(conn: &Connection, id: &str, cooked_weight: Option<f64>, components: &[(&str, f64)]) {
+    fn seed_food(
+        conn: &Connection,
+        id: &str,
+        cooked_weight: Option<f64>,
+        components: &[(&str, f64)],
+    ) {
         conn.execute(
             "INSERT INTO foods (id, name, created_at, updated_at, cooked_weight) VALUES (?1, ?1, 1, 1, ?2)",
             params![id, cooked_weight],
@@ -423,7 +469,14 @@ mod tests {
         }
     }
 
-    fn seed_price(conn: &Connection, id: &str, ingredient_id: &str, price: f64, currency: &str, recorded_at: i64) {
+    fn seed_price(
+        conn: &Connection,
+        id: &str,
+        ingredient_id: &str,
+        price: f64,
+        currency: &str,
+        recorded_at: i64,
+    ) {
         conn.execute(
             "INSERT OR IGNORE INTO stores (id, name, created_at, updated_at) VALUES ('s1', 'Store', 1, 1)",
             [],
@@ -459,7 +512,9 @@ mod tests {
     fn week_bounds_start_on_monday() {
         // 2026-03-15 is a Sunday.
         let (start, end) = Period::Week.bounds_in(&chrono::Utc, ms(2026, 3, 15));
-        let start_date = chrono::DateTime::from_timestamp_millis(start).unwrap().date_naive();
+        let start_date = chrono::DateTime::from_timestamp_millis(start)
+            .unwrap()
+            .date_naive();
         assert_eq!(start_date.weekday(), chrono::Weekday::Mon);
         assert_eq!(end - start, 7 * 24 * 3600 * 1000);
         assert!(start <= ms(2026, 3, 15) && ms(2026, 3, 15) < end);
@@ -487,15 +542,25 @@ mod tests {
     #[test]
     fn bounds_follow_the_local_day_after_midnight() {
         let tz = chrono::FixedOffset::east_opt(2 * 3600).unwrap();
-        let at = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap().timestamp_millis();
+        let at = |s: &str| {
+            chrono::DateTime::parse_from_rfc3339(s)
+                .unwrap()
+                .timestamp_millis()
+        };
         let eaten = at("2026-04-01T00:30:00+02:00");
         assert_eq!(
             Period::Day.bounds_in(&tz, eaten),
-            (at("2026-04-01T00:00:00+02:00"), at("2026-04-02T00:00:00+02:00"))
+            (
+                at("2026-04-01T00:00:00+02:00"),
+                at("2026-04-02T00:00:00+02:00")
+            )
         );
         assert_eq!(
             Period::Month.bounds_in(&tz, eaten),
-            (at("2026-04-01T00:00:00+02:00"), at("2026-05-01T00:00:00+02:00"))
+            (
+                at("2026-04-01T00:00:00+02:00"),
+                at("2026-05-01T00:00:00+02:00")
+            )
         );
     }
 
@@ -518,7 +583,12 @@ mod tests {
         let conn = pool.get().unwrap();
         seed_ingredient(&conn, "flour", 350.0, 10.0);
         seed_ingredient(&conn, "water", 0.0, 0.0);
-        seed_food(&conn, "dough", Some(180.0), &[("flour", 100.0), ("water", 100.0)]);
+        seed_food(
+            &conn,
+            "dough",
+            Some(180.0),
+            &[("flour", 100.0), ("water", 100.0)],
+        );
         assert_eq!(food_batch_weight(&conn, "dough").unwrap(), Some(180.0));
     }
 
@@ -564,7 +634,10 @@ mod tests {
         seed_meal(&conn, "m3", feb, &[("dough", 300.0)]); // outside January
 
         let (start, end) = Period::Month.bounds(jan);
-        assert_eq!(total_grams_eaten(&conn, "flour", start, end).unwrap(), 300.0);
+        assert_eq!(
+            total_grams_eaten(&conn, "flour", start, end).unwrap(),
+            300.0
+        );
         assert_eq!(total_grams_eaten(&conn, "oil", start, end).unwrap(), 150.0);
     }
 
@@ -576,12 +649,16 @@ mod tests {
         seed_food(&conn, "dough", None, &[("flour", 100.0)]);
         let jan = ms(2026, 1, 10);
         seed_meal(&conn, "m1", jan, &[("dough", 100.0)]);
-        conn.execute("UPDATE meals SET deleted_at = 1 WHERE id = 'm1'", []).unwrap();
+        conn.execute("UPDATE meals SET deleted_at = 1 WHERE id = 'm1'", [])
+            .unwrap();
         seed_meal(&conn, "m2", jan, &[("dough", 100.0)]);
 
         let (start, end) = Period::Month.bounds(jan);
         // Only m2 counts: m1 is soft-deleted.
-        assert_eq!(total_grams_eaten(&conn, "flour", start, end).unwrap(), 100.0);
+        assert_eq!(
+            total_grams_eaten(&conn, "flour", start, end).unwrap(),
+            100.0
+        );
     }
 
     // --- Period price-per-100g -----------------------------------------------
@@ -614,7 +691,8 @@ mod tests {
         seed_price(&conn, "pf", "flour", 1.0, "EUR", jan);
         seed_price(&conn, "po", "oil", 2.0, "EUR", jan);
 
-        let flour_price = price_per_100g_for_period(&conn, "flour", "EUR", Period::Month, jan).unwrap();
+        let flour_price =
+            price_per_100g_for_period(&conn, "flour", "EUR", Period::Month, jan).unwrap();
         let oil_price = price_per_100g_for_period(&conn, "oil", "EUR", Period::Month, jan).unwrap();
         assert_eq!(flour_price, Some(0.5)); // 1 EUR / 200g * 100
         assert_eq!(oil_price, Some(2.0)); // 2 EUR / 100g * 100
@@ -656,12 +734,18 @@ mod tests {
         let jan = ms(2026, 1, 10);
         // No meals logged at all: no grams eaten.
         seed_price(&conn, "p1", "flour", 2.0, "EUR", jan);
-        assert_eq!(price_per_100g_for_period(&conn, "flour", "EUR", Period::Month, jan).unwrap(), None);
+        assert_eq!(
+            price_per_100g_for_period(&conn, "flour", "EUR", Period::Month, jan).unwrap(),
+            None
+        );
 
         // Grams eaten but no price in the period.
         seed_meal(&conn, "m1", jan, &[("bag", 500.0)]);
         conn.execute("DELETE FROM ingredient_prices", []).unwrap();
-        assert_eq!(price_per_100g_for_period(&conn, "flour", "EUR", Period::Month, jan).unwrap(), None);
+        assert_eq!(
+            price_per_100g_for_period(&conn, "flour", "EUR", Period::Month, jan).unwrap(),
+            None
+        );
     }
 
     // --- Price-per-nutrient-gram ---------------------------------------------
@@ -695,7 +779,12 @@ mod tests {
         let dec = ms(2025, 12, 10);
         seed_food(&conn, "flour-bag", None, &[("flour", 100.0)]);
         seed_food(&conn, "oil-bag", None, &[("oil", 100.0)]);
-        seed_meal(&conn, "priming", dec, &[("flour-bag", 100.0), ("oil-bag", 100.0)]);
+        seed_meal(
+            &conn,
+            "priming",
+            dec,
+            &[("flour-bag", 100.0), ("oil-bag", 100.0)],
+        );
         seed_price(&conn, "pf", "flour", 1.0, "EUR", dec); // 1 EUR/100g
         seed_price(&conn, "po", "oil", 2.0, "EUR", dec); // 2 EUR/100g
 
@@ -758,10 +847,11 @@ mod tests {
 
         // A meal logged in February must use January's price, never March's.
         seed_meal(&conn, "feb-lunch", ms(2026, 2, 15), &[("flour-bag", 100.0)]);
-        let estimate = meal_cost_estimate(&conn, "feb-lunch", "EUR").unwrap().unwrap();
+        let estimate = meal_cost_estimate(&conn, "feb-lunch", "EUR")
+            .unwrap()
+            .unwrap();
         assert!((estimate.total_base - 1.0).abs() < 1e-9, "{estimate:?}");
     }
 
     // --- Food-spend rollup ----------------------------------------------------
-
 }

@@ -3,7 +3,6 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
-
 /// The exercise catalogue, by name.
 pub fn exercises(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
     let mut stmt = conn.prepare(
@@ -50,8 +49,7 @@ fn workout_json(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     }))
 }
 
-const WORKOUT_COLUMNS: &str =
-    "id, name, date, started_at, completed_at, notes, routine_id, template_id, created_at, updated_at";
+const WORKOUT_COLUMNS: &str = "id, name, date, started_at, completed_at, notes, routine_id, template_id, created_at, updated_at";
 
 /// One workout with its exercises and sets.
 pub fn workout(conn: &Connection, id: &str) -> rusqlite::Result<Option<Value>> {
@@ -71,7 +69,9 @@ pub fn workout(conn: &Connection, id: &str) -> rusqlite::Result<Option<Value>> {
          WHERE we.workout_id = ?1 AND we.deleted_at IS NULL ORDER BY we.sort_order",
     )?;
     let exercise_rows: Vec<(String, String, String, i64, Option<String>)> = ex_stmt
-        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .query_map([id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
         .filter_map(|r| r.ok())
         .collect();
     let mut set_stmt = conn.prepare(
@@ -142,7 +142,9 @@ pub fn template(conn: &Connection, id: &str) -> rusqlite::Result<Option<Value>> 
          WHERE te.template_id = ?1 AND te.deleted_at IS NULL ORDER BY te.sort_order",
     )?;
     let ex_rows: Vec<(String, String, String, i64, Option<String>)> = ex_stmt
-        .query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .query_map(params![id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
         .filter_map(|r| r.ok())
         .collect();
     let mut set_stmt = conn.prepare(
@@ -170,5 +172,7 @@ pub fn template(conn: &Connection, id: &str) -> rusqlite::Result<Option<Value>> 
             "sortOrder": sort_order, "notes": notes, "sets": sets,
         }));
     }
-    Ok(Some(json!({ "template": template, "exercises": exercises })))
+    Ok(Some(
+        json!({ "template": template, "exercises": exercises }),
+    ))
 }

@@ -43,7 +43,9 @@ use rusqlite::{Connection, OpenFlags};
 pub fn open_read_only(path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open_with_flags(
         path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_URI,
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX
+            | OpenFlags::SQLITE_OPEN_URI,
     )?;
     conn.pragma_update(None, "query_only", true)?;
     Ok(conn)
@@ -91,12 +93,20 @@ mod tests {
         training::workouts(&conn).unwrap();
         assert_eq!(training::workout_kcal(&conn, "x").unwrap(), None);
         training::templates(&conn, 0).unwrap();
-        assert!(training::last_times(&conn, &["x".into()]).unwrap().is_empty());
+        assert!(
+            training::last_times(&conn, &["x".into()])
+                .unwrap()
+                .is_empty()
+        );
         training::body_metrics(&conn).unwrap();
         assert!(workouts::workout(&conn, "x").unwrap().is_none());
         assert!(workouts::template(&conn, "x").unwrap().is_none());
         nutrition::ingredients(&conn).unwrap();
-        assert!(nutrition::ingredient_for_push(&conn, "x").unwrap().is_none());
+        assert!(
+            nutrition::ingredient_for_push(&conn, "x")
+                .unwrap()
+                .is_none()
+        );
         assert!(!nutrition::is_usable_ingredient(&conn, "x"));
         nutrition::stores(&conn).unwrap();
         nutrition::foods(&conn).unwrap();
@@ -115,7 +125,13 @@ mod tests {
         finance::fx_rate_codes(&conn, "EUR").unwrap();
 
         // And the connection itself refuses to write.
-        assert!(conn.execute("INSERT INTO stores (id, name, created_at, updated_at) VALUES ('s','S',1,1)", []).is_err());
+        assert!(
+            conn.execute(
+                "INSERT INTO stores (id, name, created_at, updated_at) VALUES ('s','S',1,1)",
+                []
+            )
+            .is_err()
+        );
         assert!(conn.execute_batch("PRAGMA user_version = 999").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }

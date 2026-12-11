@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use axum::{
     body::Body,
     extract::State,
-    http::{header, StatusCode},
+    http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
 
@@ -30,29 +30,44 @@ fn backup_path(state: &AppState) -> PathBuf {
 pub async fn post_backup(State(state): State<AppState>, body: axum::body::Bytes) -> Response {
     let path = backup_path(&state);
     let Some(parent) = path.parent() else {
-        return error(StatusCode::INTERNAL_SERVER_ERROR, "backup path has no parent");
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "backup path has no parent",
+        );
     };
     if let Err(e) = std::fs::create_dir_all(parent) {
-        return error(StatusCode::INTERNAL_SERVER_ERROR, &format!("creating {}: {e}", parent.display()));
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("creating {}: {e}", parent.display()),
+        );
     }
 
     // Same directory as the target so the rename stays within one filesystem and
     // is therefore atomic.
     let tmp = path.with_extension("sqlite.tmp");
     if let Err(e) = tokio::fs::write(&tmp, &body).await {
-        return error(StatusCode::INTERNAL_SERVER_ERROR, &format!("writing backup: {e}"));
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("writing backup: {e}"),
+        );
     }
     if let Err(e) = tokio::fs::rename(&tmp, &path).await {
         let _ = tokio::fs::remove_file(&tmp).await;
-        return error(StatusCode::INTERNAL_SERVER_ERROR, &format!("finalising backup: {e}"));
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("finalising backup: {e}"),
+        );
     }
 
     tracing::info!(bytes = body.len(), path = %path.display(), "stored backup");
-    (StatusCode::OK, axum::Json(serde_json::json!({
-        "server_time": crate::db::server_time_ms(),
-        "bytes": body.len(),
-    })))
-    .into_response()
+    (
+        StatusCode::OK,
+        axum::Json(serde_json::json!({
+            "server_time": crate::db::server_time_ms(),
+            "bytes": body.len(),
+        })),
+    )
+        .into_response()
 }
 
 /// Returns the most recently stored backup, if any.
@@ -71,10 +86,17 @@ pub async fn get_backup(State(state): State<AppState>) -> Response {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             error(StatusCode::NOT_FOUND, "no backup")
         }
-        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &format!("reading backup: {e}")),
+        Err(e) => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("reading backup: {e}"),
+        ),
     }
 }
 
 fn error(status: StatusCode, message: &str) -> Response {
-    (status, axum::Json(serde_json::json!({ "message": message }))).into_response()
+    (
+        status,
+        axum::Json(serde_json::json!({ "message": message })),
+    )
+        .into_response()
 }

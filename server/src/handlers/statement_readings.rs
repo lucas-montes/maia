@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 
 use crate::{
     error::ErrorBody,
-    server::AppState,
     reads,
+    server::AppState,
     statement_readings::{self, Cause},
     statements::{self, DocumentKind, RawDocument, firstrade_pdf},
 };
@@ -24,7 +24,12 @@ use crate::{
 type ApiError = (StatusCode, Json<ErrorBody>);
 
 fn error(status: StatusCode, message: impl Into<String>) -> ApiError {
-    (status, Json(ErrorBody { message: message.into() }))
+    (
+        status,
+        Json(ErrorBody {
+            message: message.into(),
+        }),
+    )
 }
 
 fn internal(e: impl std::fmt::Display) -> ApiError {
@@ -50,24 +55,46 @@ fn file_of(state: &AppState, id: &str) -> Result<File, ApiError> {
         )
         .ok();
     let Some((source, hash, source_path, stored_path)) = row else {
-        return Err(error(StatusCode::NOT_FOUND, format!("statement {id} not found")));
+        return Err(error(
+            StatusCode::NOT_FOUND,
+            format!("statement {id} not found"),
+        ));
     };
     if source != "firstrade" {
-        return Err(error(StatusCode::BAD_REQUEST, "only Firstrade PDF statements have readings"));
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "only Firstrade PDF statements have readings",
+        ));
     }
     let path = [source_path, stored_path.clone()]
         .into_iter()
         .flatten()
         .map(PathBuf::from)
         .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) && p.is_file())
-        .ok_or_else(|| error(StatusCode::NOT_FOUND, "the statement's PDF is not where it was"))?;
+        .ok_or_else(|| {
+            error(
+                StatusCode::NOT_FOUND,
+                "the statement's PDF is not where it was",
+            )
+        })?;
     let source_hash = hash;
-    Ok(File { source_hash, path, stored: stored_path.is_some() })
+    Ok(File {
+        source_hash,
+        path,
+        stored: stored_path.is_some(),
+    })
 }
 
-async fn prepared(state: &AppState, file: &File) -> Result<(firstrade_pdf::Prepared, Vec<u8>), ApiError> {
+async fn prepared(
+    state: &AppState,
+    file: &File,
+) -> Result<(firstrade_pdf::Prepared, Vec<u8>), ApiError> {
     let bytes = tokio::fs::read(&file.path).await.map_err(internal)?;
-    let docs = vec![RawDocument::file(DocumentKind::Pdf, bytes.clone(), file.path.clone())];
+    let docs = vec![RawDocument::file(
+        DocumentKind::Pdf,
+        bytes.clone(),
+        file.path.clone(),
+    )];
     let prepared = firstrade_pdf::prepare(state, &docs)
         .await
         .map_err(|e| error(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?
@@ -77,7 +104,10 @@ async fn prepared(state: &AppState, file: &File) -> Result<(firstrade_pdf::Prepa
 
 /// The models that can read a statement, for the page's "Read with …".
 fn models(state: &AppState) -> Vec<Value> {
-    let chains = [(&state.statement_extraction, false), (&state.statement_extraction_better, true)];
+    let chains = [
+        (&state.statement_extraction, false),
+        (&state.statement_extraction_better, true),
+    ];
     let mut seen = std::collections::HashSet::new();
     chains
         .into_iter()
@@ -98,7 +128,10 @@ fn moved(e: reads::MoveError) -> ApiError {
 /// the model's JSON and text and the page text it was sent; where reading it
 /// stands (`state`, and `reading` while a model is at it); which reading it is
 /// staged from (`current`).
-pub async fn list(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
+pub async fn list(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
     let file = file_of(&state, &id)?;
     let conn = state.db.get().map_err(internal)?;
     let readings = statement_readings::list(&conn, &file.source_hash, true).map_err(internal)?;
@@ -138,7 +171,10 @@ pub async fn read_again(
     let wanted = body.and_then(|Json(b)| b.model);
     let chain = match &wanted {
         Some(model) => {
-            let m = state.models.get(model).ok_or_else(|| error(StatusCode::NOT_FOUND, format!("no model {model}")))?;
+            let m = state
+                .models
+                .get(model)
+                .ok_or_else(|| error(StatusCode::NOT_FOUND, format!("no model {model}")))?;
             Arc::new(ai::ModelChain::new(vec![m.clone()]))
         }
         None => state
@@ -150,8 +186,13 @@ pub async fn read_again(
     let (prepared, bytes) = prepared(&state, &file).await?;
     {
         let conn = state.db.get().map_err(internal)?;
-        firstrade_pdf::move_statement(&state, &conn, &file.source_hash, reads::Event::Reread { model: wanted })
-            .map_err(moved)?;
+        firstrade_pdf::move_statement(
+            &state,
+            &conn,
+            &file.source_hash,
+            reads::Event::Reread { model: wanted },
+        )
+        .map_err(moved)?;
     }
     let worker = state.clone();
     tokio::spawn(async move {
@@ -164,18 +205,31 @@ pub async fn read_again(
         let after = current_id(&worker, &prepared.source_hash);
         if after != before {
             if let Some(reading) = current_reading(&worker, &prepared.source_hash) {
-                if let Err(e) = statements::restage_firstrade_pdf(&worker, file.path, bytes, file.stored, reading).await {
+                if let Err(e) = statements::restage_firstrade_pdf(
+                    &worker,
+                    file.path,
+                    bytes,
+                    file.stored,
+                    reading,
+                )
+                .await
+                {
                     tracing::warn!(error = %e, "statement read again, but staging it failed");
                 }
             }
         }
     });
-    Ok((StatusCode::ACCEPTED, Json(json!({ "statementId": id, "reading": true }))))
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({ "statementId": id, "reading": true })),
+    ))
 }
 
 fn current_id(state: &AppState, source_hash: &str) -> Option<String> {
     let conn = state.db.get().ok()?;
-    firstrade_pdf::record(state, &conn, source_hash).ok()??.current_reading_id
+    firstrade_pdf::record(state, &conn, source_hash)
+        .ok()??
+        .current_reading_id
 }
 
 fn current_reading(state: &AppState, source_hash: &str) -> Option<firstrade_pdf::PdfExtract> {
@@ -208,24 +262,48 @@ pub async fn choose(
             let conn = state.db.get().map_err(internal)?;
             let (hash, value) = statement_readings::answer(&conn, &reading)
                 .map_err(internal)?
-                .ok_or_else(|| error(StatusCode::NOT_FOUND, format!("no usable reading {reading}")))?;
+                .ok_or_else(|| {
+                    error(
+                        StatusCode::NOT_FOUND,
+                        format!("no usable reading {reading}"),
+                    )
+                })?;
             if hash != file.source_hash {
-                return Err(error(StatusCode::BAD_REQUEST, "that reading is of another file"));
+                return Err(error(
+                    StatusCode::BAD_REQUEST,
+                    "that reading is of another file",
+                ));
             }
             let by: Option<String> = conn
-                .query_row("SELECT model_id || ' (' || model || ')' FROM statement_readings WHERE id = ?1", [&reading], |r| r.get(0))
+                .query_row(
+                    "SELECT model_id || ' (' || model || ')' FROM statement_readings WHERE id = ?1",
+                    [&reading],
+                    |r| r.get(0),
+                )
                 .ok();
             (value, reading, by)
         }
-        (None, Some(rows)) => (json!({ "transactions": rows }), "merged".to_string(), Some("merged by you".to_string())),
-        _ => return Err(error(StatusCode::BAD_REQUEST, "send readingId or transactions")),
+        (None, Some(rows)) => (
+            json!({ "transactions": rows }),
+            "merged".to_string(),
+            Some("merged by you".to_string()),
+        ),
+        _ => {
+            return Err(error(
+                StatusCode::BAD_REQUEST,
+                "send readingId or transactions",
+            ));
+        }
     };
-    let rows = statement_readings::transactions(&rows).map_err(|e| error(StatusCode::BAD_REQUEST, e))?;
+    let rows =
+        statement_readings::transactions(&rows).map_err(|e| error(StatusCode::BAD_REQUEST, e))?;
     let (prepared, bytes) = prepared(&state, &file).await?;
     let (mut reading, problems) = statement_readings::checked(&prepared.header, rows);
     reading.reading_id = Some(reading_id);
     reading.extracted_by = by;
-    let event = reads::Event::Choose { passes: problems.is_empty() };
+    let event = reads::Event::Choose {
+        passes: problems.is_empty(),
+    };
     // Asked before anything changes, so a refusal stages nothing.
     {
         let conn = state.db.get().map_err(internal)?;
@@ -233,13 +311,16 @@ pub async fn choose(
         reads::machine::transition(from.map(|r| r.state), event.clone())
             .map_err(|r| error(StatusCode::CONFLICT, r.to_string()))?;
     }
-    let outcomes = statements::restage_firstrade_pdf(&state, file.path, bytes, file.stored, reading.clone())
-        .await
-        .map_err(internal)?;
+    let outcomes =
+        statements::restage_firstrade_pdf(&state, file.path, bytes, file.stored, reading.clone())
+            .await
+            .map_err(internal)?;
     let conn = state.db.get().map_err(internal)?;
     let tx = conn.unchecked_transaction().map_err(internal)?;
     firstrade_pdf::move_statement(&state, &tx, &file.source_hash, event).map_err(moved)?;
     firstrade_pdf::set_current(&tx, &prepared, &reading).map_err(internal)?;
     tx.commit().map_err(internal)?;
-    Ok(Json(json!({ "statementId": id, "warnings": problems, "staged": outcomes.len() })))
+    Ok(Json(
+        json!({ "statementId": id, "warnings": problems, "staged": outcomes.len() }),
+    ))
 }

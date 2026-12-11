@@ -22,7 +22,11 @@ pub enum ModelError {
     Io(std::io::Error),
     /// The model API rejected the request (bad key, quota, malformed request).
     /// Carries the provider's own error message so the cause is legible.
-    Api { status: u16, message: String, limit: Option<Limit> },
+    Api {
+        status: u16,
+        message: String,
+        limit: Option<Limit>,
+    },
 }
 
 impl std::fmt::Display for ModelError {
@@ -31,7 +35,9 @@ impl std::fmt::Display for ModelError {
             ModelError::ReqwestError(e) => write!(f, "{e}"),
             ModelError::SerdeError(e) => write!(f, "{e}"),
             ModelError::Io(e) => write!(f, "{e}"),
-            ModelError::Api { status, message, .. } => write!(f, "{status}: {message}"),
+            ModelError::Api {
+                status, message, ..
+            } => write!(f, "{status}: {message}"),
         }
     }
 }
@@ -41,8 +47,14 @@ impl std::error::Error for ModelError {}
 impl ModelError {
     fn failure(&self) -> Failure {
         match self {
-            ModelError::Api { limit: Some(Limit::Busy(_)), .. } => Failure::RateLimited,
-            ModelError::Api { limit: Some(Limit::Exhausted), .. } => Failure::QuotaExhausted,
+            ModelError::Api {
+                limit: Some(Limit::Busy(_)),
+                ..
+            } => Failure::RateLimited,
+            ModelError::Api {
+                limit: Some(Limit::Exhausted),
+                ..
+            } => Failure::QuotaExhausted,
             ModelError::Api { .. } => Failure::Api,
             ModelError::ReqwestError(e) if e.is_timeout() => Failure::Timeout,
             _ => Failure::Network,
@@ -80,7 +92,15 @@ impl From<google::GeminiError> for ModelError {
     fn from(err: google::GeminiError) -> Self {
         match err {
             google::GeminiError::Http(e) => ModelError::ReqwestError(e),
-            google::GeminiError::Api { status, message, limit } => ModelError::Api { status, message, limit },
+            google::GeminiError::Api {
+                status,
+                message,
+                limit,
+            } => ModelError::Api {
+                status,
+                message,
+                limit,
+            },
         }
     }
 }
@@ -89,7 +109,15 @@ impl From<openai::OpenAiError> for ModelError {
     fn from(err: openai::OpenAiError) -> Self {
         match err {
             openai::OpenAiError::Http(e) => ModelError::ReqwestError(e),
-            openai::OpenAiError::Api { status, message, limit } => ModelError::Api { status, message, limit },
+            openai::OpenAiError::Api {
+                status,
+                message,
+                limit,
+            } => ModelError::Api {
+                status,
+                message,
+                limit,
+            },
         }
     }
 }
@@ -202,7 +230,11 @@ impl ModelSpec {
 
     pub fn effective_max_concurrent(&self) -> usize {
         self.max_concurrent
-            .unwrap_or(if health::is_local(&self.effective_base_url()) { 1 } else { 4 })
+            .unwrap_or(if health::is_local(&self.effective_base_url()) {
+                1
+            } else {
+                4
+            })
             .max(1)
     }
 }
@@ -262,7 +294,12 @@ impl std::fmt::Debug for Shared {
 }
 
 impl Shared {
-    fn new(id: &str, api_key: &str, max_concurrent: usize, requests_per_minute: Option<u32>) -> Self {
+    fn new(
+        id: &str,
+        api_key: &str,
+        max_concurrent: usize,
+        requests_per_minute: Option<u32>,
+    ) -> Self {
         Self {
             health: Mutex::new(HealthRecord::ok(id, health::now_ms())),
             key_hash: health::key_hash(api_key),
@@ -297,8 +334,7 @@ struct Turn<'a> {
 const DEFAULT_IMAGE_MIME: &str = "image/jpeg";
 
 /// What a vision model is told beside the image.
-pub const RECEIPT_INSTRUCTION: &str =
-    "Extract all receipt information from this image. Return as structured JSON matching the schema.";
+pub const RECEIPT_INSTRUCTION: &str = "Extract all receipt information from this image. Return as structured JSON matching the schema.";
 
 impl Vllm for Model {
     async fn extract_image<T: DeserializeOwned + StructuredOutput>(
@@ -315,7 +351,11 @@ impl Vllm for Model {
         bytes: Vec<u8>,
         mime: &str,
     ) -> Result<Option<T>, ModelError> {
-        Ok(self.ask_image(&bytes, mime, T::to_schema()).await?.decode().ok())
+        Ok(self
+            .ask_image(&bytes, mime, T::to_schema())
+            .await?
+            .decode()
+            .ok())
     }
 }
 
@@ -350,12 +390,23 @@ impl Model {
         Self::with_shared(spec, None, None)
     }
 
-    fn with_shared(spec: &ModelSpec, store: Option<Arc<dyn HealthStore>>, saved: Option<HealthRecord>) -> Self {
+    fn with_shared(
+        spec: &ModelSpec,
+        store: Option<Arc<dyn HealthStore>>,
+        saved: Option<HealthRecord>,
+    ) -> Self {
         let base_url = spec.effective_base_url();
-        let mut shared =
-            Shared::new(&spec.id, &spec.api_key, spec.effective_max_concurrent(), spec.requests_per_minute);
+        let mut shared = Shared::new(
+            &spec.id,
+            &spec.api_key,
+            spec.effective_max_concurrent(),
+            spec.requests_per_minute,
+        );
         if let Some(record) = saved {
-            *shared.health.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            *shared
+                .health
+                .get_mut()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
                 health::restored(record, &shared.key_hash, health::now_ms());
         }
         shared.store = store;
@@ -371,7 +422,13 @@ impl Model {
                 base_url,
             )),
         };
-        Self { id: spec.id.clone(), provider: spec.provider, backend, vision: spec.vision, shared: Arc::new(shared) }
+        Self {
+            id: spec.id.clone(),
+            provider: spec.provider,
+            backend,
+            vision: spec.vision,
+            shared: Arc::new(shared),
+        }
     }
 
     pub fn vision(&self) -> bool {
@@ -391,7 +448,10 @@ impl Model {
     }
 
     fn health(&self) -> std::sync::MutexGuard<'_, HealthRecord> {
-        self.shared.health.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.shared
+            .health
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn availability(&self, now: i64) -> Availability {
@@ -436,8 +496,14 @@ impl Model {
     }
 
     fn troubled(&self, trouble: health::Trouble, failure: Failure, error: &str) {
-        let record =
-            health::after_trouble(&self.health(), trouble, failure, error, &self.shared.key_hash, health::now_ms());
+        let record = health::after_trouble(
+            &self.health(),
+            trouble,
+            failure,
+            error,
+            &self.shared.key_hash,
+            health::now_ms(),
+        );
         tracing::warn!(
             model = %self.reference(),
             state = record.state.as_str(),
@@ -450,7 +516,12 @@ impl Model {
     /// Waits for a free call slot, and for the per-minute limit.
     async fn turn(&self) -> Turn<'_> {
         // Only a closed semaphore fails, and nothing closes this one.
-        let permit = self.shared.permits.acquire().await.expect("model permits are never closed");
+        let permit = self
+            .shared
+            .permits
+            .acquire()
+            .await
+            .expect("model permits are never closed");
         if let Some(rate) = &self.shared.rate {
             rate.take().await;
         }
@@ -458,7 +529,10 @@ impl Model {
     }
 
     pub fn reference(&self) -> ModelRef {
-        ModelRef { id: self.id.clone(), name: self.name().to_string() }
+        ModelRef {
+            id: self.id.clone(),
+            name: self.name().to_string(),
+        }
     }
 
     /// Asks a text question and reads the answer as JSON matching [schema]
@@ -482,11 +556,21 @@ impl Model {
     ) -> Result<Reply, ModelError> {
         Ok(match &self.backend {
             Backend::Gemini(model) => {
-                model.ask(Some(system), vec![google::Content::Text { text: prompt }], schema).await?
+                model
+                    .ask(
+                        Some(system),
+                        vec![google::Content::Text { text: prompt }],
+                        schema,
+                    )
+                    .await?
             }
             Backend::OpenAi(model) => {
                 model
-                    .ask(Some(system), vec![openai::UserPart::Text(prompt)], schema::to_json_schema(&schema))
+                    .ask(
+                        Some(system),
+                        vec![openai::UserPart::Text(prompt)],
+                        schema::to_json_schema(&schema),
+                    )
                     .await?
             }
         })
@@ -506,14 +590,21 @@ impl Model {
             Backend::Gemini(model) => {
                 let input = vec![
                     google::Content::Text { text: instruction },
-                    google::Content::Image { data: base64, mime_type: mime },
+                    google::Content::Image {
+                        data: base64,
+                        mime_type: mime,
+                    },
                 ];
                 model.ask(None, input, schema).await?
             }
             Backend::OpenAi(model) => {
-                let parts =
-                    vec![openai::UserPart::Text(instruction), openai::UserPart::Image { mime, base64 }];
-                model.ask(None, parts, schema::to_json_schema(&schema)).await?
+                let parts = vec![
+                    openai::UserPart::Text(instruction),
+                    openai::UserPart::Image { mime, base64 },
+                ];
+                model
+                    .ask(None, parts, schema::to_json_schema(&schema))
+                    .await?
             }
         })
     }
@@ -577,7 +668,6 @@ impl std::fmt::Display for ChainError {
 
 impl std::error::Error for ChainError {}
 
-
 /// The longest limit an image waits out.
 const MAX_WAIT: Duration = Duration::from_secs(60);
 /// How long to wait when the provider does not say.
@@ -634,7 +724,8 @@ impl ModelChain {
         bytes: Vec<u8>,
         mime: &str,
     ) -> Result<Generated<T>, ChainError> {
-        self.extract_image_bytes_observed(bytes, mime, &|_, _| {}).await
+        self.extract_image_bytes_observed(bytes, mime, &|_, _| {})
+            .await
     }
 
     /// [`ModelChain::extract_image_bytes`], telling [observer] which model it
@@ -646,7 +737,10 @@ impl ModelChain {
         observer: Observer<'_>,
     ) -> Result<Generated<T>, ChainError> {
         let bytes = &bytes;
-        self.run(MAX_WAIT, observer, |model| model.ask_image(bytes, mime, T::to_schema())).await
+        self.run(MAX_WAIT, observer, |model| {
+            model.ask_image(bytes, mime, T::to_schema())
+        })
+        .await
     }
 
     pub async fn generate_json(
@@ -681,8 +775,12 @@ impl ModelChain {
     /// then those cooling down, soonest back first, then those disabled.
     fn order(&self) -> Vec<&Model> {
         let now = health::now_ms();
-        let mut order: Vec<(Availability, usize, &Model)> =
-            self.models.iter().enumerate().map(|(i, m)| (m.availability(now), i, m)).collect();
+        let mut order: Vec<(Availability, usize, &Model)> = self
+            .models
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (m.availability(now), i, m))
+            .collect();
         order.sort_by_key(|(availability, i, _)| (*availability, *i));
         order.into_iter().map(|(_, _, m)| m).collect()
     }
@@ -726,7 +824,12 @@ impl ModelChain {
                     call.raw_text = reply.text;
                     match decoded {
                         Ok(value) => {
-                            return Ok(Generated { value, model: model.reference(), call, attempts });
+                            return Ok(Generated {
+                                value,
+                                model: model.reference(),
+                                call,
+                                attempts,
+                            });
                         }
                         Err((failure, why)) => {
                             (failure, format!("the model gave no usable answer: {why}"))
@@ -748,7 +851,12 @@ impl ModelChain {
                 }
             };
             tracing::warn!(model = %model.reference(), %error, "model failed");
-            attempts.push(Attempt { model: model.reference(), failure, error, call });
+            attempts.push(Attempt {
+                model: model.reference(),
+                failure,
+                error,
+                call,
+            });
 
             let retried = std::mem::take(&mut waited);
             if let Some(Limit::Busy(wait)) = limit {
@@ -775,11 +883,17 @@ pub struct ModelSet {
 impl ModelSet {
     /// Models without a store: health is kept in memory only.
     pub fn new(specs: &[ModelSpec]) -> Self {
-        Self { models: specs.iter().map(Model::from_spec).collect() }
+        Self {
+            models: specs.iter().map(Model::from_spec).collect(),
+        }
     }
 
     /// Models whose health is restored from [saved] and kept in [store].
-    pub fn with_store(specs: &[ModelSpec], store: Arc<dyn HealthStore>, saved: Vec<HealthRecord>) -> Self {
+    pub fn with_store(
+        specs: &[ModelSpec],
+        store: Arc<dyn HealthStore>,
+        saved: Vec<HealthRecord>,
+    ) -> Self {
         let models = specs
             .iter()
             .map(|spec| {

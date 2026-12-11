@@ -50,7 +50,9 @@ fn pictures(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
         if entry.file_name().to_string_lossy().starts_with('.') {
             continue;
         }
-        let Ok(kind) = entry.file_type() else { continue };
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
         let path = entry.path();
         if kind.is_dir() {
             // One unreadable subfolder does not stop the rest.
@@ -65,7 +67,10 @@ fn pictures(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
 /// Sorts a folder's pictures into what to send and what not to. `known` are
 /// the image files of the receipts the server already has.
 fn scan(dir: &Path, known: Vec<PathBuf>) -> std::io::Result<FolderScan> {
-    let mut out = FolderScan { folder: dir.display().to_string(), ..Default::default() };
+    let mut out = FolderScan {
+        folder: dir.display().to_string(),
+        ..Default::default()
+    };
     // Only files of the same size can be the same, so only those are read.
     let mut by_size: HashMap<u64, Vec<PathBuf>> = HashMap::new();
     for path in known {
@@ -85,7 +90,10 @@ fn scan(dir: &Path, known: Vec<PathBuf>) -> std::io::Result<FolderScan> {
                 out.unusable.push(name_of(&path));
                 continue;
             };
-            if same_size.iter().any(|other| fs::read(other).is_ok_and(|o| o == bytes)) {
+            if same_size
+                .iter()
+                .any(|other| fs::read(other).is_ok_and(|o| o == bytes))
+            {
                 out.duplicates += 1;
                 continue;
             }
@@ -97,11 +105,17 @@ fn scan(dir: &Path, known: Vec<PathBuf>) -> std::io::Result<FolderScan> {
 }
 
 fn name_of(path: &Path) -> String {
-    path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+    path.file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default()
 }
 
 fn failed<T: Serialize>(error: impl Into<String>) -> CommandResult<T> {
-    CommandResult { success: false, data: None, error: Some(error.into()) }
+    CommandResult {
+        success: false,
+        data: None,
+        error: Some(error.into()),
+    }
 }
 
 /// Asks for a folder and says what it holds. No data when the user cancels.
@@ -111,12 +125,19 @@ pub async fn scan_receipt_folder(
     state: tauri::State<'_, AppState>,
 ) -> Result<CommandResult<FolderScan>, String> {
     let picked = tauri::async_runtime::spawn_blocking(move || {
-        app.dialog().file().set_title("Folder of receipt pictures").blocking_pick_folder()
+        app.dialog()
+            .file()
+            .set_title("Folder of receipt pictures")
+            .blocking_pick_folder()
     })
     .await
     .map_err(|e| e.to_string())?;
     let Some(picked) = picked else {
-        return Ok(CommandResult { success: true, data: None, error: None });
+        return Ok(CommandResult {
+            success: true,
+            data: None,
+            error: None,
+        });
     };
     let dir = match picked.into_path() {
         Ok(dir) => dir,
@@ -124,7 +145,9 @@ pub async fn scan_receipt_folder(
     };
     let base = database_dir();
     let known = match read(&state, |conn| receipts::all_picture_paths(conn)) {
-        CommandResult { data: Some(rows), .. } => rows
+        CommandResult {
+            data: Some(rows), ..
+        } => rows
             .iter()
             .filter_map(|(remote, archived)| {
                 receipts::image_file(&base, remote.as_deref(), archived.as_deref())
@@ -136,7 +159,11 @@ pub async fn scan_receipt_folder(
         .await
         .map_err(|e| e.to_string())?;
     Ok(match scanned {
-        Ok(found) => CommandResult { success: true, data: Some(found), error: None },
+        Ok(found) => CommandResult {
+            success: true,
+            data: Some(found),
+            error: None,
+        },
         Err(e) => failed(format!("Cannot read that folder: {e}")),
     })
 }
@@ -151,10 +178,17 @@ pub async fn upload_receipt_path(path: PathBuf) -> CommandResult<String> {
         Ok(bytes) => bytes,
         Err(e) => return failed(format!("cannot read it: {e}")),
     };
-    let file = api::UploadFile { name: name_of(&path), bytes };
+    let file = api::UploadFile {
+        name: name_of(&path),
+        bytes,
+    };
     match api::post_multipart::<serde_json::Value>("/receipt-pictures/upload", &[], &file).await {
         Ok(response) => match response.get("id").and_then(|v| v.as_str()) {
-            Some(id) => CommandResult { success: true, data: Some(id.to_string()), error: None },
+            Some(id) => CommandResult {
+                success: true,
+                data: Some(id.to_string()),
+                error: None,
+            },
             None => failed("the server gave no receipt id"),
         },
         Err(e) => failed(e.to_message()),

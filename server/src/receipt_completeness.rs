@@ -81,8 +81,11 @@ pub fn assess(reading: &ParsedReceipt, checks: &[Check]) -> Completeness {
         missing.push("lines");
     }
 
-    let failed_checks: Vec<String> =
-        checks.iter().filter(|c| c.status == Status::Failed).map(|c| c.name.clone()).collect();
+    let failed_checks: Vec<String> = checks
+        .iter()
+        .filter(|c| c.status == Status::Failed)
+        .map(|c| c.name.clone())
+        .collect();
     Completeness {
         count: missing.len() + failed_checks.len(),
         missing_key: missing_key.into_iter().map(String::from).collect(),
@@ -116,8 +119,17 @@ mod tests {
             card_last4: Some("4242".into()),
             total: 2.5,
             currency: "EUR".into(),
-            vat: vec![ParsedVat { rate: 25.0, base: Some(2.0), amount: 0.5 }],
-            items: vec![ParsedItem { name: "Milk".into(), price: 2.5, currency: "EUR".into(), ..Default::default() }],
+            vat: vec![ParsedVat {
+                rate: 25.0,
+                base: Some(2.0),
+                amount: 0.5,
+            }],
+            items: vec![ParsedItem {
+                name: "Milk".into(),
+                price: 2.5,
+                currency: "EUR".into(),
+                ..Default::default()
+            }],
             ..Default::default()
         }
     }
@@ -148,7 +160,10 @@ mod tests {
         let c = of(&reading, today());
         assert!(c.missing_key.is_empty());
         assert_eq!(c.missing, ["tax_id", "card_last4"]);
-        assert!(c.failed_checks.contains(&"lines_total".to_string()), "{c:?}");
+        assert!(
+            c.failed_checks.contains(&"lines_total".to_string()),
+            "{c:?}"
+        );
         assert_eq!(c.count, 2 + c.failed_checks.len());
         assert!(c.incomplete(3));
         assert!(!c.incomplete(10));
@@ -164,8 +179,15 @@ mod tests {
 
     #[test]
     fn fewer_missing_key_fields_beat_a_lower_count() {
-        let key = Completeness { missing_key: vec!["total".into()], count: 0, ..Default::default() };
-        let many = Completeness { count: 5, ..Default::default() };
+        let key = Completeness {
+            missing_key: vec!["total".into()],
+            count: 0,
+            ..Default::default()
+        };
+        let many = Completeness {
+            count: 5,
+            ..Default::default()
+        };
         assert!(many.better_than(&key));
         assert!(!key.better_than(&many));
         assert!(!many.better_than(&many.clone()), "a tie is not better");

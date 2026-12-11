@@ -105,14 +105,17 @@ pub async fn confirm_receipt(
     }
     // Asked first, so a refused confirmation files nothing away.
     let from = record(&state, &conn, &id).map_err(internal)?;
-    reads::machine::transition(from.map(|r| r.state), reads::Event::Lock).map_err(|r| conflict(&r.to_string()))?;
+    reads::machine::transition(from.map(|r| r.state), reads::Event::Lock)
+        .map_err(|r| conflict(&r.to_string()))?;
 
     let now = db::server_time_ms();
     let filed = match row.archived_path {
         Some(_) => None,
         None => file_away(&state, &id, &row, now)?,
     };
-    let folder = filed.as_ref().map(|f| f.folder.to_string_lossy().to_string());
+    let folder = filed
+        .as_ref()
+        .map(|f| f.folder.to_string_lossy().to_string());
     // The move and the row together: a re-read may have started since.
     let tx = conn.unchecked_transaction().map_err(internal)?;
     let locked = move_receipt(&state, &tx, &id, reads::Event::Lock).map_err(moved);
@@ -176,9 +179,16 @@ fn file_away(state: &AppState, id: &str, row: &Row, now: i64) -> Result<Option<F
     };
     // One folder per receipt, and the name `image_file` looks for.
     let folder = state.config.archive_dir.join(id);
-    let ext = from.extension().map_or_else(|| "jpg".into(), |e| e.to_string_lossy());
-    let filed = Filed { to: folder.join(format!("receipt.{ext}")), from: from.clone(), folder };
-    std::fs::create_dir_all(&filed.folder).map_err(|e| internal(format!("cannot create the archive folder: {e}")))?;
+    let ext = from
+        .extension()
+        .map_or_else(|| "jpg".into(), |e| e.to_string_lossy());
+    let filed = Filed {
+        to: folder.join(format!("receipt.{ext}")),
+        from: from.clone(),
+        folder,
+    };
+    std::fs::create_dir_all(&filed.folder)
+        .map_err(|e| internal(format!("cannot create the archive folder: {e}")))?;
     if let Err(e) = std::fs::rename(&filed.from, &filed.to) {
         clear(&filed.folder);
         return Err(internal(format!("cannot archive the picture: {e}")));
@@ -191,12 +201,18 @@ fn file_away(state: &AppState, id: &str, row: &Row, now: i64) -> Result<Option<F
         model: row.parsed_model.as_deref(),
         transaction_id: row.transaction_id.as_deref(),
         // A real object, so the file reads without parsing it twice.
-        parsed_json: row.parsed_json.as_deref().and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default(),
+        parsed_json: row
+            .parsed_json
+            .as_deref()
+            .and_then(|t| serde_json::from_str(t).ok())
+            .unwrap_or_default(),
     };
     let text = serde_json::to_string_pretty(&manifest).unwrap_or_default();
     if let Err(e) = std::fs::write(filed.folder.join("receipt.json"), text) {
         filed.put_back();
-        return Err(internal(format!("cannot write the archive's receipt.json: {e}")));
+        return Err(internal(format!(
+            "cannot write the archive's receipt.json: {e}"
+        )));
     }
     Ok(Some(filed))
 }
@@ -228,8 +244,12 @@ pub async fn reopen_receipt(
             params![now, moved.is_some(), id],
         )
         .map_err(internal)?;
-        let current = row.parsed_json.as_deref().is_some_and(|json| passes(&state, json));
-        move_receipt(&state, &tx, &id, reads::Event::Unlock { passes: current }).map_err(self::moved)?;
+        let current = row
+            .parsed_json
+            .as_deref()
+            .is_some_and(|json| passes(&state, json));
+        move_receipt(&state, &tx, &id, reads::Event::Unlock { passes: current })
+            .map_err(self::moved)?;
         tx.commit().map_err(internal)
     };
     if let Err(e) = reopened() {
@@ -247,15 +267,25 @@ pub async fn reopen_receipt(
 /// Moves the picture back to where `remote_path` says it lives: `(from, to)`.
 fn take_out(state: &AppState, row: &Row) -> Result<Option<(PathBuf, PathBuf)>, ApiError> {
     let base = db_dir(state);
-    let from = image_file(&base, row.remote_path.as_deref(), row.archived_path.as_deref()).filter(|p| p.is_file());
-    let to = row.remote_path.as_deref().and_then(|p| resolve_stored_path(&base, p));
+    let from = image_file(
+        &base,
+        row.remote_path.as_deref(),
+        row.archived_path.as_deref(),
+    )
+    .filter(|p| p.is_file());
+    let to = row
+        .remote_path
+        .as_deref()
+        .and_then(|p| resolve_stored_path(&base, p));
     let (Some(from), Some(to)) = (from, to) else {
         tracing::warn!(archived = ?row.archived_path, "reopening a receipt without its picture");
         return Ok(None);
     };
     if let Some(parent) = to.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| internal(format!("cannot create the picture folder: {e}")))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| internal(format!("cannot create the picture folder: {e}")))?;
     }
-    std::fs::rename(&from, &to).map_err(|e| internal(format!("cannot move the picture back: {e}")))?;
+    std::fs::rename(&from, &to)
+        .map_err(|e| internal(format!("cannot move the picture back: {e}")))?;
     Ok(Some((from, to)))
 }

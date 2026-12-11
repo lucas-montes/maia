@@ -7,12 +7,14 @@ use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use rusqlite::Connection;
-use serde::{Deserialize, Serialize};
-use maia_read::Config as SyncConfig;
 use maia_read::notes::{self, Note};
 use maia_read::receipts::{self, Receipt};
-use maia_read::{dashboard, exercises, finance, food, nutrition, overview, tasks, training, urls, workouts};
+use maia_read::Config as SyncConfig;
+use maia_read::{
+    dashboard, exercises, finance, food, nutrition, overview, tasks, training, urls, workouts,
+};
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
 
 /// Shared application state managed by Tauri.
 struct AppState {
@@ -44,11 +46,19 @@ struct CommandResult<T: Serialize> {
 
 impl<T: Serialize> CommandResult<T> {
     fn ok(data: T) -> Self {
-        Self { success: true, data: Some(data), error: None }
+        Self {
+            success: true,
+            data: Some(data),
+            error: None,
+        }
     }
 
     fn fail(error: impl std::fmt::Display) -> Self {
-        Self { success: false, data: None, error: Some(error.to_string()) }
+        Self {
+            success: false,
+            data: None,
+            error: Some(error.to_string()),
+        }
     }
 }
 
@@ -56,7 +66,10 @@ impl<T: Serialize> CommandResult<T> {
 ///
 /// The queries themselves live in `maia_read`; this is only the lock and the
 /// envelope around them.
-fn read<T: Serialize>(state: &AppState, query: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> CommandResult<T> {
+fn read<T: Serialize>(
+    state: &AppState,
+    query: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+) -> CommandResult<T> {
     match state.db.lock() {
         Ok(conn) => match query(&conn) {
             Ok(data) => CommandResult::ok(data),
@@ -73,15 +86,25 @@ fn read_one<T: Serialize>(
     query: impl FnOnce(&Connection) -> rusqlite::Result<Option<T>>,
 ) -> CommandResult<T> {
     match read(state, query) {
-        CommandResult { data: Some(Some(data)), .. } => CommandResult::ok(data),
+        CommandResult {
+            data: Some(Some(data)),
+            ..
+        } => CommandResult::ok(data),
         CommandResult { success: true, .. } => CommandResult::fail(format!("{what} not found")),
-        CommandResult { error, .. } => CommandResult { success: false, data: None, error },
+        CommandResult { error, .. } => CommandResult {
+            success: false,
+            data: None,
+            error,
+        },
     }
 }
 
 /// A row read back to build a push payload. Any failure is `None`, which the
 /// callers report as the row not being found.
-fn lookup<T>(state: &AppState, query: impl FnOnce(&Connection) -> rusqlite::Result<Option<T>>) -> Option<T> {
+fn lookup<T>(
+    state: &AppState,
+    query: impl FnOnce(&Connection) -> rusqlite::Result<Option<T>>,
+) -> Option<T> {
     let conn = state.db.lock().ok()?;
     query(&conn).ok().flatten()
 }
@@ -259,11 +282,20 @@ struct TagChoice {
 
 /// The note's push: the row and the whole set of its tags. Voice clips are
 /// left out, so the server keeps the ones it has.
-fn note_push(id: &str, title: &str, body: &str, created_at: i64, updated_at: i64, tags: &[TagChoice]) -> serde_json::Value {
+fn note_push(
+    id: &str,
+    title: &str,
+    body: &str,
+    created_at: i64,
+    updated_at: i64,
+    tags: &[TagChoice],
+) -> serde_json::Value {
     let note_tags: Vec<_> = tags
         .iter()
         .map(|t| {
-            let tag_id = t.id.clone().unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+            let tag_id =
+                t.id.clone()
+                    .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
             serde_json::json!({ "tagId": tag_id, "noteId": id, "tagName": t.name })
         })
         .collect();
@@ -292,7 +324,12 @@ async fn save_note(
         },
         None => (uuid::Uuid::now_v7().to_string(), now),
     };
-    let result = push_ok("/notes", &note_push(&id, &title, &body, created_at, now, &tags), serde_json::json!({})).await;
+    let result = push_ok(
+        "/notes",
+        &note_push(&id, &title, &body, created_at, now, &tags),
+        serde_json::json!({}),
+    )
+    .await;
     Ok(match result.success {
         true => CommandResult::ok(id),
         false => CommandResult::fail(result.error.unwrap_or_default()),
@@ -302,7 +339,12 @@ async fn save_note(
 /// Deletes a note by tombstone; the server removes its file.
 #[tauri::command]
 async fn delete_note(id: String) -> CommandResult<serde_json::Value> {
-    push_ok("/notes", &serde_json::json!({ "notes": [], "deleted": [id] }), serde_json::json!({})).await
+    push_ok(
+        "/notes",
+        &serde_json::json!({ "notes": [], "deleted": [id] }),
+        serde_json::json!({}),
+    )
+    .await
 }
 
 /// A voice clip's sound as a `data:` address the page can play.
@@ -321,7 +363,9 @@ async fn note_clip(id: String) -> CommandResult<String> {
 
 /// Keeps an id from reaching another route.
 fn urlencoding_path(id: &str) -> String {
-    id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect()
+    id.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect()
 }
 
 /// The note's Markdown file in the notes folder, found by the id's first eight
@@ -333,7 +377,11 @@ fn find_note_file(id: &str) -> Option<PathBuf> {
         .ok()?
         .filter_map(|e| e.ok())
         .map(|e| e.path())
-        .find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(&end)))
+        .find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(&end))
+        })
 }
 
 #[tauri::command]
@@ -370,18 +418,35 @@ async fn save_tag(
     let Some(all) = lookup(&state, |conn| tasks::tags(conn).map(Some)) else {
         return Ok(CommandResult::fail("Could not read the tags"));
     };
-    let field = |t: &serde_json::Value, k: &str| t.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
-    if all.iter().any(|t| field(t, "name").to_lowercase() == name.to_lowercase() && Some(field(t, "id")) != id) {
-        return Ok(CommandResult::fail(format!("There is already a tag called {name}")));
+    let field = |t: &serde_json::Value, k: &str| {
+        t.get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    if all.iter().any(|t| {
+        field(t, "name").to_lowercase() == name.to_lowercase() && Some(field(t, "id")) != id
+    }) {
+        return Ok(CommandResult::fail(format!(
+            "There is already a tag called {name}"
+        )));
     }
     let now = now_ms();
     let (id, order, created_at) = match id {
         Some(id) => match all.iter().find(|t| field(t, "id") == id) {
-            Some(t) => (id, t["sortOrder"].as_i64().unwrap_or(0), t["createdAt"].as_i64().unwrap_or(now)),
+            Some(t) => (
+                id,
+                t["sortOrder"].as_i64().unwrap_or(0),
+                t["createdAt"].as_i64().unwrap_or(now),
+            ),
             None => return Ok(CommandResult::fail("This tag no longer exists")),
         },
         None => {
-            let next = all.iter().filter_map(|t| t["sortOrder"].as_i64()).max().map_or(0, |m| m + 1);
+            let next = all
+                .iter()
+                .filter_map(|t| t["sortOrder"].as_i64())
+                .max()
+                .map_or(0, |m| m + 1);
             (uuid::Uuid::now_v7().to_string(), next, now)
         }
     };
@@ -431,13 +496,23 @@ fn read_receipt_picture(
 ) -> CommandResult<serde_json::Value> {
     let (remote_path, archived_path) =
         match read_one(&state, "Receipt", |conn| receipts::picture_paths(conn, &id)) {
-            CommandResult { data: Some(paths), .. } => paths,
-            CommandResult { error, .. } => return CommandResult { success: false, data: None, error },
+            CommandResult {
+                data: Some(paths), ..
+            } => paths,
+            CommandResult { error, .. } => {
+                return CommandResult {
+                    success: false,
+                    data: None,
+                    error,
+                }
+            }
         };
 
-    let Some(path) =
-        receipts::image_file(&database_dir(), remote_path.as_deref(), archived_path.as_deref())
-    else {
+    let Some(path) = receipts::image_file(
+        &database_dir(),
+        remote_path.as_deref(),
+        archived_path.as_deref(),
+    ) else {
         return CommandResult {
             success: false,
             data: None,
@@ -563,7 +638,9 @@ fn list_workouts(state: tauri::State<AppState>) -> CommandResult<Vec<training::W
 #[tauri::command]
 fn get_workout(state: tauri::State<AppState>, id: String) -> CommandResult<serde_json::Value> {
     read_one(&state, "Workout", |conn| {
-        let Some(mut workout) = workouts::workout(conn, &id)? else { return Ok(None) };
+        let Some(mut workout) = workouts::workout(conn, &id)? else {
+            return Ok(None);
+        };
         workout["kcal"] = serde_json::json!(training::workout_kcal(conn, &id)?);
         let template = workout["templateId"].as_str().map(String::from);
         workout["templateName"] = serde_json::json!(match template {
@@ -605,10 +682,19 @@ async fn create_event(
     notes: Option<String>,
 ) -> Result<CommandResult<serde_json::Value>, ()> {
     let sort_order = match read(&state, |conn| tasks::next_sort_order(conn, date)) {
-        CommandResult { data: Some(order), .. } => order,
+        CommandResult {
+            data: Some(order), ..
+        } => order,
         CommandResult { error, .. } => return Ok(CommandResult::fail(error.unwrap_or_default())),
     };
-    let task = event_task(&title, date, start_time_minutes, end_time_minutes, notes, sort_order);
+    let task = event_task(
+        &title,
+        date,
+        start_time_minutes,
+        end_time_minutes,
+        notes,
+        sort_order,
+    );
     let payload = serde_json::json!({ "tasks": [task] });
     Ok(push_ok("/tasks", &payload, serde_json::json!({ "id": task["id"] })).await)
 }
@@ -677,7 +763,13 @@ async fn list_mail_accounts() -> CommandResult<serde_json::Value> {
 /// Answers with the sign-in address to open in the browser.
 #[tauri::command]
 async fn connect_mail_account(provider: String) -> CommandResult<serde_json::Value> {
-    json_result(api::post("/mail-accounts/connect", &serde_json::json!({ "provider": provider })).await)
+    json_result(
+        api::post(
+            "/mail-accounts/connect",
+            &serde_json::json!({ "provider": provider }),
+        )
+        .await,
+    )
 }
 
 #[tauri::command]
@@ -706,7 +798,9 @@ fn get_counts(state: tauri::State<AppState>) -> CommandResult<dashboard::Counts>
 
 #[tauri::command]
 fn get_overview(state: tauri::State<AppState>) -> CommandResult<overview::Overview> {
-    read(&state, |conn| overview::overview(conn, &chrono::Local::now()))
+    read(&state, |conn| {
+        overview::overview(conn, &chrono::Local::now())
+    })
 }
 
 // ---- URL commands ----
@@ -796,7 +890,13 @@ async fn push_url_change(
         change(obj);
     }
     let saved = saved_url_from(&entry);
-    match push_ok("/urls", &serde_json::json!({ "urls": [entry], "deleted": [] }), serde_json::json!({})).await {
+    match push_ok(
+        "/urls",
+        &serde_json::json!({ "urls": [entry], "deleted": [] }),
+        serde_json::json!({}),
+    )
+    .await
+    {
         CommandResult { success: true, .. } => CommandResult::ok(saved),
         CommandResult { error, .. } => CommandResult::fail(error.unwrap_or_default()),
     }
@@ -804,7 +904,11 @@ async fn push_url_change(
 
 /// Marks a link read or not read. Opening a link does not mark it.
 #[tauri::command]
-async fn set_url_read(state: tauri::State<'_, AppState>, id: String, read: bool) -> Result<CommandResult<SavedUrl>, String> {
+async fn set_url_read(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    read: bool,
+) -> Result<CommandResult<SavedUrl>, String> {
     Ok(push_url_change(&state, &id, |o| {
         o.insert("isNew".into(), serde_json::json!(!read));
     })
@@ -872,13 +976,18 @@ fn saved_url_from(entry: &serde_json::Value) -> SavedUrl {
 
 /// The catalogue without its long texts, each exercise with its completed sets.
 #[tauri::command]
-fn list_trained_exercises(state: tauri::State<AppState>) -> CommandResult<Vec<exercises::ExerciseRow>> {
+fn list_trained_exercises(
+    state: tauri::State<AppState>,
+) -> CommandResult<Vec<exercises::ExerciseRow>> {
     read(&state, exercises::list)
 }
 
 /// Null when there is no such exercise.
 #[tauri::command]
-fn get_exercise(state: tauri::State<AppState>, id: String) -> CommandResult<Option<exercises::ExerciseDetail>> {
+fn get_exercise(
+    state: tauri::State<AppState>,
+    id: String,
+) -> CommandResult<Option<exercises::ExerciseDetail>> {
     read(&state, |conn| exercises::detail(conn, &id))
 }
 
@@ -909,19 +1018,32 @@ fn list_recipes(state: tauri::State<AppState>) -> CommandResult<Vec<serde_json::
 /// Each ingredient's price per 100 g in the week, month or year holding `atMs`.
 #[tauri::command]
 #[allow(non_snake_case)]
-fn period_prices(state: tauri::State<AppState>, period: String, atMs: i64) -> CommandResult<Vec<serde_json::Value>> {
+fn period_prices(
+    state: tauri::State<AppState>,
+    period: String,
+    atMs: i64,
+) -> CommandResult<Vec<serde_json::Value>> {
     let Some(period) = parse_period(&period) else {
         return CommandResult::fail(format!("unknown period '{period}'"));
     };
     let base = base_currency();
-    read(&state, |conn| food::period_prices(conn, &base, period, atMs))
+    read(&state, |conn| {
+        food::period_prices(conn, &base, period, atMs)
+    })
 }
 
 /// Grams of an ingredient eaten between two times, in everything it is in.
 #[tauri::command]
 #[allow(non_snake_case)]
-fn ingredient_grams_eaten(state: tauri::State<AppState>, id: String, sinceMs: i64, untilMs: i64) -> CommandResult<f64> {
-    read(&state, |conn| food::grams_eaten(conn, &id, sinceMs, untilMs))
+fn ingredient_grams_eaten(
+    state: tauri::State<AppState>,
+    id: String,
+    sinceMs: i64,
+    untilMs: i64,
+) -> CommandResult<f64> {
+    read(&state, |conn| {
+        food::grams_eaten(conn, &id, sinceMs, untilMs)
+    })
 }
 
 #[tauri::command]
@@ -968,7 +1090,9 @@ fn list_fx_rates(
 #[tauri::command]
 fn list_fx_rate_codes(state: tauri::State<AppState>) -> CommandResult<serde_json::Value> {
     let base = base_currency();
-    read(&state, |conn| Ok(serde_json::json!({ "codes": finance::fx_rate_codes(conn, &base)?, "base": base })))
+    read(&state, |conn| {
+        Ok(serde_json::json!({ "codes": finance::fx_rate_codes(conn, &base)?, "base": base }))
+    })
 }
 
 // ---- Insights commands ----
@@ -1155,7 +1279,9 @@ async fn import_statements(statements: Vec<serde_json::Value>) -> CommandResult<
 /// The server runs the real import in a transaction and rolls it back, so the
 /// numbers this returns are the numbers the import button produces.
 #[tauri::command]
-async fn preview_statements(statements: Vec<serde_json::Value>) -> CommandResult<serde_json::Value> {
+async fn preview_statements(
+    statements: Vec<serde_json::Value>,
+) -> CommandResult<serde_json::Value> {
     json_result(
         api::post(
             "/statements/preview",
@@ -1410,7 +1536,13 @@ async fn save_account(
             return Ok(CommandResult::fail("Account is deleted"));
         }
         let net = finance::net_effect(&conn, &id).map_err(|e| e.to_string())?;
-        (facts.account_type, facts.created_at, facts.deleted_at, current_balance - net, net)
+        (
+            facts.account_type,
+            facts.created_at,
+            facts.deleted_at,
+            current_balance - net,
+            net,
+        )
     };
 
     let body = serde_json::json!({
@@ -1431,7 +1563,9 @@ async fn save_account(
 
     Ok(CommandResult {
         success: true,
-        data: Some(serde_json::json!({"saved": true, "openingBalance": opening_balance, "net": net})),
+        data: Some(
+            serde_json::json!({"saved": true, "openingBalance": opening_balance, "net": net}),
+        ),
         error: None,
     })
 }
@@ -1474,7 +1608,9 @@ async fn set_account_identity(
 /// Every holding of every securities account, derived by the server's own
 /// code from the booked trades and the opening positions.
 #[tauri::command]
-fn list_positions(state: tauri::State<AppState>) -> CommandResult<Vec<maia_read::trades::Position>> {
+fn list_positions(
+    state: tauri::State<AppState>,
+) -> CommandResult<Vec<maia_read::trades::Position>> {
     read(&state, finance::positions)
 }
 
@@ -1637,18 +1773,36 @@ async fn move_account_to_root(
 async fn get_receipt_matching(id: String) -> Result<CommandResult<serde_json::Value>, String> {
     let path = format!("/receipt-pictures/{}/matching", path_segment(&id));
     Ok(match api::get::<serde_json::Value>(&path).await {
-        Ok(data) => CommandResult { success: true, data: Some(data), error: None },
-        Err(e) => CommandResult { success: false, data: None, error: Some(e.to_message()) },
+        Ok(data) => CommandResult {
+            success: true,
+            data: Some(data),
+            error: None,
+        },
+        Err(e) => CommandResult {
+            success: false,
+            data: None,
+            error: Some(e.to_message()),
+        },
     })
 }
 
 /// The reading queue, and what is open on each receipt to review.
 #[tauri::command]
 async fn get_receipt_progress() -> Result<CommandResult<serde_json::Value>, String> {
-    Ok(match api::get::<serde_json::Value>("/receipt-pictures/progress").await {
-        Ok(data) => CommandResult { success: true, data: Some(data), error: None },
-        Err(e) => CommandResult { success: false, data: None, error: Some(e.to_message()) },
-    })
+    Ok(
+        match api::get::<serde_json::Value>("/receipt-pictures/progress").await {
+            Ok(data) => CommandResult {
+                success: true,
+                data: Some(data),
+                error: None,
+            },
+            Err(e) => CommandResult {
+                success: false,
+                data: None,
+                error: Some(e.to_message()),
+            },
+        },
+    )
 }
 
 /// One action from the receipt's page or the Stores view, sent to the
@@ -1659,7 +1813,14 @@ async fn matching_request(
     path: String,
     body: Option<serde_json::Value>,
 ) -> Result<CommandResult<serde_json::Value>, String> {
-    let allowed = ["/receipt-pictures/", "/stores/", "/receipt-effects", "/models/", "/statements/", "/products"];
+    let allowed = [
+        "/receipt-pictures/",
+        "/stores/",
+        "/receipt-effects",
+        "/models/",
+        "/statements/",
+        "/products",
+    ];
     if !allowed.iter().any(|p| path.starts_with(p)) || path.contains("..") {
         return Ok(CommandResult {
             success: false,
@@ -1682,8 +1843,16 @@ async fn matching_request(
         }
     };
     Ok(match result {
-        Ok(data) => CommandResult { success: true, data: Some(data), error: None },
-        Err(e) => CommandResult { success: false, data: None, error: Some(e.to_message()) },
+        Ok(data) => CommandResult {
+            success: true,
+            data: Some(data),
+            error: None,
+        },
+        Err(e) => CommandResult {
+            success: false,
+            data: None,
+            error: Some(e.to_message()),
+        },
     })
 }
 
@@ -2111,7 +2280,9 @@ fn read_food_for_push(state: &tauri::State<'_, AppState>, id: &str) -> Option<se
 fn exercise_media_file(id: &str, extension: &str) -> Result<std::path::PathBuf, String> {
     let safe = !id.is_empty()
         && !id.contains("..")
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.');
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.');
     if !safe {
         return Err("Invalid media id".into());
     }
@@ -2162,13 +2333,20 @@ fn open_exercise_video(app: tauri::AppHandle, id: String) -> CommandResult<()> {
 #[tauri::command]
 fn get_template(state: tauri::State<AppState>, id: String) -> CommandResult<serde_json::Value> {
     read_one(&state, "Template", |conn| {
-        let Some(mut template) = workouts::template(conn, &id)? else { return Ok(None) };
+        let Some(mut template) = workouts::template(conn, &id)? else {
+            return Ok(None);
+        };
         let ids: Vec<String> = template["exercises"]
             .as_array()
-            .map(|list| list.iter().filter_map(|e| e["exerciseId"].as_str().map(String::from)).collect())
+            .map(|list| {
+                list.iter()
+                    .filter_map(|e| e["exerciseId"].as_str().map(String::from))
+                    .collect()
+            })
             .unwrap_or_default();
         // What was done the last time, for each exercise.
-        template["lastTimes"] = serde_json::to_value(training::last_times(conn, &ids)?).unwrap_or_default();
+        template["lastTimes"] =
+            serde_json::to_value(training::last_times(conn, &ids)?).unwrap_or_default();
         Ok(Some(template))
     })
 }
@@ -2303,12 +2481,25 @@ mod tests {
     /// The payload has to be one the server's `/tasks` route accepts.
     #[test]
     fn a_new_event_is_a_task_the_server_takes() {
-        let task = super::event_task("  Dentist ", 1000, Some(540), Some(600), Some("  ".into()), 3);
+        let task = super::event_task(
+            "  Dentist ",
+            1000,
+            Some(540),
+            Some(600),
+            Some("  ".into()),
+            3,
+        );
         let push: maia::handlers::push::TasksPush =
             serde_json::from_value(serde_json::json!({ "tasks": [task] })).unwrap();
         let t = &push.tasks[0];
-        assert_eq!((t.title.as_str(), t.date, t.sort_order), ("Dentist", 1000, 3));
-        assert_eq!((t.start_time_minutes, t.end_time_minutes), (Some(540), Some(600)));
+        assert_eq!(
+            (t.title.as_str(), t.date, t.sort_order),
+            ("Dentist", 1000, 3)
+        );
+        assert_eq!(
+            (t.start_time_minutes, t.end_time_minutes),
+            (Some(540), Some(600))
+        );
         assert_eq!(t.notes, None);
         assert!(!t.carry_over);
     }

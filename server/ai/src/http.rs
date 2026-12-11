@@ -41,10 +41,20 @@ pub(crate) async fn rejection(response: reqwest::Response, url: &str) -> Rejecti
         .and_then(Value::as_str)
         .map_or_else(|| error_text(status, &text, url), str::to_owned);
     let limit = limit(status.as_u16(), retry_after, &text, &body, &message);
-    Rejection { status: status.as_u16(), message, limit }
+    Rejection {
+        status: status.as_u16(),
+        message,
+        limit,
+    }
 }
 
-fn limit(status: u16, retry_after: Option<Duration>, text: &str, body: &Value, message: &str) -> Option<Limit> {
+fn limit(
+    status: u16,
+    retry_after: Option<Duration>,
+    text: &str,
+    body: &Value,
+    message: &str,
+) -> Option<Limit> {
     match status {
         402 => Some(Limit::Exhausted),
         // Overloaded is only a limit when it comes with a time to come back.
@@ -53,14 +63,23 @@ fn limit(status: u16, retry_after: Option<Duration>, text: &str, body: &Value, m
             // `GenerateRequestsPerDayPerProject…`, `free-models-per-day`,
             // `requests per day`, `insufficient_quota`. Checked before the
             // wait: Gemini names a few seconds even when the day is used up.
-            let squeezed: String =
-                text.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
-            if ["perday", "dailylimit", "insufficientquota"].iter().any(|w| squeezed.contains(w)) {
+            let squeezed: String = text
+                .chars()
+                .filter(char::is_ascii_alphanumeric)
+                .collect::<String>()
+                .to_ascii_lowercase();
+            if ["perday", "dailylimit", "insufficientquota"]
+                .iter()
+                .any(|w| squeezed.contains(w))
+            {
                 return Some(Limit::Exhausted);
             }
             let retry_info = || {
                 let details = body.pointer("/error/details")?.as_array()?;
-                details.iter().find_map(|d| d.get("retryDelay")?.as_str()).and_then(duration)
+                details
+                    .iter()
+                    .find_map(|d| d.get("retryDelay")?.as_str())
+                    .and_then(duration)
             };
             let in_message = || {
                 let lower = message.to_ascii_lowercase();
@@ -68,7 +87,9 @@ fn limit(status: u16, retry_after: Option<Duration>, text: &str, body: &Value, m
                     .iter()
                     .find_map(|lead| lower.split_once(lead).and_then(|(_, rest)| duration(rest)))
             };
-            Some(Limit::Busy(retry_after.or_else(retry_info).or_else(in_message)))
+            Some(Limit::Busy(
+                retry_after.or_else(retry_info).or_else(in_message),
+            ))
         }
         _ => None,
     }
@@ -79,11 +100,17 @@ fn duration(text: &str) -> Option<Duration> {
     let mut rest = text;
     let mut seconds = None;
     loop {
-        let digits = rest.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(rest.len());
-        let Ok(number) = rest[..digits].parse::<f64>() else { break };
+        let digits = rest
+            .find(|c: char| !c.is_ascii_digit() && c != '.')
+            .unwrap_or(rest.len());
+        let Ok(number) = rest[..digits].parse::<f64>() else {
+            break;
+        };
         rest = &rest[digits..];
         let units = [("ms", 0.001), ("s", 1.0), ("m", 60.0), ("h", 3600.0)];
-        let Some((unit, scale)) = units.iter().find(|(unit, _)| rest.starts_with(unit)) else { break };
+        let Some((unit, scale)) = units.iter().find(|(unit, _)| rest.starts_with(unit)) else {
+            break;
+        };
         rest = &rest[unit.len()..];
         seconds = Some(seconds.unwrap_or(0.0) + number * scale);
     }
@@ -99,9 +126,15 @@ fn duration(text: &str) -> Option<Duration> {
 pub(crate) fn error_text(status: reqwest::StatusCode, body: &str, url: &str) -> String {
     let body = body.trim();
     if body.is_empty() {
-        return status.canonical_reason().unwrap_or("request failed").to_string();
+        return status
+            .canonical_reason()
+            .unwrap_or("request failed")
+            .to_string();
     }
-    let head = body.get(..body.len().min(64)).unwrap_or(body).to_ascii_lowercase();
+    let head = body
+        .get(..body.len().min(64))
+        .unwrap_or(body)
+        .to_ascii_lowercase();
     if head.starts_with("<!doctype html") || head.starts_with("<html") {
         return format!("{url} answered with a web page, not the API; check the model's base URL");
     }
@@ -115,7 +148,10 @@ mod tests {
 
     fn limit_of(status: u16, text: &str) -> Option<Limit> {
         let body: Value = serde_json::from_str(text).unwrap();
-        let message = body.pointer("/error/message").and_then(Value::as_str).unwrap_or_default();
+        let message = body
+            .pointer("/error/message")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         limit(status, None, text, &body, message)
     }
 
@@ -123,13 +159,28 @@ mod tests {
     fn a_short_limit_says_how_long_to_wait() {
         let secs = |s| Some(Limit::Busy(Some(Duration::from_secs_f64(s))));
         assert_eq!(
-            limit_of(429, r#"{"error":{"message":"slow down","details":[{"@type":"x"},{"retryDelay":"20s"}]}}"#),
+            limit_of(
+                429,
+                r#"{"error":{"message":"slow down","details":[{"@type":"x"},{"retryDelay":"20s"}]}}"#
+            ),
             secs(20.0)
         );
-        assert_eq!(limit_of(429, r#"{"error":{"message":"Please retry in 12.5s."}}"#), secs(12.5));
-        assert_eq!(limit_of(429, r#"{"error":{"message":"Please try again in 1m20s."}}"#), secs(80.0));
-        assert_eq!(limit_of(429, r#"{"error":{"message":"Too many requests"}}"#), Some(Limit::Busy(None)));
-        assert_eq!(limit(503, Some(Duration::from_secs(5)), "", &Value::Null, ""), secs(5.0));
+        assert_eq!(
+            limit_of(429, r#"{"error":{"message":"Please retry in 12.5s."}}"#),
+            secs(12.5)
+        );
+        assert_eq!(
+            limit_of(429, r#"{"error":{"message":"Please try again in 1m20s."}}"#),
+            secs(80.0)
+        );
+        assert_eq!(
+            limit_of(429, r#"{"error":{"message":"Too many requests"}}"#),
+            Some(Limit::Busy(None))
+        );
+        assert_eq!(
+            limit(503, Some(Duration::from_secs(5)), "", &Value::Null, ""),
+            secs(5.0)
+        );
     }
 
     #[test]
@@ -141,23 +192,39 @@ mod tests {
         ] {
             assert_eq!(limit_of(429, text), Some(Limit::Exhausted), "{text}");
         }
-        assert_eq!(limit_of(402, r#"{"error":{"message":"no credits"}}"#), Some(Limit::Exhausted));
-        assert_eq!(limit_of(400, r#"{"error":{"message":"API key not valid"}}"#), None);
+        assert_eq!(
+            limit_of(402, r#"{"error":{"message":"no credits"}}"#),
+            Some(Limit::Exhausted)
+        );
+        assert_eq!(
+            limit_of(400, r#"{"error":{"message":"API key not valid"}}"#),
+            None
+        );
         assert_eq!(limit_of(503, r#"{"error":{"message":"overloaded"}}"#), None);
     }
 
     #[test]
     fn an_html_page_becomes_a_base_url_hint() {
         let page = r#"<html lang="en" dir=ltr><meta charset=utf-8><title>Error 405 (Bad Request)!!1</title>"#;
-        let text = error_text(StatusCode::METHOD_NOT_ALLOWED, page, "https://example.com/x/interactions");
-        assert!(text.contains("https://example.com/x/interactions"), "{text}");
+        let text = error_text(
+            StatusCode::METHOD_NOT_ALLOWED,
+            page,
+            "https://example.com/x/interactions",
+        );
+        assert!(
+            text.contains("https://example.com/x/interactions"),
+            "{text}"
+        );
         assert!(text.contains("base URL"), "{text}");
         assert!(!text.contains("<html"), "{text}");
     }
 
     #[test]
     fn plain_bodies_and_empty_ones_are_kept_readable() {
-        assert_eq!(error_text(StatusCode::BAD_GATEWAY, "upstream down", "u"), "upstream down");
+        assert_eq!(
+            error_text(StatusCode::BAD_GATEWAY, "upstream down", "u"),
+            "upstream down"
+        );
         assert_eq!(error_text(StatusCode::NOT_FOUND, "  ", "u"), "Not Found");
     }
 }

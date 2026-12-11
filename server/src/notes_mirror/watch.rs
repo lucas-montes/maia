@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use inotify::{Inotify, WatchMask};
-use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::server::AppState;
 
@@ -203,7 +203,8 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(100)).await;
             let count: i64 = {
                 let conn = state.db.get().unwrap();
-                conn.query_row("SELECT count(*) FROM notes", [], |r| r.get(0)).unwrap()
+                conn.query_row("SELECT count(*) FROM notes", [], |r| r.get(0))
+                    .unwrap()
             };
             if count == 1 {
                 found = true;
@@ -212,7 +213,9 @@ mod tests {
         }
         assert!(found, "watcher did not adopt the dropped file in time");
         let conn = state.db.get().unwrap();
-        let title: String = conn.query_row("SELECT title FROM notes", [], |r| r.get(0)).unwrap();
+        let title: String = conn
+            .query_row("SELECT title FROM notes", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(title, "Dropped In");
     }
 }

@@ -58,7 +58,12 @@ pub fn decided_by(source: Option<&str>) -> Result<&'static str, ApiError> {
 /// value is none.
 pub fn proposed_by(source: &str, model: Option<&str>) -> Option<String> {
     (source == matching::AI)
-        .then(|| model.map(str::trim).filter(|m| !m.is_empty()).map(str::to_owned))
+        .then(|| {
+            model
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+                .map(str::to_owned)
+        })
         .flatten()
 }
 
@@ -90,7 +95,10 @@ pub struct EffectView {
     pub target_live: bool,
 }
 
-pub(super) fn describe(conn: &rusqlite::Connection, e: effects::Effect) -> rusqlite::Result<EffectView> {
+pub(super) fn describe(
+    conn: &rusqlite::Connection,
+    e: effects::Effect,
+) -> rusqlite::Result<EffectView> {
     use rusqlite::OptionalExtension;
     let (label, live): (Option<String>, bool) = match e.target_table.as_str() {
         "stores" => conn
@@ -251,13 +259,18 @@ pub async fn get_progress(State(state): State<AppState>) -> Result<Json<Value>, 
         .map_err(internal)?;
     let mut review = serde_json::Map::new();
     for (id, text) in rows {
-        let Ok(reading) = serde_json::from_str::<ParsedReceipt>(&text) else { continue };
+        let Ok(reading) = serde_json::from_str::<ParsedReceipt>(&text) else {
+            continue;
+        };
         let failed: Vec<_> = receipt_checks::run(&reading, today)
             .into_iter()
             .filter(|c| c.status == receipt_checks::Status::Failed)
             .collect();
         let unmatched = products::unmatched(&conn, &id, &reading).map_err(internal)?;
-        review.insert(id, json!({ "failedChecks": failed, "unmatchedLines": unmatched }));
+        review.insert(
+            id,
+            json!({ "failedChecks": failed, "unmatchedLines": unmatched }),
+        );
     }
     // Confirmed receipts that still wait for a transaction or for their products.
     let still_open: serde_json::Map<String, Value> = matching::catalog::still_open(&conn)
@@ -271,8 +284,12 @@ pub async fn get_progress(State(state): State<AppState>) -> Result<Json<Value>, 
         .into_iter()
         .map(|(id, ms, model)| json!({ "id": id, "elapsedMs": ms, "model": model }))
         .collect();
-    let waiting_for: serde_json::Map<String, Value> =
-        state.ocr_queue.waiting_for().into_iter().map(|(id, model)| (id, json!(model))).collect();
+    let waiting_for: serde_json::Map<String, Value> = state
+        .ocr_queue
+        .waiting_for()
+        .into_iter()
+        .map(|(id, model)| (id, json!(model)))
+        .collect();
     Ok(Json(json!({
         "reading": reading,
         "waiting": state.ocr_queue.waiting(),
@@ -287,7 +304,12 @@ pub(super) const LOCKED: &str = "the receipt is confirmed; reopen it to change i
 
 /// Runs a page action in one transaction, then answers with the fresh page. A
 /// confirmed receipt refuses it.
-async fn act<F>(state: AppState, id: String, model: Option<String>, action: F) -> Result<Json<Value>, ApiError>
+async fn act<F>(
+    state: AppState,
+    id: String,
+    model: Option<String>,
+    action: F,
+) -> Result<Json<Value>, ApiError>
 where
     F: FnOnce(&rusqlite::Connection, i64) -> Result<(), ApiError>,
 {
@@ -328,10 +350,17 @@ pub async fn put_reading(
     let machine = state.clone();
     act(state, id, None, move |conn, now| {
         let current: Option<String> = conn
-            .query_row("SELECT parsed_json FROM receipts WHERE id = ?1", rusqlite::params![receipt], |r| r.get(0))
+            .query_row(
+                "SELECT parsed_json FROM receipts WHERE id = ?1",
+                rusqlite::params![receipt],
+                |r| r.get(0),
+            )
             .map_err(internal)?;
         if current.as_deref() != Some(body.base.as_str()) {
-            return Err(error(StatusCode::CONFLICT, "the reading changed meanwhile; open it again"));
+            return Err(error(
+                StatusCode::CONFLICT,
+                "the reading changed meanwhile; open it again",
+            ));
         }
         let old = matching::reading(conn, &receipt)
             .map_err(internal)?
@@ -339,13 +368,29 @@ pub async fn put_reading(
         matching::correct::validate(&mut body.reading, &body.from, old.items.len()).map_err(bad)?;
         // A correction is the user choosing the reading: refused while a model
         // is reading it. Rolled back with the rest when anything below fails.
-        let passes = super::receipt_ocr::passes(&machine, &serde_json::to_string(&body.reading).unwrap_or_default());
-        super::receipt_ocr::move_receipt(&machine, conn, &receipt, crate::reads::Event::Choose { passes })
-            .map_err(|e| match e {
-                crate::reads::MoveError::Refused(r) => error(StatusCode::CONFLICT, r.to_string()),
-                crate::reads::MoveError::Db(e) => internal(e),
-            })?;
-        crate::reads::set_current(conn, crate::reads::Kind::Receipt, &receipt, Some("corrected"), None, None).map_err(internal)?;
+        let passes = super::receipt_ocr::passes(
+            &machine,
+            &serde_json::to_string(&body.reading).unwrap_or_default(),
+        );
+        super::receipt_ocr::move_receipt(
+            &machine,
+            conn,
+            &receipt,
+            crate::reads::Event::Choose { passes },
+        )
+        .map_err(|e| match e {
+            crate::reads::MoveError::Refused(r) => error(StatusCode::CONFLICT, r.to_string()),
+            crate::reads::MoveError::Db(e) => internal(e),
+        })?;
+        crate::reads::set_current(
+            conn,
+            crate::reads::Kind::Receipt,
+            &receipt,
+            Some("corrected"),
+            None,
+            None,
+        )
+        .map_err(internal)?;
         matching::correct::apply(conn, &receipt, &body.reading, &body.from, now).map_err(internal)
     })
     .await
@@ -653,7 +698,11 @@ pub async fn assist(
         matching::assist::prompt(&conn, &id, &reading).map_err(internal)?
     };
     let generated = models
-        .generate_json(matching::assist::SYSTEM, &prompt, &matching::assist::schema())
+        .generate_json(
+            matching::assist::SYSTEM,
+            &prompt,
+            &matching::assist::schema(),
+        )
         .await
         .map_err(|e| error(StatusCode::BAD_GATEWAY, e.to_string()))?;
     Ok(Json(json!({

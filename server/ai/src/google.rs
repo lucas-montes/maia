@@ -31,7 +31,13 @@ impl InteractionRequest {
         input: Vec<Content>,
         response_format: Option<ResponseFormat>,
     ) -> Self {
-        Self { model, input, system_instruction, response_format, store: false }
+        Self {
+            model,
+            input,
+            system_instruction,
+            response_format,
+            store: false,
+        }
     }
 }
 
@@ -39,9 +45,14 @@ impl InteractionRequest {
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Content {
-    Text { text: String },
+    Text {
+        text: String,
+    },
     /// Base64 bytes inline.
-    Image { data: String, mime_type: String },
+    Image {
+        data: String,
+        mime_type: String,
+    },
 }
 
 /// `response_format: {type: "text", mime_type, schema}`.
@@ -55,7 +66,11 @@ pub struct ResponseFormat {
 
 impl ResponseFormat {
     pub fn json(schema: serde_json::Value) -> Self {
-        Self { kind: "text", mime_type: "application/json", schema }
+        Self {
+            kind: "text",
+            mime_type: "application/json",
+            schema,
+        }
     }
 }
 
@@ -93,7 +108,12 @@ impl Model {
             .timeout(std::time::Duration::from_secs(REQUEST_TIMEOUT_SECS))
             .build()
             .unwrap_or_default();
-        Self { name, api_key, base_url: normalize_base_url(&base_url), client }
+        Self {
+            name,
+            api_key,
+            base_url: normalize_base_url(&base_url),
+            client,
+        }
     }
 
     pub fn name(&self) -> &str {
@@ -136,9 +156,17 @@ impl Model {
             .await?;
 
         if !response.status().is_success() {
-            let Rejection { status, message, limit } = rejection(response, &url).await;
+            let Rejection {
+                status,
+                message,
+                limit,
+            } = rejection(response, &url).await;
             tracing::error!(status, %message, "gemini request rejected");
-            return Err(GeminiError::Api { status, message, limit });
+            return Err(GeminiError::Api {
+                status,
+                message,
+                limit,
+            });
         }
 
         response.json().await.map_err(GeminiError::Http)
@@ -177,10 +205,16 @@ impl Interaction {
         // Gemini counts thinking apart from the output; `Usage` counts it in.
         let usage = self.usage.map_or_else(Usage::default, |u| Usage {
             input_tokens: u.total_input_tokens,
-            output_tokens: u.total_output_tokens.map(|n| n + u.total_thought_tokens.unwrap_or(0)),
+            output_tokens: u
+                .total_output_tokens
+                .map(|n| n + u.total_thought_tokens.unwrap_or(0)),
             thought_tokens: u.total_thought_tokens,
         });
-        Reply { text: (!text.trim().is_empty()).then_some(text), unfinished, usage }
+        Reply {
+            text: (!text.trim().is_empty()).then_some(text),
+            unfinished,
+            usage,
+        }
     }
 }
 
@@ -218,14 +252,20 @@ pub enum GeminiError {
     /// Transport-level failure, or a response that did not match the schema.
     Http(reqwest::Error),
     /// The API answered with a non-2xx status.
-    Api { status: u16, message: String, limit: Option<Limit> },
+    Api {
+        status: u16,
+        message: String,
+        limit: Option<Limit>,
+    },
 }
 
 impl std::fmt::Display for GeminiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             GeminiError::Http(e) => write!(f, "{e}"),
-            GeminiError::Api { status, message, .. } => write!(f, "gemini {status}: {message}"),
+            GeminiError::Api {
+                status, message, ..
+            } => write!(f, "gemini {status}: {message}"),
         }
     }
 }
@@ -252,7 +292,10 @@ mod tests {
             " https://generativelanguage.googleapis.com/v1beta ",
             "https://generativelanguage.googleapis.com/v1beta/interactions",
         ] {
-            assert_eq!(normalize_base_url(url), "https://generativelanguage.googleapis.com/v1beta");
+            assert_eq!(
+                normalize_base_url(url),
+                "https://generativelanguage.googleapis.com/v1beta"
+            );
         }
     }
 
@@ -262,8 +305,13 @@ mod tests {
             "gemini-3.8-flash".into(),
             Some("be terse".into()),
             vec![
-                Content::Text { text: "read this".into() },
-                Content::Image { data: "AAAA".into(), mime_type: "image/png".into() },
+                Content::Text {
+                    text: "read this".into(),
+                },
+                Content::Image {
+                    data: "AAAA".into(),
+                    mime_type: "image/png".into(),
+                },
             ],
             Some(ResponseFormat::json(json!({ "type": "object" }))),
         );
@@ -300,7 +348,11 @@ mod tests {
         assert_eq!(reply.decode::<serde_json::Value>(), Ok(json!({ "a": 1 })));
         assert_eq!(
             reply.usage,
-            Usage { input_tokens: Some(10), output_tokens: Some(25), thought_tokens: Some(5) }
+            Usage {
+                input_tokens: Some(10),
+                output_tokens: Some(25),
+                thought_tokens: Some(5)
+            }
         );
     }
 
@@ -311,7 +363,10 @@ mod tests {
             "steps": [{ "type": "model_output", "content": [{ "type": "text", "text": "{\"a\":" }] }]
         }));
         let reply = it.into_reply();
-        assert_eq!(reply.decode::<serde_json::Value>().unwrap_err().0, crate::Failure::Incomplete);
+        assert_eq!(
+            reply.decode::<serde_json::Value>().unwrap_err().0,
+            crate::Failure::Incomplete
+        );
         assert_eq!(reply.text.as_deref(), Some("{\"a\":"));
     }
 }

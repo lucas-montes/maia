@@ -85,10 +85,21 @@ struct TokenAnswer {
 
 impl Accounts {
     pub fn new(clients: MailSecrets, tokens: PathBuf) -> Self {
-        Self::with_endpoints(clients, tokens, Provider::ALL.into_iter().map(|p| (p, p.endpoints())).collect())
+        Self::with_endpoints(
+            clients,
+            tokens,
+            Provider::ALL
+                .into_iter()
+                .map(|p| (p, p.endpoints()))
+                .collect(),
+        )
     }
 
-    pub fn with_endpoints(clients: MailSecrets, tokens: PathBuf, endpoints: HashMap<Provider, Endpoints>) -> Self {
+    pub fn with_endpoints(
+        clients: MailSecrets,
+        tokens: PathBuf,
+        endpoints: HashMap<Provider, Endpoints>,
+    ) -> Self {
         Self {
             clients,
             tokens: TokenFile::new(tokens),
@@ -107,13 +118,20 @@ impl Accounts {
     }
 
     fn slot(&self, account: &str) -> Slot {
-        self.slots.lock().unwrap().entry(account.to_string()).or_default().clone()
+        self.slots
+            .lock()
+            .unwrap()
+            .entry(account.to_string())
+            .or_default()
+            .clone()
     }
 
     /// The address to open in the browser. `None` when maia has no client id
     /// for this provider.
     pub fn start(&self, provider: Provider, port: u16) -> anyhow::Result<Option<String>> {
-        let Some(client) = self.client(provider) else { return Ok(None) };
+        let Some(client) = self.client(provider) else {
+            return Ok(None);
+        };
         self.tokens()?;
         let (state, verifier) = (random(), random());
         let redirect_uri = provider.redirect_uri(port);
@@ -131,7 +149,16 @@ impl Accounts {
 
         let mut pending = self.pending.lock().unwrap();
         pending.retain(|_, p| p.started.elapsed() < SIGN_IN_TIME);
-        pending.insert(state, Pending { provider, verifier, redirect_uri, client, started: Instant::now() });
+        pending.insert(
+            state,
+            Pending {
+                provider,
+                verifier,
+                redirect_uri,
+                client,
+                started: Instant::now(),
+            },
+        );
         Ok(Some(url.into()))
     }
 
@@ -144,7 +171,11 @@ impl Accounts {
 
 /// 244 random bits, in characters a URL and a PKCE verifier may hold.
 fn random() -> String {
-    format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())
+    format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    )
 }
 
 /// What the provider sends the browser back with.
@@ -165,7 +196,11 @@ pub async fn finish(app: &AppState, callback: Callback) -> Result<String, String
     let name = pending.provider.name();
     let code = match (callback.code, callback.error.as_deref()) {
         (Some(code), None) => code,
-        (_, Some("access_denied")) => return Err(format!("You did not give maia access to the {name} account.")),
+        (_, Some("access_denied")) => {
+            return Err(format!(
+                "You did not give maia access to the {name} account."
+            ));
+        }
         (_, error) => {
             tracing::warn!(provider = name, error, "sign-in refused");
             return Err(format!("{name} refused the sign-in."));
@@ -178,7 +213,13 @@ pub async fn finish(app: &AppState, callback: Callback) -> Result<String, String
 }
 
 async fn connect(app: &AppState, pending: Pending, code: &str) -> anyhow::Result<String> {
-    let Pending { provider, verifier, redirect_uri, client, .. } = pending;
+    let Pending {
+        provider,
+        verifier,
+        redirect_uri,
+        client,
+        ..
+    } = pending;
     let name = provider.name();
     let form = [
         ("grant_type", "authorization_code"),
@@ -188,21 +229,32 @@ async fn connect(app: &AppState, pending: Pending, code: &str) -> anyhow::Result
     ];
     let answer = match ask_for_token(app, provider, &client, &form).await? {
         Ok(answer) => answer,
-        Err(refusal) => return Err(anyhow!(refusal).context(format!("{name} did not accept the sign-in."))),
+        Err(refusal) => {
+            return Err(anyhow!(refusal).context(format!("{name} did not accept the sign-in.")));
+        }
     };
     if !provider.covers(&answer.scope) {
         bail!("maia needs every permission {name} lists. Connect again and leave them all ticked.");
     }
-    let refresh = answer.refresh_token.with_context(|| format!("{name} did not give lasting access."))?;
+    let refresh = answer
+        .refresh_token
+        .with_context(|| format!("{name} did not give lasting access."))?;
 
     let endpoints = &app.accounts.endpoints[&provider];
-    let who = app.http.get(&endpoints.whoami).bearer_auth(&answer.access_token).send().await;
+    let who = app
+        .http
+        .get(&endpoints.whoami)
+        .bearer_auth(&answer.access_token)
+        .send()
+        .await;
     let who = match who.and_then(|r| r.error_for_status()) {
         Ok(r) => r.json::<Value>().await,
         Err(e) => Err(e),
     }
     .with_context(|| format!("{name} did not say which account this is. Is its API turned on?"))?;
-    let address = provider.address(&who).with_context(|| format!("This {name} account has no mail address."))?;
+    let address = provider
+        .address(&who)
+        .with_context(|| format!("This {name} account has no mail address."))?;
 
     let existing: Option<String> = app
         .db
@@ -216,7 +268,10 @@ async fn connect(app: &AppState, pending: Pending, code: &str) -> anyhow::Result
     let id = existing.unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
     let slot = app.accounts.slot(&id);
     let mut access = slot.lock().await;
-    app.accounts.tokens()?.set(&id, &refresh).context("The sign-in could not be saved.")?;
+    app.accounts
+        .tokens()?
+        .set(&id, &refresh)
+        .context("The sign-in could not be saved.")?;
     let now = db::server_time_ms();
     app.db.get()?.execute(
         "INSERT INTO mail_accounts (id, provider, address, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4) \
@@ -230,7 +285,10 @@ async fn connect(app: &AppState, pending: Pending, code: &str) -> anyhow::Result
 
 impl Access {
     fn new(token: String, expires_in: u64) -> Self {
-        Self { token, expires: Instant::now() + Duration::from_secs(expires_in) }
+        Self {
+            token,
+            expires: Instant::now() + Duration::from_secs(expires_in),
+        }
     }
 
     fn lasts(&self) -> bool {
@@ -251,10 +309,17 @@ pub async fn access_token(app: &AppState, account: &str) -> Result<String, Token
         .db
         .get()
         .map_err(anyhow::Error::from)?
-        .query_row("SELECT provider FROM mail_accounts WHERE id = ?1", params![account], |r| r.get(0))
+        .query_row(
+            "SELECT provider FROM mail_accounts WHERE id = ?1",
+            params![account],
+            |r| r.get(0),
+        )
         .optional()
         .map_err(anyhow::Error::from)?;
-    let provider = provider.as_deref().and_then(Provider::parse).context("no such mail account")?;
+    let provider = provider
+        .as_deref()
+        .and_then(Provider::parse)
+        .context("no such mail account")?;
     let client = app
         .accounts
         .client(provider)
@@ -264,10 +329,15 @@ pub async fn access_token(app: &AppState, account: &str) -> Result<String, Token
         return Err(reconnect(app, account, "no saved sign-in")?);
     };
 
-    let form = [("grant_type", "refresh_token"), ("refresh_token", refresh.as_str())];
+    let form = [
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh.as_str()),
+    ];
     let answer = match ask_for_token(app, provider, &client, &form).await? {
         Ok(answer) => answer,
-        Err(refusal) if refusal.ends_the_sign_in() => return Err(reconnect(app, account, &refusal.error)?),
+        Err(refusal) if refusal.ends_the_sign_in() => {
+            return Err(reconnect(app, account, &refusal.error)?);
+        }
         Err(refusal) => return Err(TokenError::Other(refusal.into())),
     };
     // Microsoft sends a new one each time, and the old one stops working.
@@ -301,8 +371,13 @@ impl Refusal {
     /// Trying again with the same refresh token cannot work.
     fn ends_the_sign_in(&self) -> bool {
         // `unauthorized_client`: the token was given to another client id.
-        ["invalid_grant", "interaction_required", "consent_required", "unauthorized_client"]
-            .contains(&self.error.as_str())
+        [
+            "invalid_grant",
+            "interaction_required",
+            "consent_required",
+            "unauthorized_client",
+        ]
+        .contains(&self.error.as_str())
     }
 }
 
@@ -327,12 +402,19 @@ async fn ask_for_token(
         .await
         .with_context(|| format!("{name} could not be reached."))?;
     let status = response.status();
-    let body = response.bytes().await.with_context(|| format!("{name} could not be reached."))?;
+    let body = response
+        .bytes()
+        .await
+        .with_context(|| format!("{name} could not be reached."))?;
     if status.is_success() {
         // Without the parse error, which can quote a token.
-        return serde_json::from_slice(&body).map(Ok).map_err(|_| anyhow!("{name} gave an unexpected answer."));
+        return serde_json::from_slice(&body)
+            .map(Ok)
+            .map_err(|_| anyhow!("{name} gave an unexpected answer."));
     }
-    let error = serde_json::from_slice::<Value>(&body).ok().and_then(|b| b.get("error")?.as_str().map(str::to_owned));
+    let error = serde_json::from_slice::<Value>(&body)
+        .ok()
+        .and_then(|b| b.get("error")?.as_str().map(str::to_owned));
     match error {
         Some(error) if status.is_client_error() => Ok(Err(Refusal { error })),
         _ => bail!("{name} answered {status}."),
@@ -348,7 +430,11 @@ pub async fn disconnect(app: &AppState, account: &str) -> anyhow::Result<bool> {
     let provider: Option<String> = app
         .db
         .get()?
-        .query_row("SELECT provider FROM mail_accounts WHERE id = ?1", params![account], |r| r.get(0))
+        .query_row(
+            "SELECT provider FROM mail_accounts WHERE id = ?1",
+            params![account],
+            |r| r.get(0),
+        )
         .optional()?;
     let Some(provider) = provider else {
         app.accounts.slots.lock().unwrap().remove(account);
@@ -371,7 +457,8 @@ pub async fn disconnect(app: &AppState, account: &str) -> anyhow::Result<bool> {
     app.accounts.slots.lock().unwrap().remove(account);
 
     // A courtesy: without the token maia has no access either way.
-    let revoke = Provider::parse(&provider).and_then(|p| app.accounts.endpoints[&p].revoke.as_ref());
+    let revoke =
+        Provider::parse(&provider).and_then(|p| app.accounts.endpoints[&p].revoke.as_ref());
     if let (Some(url), Some(token)) = (revoke, refresh) {
         let answer = app.http.post(url).form(&[("token", token)]).send().await;
         if let Err(error) = answer.and_then(|r| r.error_for_status()) {

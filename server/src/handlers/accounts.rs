@@ -238,7 +238,11 @@ pub async fn put_account_identity(
     Path(id): Path<String>,
     Json(request): Json<IdentityRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let source = request.source.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let source = request
+        .source
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let external_id = request
         .external_id
         .as_deref()
@@ -285,7 +289,12 @@ pub async fn put_account_identity(
         .optional()
         .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     match existing {
-        None => return Err(error(StatusCode::NOT_FOUND, format!("account {id} not found"))),
+        None => {
+            return Err(error(
+                StatusCode::NOT_FOUND,
+                format!("account {id} not found"),
+            ));
+        }
         // Clearing is always allowed, including on a tombstone: a deleted
         // account still holds its number against the partial unique index, so
         // refusing here would leave that number unusable by anything, with no
@@ -314,11 +323,7 @@ pub async fn put_account_identity(
         if let Some((other_id, other_name, deleted)) = holder {
             // Say when the holder is a tombstone. Otherwise the refusal names
             // an account the user cannot find anywhere to clear it from.
-            let where_ = if deleted {
-                " (a deleted account)"
-            } else {
-                ""
-            };
+            let where_ = if deleted { " (a deleted account)" } else { "" };
             return Err(error(
                 StatusCode::CONFLICT,
                 format!(
@@ -478,7 +483,9 @@ mod tests {
         let state = state();
         account(&state, "acc-1", "Firstrade");
 
-        let body = put(&state, "acc-1", Some("firstrade"), Some("firstrade")).await.unwrap();
+        let body = put(&state, "acc-1", Some("firstrade"), Some("firstrade"))
+            .await
+            .unwrap();
         assert_eq!(body["source"], "firstrade");
         assert_eq!(
             identity_of(&state, "acc-1"),
@@ -488,7 +495,10 @@ mod tests {
         // Setting the number filed the account under Firstrade, so clearing it
         // removes the number and keeps the institution's source.
         put(&state, "acc-1", None, None).await.unwrap();
-        assert_eq!(identity_of(&state, "acc-1"), (Some("firstrade".into()), None));
+        assert_eq!(
+            identity_of(&state, "acc-1"),
+            (Some("firstrade".into()), None)
+        );
     }
 
     /// An alias is accepted and stored canonically, so `ca` and
@@ -497,8 +507,13 @@ mod tests {
     async fn a_source_alias_is_stored_canonically() {
         let state = state();
         account(&state, "acc-1", "Eko");
-        put(&state, "acc-1", Some("ca"), Some("84890097587")).await.unwrap();
-        assert_eq!(identity_of(&state, "acc-1").0.as_deref(), Some("credit_agricole"));
+        put(&state, "acc-1", Some("ca"), Some("84890097587"))
+            .await
+            .unwrap();
+        assert_eq!(
+            identity_of(&state, "acc-1").0.as_deref(),
+            Some("credit_agricole")
+        );
     }
 
     #[tokio::test]
@@ -506,28 +521,41 @@ mod tests {
         let state = state();
         account(&state, "acc-1", "Eko by CA");
         account(&state, "acc-2", "Livret A");
-        put(&state, "acc-1", Some("credit_agricole"), Some("123")).await.unwrap();
+        put(&state, "acc-1", Some("credit_agricole"), Some("123"))
+            .await
+            .unwrap();
 
-        let (status, Json(body)) =
-            put(&state, "acc-2", Some("credit_agricole"), Some("123")).await.unwrap_err();
+        let (status, Json(body)) = put(&state, "acc-2", Some("credit_agricole"), Some("123"))
+            .await
+            .unwrap_err();
         assert_eq!(status, StatusCode::CONFLICT);
         assert!(
             body.message.contains("Eko by CA") && body.message.contains("acc-1"),
             "the refusal must name the account that holds the number: {}",
             body.message
         );
-        assert_eq!(identity_of(&state, "acc-2"), (None, None), "nothing changed");
+        assert_eq!(
+            identity_of(&state, "acc-2"),
+            (None, None),
+            "nothing changed"
+        );
     }
 
     #[tokio::test]
     async fn half_an_identity_is_refused() {
         let state = state();
         account(&state, "acc-1", "Firstrade");
-        let (status, _) = put(&state, "acc-1", Some("firstrade"), None).await.unwrap_err();
+        let (status, _) = put(&state, "acc-1", Some("firstrade"), None)
+            .await
+            .unwrap_err();
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        let (status, _) = put(&state, "acc-1", None, Some("firstrade")).await.unwrap_err();
+        let (status, _) = put(&state, "acc-1", None, Some("firstrade"))
+            .await
+            .unwrap_err();
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        let (status, _) = put(&state, "acc-1", Some("natwest"), Some("1")).await.unwrap_err();
+        let (status, _) = put(&state, "acc-1", Some("natwest"), Some("1"))
+            .await
+            .unwrap_err();
         assert_eq!(status, StatusCode::BAD_REQUEST);
     }
 
@@ -621,9 +649,14 @@ mod tests {
 
         let state = state();
         account(&state, "acc-1", "Eko by CA");
-        put(&state, "acc-1", Some("credit_agricole"), Some("84890097587"))
-            .await
-            .unwrap();
+        put(
+            &state,
+            "acc-1",
+            Some("credit_agricole"),
+            Some("84890097587"),
+        )
+        .await
+        .unwrap();
 
         let pulled = crate::handlers::pull::pull_accounts(
             State(state.clone()),
@@ -644,8 +677,8 @@ mod tests {
 
         // The phone sends back what it has — which is the account without any
         // identity on it.
-        let push: crate::handlers::push::BudgetAccountsPush = serde_json::from_value(
-            serde_json::json!({
+        let push: crate::handlers::push::BudgetAccountsPush =
+            serde_json::from_value(serde_json::json!({
                 "accounts": [{
                     "id": "acc-1",
                     "name": "Eko by CA (renamed on the phone)",
@@ -656,17 +689,13 @@ mod tests {
                     "deletedAt": null,
                 }],
                 "deleted": [],
-            }),
-        )
-        .unwrap();
+            }))
+            .unwrap();
         crate::handlers::push::push_budget_accounts(State(state.clone()), Json(push)).await;
 
         assert_eq!(
             identity_of(&state, "acc-1"),
-            (
-                Some("credit_agricole".into()),
-                Some("84890097587".into())
-            ),
+            (Some("credit_agricole".into()), Some("84890097587".into())),
             "the push updated the name but cannot touch the identity"
         );
         let name: String = state
@@ -843,8 +872,8 @@ mod tests {
             .unwrap();
         }
 
-        let push: crate::handlers::push::BudgetAccountsPush = serde_json::from_value(
-            serde_json::json!({
+        let push: crate::handlers::push::BudgetAccountsPush =
+            serde_json::from_value(serde_json::json!({
                 "accounts": [{
                     "id": "acc-1",
                     "name": "Livret A",
@@ -855,16 +884,17 @@ mod tests {
                     "deletedAt": null,
                 }],
                 "deleted": [],
-            }),
-        )
-        .unwrap();
+            }))
+            .unwrap();
         crate::handlers::push::push_budget_accounts(State(state.clone()), Json(push)).await;
 
         let type_: String = state
             .db
             .get()
             .unwrap()
-            .query_row("SELECT type FROM accounts WHERE id='acc-1'", [], |r| r.get(0))
+            .query_row("SELECT type FROM accounts WHERE id='acc-1'", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(type_, "savings", "the stale vocabulary did not land");
     }
@@ -886,8 +916,8 @@ mod tests {
         }
 
         // The phone's push: no type at all.
-        let phone: crate::handlers::push::BudgetAccountsPush = serde_json::from_value(
-            serde_json::json!({
+        let phone: crate::handlers::push::BudgetAccountsPush =
+            serde_json::from_value(serde_json::json!({
                 "accounts": [{
                     "id": "acc-1",
                     "name": "Eko by CA",
@@ -897,22 +927,23 @@ mod tests {
                     "deletedAt": null,
                 }],
                 "deleted": [],
-            }),
-        )
-        .unwrap();
+            }))
+            .unwrap();
         crate::handlers::push::push_budget_accounts(State(state.clone()), Json(phone)).await;
 
         let type_: String = state
             .db
             .get()
             .unwrap()
-            .query_row("SELECT type FROM accounts WHERE id='acc-1'", [], |r| r.get(0))
+            .query_row("SELECT type FROM accounts WHERE id='acc-1'", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(type_, "cash", "a push without a type leaves it alone");
 
         // The desktop's push: a type the server knows.
-        let desktop: crate::handlers::push::BudgetAccountsPush = serde_json::from_value(
-            serde_json::json!({
+        let desktop: crate::handlers::push::BudgetAccountsPush =
+            serde_json::from_value(serde_json::json!({
                 "accounts": [{
                     "id": "acc-1",
                     "name": "Eko by CA",
@@ -923,9 +954,8 @@ mod tests {
                     "deletedAt": null,
                 }],
                 "deleted": [],
-            }),
-        )
-        .unwrap();
+            }))
+            .unwrap();
         crate::handlers::push::push_budget_accounts(State(state.clone()), Json(desktop)).await;
 
         let type_: String = state
@@ -1077,7 +1107,9 @@ mod tests {
     #[tokio::test]
     async fn an_unknown_or_deleted_account_is_refused() {
         let state = state();
-        let (status, _) = put(&state, "nope", Some("firstrade"), Some("x")).await.unwrap_err();
+        let (status, _) = put(&state, "nope", Some("firstrade"), Some("x"))
+            .await
+            .unwrap_err();
         assert_eq!(status, StatusCode::NOT_FOUND);
 
         account(&state, "acc-1", "Gone");
@@ -1086,7 +1118,9 @@ mod tests {
             conn.execute("UPDATE accounts SET deleted_at=1 WHERE id='acc-1'", [])
                 .unwrap();
         }
-        let (status, _) = put(&state, "acc-1", Some("firstrade"), Some("x")).await.unwrap_err();
+        let (status, _) = put(&state, "acc-1", Some("firstrade"), Some("x"))
+            .await
+            .unwrap_err();
         assert_eq!(status, StatusCode::BAD_REQUEST);
     }
 }

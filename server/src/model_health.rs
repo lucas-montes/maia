@@ -19,7 +19,11 @@ pub struct Store(pub db::DbPool);
 
 impl ai::HealthStore for Store {
     fn save(&self, record: &ai::HealthRecord) {
-        let saved = self.0.get().map_err(anyhow::Error::from).and_then(|conn| save(&conn, record));
+        let saved = self
+            .0
+            .get()
+            .map_err(anyhow::Error::from)
+            .and_then(|conn| save(&conn, record));
         if let Err(e) = saved {
             tracing::warn!(model = %record.model_id, error = %e, "could not save the model's health");
         }
@@ -85,7 +89,11 @@ pub fn load(conn: &Connection) -> anyhow::Result<Vec<ai::HealthRecord>> {
 /// The models of [specs], their health restored from the database and saved
 /// back to it on every change.
 pub fn model_set(specs: &[ai::ModelSpec], pool: &db::DbPool) -> ai::ModelSet {
-    let saved = match pool.get().map_err(anyhow::Error::from).and_then(|conn| load(&conn)) {
+    let saved = match pool
+        .get()
+        .map_err(anyhow::Error::from)
+        .and_then(|conn| load(&conn))
+    {
         Ok(saved) => saved,
         Err(e) => {
             tracing::warn!(error = %e, "could not read the models' health; every model starts as fine");
@@ -103,7 +111,10 @@ fn tasks_of(state: &AppState, id: &str) -> Vec<&'static str> {
         ("receiptOcrBetter", &tasks.receipt_ocr_better),
         ("receiptMatching", &tasks.receipt_matching),
         ("statementExtraction", &tasks.statement_extraction),
-        ("statementExtractionBetter", &tasks.statement_extraction_better),
+        (
+            "statementExtractionBetter",
+            &tasks.statement_extraction_better,
+        ),
     ]
     .into_iter()
     .filter(|(_, ids)| ids.iter().any(|i| i == id))
@@ -135,10 +146,17 @@ pub async fn reset(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, Json<ErrorBody>)> {
     let Some(model) = state.models.get(&id) else {
-        return Err((StatusCode::NOT_FOUND, Json(ErrorBody { message: format!("no model {id}") })));
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(ErrorBody {
+                message: format!("no model {id}"),
+            }),
+        ));
     };
     model.reset_health();
-    Ok(Json(serde_json::to_value(model.status()).unwrap_or_default()))
+    Ok(Json(
+        serde_json::to_value(model.status()).unwrap_or_default(),
+    ))
 }
 
 #[cfg(test)]

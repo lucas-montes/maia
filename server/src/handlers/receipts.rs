@@ -1,9 +1,9 @@
 use axum::{
+    Json,
     body::Bytes,
     extract::State,
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
-    Json,
 };
 use serde::Deserialize;
 
@@ -54,23 +54,39 @@ pub async fn push_receipt_pictures(
             .trim_matches('"')
             .trim();
         if boundary.is_empty() {
-            return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"message":"missing boundary"}))).into_response();
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"message":"missing boundary"})),
+            )
+                .into_response();
         }
         let (receipt_opt, picture_bytes) = parse_multipart(&body, boundary);
         let receipt: ReceiptPush = if let Some(r) = receipt_opt {
             match serde_json::from_str(&r) {
                 Ok(v) => v,
                 Err(e) => {
-                    return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"message": e.to_string()}))).into_response();
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(serde_json::json!({"message": e.to_string()})),
+                    )
+                        .into_response();
                 }
             }
         } else {
-            return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"message":"missing receipt field"}))).into_response();
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"message":"missing receipt field"})),
+            )
+                .into_response();
         };
 
         let conn = state.db.get().unwrap();
         if let Some(bytes) = picture_bytes {
-            let base = state.config.db_path.parent().unwrap_or(std::path::Path::new("/tmp"));
+            let base = state
+                .config
+                .db_path
+                .parent()
+                .unwrap_or(std::path::Path::new("/tmp"));
             let dir = base.join("receipt_pictures");
             let _ = std::fs::create_dir_all(&dir);
             let file_name = format!("{}.jpg", receipt.id);
@@ -91,12 +107,20 @@ pub async fn push_receipt_pictures(
             )
             .unwrap();
         }
-        (StatusCode::OK, Json(serde_json::json!({"server_time": server_time}))).into_response()
+        (
+            StatusCode::OK,
+            Json(serde_json::json!({"server_time": server_time})),
+        )
+            .into_response()
     } else {
         let payload: ReceiptsJson = match serde_json::from_slice(&body) {
             Ok(v) => v,
             Err(e) => {
-                return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"message": e.to_string()}))).into_response();
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({"message": e.to_string()})),
+                )
+                    .into_response();
             }
         };
         let conn = state.db.get().unwrap();
@@ -112,7 +136,11 @@ pub async fn push_receipt_pictures(
             let _ = tx.execute("UPDATE receipts SET deleted_at=?1, updated_at=?1 WHERE id=?2 AND confirmed_at IS NULL", rusqlite::params![server_time, id]);
         }
         tx.commit().unwrap();
-        (StatusCode::OK, Json(serde_json::json!({"server_time": server_time}))).into_response()
+        (
+            StatusCode::OK,
+            Json(serde_json::json!({"server_time": server_time})),
+        )
+            .into_response()
     }
 }
 
@@ -128,7 +156,11 @@ fn parse_multipart(body: &[u8], boundary: &str) -> (Option<String>, Option<Vec<u
                 let json_bytes = &part[start..];
                 let end = find_boundary_end(json_bytes);
                 let json_slice = &json_bytes[..end];
-                let s = String::from_utf8_lossy(json_slice).trim().trim_matches('\r').trim_matches('\n').to_string();
+                let s = String::from_utf8_lossy(json_slice)
+                    .trim()
+                    .trim_matches('\r')
+                    .trim_matches('\n')
+                    .to_string();
                 if !s.is_empty() {
                     receipt_opt = Some(s);
                 }
@@ -149,7 +181,7 @@ fn split_bytes<'a>(data: &'a [u8], pattern: &[u8]) -> Vec<&'a [u8]> {
     let mut start = 0;
     let mut i = 0;
     while i + pattern.len() <= data.len() {
-        if &data[i..i+pattern.len()] == pattern {
+        if &data[i..i + pattern.len()] == pattern {
             res.push(&data[start..i]);
             i += pattern.len();
             start = i;
@@ -164,14 +196,16 @@ fn split_bytes<'a>(data: &'a [u8], pattern: &[u8]) -> Vec<&'a [u8]> {
 }
 
 fn find_double_crlf(data: &[u8]) -> Option<usize> {
-    data.windows(4).position(|w| w==b"\r\n\r\n").map(|p| p+4)
-        .or_else(|| data.windows(2).position(|w| w==b"\n\n").map(|p| p+2))
+    data.windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|p| p + 4)
+        .or_else(|| data.windows(2).position(|w| w == b"\n\n").map(|p| p + 2))
 }
 
 fn find_boundary_end(data: &[u8]) -> usize {
-    if let Some(pos) = data.windows(4).position(|w| w==b"\r\n--") {
+    if let Some(pos) = data.windows(4).position(|w| w == b"\r\n--") {
         pos
-    } else if let Some(pos) = data.windows(2).position(|w| w==b"\n-") {
+    } else if let Some(pos) = data.windows(2).position(|w| w == b"\n-") {
         pos
     } else {
         data.len()
@@ -208,8 +242,10 @@ fn locked(conn: &rusqlite::Connection, id: &str) -> Option<axum::response::Respo
         [id],
         |r| r.get::<_, bool>(0),
     );
-    matches!(locked, Ok(true))
-        .then(|| crate::error::error_response(StatusCode::CONFLICT, crate::handlers::matching::LOCKED).into_response())
+    matches!(locked, Ok(true)).then(|| {
+        crate::error::error_response(StatusCode::CONFLICT, crate::handlers::matching::LOCKED)
+            .into_response()
+    })
 }
 
 /// `PUT /receipt-pictures/:id/transaction`: links the receipt to a transaction,
