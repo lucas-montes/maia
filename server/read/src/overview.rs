@@ -115,7 +115,6 @@ pub(crate) fn energy(w: &Workout, weight_kg: Option<f64>) -> (f64, bool) {
     (kcal, partial)
 }
 
-
 /// The latest weight, which the phone uses for every workout.
 pub(crate) fn latest_weight(conn: &Connection) -> Option<f64> {
     conn.query_row(
@@ -233,7 +232,9 @@ mod tests {
 
     #[test]
     fn an_empty_database_has_nothing_overdue() {
-        seeded("", |conn| assert!(overview(conn, &now()).unwrap().overdue.is_empty()));
+        seeded("", |conn| {
+            assert!(overview(conn, &now()).unwrap().overdue.is_empty())
+        });
     }
 
     // The phone's own cases, in mobile/test/workout_energy_test.dart.

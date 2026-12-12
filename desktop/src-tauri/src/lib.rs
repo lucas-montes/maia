@@ -7,11 +7,12 @@ use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+use maia_read::Config as SyncConfig;
 use maia_read::notes::{self, Note};
 use maia_read::receipts::{self, Receipt};
-use maia_read::Config as SyncConfig;
 use maia_read::{
-    dashboard, energy, exercises, finance, food, nutrition, overview, tasks, training, urls, workouts,
+    dashboard, energy, exercises, finance, food, nutrition, overview, tasks, training, urls,
+    workouts,
 };
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -501,7 +502,7 @@ fn read_receipt_picture(
                     success: false,
                     data: None,
                     error,
-                }
+                };
             }
         };
 
@@ -813,7 +814,9 @@ fn get_timeline(
         (Ok(from), Ok(to)) => (from, to),
         _ => return CommandResult::fail("dates must be YYYY-MM-DD"),
     };
-    read(&state, |conn| energy::timeline(conn, from, to, &chrono::Local::now()))
+    read(&state, |conn| {
+        energy::timeline(conn, from, to, &chrono::Local::now())
+    })
 }
 
 // ---- URL commands ----
@@ -1854,7 +1857,7 @@ async fn matching_request(
                 success: false,
                 data: None,
                 error: Some(format!("unknown method {other}")),
-            })
+            });
         }
     };
     Ok(match result {

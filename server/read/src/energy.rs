@@ -14,7 +14,9 @@ use chrono::{DateTime, Days, NaiveDate, TimeZone};
 use rusqlite::{Connection, params};
 use serde::Serialize;
 
-use crate::overview::{Nutrients, day_of, done_workouts, energy as workout_energy, latest_weight, start_of};
+use crate::overview::{
+    Nutrients, day_of, done_workouts, energy as workout_energy, latest_weight, start_of,
+};
 
 /// The phone's fallbacks for what has not been measured or set
 /// (`calorie_inputs.dart`).
@@ -52,7 +54,11 @@ pub fn activity_factor(level: &str) -> Option<f64> {
 /// Mifflin–St Jeor: 10w + 6.25h − 5a, +5 for men and −161 for women.
 pub fn mifflin_st_jeor(sex: &str, weight_kg: f64, height_cm: f64, age: i64) -> f64 {
     let base = 10.0 * weight_kg + 6.25 * height_cm - 5.0 * age as f64;
-    if sex == "female" { base - 161.0 } else { base + 5.0 }
+    if sex == "female" {
+        base - 161.0
+    } else {
+        base + 5.0
+    }
 }
 
 /// Katch–McArdle: 370 + 21.6 × lean mass. The phone uses it when body fat is
@@ -200,38 +206,68 @@ pub fn timeline<Tz: TimeZone>(
     let sex = p.as_ref().and_then(|p| p.sex.clone());
     let level = p.as_ref().and_then(|p| p.activity_level.clone());
     let factor = level.as_deref().and_then(activity_factor).unwrap_or(1.55);
-    let katch = p.as_ref().and_then(|p| p.track_body_fat.then_some(p.body_fat_percent).flatten());
+    let katch = p
+        .as_ref()
+        .and_then(|p| p.track_body_fat.then_some(p.body_fat_percent).flatten());
     let age_on = |day: NaiveDate| -> i64 {
         let Some(age) = p.as_ref().and_then(|p| p.age) else {
             return FALLBACK_AGE;
         };
-        let since = p.as_ref().and_then(|p| p.age_set_at).map(|ms| day_of(&tz, ms));
+        let since = p
+            .as_ref()
+            .and_then(|p| p.age_set_at)
+            .map(|ms| day_of(&tz, ms));
         let years = since.map_or(0, |s| (day - s).num_days().max(0) * 4 / 1461);
         age + years
     };
     let bmr_on = |day: NaiveDate| -> f64 {
-        let weight = trend.get(&day).copied().or(any_weight).unwrap_or(FALLBACK_WEIGHT_KG);
+        let weight = trend
+            .get(&day)
+            .copied()
+            .or(any_weight)
+            .unwrap_or(FALLBACK_WEIGHT_KG);
         match katch {
             Some(fat) => katch_mcardle(weight, fat),
-            None => mifflin_st_jeor(sex.as_deref().unwrap_or(FALLBACK_SEX), weight, height.unwrap_or(FALLBACK_HEIGHT_CM), age_on(day)),
+            None => mifflin_st_jeor(
+                sex.as_deref().unwrap_or(FALLBACK_SEX),
+                weight,
+                height.unwrap_or(FALLBACK_HEIGHT_CM),
+                age_on(day),
+            ),
         }
     };
 
     // Today is not over: its trends are yesterday's.
-    let last_whole = |day: NaiveDate| if day >= today { today - Days::new(1) } else { day };
+    let last_whole = |day: NaiveDate| {
+        if day >= today {
+            today - Days::new(1)
+        } else {
+            day
+        }
+    };
     let intake_trend = |day: NaiveDate| -> Option<f64> {
         let end = last_whole(day);
-        let logged: Vec<f64> = (0..TREND_DAYS).filter_map(|i| eaten.get(&(end - Days::new(i))).map(|n| n.calories)).collect();
+        let logged: Vec<f64> = (0..TREND_DAYS)
+            .filter_map(|i| eaten.get(&(end - Days::new(i))).map(|n| n.calories))
+            .collect();
         (logged.len() >= TREND_LEAST).then(|| logged.iter().sum::<f64>() / logged.len() as f64)
     };
     let observed = |day: NaiveDate| -> Option<f64> {
         let end = last_whole(day);
         let start = end - Days::new(OBSERVED_DAYS - 1);
-        let logged: Vec<f64> = start.iter_days().take(OBSERVED_DAYS as usize).filter_map(|d| eaten.get(&d).map(|n| n.calories)).collect();
+        let logged: Vec<f64> = start
+            .iter_days()
+            .take(OBSERVED_DAYS as usize)
+            .filter_map(|d| eaten.get(&d).map(|n| n.calories))
+            .collect();
         if logged.len() < OBSERVED_LEAST {
             return None;
         }
-        let weighed = |from: NaiveDate| from.iter_days().take(OBSERVED_EDGE_DAYS as usize).any(|d| weigh_ins.contains_key(&d));
+        let weighed = |from: NaiveDate| {
+            from.iter_days()
+                .take(OBSERVED_EDGE_DAYS as usize)
+                .any(|d| weigh_ins.contains_key(&d))
+        };
         if !weighed(start) || !weighed(end - Days::new(OBSERVED_EDGE_DAYS - 1)) {
             return None;
         }
@@ -250,7 +286,11 @@ pub fn timeline<Tz: TimeZone>(
         let weight = trend.get(&day).copied().or(any_weight);
         let (kcal, partial) = workout_energy(&w, weight);
         workouts.entry(day).or_default().push(WorkoutDone {
-            name: names.get(&id).cloned().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "Workout".into()),
+            name: names
+                .get(&id)
+                .cloned()
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| "Workout".into()),
             kcal,
             partial,
             volume_kg: w.volume_kg,
@@ -298,9 +338,16 @@ pub fn timeline<Tz: TimeZone>(
             age: age_on(today),
             sex: sex.clone().unwrap_or_else(|| FALLBACK_SEX.into()),
             height_cm: height.unwrap_or(FALLBACK_HEIGHT_CM),
-            activity_level: level.filter(|l| activity_factor(l).is_some()).unwrap_or_else(|| FALLBACK_ACTIVITY.into()),
+            activity_level: level
+                .filter(|l| activity_factor(l).is_some())
+                .unwrap_or_else(|| FALLBACK_ACTIVITY.into()),
             activity_factor: factor,
-            formula: if katch.is_some() { "katchMcArdle" } else { "mifflinStJeor" }.into(),
+            formula: if katch.is_some() {
+                "katchMcArdle"
+            } else {
+                "mifflinStJeor"
+            }
+            .into(),
             assumed,
         },
         from,
@@ -323,7 +370,12 @@ fn first_day<Tz: TimeZone>(conn: &Connection, tz: &Tz) -> rusqlite::Result<Optio
     Ok(first.map(|ms| day_of(tz, ms)))
 }
 
-fn eaten_by_day<Tz: TimeZone>(conn: &Connection, tz: &Tz, from: NaiveDate, until: NaiveDate) -> rusqlite::Result<HashMap<NaiveDate, Nutrients>> {
+fn eaten_by_day<Tz: TimeZone>(
+    conn: &Connection,
+    tz: &Tz,
+    from: NaiveDate,
+    until: NaiveDate,
+) -> rusqlite::Result<HashMap<NaiveDate, Nutrients>> {
     let mut stmt = conn.prepare(
         "SELECT m.eaten_at, mf.calories, mf.protein, mf.carbs, mf.fat FROM meal_foods mf \
          JOIN meals m ON m.id = mf.meal_id \
@@ -342,7 +394,10 @@ fn eaten_by_day<Tz: TimeZone>(conn: &Connection, tz: &Tz, from: NaiveDate, until
 }
 
 /// Every weigh-in, the last of each day.
-fn weigh_ins_by_day<Tz: TimeZone>(conn: &Connection, tz: &Tz) -> rusqlite::Result<BTreeMap<NaiveDate, f64>> {
+fn weigh_ins_by_day<Tz: TimeZone>(
+    conn: &Connection,
+    tz: &Tz,
+) -> rusqlite::Result<BTreeMap<NaiveDate, f64>> {
     let mut stmt = conn.prepare("SELECT date, weight_kg FROM body_metrics WHERE deleted_at IS NULL AND weight_kg IS NOT NULL ORDER BY date")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?)))?;
     let mut out = BTreeMap::new();
@@ -362,13 +417,22 @@ fn latest_height(conn: &Connection) -> Option<f64> {
     .ok()
 }
 
-fn workout_names(conn: &Connection, from: i64, until: i64) -> rusqlite::Result<HashMap<String, String>> {
+fn workout_names(
+    conn: &Connection,
+    from: i64,
+    until: i64,
+) -> rusqlite::Result<HashMap<String, String>> {
     let mut stmt = conn.prepare("SELECT id, COALESCE(name, '') FROM workouts WHERE deleted_at IS NULL AND date >= ?1 AND date < ?2")?;
     let rows = stmt.query_map(params![from, until], |r| Ok((r.get(0)?, r.get(1)?)))?;
     rows.collect()
 }
 
-fn spent_by_day<Tz: TimeZone>(conn: &Connection, tz: &Tz, from: NaiveDate, until: NaiveDate) -> rusqlite::Result<HashMap<NaiveDate, f64>> {
+fn spent_by_day<Tz: TimeZone>(
+    conn: &Connection,
+    tz: &Tz,
+    from: NaiveDate,
+    until: NaiveDate,
+) -> rusqlite::Result<HashMap<NaiveDate, f64>> {
     let mut stmt = conn.prepare(
         "SELECT date, amount_base FROM transactions \
          WHERE type = 'expense' AND is_draft = 0 AND deleted_at IS NULL AND date >= ?1 AND date < ?2",
@@ -395,7 +459,10 @@ mod tests {
         day(TODAY.0, TODAY.1, TODAY.2)
     }
     fn ms(d: NaiveDate, hour: u32) -> i64 {
-        d.and_hms_opt(hour, 0, 0).unwrap().and_utc().timestamp_millis()
+        d.and_hms_opt(hour, 0, 0)
+            .unwrap()
+            .and_utc()
+            .timestamp_millis()
     }
     fn now() -> DateTime<Utc> {
         today().and_hms_opt(18, 0, 0).unwrap().and_utc()
@@ -404,15 +471,21 @@ mod tests {
     /// The server's own schema, so the queries are checked against real columns.
     fn db() -> maia::db::DbConnection {
         let conn = maia::db::init_memory().unwrap().get().unwrap();
-        conn.execute("INSERT INTO foods (id, name, created_at, updated_at) VALUES ('f', 'Food', 1, 1)", [])
-            .unwrap();
+        conn.execute(
+            "INSERT INTO foods (id, name, created_at, updated_at) VALUES ('f', 'Food', 1, 1)",
+            [],
+        )
+        .unwrap();
         conn
     }
 
     fn eat(conn: &Connection, d: NaiveDate, kcal: f64) {
         let id = format!("m{d}");
-        conn.execute("INSERT INTO meals (id, name, eaten_at, created_at) VALUES (?1, '', ?2, 1)", params![id, ms(d, 12)])
-            .unwrap();
+        conn.execute(
+            "INSERT INTO meals (id, name, eaten_at, created_at) VALUES (?1, '', ?2, 1)",
+            params![id, ms(d, 12)],
+        )
+        .unwrap();
         // 25 g protein, 50 g carbs, the rest fat.
         conn.execute(
             "INSERT INTO meal_foods (id, meal_id, food_id, amount, calories, protein, carbs, fat) VALUES (?1, ?1, 'f', 100, ?2, 25, 50, ?3)",
@@ -484,7 +557,10 @@ mod tests {
         let t = timeline(&conn, Some(d(4)), today(), &now()).unwrap();
         let by: HashMap<NaiveDate, &Day> = t.days.iter().map(|x| (x.day, x)).collect();
         // Today: the 7 days to yesterday, its own 500 kcal left out.
-        assert_eq!(by[&today()].intake_trend, Some((2000.0 + 2200.0 + 2400.0 + 1800.0) / 4.0));
+        assert_eq!(
+            by[&today()].intake_trend,
+            Some((2000.0 + 2200.0 + 2400.0 + 1800.0) / 4.0)
+        );
         assert_eq!(by[&today()].eaten.as_ref().unwrap().calories, 500.0);
         // Four days ago only two days were logged in its last 7.
         assert_eq!(by[&d(4)].intake_trend, None);
@@ -504,18 +580,31 @@ mod tests {
                 weigh(&conn, d, 80.0 - 0.03 * i as f64);
             }
         }
-        let t = timeline(&conn, Some(today() - Days::new(1)), today() - Days::new(1), &now()).unwrap();
+        let t = timeline(
+            &conn,
+            Some(today() - Days::new(1)),
+            today() - Days::new(1),
+            &now(),
+        )
+        .unwrap();
         let end = today() - Days::new(1);
         let first = end - Days::new(27);
         let all = timeline(&conn, Some(first), end, &now()).unwrap();
-        let change = all.days.last().unwrap().weight_trend.unwrap() - all.days[0].weight_trend.unwrap();
+        let change =
+            all.days.last().unwrap().weight_trend.unwrap() - all.days[0].weight_trend.unwrap();
         let expected = 2000.0 - change * 7700.0 / 27.0;
         let got = t.days[0].observed_tdee.unwrap();
         assert!((got - expected).abs() < 1e-6, "{got} vs {expected}");
         // Losing weight on 2,000 kcal means burning more than that.
         assert!(got > 2000.0);
         // Ten days in there is not enough logged yet.
-        let early = timeline(&conn, Some(start + Days::new(10)), start + Days::new(10), &now()).unwrap();
+        let early = timeline(
+            &conn,
+            Some(start + Days::new(10)),
+            start + Days::new(10),
+            &now(),
+        )
+        .unwrap();
         assert_eq!(early.days[0].observed_tdee, None);
     }
 
@@ -540,7 +629,15 @@ mod tests {
         assert_eq!(t.days.len(), 3);
         let first = &t.days[0];
         // MET 10 × 80 kg × 0.75 h.
-        assert_eq!(first.workouts, [WorkoutDone { name: "Run 8 km".into(), kcal: 600.0, partial: false, volume_kg: 0.0 }]);
+        assert_eq!(
+            first.workouts,
+            [WorkoutDone {
+                name: "Run 8 km".into(),
+                kcal: 600.0,
+                partial: false,
+                volume_kg: 0.0
+            }]
+        );
         assert_eq!(first.spent, 20.0);
         assert_eq!(t.days[1].workouts, []);
         assert_eq!(t.days[1].weight_trend, Some(80.0));
