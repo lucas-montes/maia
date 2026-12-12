@@ -24,6 +24,7 @@ import * as transactions from "./transactions";
 import * as statements from "./statements";
 import * as fxRates from "./fxRates";
 import * as simulations from "./simulations";
+import * as backups from "./backups";
 
 export const routes: Record<ViewId, ViewModule> = {
   dashboard,
@@ -49,4 +50,5 @@ export const routes: Record<ViewId, ViewModule> = {
   statements,
   fxRates,
   simulations,
+  backups,
 };

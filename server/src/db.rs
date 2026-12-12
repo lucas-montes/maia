@@ -469,7 +469,30 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
     // What went wrong with the models, kept `error_retention_days`, then
     // pruned with the failed reading attempts. context/receipts/reading.md.
     (33, Step::Sql(V33_MODEL_ERRORS)),
+    // The phone's backups as a history (`phone_backups`, one row per kept
+    // file) and `app_settings` for small values that are not about models,
+    // such as how many backups are kept. src/phone_backups.rs.
+    (34, Step::Sql(V34_PHONE_BACKUPS)),
 ];
+
+/// v34: `phone_backups` (`tables` is `{table: rows}` as JSON, null when the
+/// backup could not be read, then `error` says why) and `app_settings`.
+const V34_PHONE_BACKUPS: &str = "
+CREATE TABLE IF NOT EXISTS phone_backups (
+    id TEXT PRIMARY KEY,
+    received_at INTEGER NOT NULL,
+    file TEXT NOT NULL,
+    bytes INTEGER NOT NULL,
+    tables TEXT,
+    settings INTEGER,
+    error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_phone_backups_time ON phone_backups(received_at);
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+";
 
 /// v33: the error log (`model_errors`). `kind` is an `ai::Failure`, `check` or
 /// `cleaned`; `field` the check or field; `source` `receipt:<id>` or
@@ -903,7 +926,7 @@ fn add_receipt_matching(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 33;
+pub const LATEST_VERSION: i64 = 34;
 
 /// The v1 schema, exactly as it shipped.
 ///

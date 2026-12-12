@@ -1,3 +1,5 @@
+import { formatAddress } from "../../lib/address";
+import { button } from "../../ui/parts";
 import { escapeHtml } from "../../lib/dom";
 import { pairingProblem, serverUrl } from "../../lib/pairing";
 import { when } from "../../lib/syncText";
@@ -21,6 +23,20 @@ const syncKey = (d: Data, ui: Ui): Secret => {
         ]
       : [],
   };
+};
+
+/** How many of the phone's backups are kept; saved to the server. */
+const backupsStrip = ({ backups }: Data): string => {
+  const kept = !backups
+    ? "The server's backups could not be read"
+    : backups.count
+      ? `${backups.count} kept, the newest ${when(backups.newest!)}`
+      : "None sent yet";
+  return strip(
+    "Phone backups",
+    "Each time the phone backs up to the server, the backup is kept. Past this many, the oldest are deleted.",
+    `<div class="set-row"><span>Keep</span><span><form class="set-retention" data-backup-keep><label><input class="ui-field ui-field-number" type="text" inputmode="numeric" name="count" value="${backups?.keep ?? 30}" aria-label="Backups kept" /> backups</label>${button({ label: "Save", submit: true })}</form><small>${escapeHtml(kept)}. <a href="${formatAddress({ view: "backups", item: null })}">See them</a></small></span><span></span></div>`,
+  );
 };
 
 const sync: Section = {
@@ -65,6 +81,7 @@ const sync: Section = {
           nixRow("Port", e.port ?? info?.port, "port") +
           nixRow("Firewall", firewall, "openFirewall"),
       ) +
+      backupsStrip(d) +
       nixNote +
       secretsNote(d)
     );

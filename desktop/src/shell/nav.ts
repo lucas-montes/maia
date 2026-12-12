@@ -48,7 +48,7 @@ export const NAV: NavGroup[] = [
       page("bodyMetrics", "Weight", "scale"),
     ],
   },
-  { name: "Library", pages: [page("notes", "Notes", "book-open"), page("urls", "Links", "link-2"), page("tags", "Tags", "tag")] },
+  { name: "Library", pages: [page("notes", "Notes", "book-open"), page("urls", "Links", "link-2"), page("tags", "Tags", "tag"), page("backups", "Backups", "archive")] },
 ];
 
 /** At the bottom, apart from the groups. */

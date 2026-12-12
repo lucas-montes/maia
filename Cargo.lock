@@ -2466,6 +2466,7 @@ dependencies = [
  "clap",
  "csv",
  "encoding_rs",
+ "flate2",
  "hex",
  "inotify",
  "maia-read",

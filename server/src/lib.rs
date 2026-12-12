@@ -18,6 +18,7 @@ pub mod notes_mirror;
 pub mod notifier;
 pub mod openapi;
 pub mod openfoodfacts;
+pub mod phone_backups;
 pub use maia_read::pricing;
 pub mod reading_queue;
 pub mod reads;
@@ -2468,12 +2469,62 @@ mod tests {
         );
 
         // The temporary file must not survive a successful upload.
-        let backup_dir = dir.join("backup");
-        let leftovers: Vec<String> = std::fs::read_dir(&backup_dir)
+        let phone_dir = dir.join("backup").join("phone");
+        let leftovers: Vec<String> = std::fs::read_dir(&phone_dir)
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(leftovers, vec!["fitfat-backup.json.gz".to_string()]);
+        assert_eq!(leftovers.len(), 1);
+        assert!(leftovers[0].ends_with(".json.gz"), "{leftovers:?}");
+
+        // Each upload is kept, and the newest is the one handed back.
+        let keep = |count: i64| {
+            client
+                .put(format!("{base}/backup/keep"))
+                .header("Authorization", "Bearer test-key")
+                .json(&serde_json::json!({ "count": count }))
+                .send()
+        };
+        assert_eq!(keep(0).await.unwrap().status(), 400);
+        let second = br#"{"tasks":[{"id":"a"}]}"#.to_vec();
+        let resp = client
+            .post(format!("{base}/backup"))
+            .header("Authorization", "Bearer test-key")
+            .body(second.clone())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 200);
+        assert_eq!(std::fs::read_dir(&phone_dir).unwrap().count(), 2);
+        let returned = client
+            .get(format!("{base}/backup/latest"))
+            .header("Authorization", "Bearer test-key")
+            .send()
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        assert_eq!(returned.as_ref(), second.as_slice());
+
+        // Keeping one drops the older at once.
+        let resp = keep(1).await.unwrap();
+        assert_eq!(resp.status(), 200);
+        assert_eq!(
+            resp.json::<serde_json::Value>().await.unwrap()["removed"],
+            1
+        );
+        assert_eq!(std::fs::read_dir(&phone_dir).unwrap().count(), 1);
+        let got = client
+            .get(format!("{base}/backup/keep"))
+            .header("Authorization", "Bearer test-key")
+            .send()
+            .await
+            .unwrap()
+            .json::<serde_json::Value>()
+            .await
+            .unwrap();
+        assert_eq!(got["count"], 1);
 
         handle.abort();
         let _ = std::fs::remove_dir_all(&dir);

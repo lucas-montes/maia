@@ -516,6 +516,10 @@ pub fn create_router(state: AppState) -> Router {
                 .layer(DefaultBodyLimit::max(MAX_BACKUP_BYTES)),
         )
         .route("/backup/latest", get(crate::handlers::backup::get_backup))
+        .route(
+            "/backup/keep",
+            get(crate::handlers::backup::get_keep).put(crate::handlers::backup::put_keep),
+        )
         .merge(crate::handlers::mail_accounts::routes())
         .merge(crate::handlers::ai_setup::routes())
         .route("/media/:id", get(crate::handlers::media::get_media))
@@ -672,6 +676,10 @@ where
     {
         let conn = state.db.get().unwrap();
         seed_exercises_if_empty(&conn, &state.config);
+        // The single backup kept before there was a history joins it.
+        if let Err(e) = crate::phone_backups::adopt_legacy(&conn, &state.config.db_path) {
+            tracing::warn!(error = %e, "moving the old phone backup into the history failed");
+        }
         if let Some(notes_dir) = &state.config.notes_dir {
             // Runs before the listener binds: a note pushed while the mirror
             // was never consulted (or a file edited while the service was

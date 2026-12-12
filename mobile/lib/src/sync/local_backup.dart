@@ -21,7 +21,8 @@ import 'sync_refresh.dart';
 
 /// Which tables belong to which backup entity, parents always before their
 /// children. The same map drives export order, import order and the reverse
-/// order used to clear a group before a restore.
+/// order used to clear a group before a restore. The desktop's Backups page
+/// groups tables the same way (`PHONE_GROUPS` in desktop/src/views/backups.ts).
 const _ownership = <String, List<String>>{
   'Tags': ['tags'],
   'Exercises': ['exercises'],

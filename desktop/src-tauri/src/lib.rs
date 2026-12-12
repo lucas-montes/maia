@@ -2347,6 +2347,49 @@ fn open_exercise_video(app: tauri::AppHandle, id: String) -> CommandResult<()> {
     }
 }
 
+/// The phone's backups the server keeps, newest first, and how many it keeps.
+#[tauri::command]
+fn list_backups(state: tauri::State<AppState>) -> CommandResult<serde_json::Value> {
+    read(&state, |conn| {
+        Ok(serde_json::json!({
+            "backups": maia_read::backups::list(conn)?,
+            "keep": maia_read::backups::keep(conn)?,
+        }))
+    })
+}
+
+/// One of the phone's backups, with rows per table.
+#[tauri::command]
+fn get_backup(state: tauri::State<AppState>, id: String) -> CommandResult<serde_json::Value> {
+    read_one(&state, "Backup", |conn| maia_read::backups::one(conn, &id))
+}
+
+/// Shows a backup's file in the file manager.
+#[tauri::command]
+fn reveal_backup(
+    app: tauri::AppHandle,
+    state: tauri::State<AppState>,
+    id: String,
+) -> CommandResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let found = read_one(&state, "Backup", |conn| maia_read::backups::one(conn, &id));
+    let Some(file) = found
+        .data
+        .as_ref()
+        .and_then(|b| b["file"].as_str())
+        .map(PathBuf::from)
+    else {
+        return CommandResult::fail(found.error.unwrap_or_default());
+    };
+    if !file.is_file() {
+        return CommandResult::fail("This backup's file is not in the backup folder");
+    }
+    match app.opener().reveal_item_in_dir(&file) {
+        Ok(()) => CommandResult::ok(()),
+        Err(e) => CommandResult::fail(e),
+    }
+}
+
 /// Reads a whole template with its exercises and sets, for the detail pane.
 #[tauri::command]
 fn get_template(state: tauri::State<AppState>, id: String) -> CommandResult<serde_json::Value> {
@@ -2489,6 +2532,9 @@ pub fn run() {
             get_template,
             exercise_picture,
             open_exercise_video,
+            list_backups,
+            get_backup,
+            reveal_backup,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

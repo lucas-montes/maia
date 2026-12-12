@@ -49,8 +49,16 @@ run against one `maia.db`.
 ### Service and storage
 - Migrations are an append-only `MIGRATIONS` list; each step runs in its own `BEGIN IMMEDIATE`
   transaction with a `VACUUM INTO` snapshot before every version change (10 kept). The server
-  refuses to start on a database newer than itself. `POST /backup` (256 MB, atomic write) and
-  `GET /backup/latest`.
+  refuses to start on a database newer than itself.
+- **Phone backups** (`src/phone_backups.rs`): the phone sends a whole gzipped JSON archive by
+  hand (Sync › Backups › Back up to server, `POST /backup`, 256 MB). Each one is kept as
+  `<dataDir>/backup/phone/<uuid v7>.json.gz` (atomic write) with a `phone_backups` row: time,
+  bytes, rows per table (`tables`, JSON), preference count, or `error` when it could not be read
+  (still kept: the phone restores it). The newest `phone_backup_keep` (`app_settings`, default 30,
+  1–365, `GET`/`PUT /backup/keep`, Settings › Sync) are kept; older rows go with their files.
+  `GET /backup/latest` serves the newest; the phone restores only that one. At start the
+  single `backup/fitfat-backup.json.gz` kept before v34 is moved into the history. Other files in
+  `backup/` (hand-made `.db` copies) are left alone.
 - **Configuration**: one direction, no merging. `services.maia` renders
   `/etc/maia/config.json`; `maia_read::config::{File, Secrets}` parse it and the hand-edited
   secrets file it names (`secrets_file`) with serde, every key defaulted and unknown keys an

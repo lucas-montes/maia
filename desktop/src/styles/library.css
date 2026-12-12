@@ -1,4 +1,4 @@
-/* Notes, Links and Tags: tag dots and chips, a link's read mark, and a note's page. */
+/* Notes, Links, Tags and Backups: tag dots and chips, a link's read mark, a note's page, a backup's page. */
 
 @layer components {
   .lib-dot {
@@ -255,5 +255,50 @@
     margin: 1rem 0;
     border: 0;
     border-top: 1px solid var(--p-hairline);
+  }
+
+  /* ---- One backup ---- */
+
+  .backup-page {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+  }
+
+  .backup-facts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0.75rem 3rem;
+  }
+  .backup-facts > div {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+  }
+  .backup-facts small {
+    color: var(--p-muted);
+    font-size: 0.75rem;
+  }
+  .backup-facts b {
+    font-size: 1.25rem;
+    line-height: 1.75rem;
+    font-weight: 600;
+  }
+  .backup-tables {
+    max-width: 32rem;
+  }
+  .backup-group td {
+    font-weight: 600;
+  }
+  .backup-table {
+    padding-left: 1.5rem;
+  }
+  .backup-file {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    overflow-wrap: anywhere;
   }
 }

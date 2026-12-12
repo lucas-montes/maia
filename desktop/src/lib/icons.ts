@@ -1,5 +1,6 @@
 import {
   Activity,
+  Archive,
   ArrowLeftRight,
   ArrowUpRight,
   BadgeCheck,
@@ -66,6 +67,7 @@ const registry: Partial<Icons> = {
   Banknote,
   Beaker,
   BookOpen,
+  Archive,
   Calendar,
   CalendarDays,
   Check,

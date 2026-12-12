@@ -10,6 +10,7 @@
 //! find the database, the port and the API key.
 
 pub mod ai_setup;
+pub mod backups;
 pub mod config;
 pub mod dashboard;
 pub mod energy;

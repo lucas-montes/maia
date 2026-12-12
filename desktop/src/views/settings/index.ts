@@ -5,7 +5,9 @@ import { appearanceAtom, chosenPalette } from "../../lib/appearance";
 import { el, escapeHtml } from "../../lib/dom";
 import { confirmDialog } from "../../lib/overlay";
 import { pairingCode, pairingPayload, pairingProblem, serverUrl } from "../../lib/pairing";
+import { toast } from "../../lib/overlay";
 import { syncAtom } from "../../lib/stores";
+import { loadBackupsInfo, setBackupsKept, type BackupsInfo } from "../backups";
 import { emptyList, errorText, problem } from "../../ui/parts";
 import { mountAppearance } from "./appearance";
 import { loadMailAccounts, signIn, unwrap } from "./mailAccounts";
@@ -73,7 +75,8 @@ export function mount(root: HTMLElement, item: string | null): () => void {
   let drawn = "";
   let listed = "";
 
-  const data = (): Data | null => settings && { settings, sync: syncAtom.get().info, mail: accounts, health, ai };
+  let backups: BackupsInfo | null = null;
+  const data = (): Data | null => settings && { settings, sync: syncAtom.get().info, mail: accounts, health, ai, backups };
   const say = (failure: string): void => {
     slot("problem").innerHTML = problem(failure);
   };
@@ -147,6 +150,15 @@ export function mount(root: HTMLElement, item: string | null): () => void {
     draw();
   };
 
+  const loadBackups = async (): Promise<void> => {
+    try {
+      backups = await loadBackupsInfo();
+    } catch {
+      backups = null;
+    }
+    draw();
+  };
+
   const check = async (): Promise<void> => {
     try {
       const info = await api.syncInfo();
@@ -205,6 +217,22 @@ export function mount(root: HTMLElement, item: string | null): () => void {
       if (!closed) say(errorText(e));
     });
   });
+  body.addEventListener("submit", (event) => {
+    const form = event.target as HTMLFormElement;
+    if (!form.matches("[data-backup-keep]")) return;
+    event.preventDefault();
+    const count = Number.parseInt(new FormData(form).get("count") as string, 10);
+    if (!(count >= 1 && count <= 365)) return say("Keep 1 to 365 backups");
+    setBackupsKept(count)
+      .then(async ({ removed }) => {
+        toast(`Keeping ${count} backups${removed ? `; ${removed} older deleted` : ""}`, "ok");
+        say("");
+        await loadBackups();
+      })
+      .catch((e) => {
+        if (!closed) say(`Could not save: ${errorText(e)}`);
+      });
+  });
   slot("list").addEventListener("click", () => {
     fromList = true;
     // Forgotten when a question keeps this section open.
@@ -234,7 +262,10 @@ export function mount(root: HTMLElement, item: string | null): () => void {
   const onFocus = (): void => void (section === mail && loadMail());
   window.addEventListener("focus", onFocus);
   const timer = section === sync ? window.setInterval(() => void check(), CHECK_MS) : 0;
-  if (section === sync) void check();
+  if (section === sync) {
+    void check();
+    void loadBackups();
+  }
   const unsubs = [syncAtom.listen(() => draw()), appearanceAtom.listen(() => draw())];
   return () => {
     closed = true;

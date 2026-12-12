@@ -43,7 +43,8 @@ export type ViewId =
   | "transactions"
   | "statements"
   | "fxRates"
-  | "simulations";
+  | "simulations"
+  | "backups";
 
 export const routeAtom = atom<ViewId>("dashboard");
 
