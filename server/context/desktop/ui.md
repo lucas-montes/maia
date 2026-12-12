@@ -62,7 +62,7 @@ Every page follows these rules; the parts that implement them are in `src/ui/`.
 
 | Page | What it is | Code |
 |---|---|---|
-| Overview | The day as a timeline on the left (overdue and untimed above it); beside it what waits (receipts, statements), food (today's kcal and macros against the 7-day average, 14 days of bars), training (volume and calories burned, 12 weeks), spending (latest month with spending, by day, against the month before) | `views/dashboard.ts`, `maia-read` `overview.rs` |
+| Overview | The day as a timeline on the left (overdue and untimed above it); beside it sync, what waits (receipts, statements), then Your days: the range control and one lanes chart over it (energy: eaten, its trend, TDEE by formula and seen; macros; weight; training; spending), lanes can be hidden, a readout for the day pointed at, and where TDEE comes from (`context/energy.md`) | `views/dashboard.ts`, `lib/energy.ts`, `laneChart` in `ui/chart.ts`, `maia-read` `overview.rs` (overdue) and `energy.rs` |
 | Settings | Sections in a left column, the open one beside: Sync (pairing code, each phone's last sync), Appearance, Mail accounts, Models & pipelines (tabs: each task's routes, field trust, models with their health and figures, the error log; saved to the server at once, `receipts/reading.md`), Money imports, Storage. Nix values read-only | `views/settings/`, `models.ts` and `lib/aiSetup.ts` for models |
 | Receipts, Statements | Queues (above). Receipts: shop, date, lines, total, payment and details as blocks; a line opened in place; open lines settled one by one; the final JSON compared with each model's reading and fixed by hand. Statements: one row per dropped file, file page grouped by account | `views/receipts/`, `views/statements/` |
 | Calendar | Month grid, week and day; the nearest timed task beside it. A task (event) is an item page that returns to its day; one-off events are created, edited and deleted here, repeating ones only on the phone. Recurrence is expanded on the page (`lib/recurrence.ts`) | `views/calendar.ts`, `views/taskPage.ts` |
@@ -90,6 +90,9 @@ Managed on the phone only: templates, goals, repeating tasks, meals, weigh-ins. 
   `window.__TAURI_INTERNALS__.invoke`, and read results back from
   `chromium --headless --dump-dom`; check no overflow at 1440 px, beside a 380 px stand-in
   drawer, and at 800 px.
+- `--virtual-time-budget` runs no animation frames, so Chart.js never handles a synthetic
+  pointer event there: check hover (such as the Overview readout) in a live headless
+  chromium (`--remote-debugging-port`) with `Input.dispatchMouseEvent` from Node.
 
 ## Not built
 

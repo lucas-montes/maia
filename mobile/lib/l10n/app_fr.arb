@@ -1894,6 +1894,7 @@
   "syncEntityTransactions": "Transactions",
   "syncEntityReceipts": "Tickets",
   "syncEntitySettings": "Réglages",
+  "syncEntityProfile": "Profil",
   "syncBackupFormatHint": "JSON → .json.gz (compressé, filtré par la sélection)",
   "syncBackupGroupsSelected": "{selected}/{total} groupes — s'applique à l'export et à l'import",
   "syncExport": "Exporter",

@@ -12,6 +12,7 @@ import '../network/api_client.dart';
 import '../budget/providers/receipts.dart';
 import '../budget/providers/services.dart';
 import '../settings/providers/settings.dart';
+import 'profile_push.dart';
 import 'sync_service.dart';
 
 /// Result of pushing one entity type to the server (push-only sync).
@@ -343,6 +344,31 @@ final class DataPushService {
     });
   }
 
+  /// Pushes the body profile (age, sex, body fat, activity level) so the
+  /// server works out BMR and TDEE from the phone's values. One object, not
+  /// rows: the server keeps the latest.
+  Future<PushResult> pushProfile(
+    WidgetRef ref,
+    String baseUrl,
+    String apiKey,
+    String endpoint,
+  ) async {
+    final prefs = ref.read(sharedPreferencesProvider);
+    final settings = ref.read(settingsProvider);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final setAt = prefs.getInt(SettingsNotifier.ageSetAtKey);
+    // An age typed before its date was kept starts its clock now, and keeps it.
+    if (settings.age != null && setAt == null) {
+      await prefs.setInt(SettingsNotifier.ageSetAtKey, now);
+    }
+    return _pushObject(
+      baseUrl,
+      apiKey,
+      endpoint,
+      profilePayload(settings, ageSetAt: setAt, now: now),
+    );
+  }
+
   /// Pushes the shared tag vocabulary so the server has real tag names
   /// (task/note/goal link pushes alone would name tags by id).
   Future<PushResult> pushTags(
@@ -480,6 +506,8 @@ Future<PushResult> pushDataType(WidgetRef ref, String type) async {
         count: 0,
         error: '$type comes from the server; the phone does not push it',
       );
+    case 'profile':
+      return service.pushProfile(ref, base, key, '/profile');
     case 'tags':
       return service.pushTags(ref, base, key, '/tags');
     case 'stores':

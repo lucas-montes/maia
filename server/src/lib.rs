@@ -2071,6 +2071,71 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_phone_profile_is_one_row_replaced_by_each_push() {
+        let pool = crate::db::init_memory().unwrap();
+        let (port, handle) = crate::server::start_test_server_with_db(pool.clone()).await;
+        let client = reqwest::Client::new();
+        let url = format!("http://127.0.0.1:{port}/profile");
+        let push = |body: serde_json::Value| {
+            client
+                .post(&url)
+                .header("Authorization", "Bearer test-key")
+                .json(&body)
+                .send()
+        };
+        let pulled = || async {
+            client
+                .get(&url)
+                .header("Authorization", "Bearer test-key")
+                .send()
+                .await
+                .unwrap()
+                .json::<serde_json::Value>()
+                .await
+                .unwrap()
+        };
+
+        assert!(pulled().await["profile"].is_null());
+        let resp = push(serde_json::json!({"profile": {
+            "age": 34, "ageSetAt": 1000, "sex": "male", "bodyFatPercent": null,
+            "trackBodyFat": false, "activityLevel": "light"
+        }}))
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), 200);
+        let resp = push(serde_json::json!({"profile": {
+            "age": 35, "ageSetAt": 2000, "sex": "male", "bodyFatPercent": 18.5,
+            "trackBodyFat": true, "activityLevel": "moderate"
+        }}))
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), 200);
+        let body = pulled().await;
+        assert_eq!(body["profile"]["age"], 35);
+        assert_eq!(body["profile"]["activityLevel"], "moderate");
+        assert_eq!(body["profile"]["trackBodyFat"], true);
+        let rows: i64 = pool
+            .get()
+            .unwrap()
+            .query_row("SELECT count(*) FROM profile", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 1);
+
+        // A value the phone does not have is refused, and nothing changes.
+        for bad in [
+            serde_json::json!({"age": 34, "activityLevel": "athlete"}),
+            serde_json::json!({"age": 0}),
+            serde_json::json!({"sex": "other"}),
+            serde_json::json!({"bodyFatPercent": 90.0}),
+        ] {
+            let resp = push(serde_json::json!({ "profile": bad })).await.unwrap();
+            assert_eq!(resp.status(), 400, "{bad}");
+        }
+        assert_eq!(pulled().await["profile"]["age"], 35);
+        handle.abort();
+    }
+
+    #[tokio::test]
     async fn a_finished_phone_sync_is_noted() {
         let pool = crate::db::init_memory().unwrap();
         let (port, handle) = crate::server::start_test_server_with_db(pool.clone()).await;

@@ -12,6 +12,7 @@
 pub mod ai_setup;
 pub mod config;
 pub mod dashboard;
+pub mod energy;
 pub mod exercises;
 pub mod finance;
 pub mod food;

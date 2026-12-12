@@ -243,6 +243,10 @@ pub fn create_router(state: AppState) -> Router {
                 .post(crate::handlers::push::push_body_metrics),
         )
         .route(
+            "/profile",
+            get(crate::handlers::read::pull_profile).post(crate::handlers::push::push_profile),
+        )
+        .route(
             "/transactions",
             get(crate::handlers::pull::pull_transactions)
                 .post(crate::handlers::push::push_transactions),

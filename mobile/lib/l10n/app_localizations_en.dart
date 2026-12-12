@@ -3394,6 +3394,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get syncEntitySettings => 'Settings';
 
   @override
+  String get syncEntityProfile => 'Profile';
+
+  @override
   String get syncBackupFormatHint =>
       'JSON → .json.gz (compressed, filtered by selection)';
 

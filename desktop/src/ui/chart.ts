@@ -298,3 +298,161 @@ export function stackedBars(canvas: HTMLCanvasElement, c: Stacked): DrawnChart {
     plugins: [usualLine(c.usual ?? null)],
   });
 }
+
+export interface LaneSeries {
+  name: string;
+  /** Bars, a line, or dots without a line (such as weigh-ins). */
+  kind: "bar" | "line" | "dots";
+  /** Null leaves a gap. */
+  values: (number | null)[];
+  color: () => string;
+  dashed?: boolean;
+}
+
+export interface Lane {
+  name: string;
+  /** Its share of the height. */
+  weight: number;
+  format: (value: number) => string;
+  series: LaneSeries[];
+  /** Bars on top of each other, such as shares of a whole. */
+  stacked?: boolean;
+  /** Starts the axis near the lowest value, where the change is what matters. */
+  fromLowest?: boolean;
+  max?: number;
+}
+
+export interface Lanes {
+  labels: string[];
+  /** Top first. They share the time axis and one line for the day pointed at. */
+  lanes: Lane[];
+  /** The point under the pointer, or null once it leaves. */
+  onPoint: (index: number | null) => void;
+}
+
+/** Lanes on one time axis: each kind of value on its own scale, so a kcal, a
+ *  kg and a euro are never read against each other, and one line across them
+ *  all for the day pointed at. The page says that day's values. */
+export function laneChart(canvas: HTMLCanvasElement, c: Lanes): DrawnChart {
+  let pointed: number | null = null;
+  const dayLine: Plugin = {
+    id: "dayLine",
+    afterDatasetsDraw(chart) {
+      if (pointed === null) return;
+      const x = chart.scales.x.getPixelForValue(pointed);
+      const { top, bottom } = chart.chartArea;
+      chart.ctx.save();
+      chart.ctx.strokeStyle = chartMuted();
+      chart.ctx.lineWidth = 1;
+      chart.ctx.beginPath();
+      chart.ctx.moveTo(Math.round(x) + 0.5, top);
+      chart.ctx.lineTo(Math.round(x) + 0.5, bottom);
+      chart.ctx.stroke();
+      chart.ctx.restore();
+    },
+  };
+  // Chart.js stacks the axes of one stack from the bottom up.
+  const order = [...c.lanes].reverse();
+  const datasets = order.flatMap((lane, i) =>
+    lane.series.map((s) =>
+      s.kind === "bar"
+        ? { type: "bar" as const, label: s.name, data: s.values, yAxisID: `y${i}`, backgroundColor: s.color, stack: `lane${i}`, grouped: false, categoryPercentage: 1, barPercentage: 0.8, order: 1 }
+        : {
+            type: "line" as const,
+            label: s.name,
+            data: s.values,
+            yAxisID: `y${i}`,
+            borderColor: s.color,
+            backgroundColor: s.color,
+            borderWidth: s.dashed ? 1.5 : 2.5,
+            borderDash: s.dashed ? [6, 5] : [],
+            showLine: s.kind === "line",
+            pointRadius: s.kind === "dots" ? 2.5 : 0,
+            pointHoverRadius: s.kind === "dots" ? 3.5 : 0,
+            order: 0,
+          },
+    ),
+  );
+  const scales = Object.fromEntries(
+    order.map((lane, i) => [
+      `y${i}`,
+      {
+        type: "linear" as const,
+        position: "left" as const,
+        stack: "lanes",
+        stackWeight: lane.weight,
+        offset: true,
+        stacked: lane.stacked ?? false,
+        beginAtZero: !lane.fromLowest,
+        // Headroom for the lane's name in its corner.
+        grace: "22%",
+        ...(lane.max === undefined
+          ? {}
+          : {
+              max: lane.max * 1.25,
+              afterBuildTicks: (axis: { ticks: { value: number }[] }) => {
+                axis.ticks = axis.ticks.filter((t) => t.value <= lane.max!);
+              },
+            }),
+        border: { display: false },
+        grid: axisColors.grid,
+        ticks: { ...axisColors.ticks, maxTicksLimit: 3, callback: (value: string | number) => lane.format(Number(value)) },
+        afterFit: (axis: { width: number }) => {
+          // Every lane's axis as wide, so the bars line up down the chart.
+          axis.width = 56;
+        },
+      },
+    ]),
+  );
+  // Each lane's name in its top left corner: a turned axis title does not fit a short lane.
+  const laneNames: Plugin = {
+    id: "laneNames",
+    afterDraw(chart) {
+      const ctx = chart.ctx;
+      ctx.save();
+      ctx.fillStyle = chartMuted();
+      ctx.font = `12px ${Chart.defaults.font.family}`;
+      ctx.textBaseline = "top";
+      order.forEach((lane, i) => {
+        const axis = chart.scales[`y${i}`];
+        if (axis) ctx.fillText(lane.name, chart.chartArea.left + 4, axis.top + 2);
+      });
+      ctx.restore();
+    },
+  };
+  const chart = new Chart(canvas, {
+    type: "bar",
+    data: { labels: c.labels, datasets: datasets as never },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      interaction: { mode: "index", intersect: false, axis: "x" },
+      plugins: { legend: { display: false }, tooltip: { enabled: false } },
+      onHover: (_event, elements) => {
+        const index = elements[0]?.index ?? null;
+        if (index === pointed) return;
+        pointed = index;
+        c.onPoint(index);
+        chart.draw();
+      },
+      scales: {
+        x: { ...axisColors, grid: { display: false }, border: { display: false }, ticks: { ...axisColors.ticks, maxRotation: 0, autoSkipPadding: 16 } },
+        ...scales,
+      } as never,
+    },
+    plugins: [dayLine, laneNames],
+  });
+  const leave = (): void => {
+    pointed = null;
+    c.onPoint(null);
+    chart.draw();
+  };
+  canvas.addEventListener("mouseleave", leave);
+  return {
+    destroy: () => {
+      canvas.removeEventListener("mouseleave", leave);
+      chart.destroy();
+    },
+  };
+}

@@ -10,11 +10,14 @@
 | **Product** | What a shop sells, as its receipts print it, food or not (`products`, per store). Optionally linked to an ingredient; open while it has no category, or is food or drink without an ingredient. See `receipts/products.md` |
 | **Sighting** | One receipt line seen as a product (`product_sightings`), with its price that day |
 | **Fact (product)** | One value given to a product field, with where it came from: receipt, manual, openfoodfacts or ai (`product_facts`) |
-| **BMR/TDEE** | Basal Metabolic Rate / Total Daily Energy Expenditure — calorie calculators |
+| **BMR/TDEE** | Basal Metabolic Rate / Total Daily Energy Expenditure. The server works both out from the phone's profile exactly as the phone does: TDEE = BMR × the activity factor. See `energy.md` |
+| **PAL (activity factor)** | The phone's `ActivityLevel` multiplier (1.2 to 1.9, unset = 1.55) turning BMR into TDEE; it already covers exercise, so workout burn is never added on top |
+| **Observed TDEE** | TDEE seen in the data: 28 days of intake less the weight trend's change at 7,700 kcal a kg. "TDEE seen" on the Overview |
+| **Profile** | The phone's body settings (age with the date it was set, sex, body fat, activity level), pushed to `POST /profile` and kept in `profile` (v31) |
 | **Knowledge Base** | System for storing notes, bookmarks, and links with similarity search (not yet implemented) |
 | **Native Messaging Host** | Chrome extension companion binary that receives browser events and saves them locally |
 | **Saved URL** | A link captured from the Chrome tool or added manually, stored as a DB-only record with title, URL, source, tags, and is_new flag. No snapshot files or note/goal linking — opened externally via `tauri-plugin-opener`. |
-| **Sync Server** | The root `maia` crate (Axum+rusqlite+tokio) implementing FitFat OpenAPI on deterministic `0.0.0.0:3030`; runs as the `maia` NixOS service as its own process. The desktop app is a client of it. Schema versioned by `PRAGMA user_version` (v29), history in `MIGRATIONS` in `src/db.rs` |
+| **Sync Server** | The root `maia` crate (Axum+rusqlite+tokio) implementing FitFat OpenAPI on deterministic `0.0.0.0:3030`; runs as the `maia` NixOS service as its own process. The desktop app is a client of it. Schema versioned by `PRAGMA user_version` (v31), history in `MIGRATIONS` in `src/db.rs` |
 | **SyncAck** | Push response `{server_time}` (OpenAPI `SyncAck`); client ignores body, `204` also accepted |
 | **server_time** | Epoch-ms cursor returned by every Pull (`server_time`); persisted as next `since` per resource |
 | **since cursor** | Epoch-ms query param `?since=<ms>`; server returns only rows where `updated_at > since` and `deleted_at > since` for `deleted[]` |

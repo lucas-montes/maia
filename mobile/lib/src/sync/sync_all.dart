@@ -29,6 +29,7 @@ const syncOrder = [
   'Foods',
   'Meals',
   'Body',
+  'Profile',
   'Budget',
   'Transactions',
   'Receipts',
@@ -40,8 +41,9 @@ const syncOrder = [
 const syncPullOnly = {'Budget', 'Transactions'};
 
 /// Entities the phone only pushes. A receipt is sent, parsed by the server and
-/// forgotten here; pulling would only bring the forgotten back.
-const syncPushOnly = {'Receipts'};
+/// forgotten here; pulling would only bring the forgotten back. The profile is
+/// the phone's own settings: the server only reads it to work out TDEE.
+const syncPushOnly = {'Receipts', 'Profile'};
 
 /// The pull half of a full sync skips the exercise library. Workouts and
 /// templates bring only the exercises they reference (see
@@ -61,6 +63,7 @@ String syncEntityType(String entity) => switch (entity) {
   'Templates' => 'templates',
   'Meals' => 'meals',
   'Body' => 'bodyMetrics',
+  'Profile' => 'profile',
   'Budget' => 'budgetAccounts',
   'Transactions' => 'transactions',
   'Receipts' => 'receiptPictures',

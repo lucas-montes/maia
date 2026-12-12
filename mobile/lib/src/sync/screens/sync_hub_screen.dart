@@ -114,6 +114,7 @@ final class _SyncHubScreenState extends ConsumerState<SyncHubScreen> {
     ('Stores', Icons.storefront_outlined),
     ('Budget', Icons.account_balance_wallet_outlined),
     ('Receipts', Icons.receipt_long_outlined),
+    ('Profile', Icons.person_outline),
     ('Tags', Icons.sell_outlined),
     ('Exercises', Icons.directions_run),
   ];
@@ -605,6 +606,8 @@ final class _SyncHubScreenState extends ConsumerState<SyncHubScreen> {
       'Budget': await count(dbInst.accounts),
       'Transactions': await count(dbInst.transactions),
       'Receipts': await count(dbInst.receipts),
+      // One profile, from the settings rather than a table.
+      'Profile': 1,
       'Stores': await count(dbInst.stores),
       'Ingredients': ingredients.length,
       'Foods': await count(dbInst.foods),

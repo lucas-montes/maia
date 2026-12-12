@@ -2,7 +2,7 @@ use utoipa::OpenApi;
 
 #[derive(OpenApi)]
 #[openapi(
-    info(title = "Maia Sync Server", version = "1.0.0", description = "FitFat offline-first sync — single maia.db v30, UUID v7, Bearer auth, since cursors, deleted[] tombstones"),
+    info(title = "Maia Sync Server", version = "1.0.0", description = "FitFat offline-first sync — single maia.db v31, UUID v7, Bearer auth, since cursors, deleted[] tombstones"),
     paths(),
     components(schemas()),
     security(

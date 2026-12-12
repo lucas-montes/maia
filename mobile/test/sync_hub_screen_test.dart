@@ -71,12 +71,15 @@ void main() {
     expect(find.text('Workouts · 0'), findsOneWidget);
     expect(find.text('Receipts · 0'), findsNothing);
 
-    await tester.ensureVisible(find.text('Show all 15'));
+    await tester.ensureVisible(find.text('Show all 16'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Show all 15'));
+    await tester.tap(find.text('Show all 16'));
     await tester.pumpAndSettle();
     expect(find.text('Show less', skipOffstage: false), findsOneWidget);
     expect(find.text('Receipts · 0', skipOffstage: false), findsOneWidget);
+    expect(find.text('Profile · 1', skipOffstage: false), findsOneWidget);
+    expect(find.byTooltip('Push Profile', skipOffstage: false), findsOneWidget);
+    expect(find.byTooltip('Pull Profile', skipOffstage: false), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

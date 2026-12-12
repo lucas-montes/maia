@@ -34,6 +34,7 @@ String syncEntityLabel(AppLocalizations l10n, String entity) =>
       'Foods' => l10n.syncEntityFoods,
       'Meals' => l10n.syncEntityMeals,
       'Body' => l10n.syncEntityBody,
+      'Profile' => l10n.syncEntityProfile,
       'Budget' => l10n.syncEntityBudget,
       'Transactions' => l10n.syncEntityTransactions,
       'Receipts' => l10n.syncEntityReceipts,

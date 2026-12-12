@@ -11,7 +11,7 @@ use maia_read::notes::{self, Note};
 use maia_read::receipts::{self, Receipt};
 use maia_read::Config as SyncConfig;
 use maia_read::{
-    dashboard, exercises, finance, food, nutrition, overview, tasks, training, urls, workouts,
+    dashboard, energy, exercises, finance, food, nutrition, overview, tasks, training, urls, workouts,
 };
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -798,6 +798,22 @@ fn get_overview(state: tauri::State<AppState>) -> CommandResult<overview::Overvi
     read(&state, |conn| {
         overview::overview(conn, &chrono::Local::now())
     })
+}
+
+/// Every day from `from` (`YYYY-MM-DD`; none: the first day with data) to `to`,
+/// both included: food, weight, BMR and TDEE, workouts and spending.
+#[tauri::command]
+fn get_timeline(
+    state: tauri::State<AppState>,
+    from: Option<String>,
+    to: String,
+) -> CommandResult<energy::Timeline> {
+    let parse = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d");
+    let (from, to) = match (from.as_deref().map(parse).transpose(), parse(&to)) {
+        (Ok(from), Ok(to)) => (from, to),
+        _ => return CommandResult::fail("dates must be YYYY-MM-DD"),
+    };
+    read(&state, |conn| energy::timeline(conn, from, to, &chrono::Local::now()))
 }
 
 // ---- URL commands ----
@@ -2407,6 +2423,7 @@ pub fn run() {
             get_goal,
             get_counts,
             get_overview,
+            get_timeline,
             list_urls,
             create_url,
             delete_url,

@@ -63,6 +63,8 @@ Table names match `context/database/schema.md` exactly.
 - **Receipt/ingredient picture binaries** — local files under the app documents
   directory. Metadata rows sync; bytes need a separate blob decision (OQ-2).
 - **Settings/preferences** — device-local by nature (units, theme, locale).
+  The one exception is the body profile (age, sex, body fat, activity level),
+  pushed to `/profile` (§11.6) so the server works out the phone's TDEE.
   A future "preferences sync" would be its own contract version.
 - **Derived caches** — anything computed at read time (dashboard aggregates).
 
@@ -550,13 +552,15 @@ The hub (Settings → Sync) exposes a per-entity push/pull pair plus **Push all*
 and **Pull all**, which run the entities in dependency order:
 
 ```
-Tags → Exercises → Tasks → Notes → Goals → Workouts → Templates
-     → Meals → Body → Budget → Receipts → Stores → Foods
+Tags → Exercises → Tasks → Notes → Goals → Workouts → Templates → Stores
+     → Ingredients → Foods → Meals → Body → Profile → Budget → Transactions → Receipts
 ```
 
 Tags go first so link rows can name them; exercises go before workouts and
 templates because those reference exercise ids (the server enforces the
-foreign key on push); stores precede foods for the same reason. Push all stops
+foreign key on push); stores precede ingredients, ingredients foods, and foods
+meals for the same reason. Budget and transactions are pull-only; receipts and
+the profile are push-only. Push all stops
 at the first failure (later entities may depend on it); Pull all keeps going
 and reports the failed entity names.
 
@@ -571,11 +575,31 @@ and reports the failed entity names.
 | templates | `POST /templates` | `GET /templates` |
 | meals | `POST /meals` | `GET /meals` |
 | body metrics | `POST /body-metrics` | `GET /body-metrics` |
+| profile | `POST /profile` | — (the server keeps it; `GET /profile` reads it back) |
 | budget accounts | `POST /budget-accounts` | `GET /budget-accounts` |
 | transactions | `POST /transactions` | `GET /transactions` |
 | receipts | `POST /receipt-pictures` (multipart or JSON) | `GET /receipt-pictures` |
 | stores | `POST /stores` | `GET /stores` |
 | foods | `POST /foods` | `GET /foods` (full) |
+
+**Profile (2026-12-12).** The phone's body settings, so the server works out
+BMR and TDEE the way the phone does (server `context/energy.md`). One object,
+not rows; the server keeps the latest and answers 400 to a value the phone
+does not have:
+
+```json
+// POST /profile
+{ "profile": { "age": 34, "ageSetAt": 1765400000000, "sex": "male",
+               "bodyFatPercent": null, "trackBodyFat": false,
+               "activityLevel": "light" } }
+```
+
+- `sex` is `male`/`female`; `activityLevel` an `ActivityLevel` name
+  (`sedentary`, `light`, `moderate`, `active`, `veryActive`); unset is null.
+- `ageSetAt` is when the age was entered (`settings_age_set_at`); an age from
+  before that was recorded starts its date at its first push. The server adds
+  the years since.
+- Weight and height are not here: they travel with body metrics.
 
 Every route uses `Authorization: Bearer <apiKey>`; every response carries
 `server_time` (epoch ms). The cursor is only a “last sync” label in the hub —

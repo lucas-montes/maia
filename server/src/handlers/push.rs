@@ -1899,3 +1899,73 @@ pub async fn match_receipt_item(
     })
     .into_response()
 }
+
+/// The phone's body profile: the self-reported half of what it works out BMR
+/// and TDEE from (weight and height come from `body_metrics`). One row,
+/// replaced whole by every push; a field the phone has not set is null.
+#[derive(Deserialize)]
+pub struct ProfilePush {
+    pub profile: ProfileFields,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileFields {
+    pub age: Option<i64>,
+    /// When the age was entered, so it can grow older with the user.
+    pub age_set_at: Option<i64>,
+    /// `male` or `female`, the phone's `Gender`.
+    pub sex: Option<String>,
+    pub body_fat_percent: Option<f64>,
+    #[serde(default)]
+    pub track_body_fat: bool,
+    /// The phone's `ActivityLevel` name: `sedentary`, `light`, `moderate`,
+    /// `active` or `veryActive`.
+    pub activity_level: Option<String>,
+}
+
+const SEXES: [&str; 2] = ["male", "female"];
+const ACTIVITY_LEVELS: [&str; 5] = ["sedentary", "light", "moderate", "active", "veryActive"];
+
+/// What is wrong with a pushed profile, if anything.
+fn profile_problem(p: &ProfileFields) -> Option<String> {
+    if let Some(age) = p.age.filter(|a| !(1..=120).contains(a)) {
+        return Some(format!("age {age} is not between 1 and 120"));
+    }
+    if let Some(sex) = p.sex.as_deref().filter(|s| !SEXES.contains(s)) {
+        return Some(format!("sex {sex:?} is not male or female"));
+    }
+    if let Some(level) = p
+        .activity_level
+        .as_deref()
+        .filter(|l| !ACTIVITY_LEVELS.contains(l))
+    {
+        return Some(format!("activity level {level:?} is not one the phone has"));
+    }
+    if let Some(fat) = p.body_fat_percent.filter(|f| !(1.0..=70.0).contains(f)) {
+        return Some(format!("body fat {fat}% is not between 1 and 70"));
+    }
+    None
+}
+
+pub async fn push_profile(
+    State(state): State<AppState>,
+    Json(payload): Json<ProfilePush>,
+) -> axum::response::Response {
+    let p = payload.profile;
+    if let Some(problem) = profile_problem(&p) {
+        return error_response(StatusCode::BAD_REQUEST, problem).into_response();
+    }
+    let server_time = db::server_time_ms();
+    let conn = state.db.get().unwrap();
+    conn.execute(
+        "INSERT INTO profile (id, age, age_set_at, sex, body_fat_percent, track_body_fat, activity_level, updated_at) \
+         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+         ON CONFLICT(id) DO UPDATE SET age=excluded.age, age_set_at=excluded.age_set_at, sex=excluded.sex, \
+           body_fat_percent=excluded.body_fat_percent, track_body_fat=excluded.track_body_fat, \
+           activity_level=excluded.activity_level, updated_at=excluded.updated_at",
+        rusqlite::params![p.age, p.age_set_at, p.sex, p.body_fat_percent, p.track_body_fat, p.activity_level, server_time],
+    )
+    .unwrap();
+    Json(SyncAck { server_time }).into_response()
+}

@@ -389,3 +389,41 @@ pub async fn pull_body_metrics(
         deleted,
     })
 }
+
+#[derive(Serialize)]
+pub struct PullProfileResponse {
+    pub server_time: i64,
+    /// Null until the phone has pushed one.
+    pub profile: Option<crate::handlers::push::ProfileFields>,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: Option<i64>,
+}
+
+/// The body profile the phone last pushed.
+pub async fn pull_profile(State(state): State<AppState>) -> impl IntoResponse {
+    let conn = state.db.get().unwrap();
+    let row = conn
+        .query_row(
+            "SELECT age, age_set_at, sex, body_fat_percent, track_body_fat, activity_level, updated_at FROM profile WHERE id = 1",
+            [],
+            |r| {
+                Ok((
+                    crate::handlers::push::ProfileFields {
+                        age: r.get(0)?,
+                        age_set_at: r.get(1)?,
+                        sex: r.get(2)?,
+                        body_fat_percent: r.get(3)?,
+                        track_body_fat: r.get(4)?,
+                        activity_level: r.get(5)?,
+                    },
+                    r.get::<_, i64>(6)?,
+                ))
+            },
+        )
+        .ok();
+    Json(PullProfileResponse {
+        server_time: db::server_time_ms(),
+        updated_at: row.as_ref().map(|(_, at)| *at),
+        profile: row.map(|(p, _)| p),
+    })
+}

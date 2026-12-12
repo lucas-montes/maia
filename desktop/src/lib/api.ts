@@ -775,25 +775,47 @@ export interface Nutrients {
 
 /** `maia_read::overview`: days are local, as `YYYY-MM-DD`. */
 export interface Overview {
-  food: {
-    /** The last 14 full days, oldest first; a null total is a day nobody logged. */
-    days: { day: string; total: Nutrients | null }[];
-    today: Nutrients | null;
-    /** A day's average over the logged ones of the last 7. */
-    average: Nutrients | null;
-    averageDays: number;
-  };
-  /** The last 12 weeks, oldest first, this one included. */
-  training: { week: string; workouts: number; volumeKg: number; kcal: number; notEstimated: number }[];
-  spending: {
-    /** The 1st of the latest month with spending, which may not be this one. */
-    month: string;
-    /** Added up day by day: that month, to today at most, and the one before. */
-    current: number[];
-    previous: number[];
-    categories: { category: string; total: number }[];
-  };
   overdue: { id: string; title: string; day: string }[];
+}
+
+/** `maia_read::energy`: every day of a range, days local as `YYYY-MM-DD`. */
+export interface Timeline {
+  /** Both included. */
+  from: string;
+  to: string;
+  today: string;
+  basis: EnergyBasis;
+  days: TimelineDay[];
+}
+
+/** What BMR and TDEE are worked out from: the phone's values, or its fallbacks. */
+export interface EnergyBasis {
+  /** False until the phone has pushed its profile. */
+  fromPhone: boolean;
+  age: number;
+  sex: string;
+  heightCm: number;
+  /** The phone's `ActivityLevel` name and multiplier. */
+  activityLevel: string;
+  activityFactor: number;
+  formula: "mifflinStJeor" | "katchMcArdle";
+  /** Inputs filled with the phone's fallbacks: "age", "sex", "height", "weight". */
+  assumed: string[];
+}
+
+export interface TimelineDay {
+  day: string;
+  /** Null: nothing logged, a gap. */
+  eaten: Nutrients | null;
+  intakeTrend: number | null;
+  weightKg: number | null;
+  weightTrend: number | null;
+  bmr: number;
+  /** BMR × the phone's activity factor; workouts are in that factor. */
+  tdee: number;
+  observedTdee: number | null;
+  workouts: { name: string; kcal: number; partial: boolean; volumeKg: number }[];
+  spent: number;
 }
 
 export interface SyncInfo {
@@ -1128,6 +1150,9 @@ export const api = {
   getCounts: () => invoke<Envelope<DashboardCounts>>("get_counts"),
 
   getOverview: () => invoke<Envelope<Overview>>("get_overview"),
+
+  /** Every day from `from` (none: the first with data) to `to`, as `YYYY-MM-DD`. */
+  getTimeline: (range: { from: string | null; to: string }) => invoke<Envelope<Timeline>>("get_timeline", range),
 
   listUrls: () => invoke<Envelope<SavedUrl[]>>("list_urls"),
 

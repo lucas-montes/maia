@@ -626,12 +626,18 @@ final class SettingsNotifier extends Notifier<SettingsState> {
     state = state.copyWith(locale: null, clearLocale: true);
   }
 
+  /// When the age was last entered (epoch ms), so the server can let it grow
+  /// older with the user instead of keeping it as typed forever.
+  static const ageSetAtKey = 'settings_age_set_at';
+
   Future<void> setAge(int? age) async {
     final prefs = ref.read(sharedPreferencesProvider);
     if (age == null) {
       await prefs.remove(_ageKey);
+      await prefs.remove(ageSetAtKey);
     } else {
       await prefs.setInt(_ageKey, age);
+      await prefs.setInt(ageSetAtKey, DateTime.now().millisecondsSinceEpoch);
     }
     state = state.copyWith(age: age, clearAge: age == null);
   }

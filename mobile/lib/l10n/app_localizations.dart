@@ -6041,6 +6041,12 @@ abstract class AppLocalizations {
   /// **'Settings'**
   String get syncEntitySettings;
 
+  /// No description provided for @syncEntityProfile.
+  ///
+  /// In en, this message translates to:
+  /// **'Profile'**
+  String get syncEntityProfile;
+
   /// No description provided for @syncBackupFormatHint.
   ///
   /// In en, this message translates to:
