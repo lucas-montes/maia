@@ -147,6 +147,21 @@ impl Ai {
         self.chains.get(task.key()).cloned()
     }
 
+    /// Whether [task] has a route it can run: a model of its chain, or a
+    /// two-step route whose models are both running (an OCR model reads
+    /// pictures).
+    pub fn can_run(&self, task: Task) -> bool {
+        self.chain(task).is_some()
+            || self.setup.routes.get(task.key()).is_some_and(|routes| {
+                routes.iter().any(|r| {
+                    r.ocr_model_id.as_ref().is_some_and(|ocr| {
+                        self.models.get(ocr).is_some_and(|m| m.vision())
+                            && self.models.get(&r.model_id).is_some()
+                    })
+                })
+            })
+    }
+
     /// The one-model routes of [task], by model id, in order.
     pub fn ids(&self, task: Task) -> Vec<String> {
         self.setup.single_model_ids(task)
@@ -199,9 +214,11 @@ where
     Ok(Some(Option::deserialize(d)?))
 }
 
+/// A model id: letters, digits and `._:-`, not `merged` (the merged reading's).
 fn valid_id(id: &str) -> bool {
     let mut chars = id.chars();
-    chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
+    id != crate::receipt_readings::MERGED
+        && chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
         && id.len() <= 64
         && chars.all(|c| c.is_ascii_alphanumeric() || "._:-".contains(c))
 }

@@ -94,16 +94,7 @@ impl Model {
         parts: Vec<UserPart>,
         schema: Value,
     ) -> Result<Reply, OpenAiError> {
-        let content: Vec<Value> = parts
-            .into_iter()
-            .map(|part| match part {
-                UserPart::Text(text) => json!({ "type": "text", "text": text }),
-                UserPart::Image { mime, base64 } => json!({
-                    "type": "image_url",
-                    "image_url": { "url": format!("data:{mime};base64,{base64}") }
-                }),
-            })
-            .collect();
+        let content = Self::content(parts);
 
         let strict = self
             .send(&self.body(
@@ -132,6 +123,34 @@ impl Model {
             }
             other => other,
         }
+    }
+
+    /// Asks without a response format: the answer is plain text, as an OCR
+    /// model gives a transcript.
+    pub async fn ask_plain(
+        &self,
+        system: Option<String>,
+        parts: Vec<UserPart>,
+    ) -> Result<Reply, OpenAiError> {
+        let content = Self::content(parts);
+        let mut body = self.body(system, &content, Value::Null);
+        if let Some(o) = body.as_object_mut() {
+            o.remove("response_format");
+        }
+        self.send(&body).await
+    }
+
+    fn content(parts: Vec<UserPart>) -> Vec<Value> {
+        parts
+            .into_iter()
+            .map(|part| match part {
+                UserPart::Text(text) => json!({ "type": "text", "text": text }),
+                UserPart::Image { mime, base64 } => json!({
+                    "type": "image_url",
+                    "image_url": { "url": format!("data:{mime};base64,{base64}") }
+                }),
+            })
+            .collect()
     }
 
     fn body(&self, system: Option<String>, content: &[Value], response_format: Value) -> Value {

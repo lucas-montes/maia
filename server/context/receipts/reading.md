@@ -64,12 +64,24 @@ still to come (`context/plans/receipt-reading-pipelines.md`).
   with `state.ai()` or `state.chain(task)`. `AppState::reload_ai` builds it again
   from the database without a restart; models whose specs did not change are
   kept with their slots and health, and work under way keeps the chain it took.
-  Two-step routes are stored but not run yet (they are left out of the chain).
+  A pipeline of one-model routes is one chain (cool-downs order it). With a
+  two-step route (`ocr_model_id`) the routes run one by one
+  (`receipt_ocr::read_pipeline`), those whose models are ready first, and the
+  first that answers wins: the OCR model gets the picture and
+  `TRANSCRIBE_INSTRUCTION` with no schema and answers plain text; the second
+  model gets that text after the receipt instruction (and the picture, when
+  `with_picture`), and fills the schema. Its answer is cleaned like any
+  reading. A failed transcript ends the route. `Ai::can_run(task)` counts a
+  route whose models are both running, so a pipeline of only two-step routes
+  can still read.
 - **Changing them** (`handlers/ai_setup.rs`, from this computer only: a
   model's address decides where its key is sent). Each change is applied at
   once (`reload_ai`).
   - `GET /ai/models`: each model, `keySet` (never the key), the pipelines it
-    is in, and `secretsFile`. `POST` adds one (`origin = user`; `409` when the
+    is in, its `figures` over the error retention window (calls, usable,
+    usable with a failed check, cleaned, average time; `model_errors::figures`,
+    merges left out), `secretsFile` and `retentionDays`. `POST` adds one
+    (`origin = user`; `409` when the
     id exists); `PATCH /ai/models/:id` changes the fields sent (`null` clears
     one; taking vision from a model a pipeline reads pictures with is `409`);
     `DELETE` is `409` while a pipeline uses it and takes its field trust with
@@ -79,8 +91,17 @@ still to come (`context/plans/receipt-reading-pipelines.md`).
     reading task needs vision models, and so do a two-step route's first step
     and a second step sent the picture; text tasks have no two-step routes.
   - `GET/PUT /ai/trust/:task {groups: {shop|date|totals|vat|lines: [ids]}}`.
-- The desktop's Settings › Models still shows the config file's models and
-  tasks, not the database, until the new Settings page is built.
+  - `GET /ai/errors?model&task&kind&field&page&perPage`: the error log
+    (below); `GET/PUT /ai/errors/retention {days}` (1–365; a change prunes at
+    once and returns what it deleted).
+- The desktop edits all of it in Settings › Models & pipelines
+  (`desktop/src/views/settings/models.ts`, `lib/aiSetup.ts`; through the
+  `matching_request` proxy, which allows `/ai/` and `PATCH`): Pipelines (each
+  task's routes in order, moved up and down, edited in place, two-step routes
+  for reading tasks; how far a reading may miss before reading again, still
+  set in Nix), Field trust (`receipt_ocr`'s groups, saved together), Models
+  (each model's service, key, health and figures; add, change, turn off,
+  test, delete in a form) and Errors (filters, paged log, retention).
 
 | Pipeline (`ai_routes.task`) | Used for | When it has no usable model |
 |---|---|---|
@@ -135,7 +156,7 @@ every change, so a restart remembers it.
 
 `GET /models/health` lists each model's state, last error, `coolingUntil`, calls
 in flight and limits; `POST /models/:id/health/reset` is "Try now". The desktop
-shows both under Settings › Models.
+shows both under Settings › Models & pipelines.
 
 ## Reading again with a better model
 
@@ -190,13 +211,39 @@ this, one receipt or many, and "Read with…" sends it with the one model chosen
 `ReadEach` → Rereading (`Effect::ReadEach`); it never escalates by itself. A server restart in the middle reads it again from the start with the
 first models (`Restart`), not with each one: send it again to compare them.
 
+## Merging by field trust
+
+With field trust set (Settings › Models & pipelines › Field trust;
+`ai_field_trust`, groups `shop`, `date`, `totals`, `vat`, `lines`), each answer
+is merged with the latest `ok` reading of every other model for that receipt
+(`receipt_readings::candidates`, cleaned again; transcripts and merges left
+out), by `receipt_merge::merge`:
+- the **base** is the most complete of them (the first of equals);
+- each trusted group comes from the first model of its list whose reading has
+  it (a merchant, a date, a total above 0, VAT rows, lines) and passes its
+  checks (`shop`: tax_id, website, vat_number; `date`: date; `totals`:
+  lines_total; `vat`: vat; `lines`: lines_total, line_prices); with none, the
+  base keeps its own;
+- `shop` is merchant, brand, tax id and kind, VAT number, address, city,
+  postcode, country, branch, website, phone, loyalty; `totals` is total,
+  subtotal, currency, payment, card, receipt number; `lines` is the lines and
+  the discounts, never mixed line by line.
+
+Trust is `receipt_ocr`'s lists, then `receipt_ocr_better`'s appended. When a
+group comes from a reading other than the base, the merge is saved as a
+reading of its own (`model_id` `merged`) and is what may become current: it
+replaces the current reading unless that one is more complete. Never over a
+correction. `parsed_model` reads `merged (by field trust)`.
+
 ## Comparing readings
 
 The receipt page's Compare (Read ▾, or "Compare with models" over the final
 JSON) loads `GET /receipt-pictures/:id/readings` and puts the **final** (the
 current reading, the user's fixes included) beside one model reading, the
 newest `ok` one first, another chosen in a list (`desktop/src/views/receipts/compareView.ts`,
-`lib/receiptCompare.ts`):
+`lib/receiptCompare.ts`). A merged reading is named by where its groups came
+from, read from its `raw_text` ("Merged: Shop, date from gemini-flash; lines
+from gemma", `mergeSources`):
 - **Fields** that either has, only those that differ unless asked; each final
   value can be typed, or the model's taken across with ←.
 - **Lines, VAT rows and discounts** are paired: lines by price and name
@@ -248,6 +295,8 @@ matching uses. Receipts read before v21 have no rows.
 | Column | Meaning |
 |---|---|
 | `run_id`, `position`, `cause` | the read it belongs to, its place in the order tried, and `upload`, `reread`, `resume` or `escalate` |
+| `step` | `read` (one model), or `ocr` / `extract`: the two steps of a two-step route, one run; an `ocr` row keeps the transcript in `raw_text` and has no reading (v32) |
+| `model_id` `merged`, `cause` `merge` | a reading made by field trust (`receipt_merge`): `raw_text` holds `{base, groups: {group: {modelId, readingId}}}`, every trusted group's source; no tokens, no picture |
 | `model_id`, `provider`, `model` | the config id, the provider, the provider's model name |
 | `outcome`, `error` | `ok`, or why the answer was not used: `rate_limited`, `quota_exhausted`, `api_error`, `timeout`, `network_error`, `empty`, `incomplete`, `bad_json`, `schema_mismatch` (the error names the field) |
 | `raw_text` | the model's own text, untouched |
@@ -318,6 +367,23 @@ The cleaning never invents a value. What it dropped or moved is the attempt's
 it does not count toward completeness. The model's own text stays in
 `raw_text`. Readings saved before this (2026-12-11) are not cleaned: read them
 again.
+
+## The error log: `model_errors`
+
+What went wrong with the models, for receipts, statements and matching
+(`model_errors.rs`, v33), one row each, with its pipeline (`task`), model,
+`source` (`receipt:<id>`, `statement:<source>`) and reading:
+- `kind` an `ai::Failure` (`quota`, `timeout`, `bad_json`…): a call that
+  failed (`record_parts`, `statement_readings::record`, matching's assist);
+- `kind` `cleaned`: a value the cleaning dropped or moved, `field`, `seen`
+  (what the model wrote) and `detail` (what was done);
+- `kind` `check`: a failed check of a reading, `field` its name (a
+  statement's are text, no field).
+A receipt run on escalation is logged under `receipt_ocr_better`, any other
+under `receipt_ocr`. Kept `ai_settings.error_retention_days` (default 30),
+then deleted, once at start and daily (`model_errors::spawn`), with the
+failed attempts (`outcome != 'ok'`) of `receipt_readings` and
+`statement_readings`; readings that answered are kept.
 
 ## Known gaps
 

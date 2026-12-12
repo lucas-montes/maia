@@ -65,6 +65,21 @@ pub(crate) struct Reply {
 }
 
 impl Reply {
+    /// The text itself, for an answer that is not JSON (a transcript), or why
+    /// there is none.
+    pub fn plain(&self) -> Result<String, (Failure, String)> {
+        if let Some(status) = &self.unfinished {
+            return Err((
+                Failure::Incomplete,
+                format!("the answer was not finished ({status})"),
+            ));
+        }
+        match self.text.as_deref().map(str::trim) {
+            Some(text) if !text.is_empty() => Ok(text.to_string()),
+            _ => Err((Failure::Empty, "it said nothing".into())),
+        }
+    }
+
     /// Reads the text as a `T`, or says why it cannot be.
     pub fn decode<T: DeserializeOwned>(&self) -> Result<T, (Failure, String)> {
         if let Some(status) = &self.unfinished {

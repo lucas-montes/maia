@@ -724,14 +724,41 @@ pub async fn assist(
             .ok_or_else(|| bad("the receipt has not been read"))?;
         matching::assist::prompt(&conn, &id, &reading).map_err(internal)?
     };
-    let generated = models
+    let result = models
         .generate_json(
             matching::assist::SYSTEM,
             &prompt,
             &matching::assist::schema(),
         )
-        .await
-        .map_err(|e| error(StatusCode::BAD_GATEWAY, e.to_string()))?;
+        .await;
+    let failed = match &result {
+        Ok(generated) => generated.attempts.as_slice(),
+        Err(ai::ChainError::AllFailed(attempts)) => attempts.as_slice(),
+        Err(ai::ChainError::Empty) => &[],
+    };
+    if !failed.is_empty() {
+        let source = format!("receipt:{id}");
+        let origin = crate::model_errors::Origin {
+            task: maia_read::config::Task::ReceiptMatching.key(),
+            source: &source,
+        };
+        let logged = state
+            .db
+            .get()
+            .map_err(anyhow::Error::from)
+            .and_then(|conn| {
+                Ok(crate::model_errors::log_attempts(
+                    &conn,
+                    &origin,
+                    failed,
+                    db::server_time_ms(),
+                )?)
+            });
+        if let Err(e) = logged {
+            tracing::warn!(id = %id, error = %e, "matching errors not logged");
+        }
+    }
+    let generated = result.map_err(|e| error(StatusCode::BAD_GATEWAY, e.to_string()))?;
     Ok(Json(json!({
         "proposals": matching::assist::validate(&generated.value, &known),
         // Sent back with an accept, so the change is filed under it.

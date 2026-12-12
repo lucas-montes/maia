@@ -1,6 +1,6 @@
 # Plan: receipt-reading-pipelines
 
-**Status:** in progress (approved 2026-12-11; canvas: https://claude.ai/artifact/9xpoeCKVX7eNKrHgv7CW3Y). T01–T05 done; T06 next.
+**Status:** in progress (approved 2026-12-11; canvas: https://claude.ai/artifact/9xpoeCKVX7eNKrHgv7CW3Y). T01–T09 done; T10 next (T06's real-model comparison waits for Ollama).
 
 ## Change summary
 
@@ -154,7 +154,7 @@ read what can only be changed in Nix with a restart. This plan:
     -p maia-read`: 424 + 58 passed. A handler must let go of its connection
     before `reload_ai` (a one-connection pool otherwise waits 30 s).
 
-- [ ] T06: Two-step routes (status:open)
+- [x] T06: Two-step routes (status:done; real-model run pending)
   - Goal: a route `ocr → extract`: the OCR model is asked for the receipt's
     text (plain, line by line); the extract model gets that text (and the
     picture, if the route says so) and fills the schema. Both calls are
@@ -164,8 +164,21 @@ read what can only be changed in Nix with a restart. This plan:
   - Done when: glm-ocr → gemma4:e2b and glm-ocr → text model run on 5 saved
     receipts; their checks are compared with gemma4:e2b alone.
   - Verify: `cargo test -p maia` (fake models); real run on a DB copy.
+  - Evidence (2026-12-11): `ai`: `ask_plain` (no response format) for
+    Gemini and OpenAI, `ModelChain::transcribe_image_observed` and
+    `extract_from_text_observed`, the chain reading an answer as JSON or as
+    text (`run_reading`). Server: `read_pipeline` / `read_two_step` in
+    `handlers/receipt_ocr.rs`, `receipt_readings::record_parts` with `Step`,
+    migration v32 (`step`, guarded: the tests run the latest twice),
+    `Ai::can_run` for upload, re-read and escalation. HTTP test
+    `a_two_step_route_transcribes_then_fills_the_schema`: the OCR model gets
+    no schema, the second gets the transcript and the picture, the date comes
+    out cleaned, both rows share the run (`ocr` 0, `extract` 1). `cargo test -p
+    maia --lib`: 426 passed; `-p ai`: 21 passed. Not done: the run on 5 saved
+    receipts with glm-ocr; Ollama was not running (port 11434 closed, service
+    inactive). Moved to T10.
 
-- [ ] T07: Merge readings by per-field trust (status:open)
+- [x] T07: Merge readings by per-field trust (status:done; Compare in T09)
   - Goal: field groups (shop: merchant/brand/tax/address…; date; totals and
     payment; VAT; lines). When a run has several `ok` readings (read-each,
     escalation), the current reading takes each group from the most trusted
@@ -175,8 +188,20 @@ read what can only be changed in Nix with a restart. This plan:
   - Boundaries: never over a correction; lines are one group (not merged line
     by line).
   - Verify: `cargo test -p maia`; vitest for Compare.
+  - Evidence (2026-12-11): `receipt_merge.rs` (`merge`, `Merged::needed`);
+    `receipt_readings::candidates` (each model's latest `ok` reading,
+    cleaned again) and `record_merge` (a `merged` row, sources in
+    `raw_text`); `handlers/receipt_ocr.rs` `merged_reading` in `answered`
+    (never over a correction). Model id `merged` refused in Settings. Unit
+    tests: no trust, most trusted with a value, a failing value passed over,
+    an empty group not taken. HTTP test `readings_are_merged_by_field_trust`:
+    `a` reads an impossible date, escalation asks `b`, trust takes the date
+    from `b` and the lines from `a`; the merge is current. `cargo test -p maia
+    --lib`: 431 passed. The run happens on every answer (upload, re-read,
+    escalation, read-each), not only within one run. Compare showing which
+    model gave each group is desktop work, moved to T09.
 
-- [ ] T08: Error log with retention (status:open)
+- [x] T08: Error log with retention (status:done)
   - Goal: table `model_errors` (at, task, model_id, document kind + id, run_id,
     kind, field, seen, detail). One row per failed call (outcome other than
     `ok`: quota, rate limit, timeout, network, bad JSON, schema mismatch…),
@@ -195,23 +220,60 @@ read what can only be changed in Nix with a restart. This plan:
     untouched; the models screen figures come from the window.
   - Verify: `cargo test -p maia -p maia-read`; prune on a DB copy, counts
     before/after in the evidence.
+  - Evidence (2026-12-11): `model_errors.rs` (v33): rows from
+    `receipt_readings::record_parts` (failed calls, cleaning fixes, failed
+    checks), `statement_readings::record` (failed calls, check notes) and
+    matching's assist (failed calls); task = pipeline key. Retention in
+    `ai_settings.error_retention_days`; prune at start and daily; `GET
+    /ai/errors`, `GET/PUT /ai/errors/retention` (in `handlers/ai_setup.rs`,
+    loopback only, not `maia-read`: nothing else reads it). Tests: prune keeps
+    `ok` readings however old, filters and pages, counts ignore the filter;
+    the merge HTTP test reads `a`'s date check and `b`'s failures by task.
+    `cargo test -p maia --lib`: 433 passed. DB copy (live, 2026-12-11) at v33:
+    the start-up prune with 30 days deleted nothing (all 2,666 failed attempts
+    are from the last 3 days); `PUT retention {days: 1}` deleted 1,648 failed
+    attempts, kept 1,018 newer ones and all 244 `ok` readings; no current
+    reading left pointing at a deleted row. The models screen figures are the
+    desktop's (T09), from `/ai/errors`.
 
-- [ ] T09: Desktop Settings › Models & pipelines (status:open)
+- [x] T09: Desktop Settings › Models & pipelines (status:done)
   - Goal: the page drawn on the design canvas: models (add, edit, enable,
     test, health and cool-down, key set or not), a pipeline per task (routes
-    in order, drag to reorder, two-step routes), escalation (mode, misses),
-    per-field trust grid, per model its share of failed checks over the
-    retention window, and the Errors tab (filter by model, task and kind;
-    paged table; retention setting).
+    in order, reorder, two-step routes), escalation (mode, misses), per-field
+    trust grid, per model its share of failed checks over the retention
+    window, and the Errors tab (filter by model, task and kind; paged table;
+    retention setting). Also from T07: Compare shows a `merged` reading's
+    sources (which model gave each group, from its `rawText`).
   - Verify: vitest + tsc; driven headlessly with stubbed invoke
     (memory: drive-maia-ui-with-stubbed-invoke).
+  - Evidence (2026-12-12): `views/settings/models.ts` (four tabs),
+    `lib/aiSetup.ts` (calls and pure helpers), `mergeSources` in
+    `lib/receiptCompare.ts`; server `model_errors::figures` added to `GET
+    /ai/models` (`figures`, `retentionDays`). The Tauri proxy
+    `matching_request` allows `/ai/` and `PATCH` and reads a `204` as null;
+    the config-based `test_model` command, `ocrEnabled` and the desktop's `ai`
+    dependency are gone. `pnpm` vitest 367 passed (new: `aiSetup.test.ts`,
+    models status/keys, `mergeSources`), tsc clean, `vite build` ok; `cargo
+    test -p maia --lib` 434 passed (new `figures_count_the_window_per_model`);
+    `maia-ui` 23 passed. Driven headless at 1440 and 1060 px (stubbed
+    invoke): moving a route sends the reordered `PUT`, a two-step route is
+    added from the editor, field trust saves the reordered groups, the model
+    form opens filled, Errors pages (21–40 of 57) and filters by kind; no
+    overflow outside the tables' scroll boxes. Not as drawn: routes move with
+    ↑/↓ rather than by dragging (WebKitGTK drag and drop is unreliable), and
+    reading again (mode, misses) is shown with its Nix option, not edited:
+    it is still `services.maia.receiptOcr` (open question below).
 
 - [ ] T10: Validation and cleanup (status:open)
   - Goal: `cargo test --workspace`, vitest, tsc, `nix build`; the server on a
     DB copy reads 10 receipts through a two-step route and a merge.
+    Includes T06's comparison: glm-ocr → gemma4:e2b (and → a text model) on 5
+    saved receipts against gemma4:e2b alone, with Ollama running.
     `context/receipts/reading.md` (Which model reads it, checks, saved),
     `reading-state-machine.md`, overview, `nix/module.nix` docs and a decision
-    entry in `context-map.md` updated; this plan deleted.
+    entry in `context-map.md` updated; this plan deleted. Also: `maia-read`'s
+    `Config::ocr_enabled` and `receipt_ocr_chain` (config-based, no caller
+    left outside its own tests) removed.
 
 ## Risks
 
@@ -224,11 +286,14 @@ read what can only be changed in Nix with a restart. This plan:
 
 ## Open questions
 
-- Answered: quality figures use the retention window (T08). Still open from
-  the canvas: picture on by default in a two-step route; which models field
-  trust lists.
+- Answered: quality figures use the retention window (T08).
+- Built with an assumption (T09), to confirm: a two-step route sends the
+  picture to its second step by default; field trust offers every model that
+  reads pictures; a model that needs a key and has none is marked ("No key",
+  and the Settings line says it cannot be used), not kept out of pipelines.
+- Reading again (mode, misses) is still set in Nix (`services.maia.receiptOcr`)
+  and only shown on the page; the canvas drew it editable. Moving it into
+  `ai_settings` means the handlers read it per request instead of from
+  `state.config`. Wanted?
 - Is `vat[].code` + `items[].vat_code` worth the extra tokens for small models,
   or only for VAT pairing? (Assumed yes: it is what they misplace today.)
-- Should a model added from the desktop that needs a key show "add key to the
-  secrets file" only, or also block being put in a pipeline? (Assumed: shown,
-  not blocked; its calls fail as `401` and it is disabled.)

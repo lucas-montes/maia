@@ -634,6 +634,49 @@ impl Model {
     }
 }
 
+impl Model {
+    /// The picture with [instruction], answered in plain text: no schema, no
+    /// JSON mode, as an OCR model expects.
+    async fn ask_image_plain(
+        &self,
+        bytes: &[u8],
+        mime: &str,
+        instruction: &str,
+    ) -> Result<Reply, ModelError> {
+        tracing::info!(model = %self.reference(), mime, bytes = bytes.len(), "Transcribing an image");
+        let base64 = general_purpose::STANDARD.encode(bytes);
+        Ok(match &self.backend {
+            Backend::Gemini(model) => {
+                let input = vec![
+                    google::Content::Text {
+                        text: instruction.to_string(),
+                    },
+                    google::Content::Image {
+                        data: base64,
+                        mime_type: mime.to_string(),
+                    },
+                ];
+                model.ask_plain(None, input).await?
+            }
+            Backend::OpenAi(model) => {
+                let parts = vec![
+                    openai::UserPart::Text(instruction.to_string()),
+                    openai::UserPart::Image {
+                        mime: mime.to_string(),
+                        base64,
+                    },
+                ];
+                model.ask_plain(None, parts).await?
+            }
+        })
+    }
+
+    /// Whether it is asked in its turn now: not cooling down, not disabled.
+    pub fn ready(&self) -> bool {
+        matches!(self.availability(health::now_ms()), Availability::Ready)
+    }
+}
+
 /// What one call to a model cost and returned, kept whether or not the answer
 /// was usable.
 #[derive(Debug, Clone)]
@@ -795,6 +838,60 @@ impl ModelChain {
         .await
     }
 
+    /// The picture as plain text, line by line, with [instruction]: the first
+    /// step of a two-step route, for a model made to transcribe (an OCR model)
+    /// rather than to fill a schema.
+    pub async fn transcribe_image_observed(
+        &self,
+        bytes: &[u8],
+        mime: &str,
+        instruction: &str,
+        observer: Observer<'_>,
+    ) -> Result<Generated<String>, ChainError> {
+        self.run_reading(
+            MAX_WAIT,
+            observer,
+            |model| model.ask_image_plain(bytes, mime, instruction),
+            Reply::plain,
+        )
+        .await
+    }
+
+    /// Fills `T`'s schema from [text] another model read off the picture: the
+    /// second step of a two-step route. With [picture] the model sees it too.
+    pub async fn extract_from_text_observed<T: DeserializeOwned + StructuredOutput>(
+        &self,
+        text: &str,
+        picture: Option<(&[u8], &str)>,
+        observer: Observer<'_>,
+    ) -> Result<Generated<T>, ChainError> {
+        let transcript = format!(
+            "The text below was read off the picture by an OCR model. It may have misread \
+             characters or lost the layout; where the picture is given, trust the picture.\n\n{text}"
+        );
+        match picture {
+            Some((bytes, mime)) => {
+                let instruction = format!("{}\n\n{transcript}", T::instruction());
+                let instruction = &instruction;
+                self.run(MAX_WAIT, observer, |model| {
+                    model.ask_image(bytes, mime, instruction, T::to_schema())
+                })
+                .await
+            }
+            None => {
+                let transcript = &transcript;
+                self.run(MAX_WAIT, observer, |model| {
+                    model.ask_text(
+                        T::instruction().to_string(),
+                        transcript.clone(),
+                        T::to_schema(),
+                    )
+                })
+                .await
+            }
+        }
+    }
+
     /// The models in the order they are asked now: those ready in list order,
     /// then those cooling down, soonest back first, then those disabled.
     fn order(&self) -> Vec<&Model> {
@@ -820,6 +917,24 @@ impl ModelChain {
         F: Fn(&'a Model) -> Fut,
         Fut: std::future::Future<Output = Result<Reply, ModelError>>,
     {
+        self.run_reading(max_wait, observer, ask, Reply::decode::<T>)
+            .await
+    }
+
+    /// [`ModelChain::run`], reading each answer with [read] (a JSON value or
+    /// a plain transcript).
+    async fn run_reading<'a, T, F, Fut, R>(
+        &'a self,
+        max_wait: Duration,
+        observer: Observer<'_>,
+        ask: F,
+        read: R,
+    ) -> Result<Generated<T>, ChainError>
+    where
+        F: Fn(&'a Model) -> Fut,
+        Fut: std::future::Future<Output = Result<Reply, ModelError>>,
+        R: Fn(&Reply) -> Result<T, (Failure, String)>,
+    {
         if self.models.is_empty() {
             return Err(ChainError::Empty);
         }
@@ -843,7 +958,7 @@ impl ModelChain {
             let (failure, error) = match replied {
                 Ok(reply) => {
                     model.reached();
-                    let decoded = reply.decode();
+                    let decoded = read(&reply);
                     call.usage = reply.usage;
                     call.raw_text = reply.text;
                     match decoded {

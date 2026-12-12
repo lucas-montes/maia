@@ -63,6 +63,11 @@ pub fn routes() -> Router<AppState> {
         .route("/ai/pipelines", get(list_pipelines))
         .route("/ai/pipelines/:task", get(get_pipeline).put(put_pipeline))
         .route("/ai/trust/:task", get(get_trust).put(put_trust))
+        .route("/ai/errors", get(list_errors))
+        .route(
+            "/ai/errors/retention",
+            get(get_retention).put(put_retention),
+        )
         .route_layer(middleware::from_fn(this_machine_only))
 }
 
@@ -101,10 +106,16 @@ fn apply(state: &AppState) {
     }
 }
 
-/// `GET /ai/models`: every model, whether its key is set (never the key) and
+/// `GET /ai/models`: every model, whether its key is set (never the key), its
+/// figures over the error retention window (`model_errors::figures`) and
 /// the pipelines it is in.
 async fn list_models(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
-    let setup = ai_setup::load(&*state.db.get().map_err(internal)?).map_err(internal)?;
+    let conn = state.db.get().map_err(internal)?;
+    let setup = ai_setup::load(&conn).map_err(internal)?;
+    let figures =
+        crate::model_errors::figures(&conn, db::server_time_ms()).map_err(internal)?;
+    let retention_days = crate::model_errors::retention_days(&conn).map_err(internal)?;
+    drop(conn);
     let keys = crate::ai_setup::keys(&state.config);
     let models: Vec<Value> = setup
         .models
@@ -119,11 +130,13 @@ async fn list_models(State(state): State<AppState>) -> Result<Json<Value>, ApiEr
                     .map(|t| t.api_name())
                     .collect::<Vec<_>>()
             );
+            v["figures"] = json!(figures.get(&m.id).cloned().unwrap_or_default());
             v
         })
         .collect();
     Ok(Json(json!({
         "models": models,
+        "retentionDays": retention_days,
         "secretsFile": state.config.secrets_file.display().to_string(),
     })))
 }
@@ -278,6 +291,53 @@ async fn put_trust(
     crate::ai_setup::set_trust(&*state.db.get().map_err(internal)?, t, &body.groups)
         .map_err(refused)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// `GET /ai/errors?model&task&kind&field&page&perPage`: the error log, newest
+/// first, with the counts of everything kept and the retention.
+async fn list_errors(
+    State(state): State<AppState>,
+    axum::extract::Query(mut filter): axum::extract::Query<crate::model_errors::Filter>,
+) -> Result<Json<crate::model_errors::Page>, ApiError> {
+    if let Some(name) = filter.task.take() {
+        filter.task = Some(task(&name)?.key().to_string());
+    }
+    let page = crate::model_errors::list(&*state.db.get().map_err(internal)?, &filter)
+        .map_err(internal)?;
+    Ok(Json(page))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Retention {
+    days: i64,
+}
+
+/// `GET /ai/errors/retention`: `{days}`.
+async fn get_retention(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let days = crate::model_errors::retention_days(&*state.db.get().map_err(internal)?)
+        .map_err(internal)?;
+    Ok(Json(json!({ "days": days })))
+}
+
+/// `PUT /ai/errors/retention {days}`: 1 to 365; what is older is deleted at
+/// once, the failed reading attempts with it.
+async fn put_retention(
+    State(state): State<AppState>,
+    Json(body): Json<Retention>,
+) -> Result<Json<crate::model_errors::Pruned>, ApiError> {
+    let conn = state.db.get().map_err(internal)?;
+    if !crate::model_errors::set_retention_days(&conn, body.days).map_err(internal)? {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            format!(
+                "keep errors 1 to {} days",
+                crate::model_errors::MAX_RETENTION_DAYS
+            ),
+        ));
+    }
+    let pruned = crate::model_errors::prune(&conn, db::server_time_ms()).map_err(internal)?;
+    Ok(Json(pruned))
 }
 
 #[cfg(test)]
@@ -442,5 +502,300 @@ mod tests {
         assert_eq!(api.send(M::DELETE, "/ai/models/g", None).await.0, 204);
         let (_, trust) = api.send(M::GET, "/ai/trust/receiptOcr", None).await;
         assert_eq!(trust["groups"], json!({}));
+    }
+
+    /// A two-step route: the OCR model is asked for plain text (no schema),
+    /// the second model fills the schema from that text and sees the picture;
+    /// both are kept as one run, `ocr` then `extract`.
+    #[tokio::test]
+    async fn a_two_step_route_transcribes_then_fills_the_schema() {
+        use std::sync::{Arc, Mutex};
+        type Seen = Arc<Mutex<Vec<Value>>>;
+        async fn model(
+            axum::extract::State(seen): axum::extract::State<Seen>,
+            axum::Json(body): axum::Json<Value>,
+        ) -> axum::Json<Value> {
+            let plain = body.get("response_format").is_none();
+            seen.lock().unwrap().push(body);
+            let content = if plain {
+                "LIDL\n18.09.26 20:37\nPAIN 3,50 A\nTOTAL 3,50".to_string()
+            } else {
+                json!({"merchant": "Lidl", "date": "18.09.26 20:37", "total": 3.5,
+                       "currency": "EUR", "items": [{"name": "PAIN", "price": 3.5}]})
+                .to_string()
+            };
+            axum::Json(json!({"choices": [{"message": {"role": "assistant", "content": content}}]}))
+        }
+        let seen: Seen = Default::default();
+        let app = axum::Router::new()
+            .fallback(axum::routing::post(model))
+            .with_state(seen.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stub_url = format!(
+            "http://127.0.0.1:{}/v1",
+            listener.local_addr().unwrap().port()
+        );
+        let stub = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let dir = std::env::temp_dir().join(format!("maia-test-two-step-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = crate::config::Config::new(dir.join("maia.db"), "test-key".to_string())
+            .with_bind_addr("127.0.0.1:0");
+        let pool = crate::db::init_db(&config.db_path).unwrap();
+        let (port, server) = crate::server::start_test_server_with_config(config, pool).await;
+        let api = Api {
+            base: format!("http://127.0.0.1:{port}"),
+            client: reqwest::Client::new(),
+        };
+        for id in ["ocr", "extract"] {
+            let (status, body) = api
+                .send(
+                    M::POST,
+                    "/ai/models",
+                    Some(
+                        json!({"id": id, "provider": "openai", "model": format!("{id}-model"),
+                                "baseUrl": stub_url, "vision": true}),
+                    ),
+                )
+                .await;
+            assert_eq!(status, 201, "{id}: {body}");
+        }
+        let (status, body) = api
+            .send(
+                M::PUT,
+                "/ai/pipelines/receiptOcr",
+                Some(json!({"routes": [{"modelId": "extract", "ocrModelId": "ocr"}]})),
+            )
+            .await;
+        assert_eq!(status, 204, "{body}");
+
+        let part = reqwest::multipart::Part::bytes(b"\xff\xd8\xff".to_vec())
+            .file_name("r1.jpg")
+            .mime_str("image/jpeg")
+            .unwrap();
+        let form = reqwest::multipart::Form::new()
+            .text("receiptId", "r1")
+            .part("picture", part);
+        let resp = api
+            .client
+            .post(format!("{}/receipt-pictures/upload", api.base))
+            .header("Authorization", "Bearer test-key")
+            .multipart(form)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 202);
+
+        let mut readings = Value::Null;
+        for _ in 0..100 {
+            let (_, page) = api
+                .send(M::GET, "/receipt-pictures/r1/readings", None)
+                .await;
+            if page["readings"].as_array().is_some_and(|r| r.len() == 2) {
+                readings = page["readings"].clone();
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let (first, second) = (&readings[0], &readings[1]);
+        assert_eq!(first["step"], "ocr", "{readings}");
+        assert_eq!(first["modelId"], "ocr");
+        assert_eq!(first["outcome"], "ok");
+        assert!(first["rawText"].as_str().unwrap().contains("PAIN 3,50"));
+        assert_eq!(second["step"], "extract");
+        assert_eq!(second["modelId"], "extract");
+        assert_eq!(
+            second["parsed"]["date"], "2026-09-18T20:37:00",
+            "cleaned like any reading"
+        );
+        assert_eq!(first["runId"], second["runId"]);
+        assert_eq!(
+            (first["position"].as_i64(), second["position"].as_i64()),
+            (Some(0), Some(1))
+        );
+
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 2);
+        let (ocr, extract) = (&seen[0], &seen[1]);
+        assert!(
+            ocr.get("response_format").is_none(),
+            "the OCR model gets no schema"
+        );
+        assert!(extract["response_format"]["json_schema"].is_object());
+        let content = &extract["messages"][0]["content"];
+        assert!(
+            content[0]["text"].as_str().unwrap().contains("PAIN 3,50 A"),
+            "{content}"
+        );
+        assert!(
+            content[1]["image_url"].is_object(),
+            "the second step sees the picture"
+        );
+
+        server.abort();
+        stub.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// With field trust set, a better model's reading is merged with the first
+    /// one: the date from `b`, the lines from `a`. The merge is a reading of its
+    /// own, current, saying where each group came from.
+    #[tokio::test]
+    async fn readings_are_merged_by_field_trust() {
+        async fn model(axum::Json(body): axum::Json<Value>) -> axum::Json<Value> {
+            let reading = if body["model"] == "a-model" {
+                json!({"merchant": "Lidl", "date": "1809-09-20", "total": 4.5, "currency": "EUR",
+                       "items": [{"name": "PAIN", "price": 3.5}, {"name": "LAIT", "price": 1.0}]})
+            } else {
+                json!({"merchant": "Lidl", "date": "18.09.26 20:37", "total": 4.5, "currency": "EUR",
+                       "items": [{"name": "ALL", "price": 9.0}]})
+            };
+            axum::Json(
+                json!({"choices": [{"message": {"role": "assistant", "content": reading.to_string()}}]}),
+            )
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stub_url = format!(
+            "http://127.0.0.1:{}/v1",
+            listener.local_addr().unwrap().port()
+        );
+        let stub = tokio::spawn(async move {
+            let app = axum::Router::new().fallback(axum::routing::post(model));
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let dir = std::env::temp_dir().join(format!("maia-test-merge-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut config = crate::config::Config::new(dir.join("maia.db"), "test-key".to_string())
+            .with_bind_addr("127.0.0.1:0");
+        config.receipt_reading.escalate = maia_read::config::Escalate::Auto;
+        let pool = crate::db::init_db(&config.db_path).unwrap();
+        let (port, server) =
+            crate::server::start_test_server_with_config(config, pool.clone()).await;
+        let api = Api {
+            base: format!("http://127.0.0.1:{port}"),
+            client: reqwest::Client::new(),
+        };
+        for id in ["a", "b"] {
+            let (status, body) = api
+                .send(
+                    M::POST,
+                    "/ai/models",
+                    Some(
+                        json!({"id": id, "provider": "openai", "model": format!("{id}-model"),
+                                "baseUrl": stub_url, "vision": true}),
+                    ),
+                )
+                .await;
+            assert_eq!(status, 201, "{id}: {body}");
+        }
+        for (path, body) in [
+            (
+                "/ai/pipelines/receiptOcr",
+                json!({"routes": [{"modelId": "a"}]}),
+            ),
+            (
+                "/ai/pipelines/receiptOcrBetter",
+                json!({"routes": [{"modelId": "b"}]}),
+            ),
+            (
+                "/ai/trust/receiptOcr",
+                json!({"groups": {"date": ["b"], "lines": ["a"]}}),
+            ),
+        ] {
+            let (status, answer) = api.send(M::PUT, path, Some(body)).await;
+            assert_eq!(status, 204, "{path}: {answer}");
+        }
+
+        let part = reqwest::multipart::Part::bytes(b"\xff\xd8\xff".to_vec())
+            .file_name("r1.jpg")
+            .mime_str("image/jpeg")
+            .unwrap();
+        let form = reqwest::multipart::Form::new()
+            .text("receiptId", "r1")
+            .part("picture", part);
+        let resp = api
+            .client
+            .post(format!("{}/receipt-pictures/upload", api.base))
+            .header("Authorization", "Bearer test-key")
+            .multipart(form)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 202);
+
+        let mut readings = Value::Null;
+        for _ in 0..100 {
+            let (_, page) = api
+                .send(M::GET, "/receipt-pictures/r1/readings", None)
+                .await;
+            if page["readings"].as_array().is_some_and(|r| r.len() == 3) {
+                readings = page["readings"].clone();
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let merged = readings
+            .as_array()
+            .unwrap_or_else(|| panic!("never saw 3 readings"))
+            .iter()
+            .find(|r| r["modelId"] == "merged")
+            .unwrap_or_else(|| panic!("no merged reading: {readings}"))
+            .clone();
+        assert_eq!(merged["cause"], "merge");
+        assert_eq!(merged["parsed"]["date"], "2026-09-18T20:37:00");
+        assert_eq!(merged["parsed"]["items"].as_array().unwrap().len(), 2);
+        let sources: Value = serde_json::from_str(merged["rawText"].as_str().unwrap()).unwrap();
+        let from = |group: &str| sources["groups"][group]["modelId"].clone();
+        assert_eq!(
+            (from("date"), from("lines")),
+            (json!("b"), json!("a")),
+            "{sources}"
+        );
+
+        let (current, parsed_model): (String, String) = pool
+            .get()
+            .unwrap()
+            .query_row(
+                "SELECT parsed_json, parsed_model FROM receipts WHERE id = 'r1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        let current: Value = serde_json::from_str(&current).unwrap();
+        assert_eq!(current, merged["parsed"], "the merge is current");
+        assert_eq!(parsed_model, "merged (by field trust)");
+
+        let (_, errors) = api
+            .send(M::GET, "/ai/errors?model=a&kind=check&field=date", None)
+            .await;
+        assert_eq!(errors["total"], 1, "{errors}");
+        assert_eq!(errors["rows"][0]["task"], "receipt_ocr");
+        assert_eq!(errors["rows"][0]["source"], "receipt:r1");
+        let (_, by_task) = api
+            .send(M::GET, "/ai/errors?task=receiptOcrBetter&kind=check", None)
+            .await;
+        assert_eq!(
+            by_task["rows"][0]["modelId"], "b",
+            "b's lines fail: {by_task}"
+        );
+        let (status, _) = api
+            .send(M::PUT, "/ai/errors/retention", Some(json!({"days": 0})))
+            .await;
+        assert_eq!(status, 400);
+        let (status, pruned) = api
+            .send(M::PUT, "/ai/errors/retention", Some(json!({"days": 7})))
+            .await;
+        assert_eq!((status, &pruned["errors"]), (200, &json!(0)), "{pruned}");
+        assert_eq!(
+            api.send(M::GET, "/ai/errors/retention", None).await.1["days"],
+            7
+        );
+
+        server.abort();
+        stub.abort();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

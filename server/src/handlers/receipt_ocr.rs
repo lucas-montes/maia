@@ -84,16 +84,13 @@ pub async fn upload_receipt_picture(
     State(state): State<AppState>,
     mut multipart: Multipart,
 ) -> impl IntoResponse {
-    match &state.chain(maia_read::config::Task::ReceiptOcr) {
-        Some(_) => {}
-        None => {
-            return error_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "ocr not configured: set a model api key on the server",
-            )
-            .into_response();
-        }
-    };
+    if !state.ai().can_run(maia_read::config::Task::ReceiptOcr) {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "ocr not configured: set a model api key on the server",
+        )
+        .into_response();
+    }
 
     let mut requested_id: Option<String> = None;
     let mut picture: Option<(Vec<u8>, String, &'static str)> = None;
@@ -362,7 +359,7 @@ pub async fn reparse_receipt_picture(
     if !is_safe_id(&id) {
         return error_response(StatusCode::BAD_REQUEST, "invalid id").into_response();
     }
-    if state.chain(maia_read::config::Task::ReceiptOcr).is_none() {
+    if !state.ai().can_run(maia_read::config::Task::ReceiptOcr) {
         return error_response(
             StatusCode::SERVICE_UNAVAILABLE,
             "ocr not configured: set a model api key on the server",
@@ -403,7 +400,7 @@ pub async fn reparse_receipt_picture(
 /// process ended, from the start. Called once at startup. Without a model
 /// they are left as they are, for a start that has one.
 pub fn resume_unfinished(state: &AppState) {
-    if state.chain(maia_read::config::Task::ReceiptOcr).is_none() {
+    if !state.ai().can_run(maia_read::config::Task::ReceiptOcr) {
         return;
     }
     let ids: Vec<String> = {
@@ -485,7 +482,8 @@ async fn run_job(
     }
     let mut effect = first;
     loop {
-        let (chain, cause) = match &effect {
+        use maia_read::config::Task;
+        let (task, cause) = match &effect {
             reads::Effect::ReadFirst => {
                 let started = {
                     let conn = state.db.get().unwrap();
@@ -494,32 +492,25 @@ async fn run_job(
                 if let Err(e) = started {
                     return tracing::warn!(id = %id, error = %e, "receipt job not started");
                 }
-                (state.chain(maia_read::config::Task::ReceiptOcr), cause)
+                (Ok(Task::ReceiptOcr), cause)
             }
-            reads::Effect::ReadBetter => (
-                state.chain(maia_read::config::Task::ReceiptOcrBetter),
-                Cause::Escalate,
-            ),
-            reads::Effect::ReadWith(Some(model)) => (
-                state
-                    .ai()
-                    .models
-                    .get(model)
-                    .filter(|m| m.vision())
-                    .map(|m| std::sync::Arc::new(ai::ModelChain::new(vec![m.clone()]))),
-                Cause::Escalate,
-            ),
-            reads::Effect::ReadWith(None) => (
-                state.chain(maia_read::config::Task::ReceiptOcrBetter),
-                Cause::Escalate,
-            ),
+            reads::Effect::ReadBetter | reads::Effect::ReadWith(None) => {
+                (Ok(Task::ReceiptOcrBetter), Cause::Escalate)
+            }
+            reads::Effect::ReadWith(Some(model)) => (Err(model.clone()), Cause::Escalate),
             reads::Effect::Apply | reads::Effect::ReadEach(_) => return,
         };
-        let Some(chain) = chain else {
-            return finish_failed(&state, &id, "no model can read it");
-        };
         tracing::info!(id = %id, bytes = bytes.len(), mime = %mime, ?cause, "reading a receipt");
-        let result = read_once(&state, &chain, &id, &bytes, &mime, cause, &observe).await;
+        let result = match task {
+            Ok(task) => read_pipeline(&state, task, &id, &bytes, &mime, cause, &observe).await,
+            Err(model) => match vision_chain(&state, &model) {
+                Some(chain) => read_once(&state, &chain, &id, &bytes, &mime, cause, &observe).await,
+                None => (Err(ai::ChainError::Empty), None),
+            },
+        };
+        if matches!(result.0, Err(ai::ChainError::Empty)) {
+            return finish_failed(&state, &id, "no model can read it");
+        }
         match answered(&state, &id, result) {
             Ok(effects) => match effects
                 .into_iter()
@@ -572,6 +563,161 @@ async fn read_once(
         )
         .ok()
         .flatten();
+    (result, row)
+}
+
+/// Reads the picture with [task]'s pipeline. A pipeline of one-model routes
+/// is one chain, as before (cool-downs order it). With a two-step route, the
+/// routes run one by one, in order, those whose models are ready first, and
+/// the first that answers wins; every failure before it is kept with it.
+async fn read_pipeline(
+    state: &AppState,
+    task: maia_read::config::Task,
+    id: &str,
+    bytes: &[u8],
+    mime: &str,
+    cause: Cause,
+    observe: ai::Observer<'_>,
+) -> (
+    Result<ai::Generated<ParsedReceipt>, ai::ChainError>,
+    Option<String>,
+) {
+    let ai = state.ai();
+    let routes = ai.setup.routes.get(task.key()).cloned().unwrap_or_default();
+    if routes.iter().all(|r| r.ocr_model_id.is_none()) {
+        return match ai.chain(task) {
+            Some(chain) => read_once(state, &chain, id, bytes, mime, cause, observe).await,
+            None => (Err(ai::ChainError::Empty), None),
+        };
+    }
+    let ready = |r: &&maia_read::ai_setup::Route| {
+        std::iter::once(&r.model_id)
+            .chain(r.ocr_model_id.as_ref())
+            .all(|m| ai.models.get(m).is_some_and(|m| m.ready()))
+    };
+    let (mut order, later): (Vec<_>, Vec<_>) = routes.iter().partition(ready);
+    order.extend(later);
+    let mut failures = Vec::new();
+    for route in order {
+        let (result, row) = match &route.ocr_model_id {
+            None => match vision_chain(state, &route.model_id) {
+                Some(chain) => read_once(state, &chain, id, bytes, mime, cause, observe).await,
+                None => continue,
+            },
+            Some(ocr) => {
+                let picture = route.with_picture.then_some((bytes, mime));
+                read_two_step(
+                    state,
+                    ocr,
+                    &route.model_id,
+                    picture,
+                    id,
+                    bytes,
+                    mime,
+                    cause,
+                    observe,
+                )
+                .await
+            }
+        };
+        match result {
+            Ok(mut generated) => {
+                generated.attempts.splice(0..0, failures);
+                return (Ok(generated), row);
+            }
+            Err(ai::ChainError::AllFailed(attempts)) => failures.extend(attempts),
+            Err(ai::ChainError::Empty) => {}
+        }
+    }
+    match failures.is_empty() {
+        true => (Err(ai::ChainError::Empty), None),
+        false => (Err(ai::ChainError::AllFailed(failures)), None),
+    }
+}
+
+/// A two-step route: [ocr] transcribes the picture, then [extract] fills the
+/// schema from that text, seeing the picture too when [picture] is given.
+/// Both steps are recorded as one run (`step` `ocr`, then `extract`); a
+/// transcript that fails ends the route.
+#[allow(clippy::too_many_arguments)]
+async fn read_two_step(
+    state: &AppState,
+    ocr: &str,
+    extract: &str,
+    picture: Option<(&[u8], &str)>,
+    id: &str,
+    bytes: &[u8],
+    mime: &str,
+    cause: Cause,
+    observe: ai::Observer<'_>,
+) -> (
+    Result<ai::Generated<ParsedReceipt>, ai::ChainError>,
+    Option<String>,
+) {
+    let ai = state.ai();
+    let (Some(ocr), Some(extract)) = (
+        ai.models.get(ocr).filter(|m| m.vision()),
+        ai.models.get(extract),
+    ) else {
+        return (Err(ai::ChainError::Empty), None);
+    };
+    let transcript = ai::ModelChain::new(vec![ocr.clone()])
+        .transcribe_image_observed(
+            bytes,
+            mime,
+            receipt_readings::TRANSCRIBE_INSTRUCTION,
+            observe,
+        )
+        .await;
+    let mut result = match &transcript {
+        Ok(text) => {
+            ai::ModelChain::new(vec![extract.clone()])
+                .extract_from_text_observed::<ParsedReceipt>(&text.value, picture, observe)
+                .await
+        }
+        Err(_) => Err(ai::ChainError::Empty),
+    };
+    let fixes = match result.as_mut() {
+        Ok(generated) => {
+            crate::receipt_normalize::clean(&mut generated.value, chrono::Utc::now().date_naive())
+        }
+        Err(_) => Vec::new(),
+    };
+    let run = receipt_readings::Run {
+        receipt_id: id.to_string(),
+        cause,
+        image_bytes: bytes.len(),
+        image_mime: mime.to_string(),
+    };
+    let conn = state.db.get().unwrap();
+    let row = receipt_readings::record_parts(
+        &conn,
+        &run,
+        &[
+            receipt_readings::Part::Transcript(&transcript),
+            receipt_readings::Part::Reading {
+                step: receipt_readings::Step::Extract,
+                result: &result,
+                fixes: &fixes,
+            },
+        ],
+        db::server_time_ms(),
+    )
+    .inspect_err(|e| tracing::warn!(id = %id, error = %e, "could not record the reading attempts"))
+    .ok()
+    .flatten();
+    let result = match (transcript, result) {
+        (Err(ai::ChainError::AllFailed(attempts)), _) => Err(ai::ChainError::AllFailed(attempts)),
+        (Ok(text), Err(ai::ChainError::AllFailed(mut attempts))) => {
+            attempts.splice(0..0, text.attempts);
+            Err(ai::ChainError::AllFailed(attempts))
+        }
+        (Ok(text), Ok(mut generated)) => {
+            generated.attempts.splice(0..0, text.attempts);
+            Ok(generated)
+        }
+        (_, other) => other,
+    };
     (result, row)
 }
 
@@ -715,6 +861,35 @@ async fn run_batch(state: AppState, jobs: Vec<(String, PathBuf, String)>, models
 /// Moves the machine on a model's answer. A first reading always becomes
 /// current; a later one only when it misses less, and never over the user's
 /// correction. The current reading is matched again when it changes.
+/// The receipt's readings merged by field trust (the trust of `receipt_ocr`,
+/// then of `receipt_ocr_better` for a group it alone sets), recorded as a
+/// reading of its own. `None` without trust, or when every group is the most
+/// complete reading's own: that reading needs no merge.
+fn merged_reading(
+    conn: &rusqlite::Connection,
+    id: &str,
+    today: chrono::NaiveDate,
+    now: i64,
+) -> Option<(ParsedReceipt, String)> {
+    use maia_read::{ai_setup::trust, config::Task};
+    let mut groups = trust(conn, Task::ReceiptOcr).ok()?;
+    for (group, models) in trust(conn, Task::ReceiptOcrBetter).ok()? {
+        groups.entry(group).or_default().extend(models);
+    }
+    let candidates = receipt_readings::candidates(conn, id, today)
+        .inspect_err(|e| tracing::warn!(id = %id, error = %e, "readings not loaded for a merge"))
+        .ok()?;
+    let merged = crate::receipt_merge::merge(&candidates, &groups, today)?;
+    if !merged.needed() {
+        return None;
+    }
+    let row = receipt_readings::record_merge(conn, id, &merged, now)
+        .inspect_err(|e| tracing::warn!(id = %id, error = %e, "merged reading not recorded"))
+        .ok()?;
+    tracing::info!(id = %id, sources = ?merged.sources, "receipt merged by field trust");
+    Some((merged.reading, row))
+}
+
 fn answered(
     state: &AppState,
     id: &str,
@@ -745,12 +920,36 @@ fn answered(
         Ok(generated) => {
             let corrected =
                 from.as_ref().and_then(|r| r.current_reading_id.as_deref()) == Some("corrected");
+            // With field trust set, the answer is merged with the other
+            // models' latest readings, and the merge is what may become
+            // current: a reading only as good as what it is made of, so it
+            // replaces the current one unless that is more complete.
+            let merged = if corrected {
+                None
+            } else {
+                merged_reading(&tx, id, today, now)
+            };
+            let (generated, row, merged) = match merged {
+                Some((reading, merged_row)) => (
+                    ai::Generated {
+                        value: reading,
+                        model: ai::ModelRef {
+                            id: receipt_readings::MERGED.into(),
+                            name: "by field trust".into(),
+                        },
+                        ..generated
+                    },
+                    Some(merged_row),
+                    true,
+                ),
+                None => (generated, row, false),
+            };
             let fresh = crate::receipt_completeness::of(&generated.value, today);
             let better = !corrected
                 && current
                     .as_deref()
                     .and_then(of)
-                    .is_none_or(|c| fresh.better_than(&c));
+                    .is_none_or(|c| fresh.better_than(&c) || (merged && !c.better_than(&fresh)));
             let state_now = from
                 .as_ref()
                 .map(|r| r.state)
@@ -772,8 +971,8 @@ fn answered(
             let better_models = state.config.receipt_reading.escalate
                 == maia_read::config::Escalate::Auto
                 && state
-                    .chain(maia_read::config::Task::ReceiptOcrBetter)
-                    .is_some();
+                    .ai()
+                    .can_run(maia_read::config::Task::ReceiptOcrBetter);
             let event = reads::Event::Answered {
                 passes: settled.as_deref().is_some_and(|json| passes(state, json)),
                 better: better_models,
@@ -899,9 +1098,9 @@ pub async fn read_with_better_model(
                     .into_response();
             }
         },
-        None if state
-            .chain(maia_read::config::Task::ReceiptOcrBetter)
-            .is_none() =>
+        None if !state
+            .ai()
+            .can_run(maia_read::config::Task::ReceiptOcrBetter) =>
         {
             return error_response(
                 StatusCode::SERVICE_UNAVAILABLE,

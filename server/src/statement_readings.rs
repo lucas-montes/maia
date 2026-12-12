@@ -170,6 +170,22 @@ pub fn record(
     let answered = answered
         .map(|g| insert(failed.len(), &g.model, &g.call, OK, None, Some(&g.value)))
         .transpose()?;
+    let source = format!("statement:{}", run.source);
+    let origin = crate::model_errors::Origin {
+        task: match run.cause {
+            Cause::Escalate => maia_read::config::Task::StatementExtractionBetter.key(),
+            _ => maia_read::config::Task::StatementExtraction.key(),
+        },
+        source: &source,
+    };
+    crate::model_errors::log_attempts(&tx, &origin, failed, now)?;
+    if let (Ok(g), Some(id)) = (result, &answered) {
+        let notes = match transactions(&g.value) {
+            Ok(rows) => checked(run.header, rows).1,
+            Err(why) => vec![format!("the rows do not fit the schema: {why}")],
+        };
+        crate::model_errors::log_notes(&tx, &origin, &g.model.id, id, &notes, now)?;
+    }
     tx.commit()?;
     Ok(answered)
 }

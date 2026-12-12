@@ -463,7 +463,43 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
             );",
         ),
     ),
+    // Which part of a route each reading attempt was: `read` (one model),
+    // `ocr` or `extract` (the two steps of a two-step route).
+    (32, Step::Guarded(add_reading_steps)),
+    // What went wrong with the models, kept `error_retention_days`, then
+    // pruned with the failed reading attempts. context/receipts/reading.md.
+    (33, Step::Sql(V33_MODEL_ERRORS)),
 ];
+
+/// v33: the error log (`model_errors`). `kind` is an `ai::Failure`, `check` or
+/// `cleaned`; `field` the check or field; `source` `receipt:<id>` or
+/// `statement:<source>`.
+const V33_MODEL_ERRORS: &str = "
+CREATE TABLE IF NOT EXISTS model_errors (
+    id TEXT PRIMARY KEY,
+    created_at INTEGER NOT NULL,
+    task TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    field TEXT,
+    seen TEXT,
+    detail TEXT NOT NULL,
+    source TEXT,
+    reading_id TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_model_errors_time ON model_errors(created_at);
+CREATE INDEX IF NOT EXISTS idx_receipt_readings_time ON receipt_readings(created_at);
+";
+
+/// v32: `receipt_readings.step`, which part of a route an attempt was.
+fn add_reading_steps(conn: &Connection) -> anyhow::Result<()> {
+    if !column_exists(conn, "receipt_readings", "step")? {
+        conn.execute_batch(
+            "ALTER TABLE receipt_readings ADD COLUMN step TEXT NOT NULL DEFAULT 'read';",
+        )?;
+    }
+    Ok(())
+}
 
 /// v30: models and pipelines. `ai_routes.ocr_model_id` makes a two-step route
 /// (transcribe, then fill the schema); `ai_field_trust` orders the models per
@@ -867,7 +903,7 @@ fn add_receipt_matching(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 31;
+pub const LATEST_VERSION: i64 = 33;
 
 /// The v1 schema, exactly as it shipped.
 ///

@@ -136,6 +136,17 @@ impl Model {
         Ok(self.create_interaction(&request).await?.into_reply())
     }
 
+    /// Asks without a response format: the answer is plain text, as an OCR
+    /// model gives a transcript.
+    pub async fn ask_plain(
+        &self,
+        system: Option<String>,
+        input: Vec<Content>,
+    ) -> Result<Reply, GeminiError> {
+        let request = InteractionRequest::new(self.name.clone(), system, input, None);
+        Ok(self.create_interaction(&request).await?.into_reply())
+    }
+
     /// Sends [request] and decodes the response.
     ///
     /// Non-2xx responses become [`GeminiError::Api`] carrying the status and
