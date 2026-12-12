@@ -290,6 +290,169 @@
   }
 
   /* Beside the drawer: what a strip is, above its rows. */
+  /* Models & pipelines: tabs over wide tables, so the section takes the width. */
+  .set-main:has(.set-models) {
+    max-width: 90rem;
+  }
+  .set-tabs {
+    width: fit-content;
+    margin-bottom: 1.25rem;
+  }
+  .set-models > .ui-switch {
+    flex-wrap: wrap;
+    width: fit-content;
+  }
+  .set-block {
+    display: grid;
+    gap: 0.75rem;
+    padding: 1.25rem 0;
+  }
+  .set-block + .set-block,
+  .set-block + .set-strip {
+    border-top: 1px solid var(--p-hairline);
+  }
+  .set-block-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.5rem 1.5rem;
+  }
+  .set-block-head > div {
+    flex: 1 1 24rem;
+    max-width: 48rem;
+  }
+  .set-block-head h3 {
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+  .set-block-head p {
+    margin-top: 0.25rem;
+    color: var(--p-muted);
+    font-size: 0.75rem;
+    line-height: 1.0625rem;
+  }
+  .set-scroll {
+    overflow-x: auto;
+  }
+  .set-table td {
+    overflow-wrap: break-word;
+    height: auto;
+    padding-block: 0.375rem;
+    vertical-align: top;
+  }
+  .set-table td.ui-row-actions {
+    vertical-align: middle;
+  }
+  .set-table .ui-row-actions > div {
+    gap: 0.25rem;
+  }
+  .set-models .ui-filters label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .set-when {
+    white-space: nowrap;
+  }
+  .set-seen {
+    max-width: 16rem;
+    font-family: ui-monospace, monospace;
+    font-size: 0.75rem;
+  }
+  .set-route-edit {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.5rem 0.75rem;
+    padding: 0.5rem 0.5rem;
+  }
+  .set-route-edit label:not(.set-check) {
+    display: grid;
+    gap: 0.25rem;
+    color: var(--p-muted);
+    font-size: 0.75rem;
+  }
+  .set-route-edit select {
+    min-width: 14rem;
+    color: var(--p-fg);
+    font-size: 0.875rem;
+  }
+  .set-route-edit .ui-actions {
+    margin-left: auto;
+  }
+  .set-check {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.25rem;
+  }
+  .set-trust {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .set-trust ol {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .set-trust li {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.125rem 0.125rem 0.125rem 0.625rem;
+    border-radius: 0.5rem;
+    background: var(--p-surface2);
+  }
+  .set-trust li .ui-button {
+    height: 1.75rem;
+    padding-inline: 0.5rem;
+  }
+  .set-trust select {
+    width: auto;
+  }
+  .set-form-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+    gap: 0.75rem 1.25rem;
+  }
+  .set-form {
+    padding: 1.25rem;
+    border-radius: 0.75rem;
+    background: var(--p-surface);
+  }
+  .set-form-end {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--p-hairline);
+  }
+  .set-retention {
+    display: flex;
+    align-items: flex-end;
+    gap: 0.5rem;
+  }
+  .set-retention label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .set-retention input {
+    width: 4.5rem;
+  }
+  .set-counts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+  }
+
   @container main (max-width: 60rem) {
     .set-nav {
       flex-basis: 14rem;

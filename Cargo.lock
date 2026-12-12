@@ -2505,7 +2505,6 @@ dependencies = [
 name = "maia-ui"
 version = "0.1.0"
 dependencies = [
- "ai",
  "base64 0.22.1",
  "chrono",
  "maia",

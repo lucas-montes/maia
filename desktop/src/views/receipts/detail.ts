@@ -4,7 +4,7 @@ import { el, escapeHtml, formatEpoch } from "../../lib/dom";
 import { guardForm, mayLeave } from "../../lib/leave";
 import { confirmDialog, toast } from "../../lib/overlay";
 import { categoryWords, productState } from "../../lib/products";
-import { merged, withTyped, fromJsonText, type Column, type Group } from "../../lib/receiptCompare";
+import { merged, mergeSources, withTyped, fromJsonText, type Column, type Group } from "../../lib/receiptCompare";
 import { dateDoubt, paidWith, storeEnrichment, totals } from "../../lib/receiptFacts";
 import type { Draft } from "../../lib/receiptEdit";
 import { attemptSummary, betterModelOffer, effectSentence, failedChecks, missingSentence, openTarget, readingNote, recommendationSentence, splitEffects } from "../../lib/receiptPage";
@@ -477,7 +477,11 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
       const readings: Column[] = res.data.readings
         .filter((a) => a.outcome === "ok" && a.parsed)
         .sort((a, b) => b.createdAt - a.createdAt)
-        .map((a) => ({ key: a.id, label: a.modelId, note: formatEpoch(a.createdAt), raw: a.parsed as Record<string, unknown> }));
+        .map((a) => {
+          // A merge by field trust says where each group came from.
+          const sources = a.modelId === "merged" ? mergeSources(a.rawText) : null;
+          return { key: a.id, label: sources ? `Merged: ${sources}` : a.modelId, note: formatEpoch(a.createdAt), raw: a.parsed as Record<string, unknown> };
+        });
       closeForm();
       const s = startCompare(base, final, readings, tab);
       pane = { kind: "compare", s };

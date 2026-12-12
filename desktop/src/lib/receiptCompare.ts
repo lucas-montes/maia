@@ -282,3 +282,24 @@ export function fromJsonText(base: string, text: string): { reading: Raw; from: 
   const from = mine.map((_, j) => rows.find((cells) => cells[1] === j)?.[0] ?? null);
   return { reading: r, from };
 }
+
+/** The groups a merged reading (`model_id` `merged`) took from each model, in
+ *  words: "Shop, date from gemini-flash; lines from gemma". Its `rawText` holds
+ *  `{base, groups: {shop: {modelId, readingId}}}`; null when it cannot be read. */
+export function mergeSources(rawText: string | null | undefined): string | null {
+  let groups: Record<string, { modelId?: string }>;
+  try {
+    groups = (JSON.parse(rawText ?? "") as { groups?: typeof groups }).groups ?? {};
+  } catch {
+    return null;
+  }
+  const names: Record<string, string> = { shop: "shop", date: "date", totals: "totals", vat: "VAT", lines: "lines" };
+  const byModel = new Map<string, string[]>();
+  for (const key of Object.keys(names)) {
+    const model = groups[key]?.modelId;
+    if (model) byModel.set(model, [...(byModel.get(model) ?? []), names[key]]);
+  }
+  if (!byModel.size) return null;
+  const text = [...byModel].map(([model, gs]) => `${gs.join(", ")} from ${model}`).join("; ");
+  return text[0].toUpperCase() + text.slice(1);
+}

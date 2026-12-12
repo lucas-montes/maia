@@ -216,10 +216,7 @@ fn get_server_diagnostics() -> serde_json::Value {
         "isListening": is_listening,
         "lanIp": lan_ip,
         "apiKeyMasked": masked,
-        "hasApiKey": !api_key.is_empty(),
-        // Receipt OCR needs a vision model assigned; without one the sync
-        // server answers the parse endpoints with 503.
-        "ocrEnabled": cfg.ocr_enabled()
+        "hasApiKey": !api_key.is_empty()
     })
 }
 
@@ -1805,8 +1802,8 @@ async fn get_receipt_progress() -> Result<CommandResult<serde_json::Value>, Stri
     )
 }
 
-/// One action from the receipt's page or the Stores view, sent to the
-/// server. Only the matching routes are reachable through it.
+/// One action from the receipt's page, the Stores view or Settings › Models &
+/// pipelines, sent to the server. Only these routes are reachable through it.
 #[tauri::command]
 async fn matching_request(
     method: String,
@@ -1820,6 +1817,7 @@ async fn matching_request(
         "/models/",
         "/statements/",
         "/products",
+        "/ai/",
     ];
     if !allowed.iter().any(|p| path.starts_with(p)) || path.contains("..") {
         return Ok(CommandResult {
@@ -1833,6 +1831,7 @@ async fn matching_request(
         "GET" => api::get::<serde_json::Value>(&path).await,
         "POST" => api::post::<_, serde_json::Value>(&path, &body).await,
         "PUT" => api::put::<_, serde_json::Value>(&path, &body).await,
+        "PATCH" => api::patch::<_, serde_json::Value>(&path, &body).await,
         "DELETE" => api::delete::<serde_json::Value>(&path).await,
         other => {
             return Ok(CommandResult {
@@ -2372,7 +2371,6 @@ pub fn run() {
             appearance::read_appearance,
             appearance::save_appearance,
             settings::read_settings,
-            settings::test_model,
             get_sync_port,
             get_sync_url,
             get_sync_api_key,

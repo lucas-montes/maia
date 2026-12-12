@@ -4,9 +4,9 @@ import { DEFAULT_BASE16 } from "../../lib/palettes";
 import { changedSlots } from "./appearance";
 import { mailSummary } from "./mailAccounts";
 import { providerLabel } from "./providers";
-import type { Data } from "./rows";
+import type { AiModel } from "../../lib/aiSetup";
 import type { ModelStatus } from "../../lib/api";
-import { brokenModels, healthWords } from "./sections";
+import { brokenModels, healthWords, modelsStatus, needsKey } from "./models";
 
 describe("changedSlots", () => {
   it("keeps only what differs from the default, and reads back the same", () => {
@@ -39,30 +39,6 @@ describe("mailSummary", () => {
   });
 });
 
-describe("brokenModels", () => {
-  const data = (keys: Record<string, boolean>, receiptOcr: string[]): Data =>
-    ({
-      settings: {
-        effective: {
-          models: {
-            flash: { provider: "gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta", model: "m" },
-            local: { provider: "openai", baseUrl: "http://localhost:11434/v1", model: "m" },
-          },
-          tasks: { receiptOcr },
-        },
-        secrets: { models: keys },
-      },
-      sync: null,
-      mail: null,
-    }) as unknown as Data;
-  it("needs a key only where one is used and the service asks for it", () => {
-    expect(brokenModels(data({}, []))).toEqual([]);
-    expect(brokenModels(data({}, ["flash", "local"]))).toEqual(["flash"]);
-    expect(brokenModels(data({ flash: true }, ["flash", "local"]))).toEqual([]);
-  });
-  it("finds one that is not declared", () => expect(brokenModels(data({}, ["gone"]))).toEqual(["gone"]));
-});
-
 describe("model health", () => {
   const status = (over: Partial<ModelStatus>): ModelStatus => ({
     modelId: "local",
@@ -89,5 +65,41 @@ describe("model health", () => {
     expect(resting.words).toMatch(/^Resting until .+: asked only when no other model answers$/);
     expect(resting.hint).toBe("timeout: timed out");
     expect(healthWords(status({ state: "disabled", available: false, failure: "api_error", lastError: "401: bad key" })).state).toBe("failed");
+  });
+});
+
+describe("models that cannot be used", () => {
+  const model = (over: Partial<AiModel>): AiModel => ({
+    id: "flash",
+    provider: "gemini",
+    model: "gemini-flash",
+    baseUrl: null,
+    vision: true,
+    maxConcurrent: null,
+    requestsPerMinute: null,
+    enabled: true,
+    origin: "nix",
+    keySet: false,
+    tasks: ["receiptOcr"],
+    figures: { calls: 0, ok: 0, withFailedChecks: 0, cleaned: 0, averageMs: null },
+    ...over,
+  });
+  const local = model({ id: "local", provider: "openai", baseUrl: "http://localhost:11434/v1", model: "gemma4:e2b" });
+
+  it("needs a key only from a service that asks for one", () => {
+    expect(needsKey(model({}))).toBe(true);
+    expect(needsKey(local)).toBe(false);
+    expect(needsKey(model({ provider: "openai", baseUrl: null }))).toBe(true);
+  });
+  it("counts a model in a pipeline that is off or has no key it needs", () => {
+    expect(brokenModels([model({}), local]).map((m) => m.id)).toEqual(["flash"]);
+    expect(brokenModels([model({ keySet: true }), model({ id: "spare", tasks: [] })])).toEqual([]);
+    expect(brokenModels([{ ...local, enabled: false }]).map((m) => m.id)).toEqual(["local"]);
+  });
+  it("says so in the list, before resting models and the count", () => {
+    const ai = { models: [model({}), local], secretsFile: "/s", retentionDays: 30 };
+    expect(modelsStatus(ai, null)).toEqual({ words: "flash cannot be used", state: "waiting" });
+    expect(modelsStatus({ ...ai, models: [local] }, null)).toEqual({ words: "1 model" });
+    expect(modelsStatus(undefined, null)).toEqual({ words: "" });
   });
 });

@@ -68,7 +68,7 @@ export const mail: Section = {
       strip(
         "maia's registration",
         "What lets maia ask for a sign-in; docs/connect-mail-accounts.md says where to get it. Changing an ID signs its accounts out.",
-        registration(d).map((s) => secretRow(s, ui)).join(""),
+        registration(d).map((s) => secretRow(s)).join(""),
       ) +
       secretsNote(d)
     );

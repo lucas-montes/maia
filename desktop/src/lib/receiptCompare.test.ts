@@ -1,5 +1,5 @@
 import { describe, expect, it, it as test } from "vitest";
-import { changed, chosenSum, compare, droppedLines, fromJsonText, likeness, merged, pair, withTyped, type Column } from "./receiptCompare";
+import { changed, chosenSum, compare, droppedLines, fromJsonText, likeness, merged, mergeSources, pair, withTyped, type Column } from "./receiptCompare";
 
 const item = (name: string, price: number, extra: Record<string, unknown> = {}) => ({ name, price, currency: "EUR", ...extra });
 
@@ -124,5 +124,17 @@ describe("fixing the final by hand", () => {
   test("says what is wrong with the text", () => {
     expect(fromJsonText("{}", "{")).toMatchObject({ error: expect.stringContaining("Not JSON") });
     expect(fromJsonText("{}", "[]")).toEqual({ error: "The reading must be one JSON object" });
+  });
+});
+
+describe("mergeSources", () => {
+  it("says which model gave each group of a merged reading", () => {
+    const raw = JSON.stringify({ base: "r1", groups: { date: { modelId: "flash", readingId: "r2" }, shop: { modelId: "flash", readingId: "r2" }, lines: { modelId: "gemma", readingId: "r1" } } });
+    expect(mergeSources(raw)).toBe("Shop, date from flash; lines from gemma");
+  });
+  it("is null for anything else", () => {
+    expect(mergeSources(null)).toBeNull();
+    expect(mergeSources("not json")).toBeNull();
+    expect(mergeSources("{}")).toBeNull();
   });
 });

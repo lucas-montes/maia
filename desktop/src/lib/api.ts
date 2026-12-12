@@ -561,9 +561,6 @@ export interface MailAccounts {
   ready: Record<MailProvider, boolean>;
 }
 
-export interface ModelProbe {
-  id: string;
-}
 
 export interface SavedUrl {
   id: string;
@@ -994,8 +991,6 @@ export const api = {
 
   readSettings: () => invoke<Envelope<SettingsData>>("read_settings"),
 
-  testModel: (probe: ModelProbe) =>
-    invoke<Envelope<{ ok: boolean; latencyMs: number; error?: string }>>("test_model", { probe }),
 
   listNotes: () => invoke<Envelope<Note[]>>("list_notes"),
 

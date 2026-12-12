@@ -124,6 +124,19 @@ pub async fn put<B: Serialize, R: DeserializeOwned>(path: &str, body: &B) -> Res
     .await
 }
 
+/// PATCHes [body] to [path] and decodes the JSON body.
+pub async fn patch<B: Serialize, R: DeserializeOwned>(path: &str, body: &B) -> Result<R, ApiError> {
+    send(
+        reqwest::Method::PATCH,
+        path,
+        Some(serde_json::to_value(body).map_err(|e| ApiError::Status {
+            code: 0,
+            message: format!("could not encode the request: {e}"),
+        })?),
+    )
+    .await
+}
+
 /// DELETEs [path] and decodes the JSON body.
 pub async fn delete<R: DeserializeOwned>(path: &str) -> Result<R, ApiError> {
     send(reqwest::Method::DELETE, path, None).await
@@ -246,6 +259,8 @@ async fn decode_response<R: DeserializeOwned>(response: reqwest::Response) -> Re
         return Err(error_message(status.as_u16(), &text));
     }
 
+    // A change saved answers `204 No Content`: read as `null`.
+    let text = if text.trim().is_empty() { "null".to_string() } else { text };
     serde_json::from_str(&text).map_err(|e| ApiError::Status {
         code: status.as_u16(),
         message: format!("could not read the response: {e}"),

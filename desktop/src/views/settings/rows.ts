@@ -1,3 +1,4 @@
+import type { AiModels } from "../../lib/aiSetup";
 import type { MailAccounts, MailProvider, ModelStatus, SettingsData, SyncInfo } from "../../lib/api";
 import { escapeHtml } from "../../lib/dom";
 import { button, type ButtonSpec, type State } from "../../ui/parts";
@@ -10,14 +11,14 @@ export interface Data {
   mail: MailAccounts | null;
   /** Each model's health and load; null when the server did not answer. */
   health?: ModelStatus[] | null;
+  /** The models, for the line in the list; null when the server did not answer. */
+  ai?: AiModels | null;
 }
 
 /** What is going on on the page. */
 export interface Ui {
   /** The sync key is readable. */
   keyShown: boolean;
-  /** How testing each model went. */
-  results: Record<string, [State, string]>;
   /** A sign-in under way in the browser. */
   waiting: MailProvider | null;
   /** The pairing code, once drawn. */
@@ -51,8 +52,6 @@ export interface Secret {
   buttons?: ButtonSpec[];
   /** Instead of "Set". */
   value?: string;
-  /** The model this is the key of. */
-  model?: string;
 }
 
 /** A titled part of a section: what it is on the left, its rows beside it. */
@@ -90,20 +89,14 @@ export function nixRow(label: string, value: unknown, name: string, hint?: strin
 
 export const nixNote = `<p class="set-foot">The names on the right are set in Nix, under services.maia. Click one to copy it.</p>`;
 
-function result(model: string | undefined, ui: Ui): string {
-  if (!model) return "";
-  const [state, words] = ui.results[model] ?? ["busy", ""];
-  return `<small class="ui-state-${state}" data-result="${escapeHtml(model)}" aria-live="polite">${escapeHtml(words)}</small>`;
-}
-
 /** Whether a secret is set, and where it goes in the secrets file. */
-export function secretRow(s: Secret, ui: Ui): string {
+export function secretRow(s: Secret): string {
   const [words, state]: [string, State | ""] = s.isSet
     ? [s.value ?? "Set", s.value ? "" : "done"]
-    : [s.model && s.optional ? "No key needed" : "Not set", s.optional ? "busy" : "waiting"];
+    : ["Not set", s.optional ? "busy" : "waiting"];
   const hint = [s.hint, `In the secrets file: ${s.key}`].filter(Boolean).join(". ");
   return `<div class="set-row"><span>${escapeHtml(s.label)}${small(s.sub)}</span>
-    <span><span${state ? ` class="ui-state-${state}"` : ""}>${escapeHtml(words)}</span>${small(hint)}${result(s.model, ui)}</span>
+    <span><span${state ? ` class="ui-state-${state}"` : ""}>${escapeHtml(words)}</span>${small(hint)}</span>
     <span class="ui-actions">${(s.buttons ?? []).map(button).join("")}</span></div>`;
 }
 

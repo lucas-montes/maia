@@ -5,7 +5,6 @@
 //! hand-edited file it names (`secrets_file`). This shows what both say, and
 //! for a secret only whether it is set.
 
-use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use maia_read::Config;
@@ -122,47 +121,6 @@ pub fn read_settings() -> SettingsResult {
             "secrets": secrets(&cfg),
         })),
         Err(e) => SettingsResult::err(e),
-    }
-}
-
-// ---- Model test ----
-
-#[derive(Deserialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelProbe {
-    pub id: String,
-}
-
-/// Sends one tiny structured request to a configured model, with the key in
-/// the secrets file, and reports how long it took or why it failed.
-#[tauri::command]
-pub async fn test_model(probe: ModelProbe) -> SettingsResult {
-    let cfg = match load() {
-        Ok(cfg) => cfg,
-        Err(e) => return SettingsResult::err(e),
-    };
-    let Some(spec) = cfg.models.iter().find(|m| m.id == probe.id) else {
-        return SettingsResult::err(format!("no model {} in the configuration", probe.id));
-    };
-    let model = ai::Model::from_spec(spec);
-    let started = std::time::Instant::now();
-    let answer = model
-        .generate_json(
-            "You are a connectivity check.".into(),
-            "Answer with {\"ok\": true}.".into(),
-            json!({ "type": "object", "properties": { "ok": { "type": "boolean" } }, "required": ["ok"] }),
-        )
-        .await;
-    let latency_ms = started.elapsed().as_millis() as u64;
-    match answer {
-        Ok(Some(_)) => SettingsResult::ok(json!({ "ok": true, "latencyMs": latency_ms })),
-        Ok(None) => SettingsResult::ok(json!({
-            "ok": false, "latencyMs": latency_ms,
-            "error": "it answered, but not with JSON — it may not support structured output",
-        })),
-        Err(e) => SettingsResult::ok(
-            json!({ "ok": false, "latencyMs": latency_ms, "error": e.to_string() }),
-        ),
     }
 }
 

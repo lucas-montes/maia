@@ -1,13 +1,15 @@
 import { formatAddress } from "../../lib/address";
+import { aiApi, type AiModels } from "../../lib/aiSetup";
 import { api, type MailAccounts, type ModelStatus, type SettingsData } from "../../lib/api";
 import { appearanceAtom, chosenPalette } from "../../lib/appearance";
 import { el, escapeHtml } from "../../lib/dom";
 import { confirmDialog } from "../../lib/overlay";
 import { pairingCode, pairingPayload, pairingProblem, serverUrl } from "../../lib/pairing";
 import { syncAtom } from "../../lib/stores";
-import { emptyList, errorText, problem, type State } from "../../ui/parts";
+import { emptyList, errorText, problem } from "../../ui/parts";
 import { mountAppearance } from "./appearance";
 import { loadMailAccounts, signIn, unwrap } from "./mailAccounts";
+import { mountModels } from "./models";
 import type { Data, Section, Status, Ui } from "./rows";
 import { mail, models, money, storage, sync } from "./sections";
 
@@ -29,6 +31,8 @@ let settings: SettingsData | null = null;
 let accounts: MailAccounts | null = null;
 /** Each model's health; undefined until asked, null when the server did not answer. */
 let health: ModelStatus[] | null | undefined;
+/** The models; undefined until asked, null when the server did not answer. */
+let ai: AiModels | null | undefined;
 /** A section was chosen in the list, which is drawn anew: keep the focus there. */
 let fromList = false;
 
@@ -64,12 +68,12 @@ export function mount(root: HTMLElement, item: string | null): () => void {
   const slot = (name: string): HTMLElement => view.querySelector(`[data-slot='${name}']`) as HTMLElement;
   const body = slot("body");
 
-  const ui: Ui = { keyShown: false, results: {}, waiting: null, code: "" };
+  const ui: Ui = { keyShown: false, waiting: null, code: "" };
   let closed = false;
   let drawn = "";
   let listed = "";
 
-  const data = (): Data | null => settings && { settings, sync: syncAtom.get().info, mail: accounts, health };
+  const data = (): Data | null => settings && { settings, sync: syncAtom.get().info, mail: accounts, health, ai };
   const say = (failure: string): void => {
     slot("problem").innerHTML = problem(failure);
   };
@@ -97,7 +101,8 @@ export function mount(root: HTMLElement, item: string | null): () => void {
     if (closed) return;
     drawList();
     const d = data();
-    if (!section || !d) return;
+    // Models & pipelines draws itself.
+    if (!section || !d || section === models) return;
     if (section === sync && d.sync && !pairingProblem(d.sync)) ui.code = pairingCode(d.sync, draw);
     const html = section.html(d, ui);
     if (html === drawn && !force) return;
@@ -125,17 +130,19 @@ export function mount(root: HTMLElement, item: string | null): () => void {
   const load = async (): Promise<void> => {
     try {
       settings = await unwrap(api.readSettings());
+      modelsPart?.draw();
       draw();
     } catch (e) {
       if (!closed && section) say(`Could not read the settings: ${errorText(e)}`);
     }
   };
 
-  const loadHealth = async (): Promise<void> => {
+  /** The models, for the line in the list; the section loads its own. */
+  const loadAi = async (): Promise<void> => {
     try {
-      health = (await unwrap(api.modelHealth())).models;
+      ai = await aiApi.models();
     } catch {
-      health = null;
+      ai = null;
     }
     draw();
   };
@@ -164,28 +171,6 @@ export function mount(root: HTMLElement, item: string | null): () => void {
     return { address: serverUrl(info), key: info.apiKey, payload: pairingPayload(info) }[name] ?? "";
   };
 
-  /** Sends one tiny request to a model, and says in its row how it went. */
-  const test = async (model: string, target: HTMLButtonElement): Promise<void> => {
-    const tell = (state: State, words: string): void => {
-      ui.results[model] = [state, words];
-      const result = body.querySelector<HTMLElement>(`[data-result='${CSS.escape(model)}']`);
-      if (!result) return;
-      result.className = `ui-state-${state}`;
-      result.textContent = words;
-    };
-    target.disabled = true;
-    tell("busy", "Testing");
-    try {
-      const { ok, latencyMs, error } = await unwrap(api.testModel({ id: model }));
-      if (ok) tell("done", `Answered in ${latencyMs} ms`);
-      else tell("failed", error ?? "No usable answer");
-    } catch (e) {
-      tell("failed", errorText(e));
-    } finally {
-      target.disabled = false;
-    }
-  };
-
   const disconnect = async (account: string): Promise<void> => {
     const a = accounts?.accounts.find((x) => x.id === account);
     if (!a) return say("The server does not answer, so the account cannot be disconnected now.");
@@ -195,7 +180,7 @@ export function mount(root: HTMLElement, item: string | null): () => void {
   };
 
   const act = async (target: HTMLButtonElement): Promise<void> => {
-    const { action, copy, model, provider, account } = target.dataset;
+    const { action, copy, provider, account } = target.dataset;
     if (action === "show-key") {
       ui.keyShown = !ui.keyShown;
       draw();
@@ -209,13 +194,7 @@ export function mount(root: HTMLElement, item: string | null): () => void {
       target.disabled = true;
       await check();
       target.disabled = false;
-    } else if (action === "test") await test(model!, target);
-    else if (action === "try-now") {
-      target.disabled = true;
-      await unwrap(api.resetModelHealth(model!));
-      await loadHealth();
-    }
-    else if (action === "connect") await signingIn.start(provider as "google" | "microsoft");
+    } else if (action === "connect") await signingIn.start(provider as "google" | "microsoft");
     else if (action === "disconnect") await disconnect(account!);
   };
 
@@ -236,16 +215,27 @@ export function mount(root: HTMLElement, item: string | null): () => void {
 
   if (!known) body.innerHTML = emptyList("There is no such section", "Choose one from the list.");
   const unmountAppearance = id === "appearance" ? mountAppearance(body) : null;
+  const modelsPart =
+    section === models
+      ? mountModels(body, {
+          say,
+          changed: (models, status) => {
+            ai = models;
+            health = status;
+            drawList();
+          },
+          settings: () => settings,
+        })
+      : null;
   draw();
   void load();
   void loadMail();
+  if (section !== models) void loadAi();
   // Back from the browser, whatever happened there.
   const onFocus = (): void => void (section === mail && loadMail());
   window.addEventListener("focus", onFocus);
-  const timer =
-    section === sync ? window.setInterval(() => void check(), CHECK_MS) : section === models ? window.setInterval(() => void loadHealth(), CHECK_MS) : 0;
+  const timer = section === sync ? window.setInterval(() => void check(), CHECK_MS) : 0;
   if (section === sync) void check();
-  if (section === models) void loadHealth();
   const unsubs = [syncAtom.listen(() => draw()), appearanceAtom.listen(() => draw())];
   return () => {
     closed = true;
@@ -253,6 +243,7 @@ export function mount(root: HTMLElement, item: string | null): () => void {
     window.clearInterval(timer);
     window.removeEventListener("focus", onFocus);
     unmountAppearance?.();
+    modelsPart?.close();
     unsubs.forEach((unsub) => unsub());
   };
 }
