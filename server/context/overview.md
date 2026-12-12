@@ -26,11 +26,15 @@ run against one `maia.db`.
 - **FX puller** (`src/fx.rs`): see Money below.
 - **Chrome extension** (`chrome_ext/`): posts the current page, optionally its HTML, to `/urls`.
 - **AI** (`ai` crate): Gemini, OpenRouter or any OpenAI-compatible endpoint (OpenAI, Ollama).
-  Models are declared in Nix (`services.maia.models`), keys in the secrets file. Each task
-  (receipt OCR, reading again with better models, receipt matching, Firstrade PDF extraction)
-  has an ordered fallback chain (`ai::ModelChain`) cut from one `ai::ModelSet`, so a model has
-  one set of call slots (`maxConcurrent`, `requestsPerMinute`) and one cool-down record
-  (`model_health`) across tasks. The model that answered is recorded beside each result.
+  Models and each task's pipeline (receipt OCR, reading again with better models, receipt
+  matching, Firstrade PDF extraction) live in the database and are edited in the desktop's
+  Settings › Models & pipelines, applied without a restart; Nix only seeds the models, and
+  keys stay in the secrets file. A pipeline is ordered routes: one model, or two steps (an
+  OCR model transcribes, another fills the schema). Chains are cut from one `ai::ModelSet`,
+  so a model has one set of call slots (`maxConcurrent`, `requestsPerMinute`) and one
+  cool-down record (`model_health`) across tasks. Receipt readings can be merged by
+  per-field trust; what went wrong is kept in `model_errors` for a set number of days.
+  The model that answered is recorded beside each result. `receipts/reading.md`.
 - **Open Food Facts**: server-side ingredient lookup by barcode (`src/openfoodfacts.rs`).
 
 ## Key Constraints

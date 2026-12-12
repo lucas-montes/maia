@@ -549,41 +549,6 @@ impl Config {
         }
     }
 
-    /// True when at least one model can serve receipt OCR.
-    pub fn ocr_enabled(&self) -> bool {
-        !self.receipt_ocr_chain().is_empty()
-    }
-
-    /// The fallback chain for reading receipt images. Only vision models.
-    pub fn receipt_ocr_chain(&self) -> ai::ModelChain {
-        self.task_chain(&ai::ModelSet::new(&self.models), Task::ReceiptOcr)
-    }
-
-    /// The fallback chain for receipt-to-transaction matching assists.
-    pub fn receipt_matching_chain(&self) -> ai::ModelChain {
-        self.task_chain(&ai::ModelSet::new(&self.models), Task::ReceiptMatching)
-    }
-
-    /// The fallback chain for reading statement activity out of PDF text.
-    pub fn statement_extraction_chain(&self) -> ai::ModelChain {
-        self.task_chain(&ai::ModelSet::new(&self.models), Task::StatementExtraction)
-    }
-
-    /// A task's chain, from the models in [set], so that chains built from one
-    /// set share each model's health and call slots. An id with no saved
-    /// model, or a non-vision model for a reading task, is skipped and logged.
-    /// The Nix module asserts both, so a skip here means a hand-edited file.
-    pub fn task_chain(&self, set: &ai::ModelSet, task: Task) -> ai::ModelChain {
-        let (ids, vision) = match task {
-            Task::ReceiptOcr => (&self.tasks.receipt_ocr, true),
-            Task::ReceiptOcrBetter => (&self.tasks.receipt_ocr_better, true),
-            Task::ReceiptMatching => (&self.tasks.receipt_matching, false),
-            Task::StatementExtraction => (&self.tasks.statement_extraction, false),
-            Task::StatementExtractionBetter => (&self.tasks.statement_extraction_better, false),
-        };
-        set.chain(ids, vision)
-    }
-
     /// The port parsed out of `bind_addr`.
     pub fn port(&self) -> u16 {
         self.bind_addr
@@ -676,7 +641,6 @@ mod tests {
         assert!(cfg.notes_dir.is_none());
         assert!(cfg.fx.enabled);
         assert!(!cfg.t212.enabled);
-        assert!(!cfg.ocr_enabled());
     }
 
     #[test]
@@ -749,8 +713,6 @@ mod tests {
         );
         assert_eq!(cfg.pdftotext_bin, "/nix/store/x/bin/pdftotext");
         assert_eq!(cfg.models[0].api_key, "g-key");
-        assert!(cfg.ocr_enabled());
-        assert!(cfg.receipt_matching_chain().is_empty());
         assert!(cfg.t212.enabled);
         assert_eq!(cfg.t212.environment, "demo");
         assert_eq!(cfg.t212.lookback_days, 30);
@@ -802,20 +764,6 @@ mod tests {
             Some("http://localhost:11434/v1")
         );
         assert_eq!(by_id("router").provider, ai::Provider::OpenRouter);
-
-        let chain_ids = |chain: ai::ModelChain| -> Vec<String> {
-            chain.models().iter().map(|m| m.id().to_string()).collect()
-        };
-        assert_eq!(
-            chain_ids(cfg.receipt_ocr_chain()),
-            ["local", "gemini-flash"],
-            "OCR skips a non-vision model and an unknown id, keeping the order"
-        );
-        assert_eq!(
-            chain_ids(cfg.receipt_matching_chain()),
-            ["text-only", "router", "gemini-flash"]
-        );
-        assert!(cfg.statement_extraction_chain().is_empty());
     }
 
     #[test]
@@ -834,20 +782,12 @@ mod tests {
         let by_id = |id: &str| cfg.models.iter().find(|m| m.id == id).unwrap();
         assert_eq!(
             by_id("local").effective_max_concurrent(),
-            1,
-            "a local endpoint takes one call"
+            ai::LOCAL_CALLS_AT_ONCE,
+            "a local endpoint takes the local default"
         );
         assert_eq!(by_id("pro").effective_max_concurrent(), 8);
         assert_eq!(by_id("pro").requests_per_minute, Some(10));
-        let set = ai::ModelSet::new(&cfg.models);
-        let ids = |chain: ai::ModelChain| {
-            chain
-                .models()
-                .iter()
-                .map(|m| m.id().to_string())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(ids(cfg.task_chain(&set, Task::ReceiptOcrBetter)), ["pro"]);
+        assert_eq!(cfg.tasks.receipt_ocr_better, ["pro"]);
         assert_eq!(
             cfg.receipt_reading,
             ReceiptReading {

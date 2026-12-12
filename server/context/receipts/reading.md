@@ -49,8 +49,9 @@ compatible server such as Ollama, `openrouter`; `model`, `base_url`, `vision`,
 `max_concurrent`, `requests_per_minute`, `enabled`, `origin` `nix` or `user`) and
 `ai_routes` (each task's routes in order: one `model_id`, or an `ocr_model_id`
 that transcribes first and a `model_id` that fills the schema, with or without
-the picture). `ai_field_trust` and `ai_settings` are there for the pipeline work
-still to come (`context/plans/receipt-reading-pipelines.md`).
+the picture). `ai_field_trust` holds each task's trust per field group (see Merging by
+field trust) and `ai_settings` small values (`pipelines_seeded`,
+`error_retention_days`).
 
 - **Seeding.** At start (`AppState::new` → `ai_setup::seed`) every model in
   `services.maia.models` that the database lacks is added (`origin = nix`); a
@@ -394,6 +395,16 @@ failed attempts (`outcome != 'ok'`) of `receipt_readings` and
 - **"Improve with AI" and statement PDFs** get the shared limits and
   cool-downs, but no escalation or compare.
 - **AI proposals that were not accepted** are not kept.
+- **Reading again (`escalate`, `minMissing`) is still set in Nix**
+  (`services.maia.receiptOcr`); Settings shows it but cannot change it.
+- **Two-step routes are untested on real models**: no comparison yet of
+  glm-ocr → gemma4 against gemma4 alone (Ollama was down when they shipped).
+- **A merge uses each model's latest reading, however old**, read with
+  whatever prompt it had then; a deleted model's reading can still be the
+  base (its trust is gone with it).
+- **Built on assumptions to confirm**: a two-step route sends the picture to
+  its second step by default; field trust offers every vision model; a model
+  that needs a key and has none is marked, not kept out of pipelines.
 
 ## Where the picture is
 
