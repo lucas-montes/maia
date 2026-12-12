@@ -445,6 +445,24 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
     // Models, each task's routes and field trust, edited from the desktop;
     // Nix only seeds the models. context/receipts/reading.md.
     (30, Step::Sql(V30_AI_SETUP)),
+    // The phone's body profile (age, sex, body fat, activity level), one row,
+    // pushed by the phone so the server can work out BMR and TDEE the way the
+    // phone does. context/energy.md.
+    (
+        31,
+        Step::Sql(
+            "CREATE TABLE IF NOT EXISTS profile (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                age INTEGER,
+                age_set_at INTEGER,
+                sex TEXT,
+                body_fat_percent REAL,
+                track_body_fat INTEGER NOT NULL DEFAULT 0,
+                activity_level TEXT,
+                updated_at INTEGER NOT NULL
+            );",
+        ),
+    ),
 ];
 
 /// v30: models and pipelines. `ai_routes.ocr_model_id` makes a two-step route
@@ -849,7 +867,7 @@ fn add_receipt_matching(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 30;
+pub const LATEST_VERSION: i64 = 31;
 
 /// The v1 schema, exactly as it shipped.
 ///
