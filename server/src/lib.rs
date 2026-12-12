@@ -2470,6 +2470,17 @@ mod tests {
             config = config.with_model(k, "gemini-2.5-flash");
         }
         let pool = crate::db::init_db(&config.db_path).unwrap();
+        if model_key.is_some() {
+            crate::ai_setup::route_for_tests(
+                &pool.get().unwrap(),
+                &config,
+                &[
+                    ("receipt_ocr", &["gemini"]),
+                    ("receipt_matching", &["gemini"]),
+                    ("statement_extraction", &["gemini"]),
+                ],
+            );
+        }
         let (port, handle) = crate::server::start_test_server_with_config(config, pool).await;
         (port, handle, dir)
     }
@@ -3503,9 +3514,15 @@ mod tests {
             openai_spec("local", local_url),
             openai_spec("better", better_url),
         ];
-        config.tasks.receipt_ocr = vec!["local".into()];
-        config.tasks.receipt_ocr_better = vec!["better".into()];
         let pool = crate::db::init_db(&config.db_path).unwrap();
+        crate::ai_setup::route_for_tests(
+            &pool.get().unwrap(),
+            &config,
+            &[
+                ("receipt_ocr", &["local"]),
+                ("receipt_ocr_better", &["better"]),
+            ],
+        );
         pool.get().unwrap().execute_batch(
             "INSERT INTO receipts (id, local_path, remote_path, upload_status, parsed, created_at, updated_at, deleted_at) VALUES
                 ('r', '', 'receipt_pictures/r.jpg', 4, 0, 1, 1, NULL);",
@@ -3599,8 +3616,12 @@ mod tests {
         let mut glm = openai_spec("glm", url.clone());
         glm.model = "glm-ocr:latest".into();
         config.models = vec![openai_spec("gemma", url), glm];
-        config.tasks.receipt_ocr = vec!["gemma".into(), "glm".into()];
         let pool = crate::db::init_db(&config.db_path).unwrap();
+        crate::ai_setup::route_for_tests(
+            &pool.get().unwrap(),
+            &config,
+            &[("receipt_ocr", &["gemma", "glm"])],
+        );
         pool.get().unwrap().execute_batch(
             "INSERT INTO receipts (id, local_path, remote_path, upload_status, parsed, created_at, updated_at, deleted_at) VALUES
                 ('r', '', 'receipt_pictures/r.jpg', 2, 0, 1, 1, NULL),
@@ -3690,8 +3711,12 @@ mod tests {
             openai_spec("b", b_url),
             openai_spec("c", c_url),
         ];
-        config.tasks.receipt_ocr = vec!["a".into(), "b".into(), "c".into()];
         let pool = crate::db::init_db(&config.db_path).unwrap();
+        crate::ai_setup::route_for_tests(
+            &pool.get().unwrap(),
+            &config,
+            &[("receipt_ocr", &["a", "b", "c"])],
+        );
         pool.get().unwrap().execute_batch(
             "INSERT INTO receipts (id, local_path, remote_path, upload_status, parsed, created_at, updated_at, deleted_at) VALUES
                 ('r', '', 'receipt_pictures/r.jpg', 2, 0, 1, 1, NULL);",
@@ -3812,9 +3837,15 @@ mod tests {
             openai_spec("local", local_url),
             openai_spec("better", better_url),
         ];
-        config.tasks.statement_extraction = vec!["local".into()];
-        config.tasks.statement_extraction_better = vec!["better".into()];
         let pool = crate::db::init_db(&config.db_path).unwrap();
+        crate::ai_setup::route_for_tests(
+            &pool.get().unwrap(),
+            &config,
+            &[
+                ("statement_extraction", &["local"]),
+                ("statement_extraction_better", &["better"]),
+            ],
+        );
         let state = crate::AppState::new(config.clone(), pool.clone());
 
         let docs = vec![crate::statements::RawDocument::file(
@@ -3976,8 +4007,8 @@ mod tests {
         std::fs::write(dir.join("receipt_pictures/cut.jpg"), b"\xff\xd8\xff").unwrap();
         let mut config = crate::config::Config::new(dir.join("maia.db"), "test-key".to_string());
         config.models = vec![openai_spec("m", url)];
-        config.tasks.receipt_ocr = vec!["m".into()];
         let pool = crate::db::init_db(&config.db_path).unwrap();
+        crate::ai_setup::route_for_tests(&pool.get().unwrap(), &config, &[("receipt_ocr", &["m"])]);
         pool.get().unwrap().execute_batch(
             "INSERT INTO receipts (id, local_path, remote_path, upload_status, parsed, created_at, updated_at, deleted_at) VALUES
                 ('cut', '', 'receipt_pictures/cut.jpg', 4, 0, 1, 1, NULL),
@@ -4062,8 +4093,8 @@ mod tests {
         let mut spec = openai_spec("m", format!("http://127.0.0.1:{stub_port}/v1"));
         spec.max_concurrent = Some(2);
         config.models = vec![spec];
-        config.tasks.receipt_ocr = vec!["m".into()];
         let pool = crate::db::init_db(&config.db_path).unwrap();
+        crate::ai_setup::route_for_tests(&pool.get().unwrap(), &config, &[("receipt_ocr", &["m"])]);
         let (port, server) =
             crate::server::start_test_server_with_config(config, pool.clone()).await;
         let client = reqwest::Client::new();
@@ -4159,8 +4190,12 @@ mod tests {
             openai_spec("first", bad_url),
             openai_spec("second", good_url),
         ];
-        config.tasks.receipt_ocr = vec!["first".into(), "second".into()];
         let pool = crate::db::init_db(&config.db_path).unwrap();
+        crate::ai_setup::route_for_tests(
+            &pool.get().unwrap(),
+            &config,
+            &[("receipt_ocr", &["first", "second"])],
+        );
         let (port, server) =
             crate::server::start_test_server_with_config(config, pool.clone()).await;
         let client = reqwest::Client::new();

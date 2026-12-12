@@ -1,4 +1,4 @@
-import { api, type ModelStatus, type SettingsData } from "../../lib/api";
+import { api, type ModelStatus } from "../../lib/api";
 import {
   aiApi,
   choices,
@@ -19,6 +19,7 @@ import {
   type ErrorFilter,
   type ErrorPage,
   type ModelInput,
+  type ReceiptReading,
   type Route,
   type TaskName,
 } from "../../lib/aiSetup";
@@ -31,7 +32,7 @@ import { PAGE_SIZE, PAGE_SIZES } from "../../ui/listState";
 import { pagerHtml, wirePager } from "../../ui/pager";
 import { button, emptyList, errorText, problem, stateLabel, type State } from "../../ui/parts";
 import { providerLabel } from "./providers";
-import { option, strip } from "./rows";
+import { strip } from "./rows";
 
 /* Settings › Models & pipelines: four tabs over the server's `/ai/*` routes.
    Pipelines: each task's routes in order. Field trust: which model's answer
@@ -106,6 +107,13 @@ function unusable(m: AiModel): string | null {
   return null;
 }
 
+/** When a receipt that misses too much is read again. */
+const ESCALATE: [ReceiptReading["escalate"], string][] = [
+  ["auto", "At once"],
+  ["button", "Only from the receipt's page"],
+  ["off", "Never"],
+];
+
 const options = (list: AiModel[], chosen: string | null, none?: string): string =>
   (none !== undefined ? `<option value="">${escapeHtml(none)}</option>` : "") +
   list.map((m) => `<option value="${escapeHtml(m.id)}"${m.id === chosen ? " selected" : ""}>${escapeHtml(m.id === m.model ? m.id : `${m.id} (${m.model})`)}</option>`).join("");
@@ -115,8 +123,6 @@ export interface Hooks {
   say: (message: string) => void;
   /** The models or their health changed, for the line in the list. */
   changed: (ai: AiModels | null, health: ModelStatus[] | null) => void;
-  /** The Nix settings, for what Nix still sets (reading again). */
-  settings: () => SettingsData | null;
 }
 
 export function mountModels(body: HTMLElement, hooks: Hooks): { draw: () => void; close: () => void } {
@@ -124,6 +130,8 @@ export function mountModels(body: HTMLElement, hooks: Hooks): { draw: () => void
   let ai: AiModels | null = null;
   let health: ModelStatus[] | null = null;
   let pipelines: Partial<Record<TaskName, Route[]>> | null = null;
+  /** Whether and when a receipt is read again. */
+  let reading: ReceiptReading | null = null;
   /** Field trust as on screen; `saved` as the server has it. */
   let trust: Record<string, string[]> | null = null;
   let savedTrust = "";
@@ -144,9 +152,10 @@ export function mountModels(body: HTMLElement, hooks: Hooks): { draw: () => void
   // ---- Loading ----
 
   const loadModels = async (): Promise<void> => {
-    const [m, p] = await Promise.all([aiApi.models(), aiApi.pipelines()]);
+    const [m, p, r] = await Promise.all([aiApi.models(), aiApi.pipelines(), aiApi.reading()]);
     ai = m;
     pipelines = p.pipelines;
+    reading = r;
     hooks.changed(ai, health);
   };
   const loadHealth = async (): Promise<void> => {
@@ -236,20 +245,19 @@ export function mountModels(body: HTMLElement, hooks: Hooks): { draw: () => void
     const table = rows.length
       ? `<table class="ui-table set-table"><thead><tr><th class="ui-number">#</th><th>Route</th><th>Now</th><th>Over the last ${ai?.retentionDays ?? 30} days</th><th class="ui-row-actions"><span class="sr-only">Actions</span></th></tr></thead><tbody>${rows.join("")}</tbody></table>`
       : emptyList("No routes", "Add one: until then this task is off.");
-    const e = hooks.settings()?.effective;
     const better = (pipelines?.receiptOcrBetter ?? []).map(routeWords).join(", then ") || "no route yet";
     const again =
       task === "receiptOcr"
         ? strip(
             "When a reading misses too much",
-            "Set in Nix.",
-            `<div class="set-row"><span>Read again</span><span>${escapeHtml({ auto: "At once", button: "Only from the receipt's page", off: "Never" }[e?.receiptOcr?.escalate ?? "auto"])}<small>By the pipeline Read receipts again: ${escapeHtml(better)}</small></span><span class="ui-actions">${option("receiptOcr.escalate")}</span></div>` +
-              `<div class="set-row"><span>Too much is</span><span>${e?.receiptOcr?.minMissing ?? 3} or more missing fields or failed checks<small>Or a missing total, date, currency or shop</small></span><span class="ui-actions">${option("receiptOcr.minMissing")}</span></div>`,
+            "Saved at once.",
+            `<div class="set-row"><span>Read again</span><span><select class="ui-field" data-reading="escalate" aria-label="When to read again">${ESCALATE.map(([v, w]) => `<option value="${v}"${reading?.escalate === v ? " selected" : ""}>${w}</option>`).join("")}</select><small>By the pipeline Read receipts again: ${escapeHtml(better)}</small></span><span></span></div>` +
+              `<div class="set-row"><span>Too much is</span><span><form class="set-retention" data-reading-form><label><input class="ui-field ui-field-number" type="text" inputmode="numeric" name="minMissing" value="${reading?.minMissing ?? 3}" aria-label="Missing fields or failed checks that are too many" /> or more missing fields or failed checks</label>${button({ label: "Save", submit: true })}</form><small>Or a missing total, date, currency or shop</small></span><span></span></div>`,
           ) +
           strip(
             "When several readings exist",
             "",
-            `<div class="set-row"><span>Field trust</span><span>After reading again or reading with every local model, the current reading takes each group of fields from the model you trust most for it, if its value passes the checks.</span><span class="ui-actions">${button({ label: "Set field trust", action: "tab", data: { value: "trust" } })}</span></div>`,
+            `<div class="set-row"><span>Field trust</span><span>Each time a receipt is read, the current reading takes each group of fields from the model you trust most for it, among every model's latest reading, if its value passes the checks.</span><span class="ui-actions">${button({ label: "Set field trust", action: "tab", data: { value: "trust" } })}</span></div>`,
           )
         : "";
     return `${switcher}
@@ -521,6 +529,19 @@ export function mountModels(body: HTMLElement, hooks: Hooks): { draw: () => void
     draw();
   };
 
+  /** Saves reading again; the page shows what the server then holds. */
+  const saveReading = async (next: ReceiptReading): Promise<void> => {
+    try {
+      await aiApi.setReading(next);
+      reading = await aiApi.reading();
+      hooks.say("");
+      toast("Saved", "ok");
+    } catch (e) {
+      fail(e);
+    }
+    draw();
+  };
+
   body.addEventListener("click", (event) => {
     const target = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-action]");
     if (!target || target.disabled || target.dataset.action === "page") return;
@@ -532,6 +553,10 @@ export function mountModels(body: HTMLElement, hooks: Hooks): { draw: () => void
 
   body.addEventListener("change", (event) => {
     const target = event.target as HTMLElement;
+    if (target.dataset.reading === "escalate" && reading) {
+      const next = { ...reading, escalate: (target as HTMLSelectElement).value as ReceiptReading["escalate"] };
+      return void saveReading(next);
+    }
     if (target.matches("[data-route='kind'], [data-route='picture']")) return redrawEditor(target);
     const add = target.dataset.trustAdd;
     if (add && trust) {
@@ -551,6 +576,11 @@ export function mountModels(body: HTMLElement, hooks: Hooks): { draw: () => void
     event.preventDefault();
     const form = event.target as HTMLFormElement;
     if (form.matches("[data-model-form]")) void saveModel(form);
+    else if (form.matches("[data-reading-form]") && reading) {
+      const n = Number.parseInt(new FormData(form).get("minMissing") as string, 10);
+      if (!(n >= 1 && n <= 50)) return hooks.say("Too much is 1 to 50 missing fields or failed checks");
+      void saveReading({ ...reading, minMissing: n });
+    }
     else if (form.matches("[data-retention]")) {
       const days = Number.parseInt(new FormData(form).get("days") as string, 10);
       if (!(days >= 1 && days <= 365)) return hooks.say("Keep errors 1 to 365 days");

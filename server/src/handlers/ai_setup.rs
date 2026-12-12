@@ -63,6 +63,7 @@ pub fn routes() -> Router<AppState> {
         .route("/ai/pipelines", get(list_pipelines))
         .route("/ai/pipelines/:task", get(get_pipeline).put(put_pipeline))
         .route("/ai/trust/:task", get(get_trust).put(put_trust))
+        .route("/ai/reading", get(get_reading).put(put_reading))
         .route("/ai/errors", get(list_errors))
         .route(
             "/ai/errors/retention",
@@ -112,8 +113,7 @@ fn apply(state: &AppState) {
 async fn list_models(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let conn = state.db.get().map_err(internal)?;
     let setup = ai_setup::load(&conn).map_err(internal)?;
-    let figures =
-        crate::model_errors::figures(&conn, db::server_time_ms()).map_err(internal)?;
+    let figures = crate::model_errors::figures(&conn, db::server_time_ms()).map_err(internal)?;
     let retention_days = crate::model_errors::retention_days(&conn).map_err(internal)?;
     drop(conn);
     let keys = crate::ai_setup::keys(&state.config);
@@ -290,6 +290,23 @@ async fn put_trust(
     let t = task(&name)?;
     crate::ai_setup::set_trust(&*state.db.get().map_err(internal)?, t, &body.groups)
         .map_err(refused)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `GET /ai/reading`: `{escalate: auto|button|off, minMissing}`, whether and
+/// when a receipt is read again with the `receiptOcrBetter` pipeline.
+async fn get_reading(State(state): State<AppState>) -> Json<ai_setup::ReceiptReading> {
+    Json(state.ai().setup.reading)
+}
+
+/// `PUT /ai/reading {escalate, minMissing}`: applied at once.
+async fn put_reading(
+    State(state): State<AppState>,
+    Json(body): Json<ai_setup::ReceiptReading>,
+) -> Result<StatusCode, ApiError> {
+    crate::ai_setup::set_receipt_reading(&*state.db.get().map_err(internal)?, body)
+        .map_err(refused)?;
+    apply(&state);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -475,6 +492,28 @@ mod tests {
         assert_eq!(api.send(M::DELETE, "/ai/models/local", None).await.0, 204);
         assert_eq!(api.send(M::DELETE, "/ai/models/local", None).await.0, 404);
         assert_eq!(api.send(M::GET, "/ai/pipelines/nothing", None).await.0, 404);
+    }
+
+    /// Reading again is set here, not in Nix: the defaults, a change applied at
+    /// once, and a count out of range refused.
+    #[tokio::test]
+    async fn reading_again_is_set_from_settings() {
+        let api = api().await;
+        let (_, reading) = api.send(M::GET, "/ai/reading", None).await;
+        assert_eq!(reading, json!({"escalate": "auto", "minMissing": 3}));
+        let set = json!({"escalate": "button", "minMissing": 5});
+        assert_eq!(
+            api.send(M::PUT, "/ai/reading", Some(set.clone())).await.0,
+            204
+        );
+        assert_eq!(api.send(M::GET, "/ai/reading", None).await.1, set);
+        for bad in [
+            json!({"escalate": "button", "minMissing": 0}),
+            json!({"escalate": "sometimes", "minMissing": 3}),
+        ] {
+            assert!(api.send(M::PUT, "/ai/reading", Some(bad)).await.0 >= 400);
+        }
+        assert_eq!(api.send(M::GET, "/ai/reading", None).await.1, set);
     }
 
     #[tokio::test]
@@ -670,7 +709,6 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut config = crate::config::Config::new(dir.join("maia.db"), "test-key".to_string())
             .with_bind_addr("127.0.0.1:0");
-        config.receipt_reading.escalate = maia_read::config::Escalate::Auto;
         let pool = crate::db::init_db(&config.db_path).unwrap();
         let (port, server) =
             crate::server::start_test_server_with_config(config, pool.clone()).await;

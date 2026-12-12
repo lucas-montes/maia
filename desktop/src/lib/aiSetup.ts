@@ -79,6 +79,16 @@ export interface ModelInput {
   enabled?: boolean;
 }
 
+/** Whether a receipt that misses too much is read again with the pipeline Read receipts again. */
+export type Escalate = "auto" | "button" | "off";
+
+/** What happens after a receipt is read (`GET/PUT /ai/reading`). */
+export interface ReceiptReading {
+  escalate: Escalate;
+  /** Missing optional fields and failed checks that make a reading incomplete, 1 to 50. */
+  minMissing: number;
+}
+
 export interface ErrorRow {
   id: string;
   createdAt: number;
@@ -141,6 +151,8 @@ export const aiApi = {
       .join("&");
     return send<ErrorPage>("GET", `/ai/errors?${query}`);
   },
+  reading: () => send<ReceiptReading>("GET", "/ai/reading"),
+  setReading: (r: ReceiptReading) => send<null>("PUT", "/ai/reading", r),
   setRetention: (days: number) => send<{ errors: number; receiptAttempts: number; statementAttempts: number }>("PUT", "/ai/errors/retention", { days }),
 };
 

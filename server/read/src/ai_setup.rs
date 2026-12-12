@@ -1,7 +1,7 @@
 //! Which models exist and which do each task, as the database holds them
-//! (migration v30). The server writes them (`maia::ai_setup`); Nix only seeds
-//! the models, and the first start seeds the pipelines from the config's
-//! `tasks`. API keys stay in the secrets file, by model id.
+//! (migration v30), with the receipt reading settings. The server writes them
+//! (`maia::ai_setup`); Nix only seeds the models. API keys stay in the
+//! secrets file, by model id.
 
 use std::collections::BTreeMap;
 
@@ -70,6 +70,8 @@ pub struct Setup {
     pub models: Vec<ModelRow>,
     /// Each task's routes, in order. A task without routes has no entry.
     pub routes: BTreeMap<&'static str, Vec<Route>>,
+    /// Whether and when a receipt is read again with better models.
+    pub reading: ReceiptReading,
 }
 
 impl Setup {
@@ -157,7 +159,12 @@ pub fn load(conn: &Connection) -> rusqlite::Result<Setup> {
             None => tracing::warn!(%task, "a route for an unknown task; skipped"),
         }
     }
-    Ok(Setup { models, routes })
+    let reading = receipt_reading(conn)?;
+    Ok(Setup {
+        models,
+        routes,
+        reading,
+    })
 }
 
 /// A value of `ai_settings`.
@@ -166,6 +173,77 @@ pub fn setting(conn: &Connection, key: &str) -> rusqlite::Result<Option<String>>
         r.get(0)
     })
     .optional()
+}
+
+/// Whether a receipt reading that misses too much is read again with the
+/// `receipt_ocr_better` pipeline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Escalate {
+    /// At once, by the reading job.
+    Auto,
+    /// Only when the user asks, from the receipt page.
+    Button,
+    Off,
+}
+
+impl Escalate {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Escalate::Auto => "auto",
+            Escalate::Button => "button",
+            Escalate::Off => "off",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "auto" => Some(Escalate::Auto),
+            "button" => Some(Escalate::Button),
+            "off" => Some(Escalate::Off),
+            _ => None,
+        }
+    }
+}
+
+/// `ai_settings` keys of [ReceiptReading].
+pub const ESCALATE_KEY: &str = "receipt_escalate";
+pub const MIN_MISSING_KEY: &str = "receipt_min_missing";
+/// The most [ReceiptReading::min_missing] can be.
+pub const MAX_MIN_MISSING: u32 = 50;
+
+/// What happens after a receipt is read: whether it is read again, and how
+/// much a reading may miss first. Set in Settings › Models & pipelines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReceiptReading {
+    pub escalate: Escalate,
+    /// Missing optional fields and failed checks that make a reading
+    /// incomplete (1 to [MAX_MIN_MISSING]). A missing key field always does.
+    pub min_missing: u32,
+}
+
+impl Default for ReceiptReading {
+    fn default() -> Self {
+        Self {
+            escalate: Escalate::Auto,
+            min_missing: 3,
+        }
+    }
+}
+
+/// The receipt reading settings, the defaults for any not set.
+pub fn receipt_reading(conn: &Connection) -> rusqlite::Result<ReceiptReading> {
+    let d = ReceiptReading::default();
+    Ok(ReceiptReading {
+        escalate: setting(conn, ESCALATE_KEY)?
+            .and_then(|v| Escalate::parse(&v))
+            .unwrap_or(d.escalate),
+        min_missing: setting(conn, MIN_MISSING_KEY)?
+            .and_then(|v| v.parse().ok())
+            .filter(|n| (1..=MAX_MIN_MISSING).contains(n))
+            .unwrap_or(d.min_missing),
+    })
 }
 
 /// The groups of fields a merge takes from one model each (field trust).

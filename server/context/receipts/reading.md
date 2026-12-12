@@ -55,9 +55,10 @@ field trust) and `ai_settings` small values (`pipelines_seeded`,
 
 - **Seeding.** At start (`AppState::new` → `ai_setup::seed`) every model in
   `services.maia.models` that the database lacks is added (`origin = nix`); a
-  model already there is never overwritten. The pipelines are seeded from
-  `services.maia.tasks` once, on the first start at v30 (`pipelines_seeded` in
-  `ai_settings`), and the config's `tasks` are ignored after that.
+  model already there is never overwritten. Nothing else comes from Nix:
+  pipelines, field trust, reading again and the error retention are set only
+  in Settings › Models & pipelines. (Pipelines a database got from the old
+  `services.maia.tasks` seed are kept as they are.)
 - **Keys** stay in the secrets file under `models.<id>`, for any model id.
 - **What runs** is one `ai_setup::Ai`: the enabled models built once as an
   `ai::ModelSet` (`model_health::model_set`) and each task's chain cut from it,
@@ -92,6 +93,7 @@ field trust) and `ai_settings` small values (`pipelines_seeded`,
     reading task needs vision models, and so do a two-step route's first step
     and a second step sent the picture; text tasks have no two-step routes.
   - `GET/PUT /ai/trust/:task {groups: {shop|date|totals|vat|lines: [ids]}}`.
+  - `GET/PUT /ai/reading {escalate, minMissing}`: reading again (below).
   - `GET /ai/errors?model&task&kind&field&page&perPage`: the error log
     (below); `GET/PUT /ai/errors/retention {days}` (1–365; a change prunes at
     once and returns what it deleted).
@@ -99,8 +101,8 @@ field trust) and `ai_settings` small values (`pipelines_seeded`,
   (`desktop/src/views/settings/models.ts`, `lib/aiSetup.ts`; through the
   `matching_request` proxy, which allows `/ai/` and `PATCH`): Pipelines (each
   task's routes in order, moved up and down, edited in place, two-step routes
-  for reading tasks; how far a reading may miss before reading again, still
-  set in Nix), Field trust (`receipt_ocr`'s groups, saved together), Models
+  for reading tasks; whether and when a reading is read again, saved at
+  once), Field trust (`receipt_ocr`'s groups, saved together), Models
   (each model's service, key, health and figures; add, change, turn off,
   test, delete in a form) and Errors (filters, paged log, retention).
 
@@ -166,9 +168,12 @@ field* when `merchant` is empty, `date` cannot be read or is before 2000, `total
 `currency` is not three letters. Otherwise it counts empty `tax_id`,
 `payment_method`, `address`, `receipt_number`, `vat`, no lines, `card_last4` on
 a card payment, and every failed check. It is *incomplete* when a key field is
-missing or the count reaches `services.maia.receiptOcr.minMissing` (default 3).
+missing or the count reaches `minMissing` (default 3, 1–50).
 
-**When** (`services.maia.receiptOcr.escalate`):
+**When** (`escalate`). Both are `ai_settings` (`receipt_escalate`,
+`receipt_min_missing`), set from Settings with `GET/PUT /ai/reading
+{escalate, minMissing}` and applied at once (they live in `Setup.reading`,
+reloaded with the rest):
 
 | Mode | Behaviour |
 |---|---|
@@ -395,8 +400,6 @@ failed attempts (`outcome != 'ok'`) of `receipt_readings` and
 - **"Improve with AI" and statement PDFs** get the shared limits and
   cool-downs, but no escalation or compare.
 - **AI proposals that were not accepted** are not kept.
-- **Reading again (`escalate`, `minMissing`) is still set in Nix**
-  (`services.maia.receiptOcr`); Settings shows it but cannot change it.
 - **Two-step routes are untested on real models**: no comparison yet of
   glm-ocr → gemma4 against gemma4 alone (Ollama was down when they shipped).
 - **A merge uses each model's latest reading, however old**, read with

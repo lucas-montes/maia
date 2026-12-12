@@ -46,12 +46,9 @@ pub struct File {
     pub pdftotext_bin: Option<String>,
     /// Model endpoints by id. Their keys are in [`Secrets::models`].
     pub models: BTreeMap<String, ModelFile>,
-    pub tasks: ModelTasks,
     pub statements: StatementsFile,
     pub trading212: Trading212File,
     pub fx: FxFile,
-    /// What happens after a receipt is read.
-    pub receipt_ocr: ReceiptOcrFile,
 }
 
 #[derive(Deserialize, Debug)]
@@ -88,43 +85,6 @@ pub struct Trading212File {
     pub enabled: bool,
     pub environment: Option<String>,
     pub lookback_days: Option<i64>,
-}
-
-#[derive(Deserialize, Debug, Default)]
-#[serde(default, deny_unknown_fields)]
-pub struct ReceiptOcrFile {
-    /// `auto` (default), `button` or `off`.
-    pub escalate: Option<String>,
-    pub min_missing: Option<u32>,
-}
-
-/// Whether a reading that misses too much is read again with
-/// `tasks.receipt_ocr_better`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Escalate {
-    /// At once, by the reading job.
-    Auto,
-    /// Only when the user asks, from the receipt page.
-    Button,
-    Off,
-}
-
-impl Escalate {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Escalate::Auto => "auto",
-            Escalate::Button => "button",
-            Escalate::Off => "off",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ReceiptReading {
-    pub escalate: Escalate,
-    /// Missing optional fields and failed checks that make a reading
-    /// incomplete. A missing key field always does.
-    pub min_missing: u32,
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -224,30 +184,6 @@ impl Task {
     pub fn vision(self) -> bool {
         matches!(self, Task::ReceiptOcr | Task::ReceiptOcrBetter)
     }
-
-    /// Its seed in the config file's `tasks`.
-    pub fn seed(self, tasks: &ModelTasks) -> &[String] {
-        match self {
-            Task::ReceiptOcr => &tasks.receipt_ocr,
-            Task::ReceiptOcrBetter => &tasks.receipt_ocr_better,
-            Task::ReceiptMatching => &tasks.receipt_matching,
-            Task::StatementExtraction => &tasks.statement_extraction,
-            Task::StatementExtractionBetter => &tasks.statement_extraction_better,
-        }
-    }
-}
-
-/// Which saved models serve which task, in fallback order.
-#[derive(Deserialize, Clone, Debug, Default, PartialEq, Eq)]
-#[serde(default, deny_unknown_fields)]
-pub struct ModelTasks {
-    pub receipt_ocr: Vec<String>,
-    pub receipt_matching: Vec<String>,
-    pub statement_extraction: Vec<String>,
-    /// Read a receipt again with these when the first reading misses too much.
-    pub receipt_ocr_better: Vec<String>,
-    /// Read a statement again with these when its reading does not reconcile.
-    pub statement_extraction_better: Vec<String>,
 }
 
 /// Trading 212 feed.
@@ -318,12 +254,9 @@ pub struct Config {
     /// The models the config declares, with their keys. Ordered by id. They
     /// only seed `ai_models` (`maia_read::ai_setup`), which is what runs.
     pub models: Vec<ai::ModelSpec>,
-    /// Seeds the pipelines (`ai_routes`) on the first start, and nothing after.
-    pub tasks: ModelTasks,
     /// Model id → API key, from the secrets file, for every model the
     /// database holds.
     pub model_keys: BTreeMap<String, String>,
-    pub receipt_reading: ReceiptReading,
     /// Exercise images and videos for `GET /media/*`.
     pub media_dir: PathBuf,
     /// Where the exercise catalogue is seeded from on first boot, looked for
@@ -371,16 +304,15 @@ impl Config {
         self
     }
 
-    /// One Gemini model serving every task. An empty [key] leaves the tasks
-    /// unassigned.
+    /// One Gemini model to seed, with its [key]; none when the key is empty.
+    /// Which tasks it serves is set in the database.
     pub fn with_model(mut self, key: impl Into<String>, name: impl Into<String>) -> Self {
         let key = key.into().trim().to_string();
         if key.is_empty() {
             return self;
         }
-        let id = "gemini".to_string();
         self.models.push(ai::ModelSpec {
-            id: id.clone(),
+            id: "gemini".into(),
             provider: ai::Provider::Gemini,
             base_url: None,
             model: name.into(),
@@ -389,9 +321,6 @@ impl Config {
             max_concurrent: None,
             requests_per_minute: None,
         });
-        self.tasks.receipt_ocr.push(id.clone());
-        self.tasks.receipt_matching.push(id.clone());
-        self.tasks.statement_extraction.push(id);
         self
     }
 
@@ -516,15 +445,6 @@ impl Config {
                 .map(|(id, key)| (id.clone(), key.trim().to_string()))
                 .collect(),
             models,
-            tasks: file.tasks,
-            receipt_reading: ReceiptReading {
-                escalate: match file.receipt_ocr.escalate.as_deref() {
-                    Some("button") => Escalate::Button,
-                    Some("off") => Escalate::Off,
-                    _ => Escalate::Auto,
-                },
-                min_missing: file.receipt_ocr.min_missing.unwrap_or(3).max(1),
-            },
             media_dir: file
                 .media_dir
                 .unwrap_or_else(|| beside_db("exercise_media")),
@@ -695,7 +615,6 @@ mod tests {
                 "base_currency": "usd",
                 "pdftotext_bin": "/nix/store/x/bin/pdftotext",
                 "models": { "flash": { "provider": "gemini", "base_url": "https://g/v1beta", "model": "gemini-2.5-flash", "vision": true } },
-                "tasks": { "receipt_ocr": ["flash"], "receipt_matching": [], "statement_extraction": ["flash"] },
                 "statements": { "root": "/home/u/.local/share/maia/statements", "intake_dir": null },
                 "trading212": { "enabled": true, "environment": "demo", "lookback_days": 30 }
             })),
@@ -724,7 +643,7 @@ mod tests {
     }
 
     #[test]
-    fn models_get_their_keys_and_tasks_keep_their_order() {
+    fn models_get_their_keys() {
         let cfg = Config::from_parts(
             file(json!({
                 "models": {
@@ -733,10 +652,6 @@ mod tests {
                     "text-only": { "provider": "openai", "model": "gpt-4.1-mini" },
                     "router": { "provider": "openrouter", "model": "qwen/qwen2.5-vl-72b-instruct", "vision": true },
                     "typo": { "provider": "anthropic-ish", "model": "x" }
-                },
-                "tasks": {
-                    "receipt_ocr": ["local", "text-only", "missing", "gemini-flash"],
-                    "receipt_matching": ["text-only", "router", "gemini-flash"]
                 }
             })),
             secrets(json!({ "models": { "gemini-flash": " g-key ", "text-only": "o-key" } })),
@@ -767,43 +682,24 @@ mod tests {
     }
 
     #[test]
-    fn model_limits_better_models_and_escalation_are_read() {
+    fn model_limits_are_read() {
         let cfg = Config::from_parts(
             file(json!({
                 "models": {
                     "local": { "provider": "openai", "base_url": "http://localhost:11434/v1", "model": "q", "vision": true },
                     "pro": { "model": "gemini-pro", "vision": true, "max_concurrent": 8, "requests_per_minute": 10 }
-                },
-                "tasks": { "receipt_ocr": ["local"], "receipt_ocr_better": ["pro"] },
-                "receipt_ocr": { "escalate": "button", "min_missing": 0 }
+                }
             })),
             Secrets::default(),
         );
         let by_id = |id: &str| cfg.models.iter().find(|m| m.id == id).unwrap();
         assert_eq!(
             by_id("local").effective_max_concurrent(),
-            ai::LOCAL_CALLS_AT_ONCE,
-            "a local endpoint takes the local default"
+            1,
+            "a local endpoint takes one call"
         );
         assert_eq!(by_id("pro").effective_max_concurrent(), 8);
         assert_eq!(by_id("pro").requests_per_minute, Some(10));
-        assert_eq!(cfg.tasks.receipt_ocr_better, ["pro"]);
-        assert_eq!(
-            cfg.receipt_reading,
-            ReceiptReading {
-                escalate: Escalate::Button,
-                min_missing: 1
-            }
-        );
-
-        let defaults = Config::from_parts(File::default(), Secrets::default());
-        assert_eq!(
-            defaults.receipt_reading,
-            ReceiptReading {
-                escalate: Escalate::Auto,
-                min_missing: 3
-            }
-        );
     }
 
     #[test]

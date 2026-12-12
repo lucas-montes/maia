@@ -275,7 +275,7 @@ pub async fn upload_receipt_picture(
 pub(crate) fn passes(state: &AppState, json: &str) -> bool {
     serde_json::from_str::<ParsedReceipt>(json).is_ok_and(|reading| {
         !crate::receipt_completeness::of(&reading, chrono::Utc::now().date_naive())
-            .incomplete(state.config.receipt_reading.min_missing)
+            .incomplete(state.ai().setup.reading.min_missing)
     })
 }
 
@@ -968,11 +968,9 @@ fn answered(
                 }
             }
             let settled = if kept { Some(json_text) } else { current };
-            let better_models = state.config.receipt_reading.escalate
-                == maia_read::config::Escalate::Auto
-                && state
-                    .ai()
-                    .can_run(maia_read::config::Task::ReceiptOcrBetter);
+            let ai = state.ai();
+            let better_models = ai.setup.reading.escalate == maia_read::ai_setup::Escalate::Auto
+                && ai.can_run(maia_read::config::Task::ReceiptOcrBetter);
             let event = reads::Event::Answered {
                 passes: settled.as_deref().is_some_and(|json| passes(state, json)),
                 better: better_models,

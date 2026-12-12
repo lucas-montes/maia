@@ -224,7 +224,6 @@ export function mount(root: HTMLElement, item: string | null): () => void {
             health = status;
             drawList();
           },
-          settings: () => settings,
         })
       : null;
   draw();

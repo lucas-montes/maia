@@ -371,17 +371,14 @@ pub fn figures(
           WHERE created_at >= ?1
           GROUP BY model_id",
     )?;
-    let rows = stmt.query_map(
-        params![since, crate::receipt_readings::MERGED],
-        |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, Option<i64>>(3)?,
-            ))
-        },
-    )?;
+    let rows = stmt.query_map(params![since, crate::receipt_readings::MERGED], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, i64>(1)?,
+            r.get::<_, i64>(2)?,
+            r.get::<_, Option<i64>>(3)?,
+        ))
+    })?;
     for row in rows {
         let (model, calls, ok, ms) = row?;
         let f = out.entry(model).or_default();
@@ -448,8 +445,24 @@ mod tests {
             detail: "wrong".into(),
         };
         // Two failed checks of one reading count it once.
-        log_checks(&conn, &origin(), "local", "a1", &[failed("date"), failed("vat")], now).unwrap();
-        log_checks(&conn, &origin(), "local", "a4", &[failed("date")], now - 40 * DAY_MS).unwrap();
+        log_checks(
+            &conn,
+            &origin(),
+            "local",
+            "a1",
+            &[failed("date"), failed("vat")],
+            now,
+        )
+        .unwrap();
+        log_checks(
+            &conn,
+            &origin(),
+            "local",
+            "a4",
+            &[failed("date")],
+            now - 40 * DAY_MS,
+        )
+        .unwrap();
 
         let figures = figures(&conn, now).unwrap();
         assert_eq!(
@@ -462,7 +475,10 @@ mod tests {
                 average_ms: Some(2000),
             })
         );
-        assert!(!figures.contains_key("merged"), "a merge is no model's call");
+        assert!(
+            !figures.contains_key("merged"),
+            "a merge is no model's call"
+        );
     }
 
     fn origin() -> Origin<'static> {

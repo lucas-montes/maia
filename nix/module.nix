@@ -64,8 +64,9 @@
       # Firstrade PDF statements are read through poppler. An absolute store
       # path, so the unit does not depend on what happens to be on PATH.
       pdftotext_bin = "${pkgs.poppler-utils}/bin/pdftotext";
-      # Model endpoints and which tasks use them. Keys are not here: they are
-      # read from the secrets file by model id.
+      # Model endpoints, seeded into the database. Keys are not here: they are
+      # read from the secrets file by model id. Which tasks use them, and when a
+      # receipt is read again, are set in the desktop (Settings › Models & pipelines).
       models = mapAttrs (_: model:
         {
           inherit (model) provider model vision;
@@ -78,18 +79,6 @@
           requests_per_minute = model.requestsPerMinute;
         })
       cfg.models;
-      tasks = {
-        receipt_ocr = cfg.tasks.receiptOcr;
-        receipt_ocr_better = cfg.tasks.receiptOcrBetter;
-        receipt_matching = cfg.tasks.receiptMatching;
-        statement_extraction = cfg.tasks.statementExtraction;
-        statement_extraction_better = cfg.tasks.statementExtractionBetter;
-      };
-      # A reading that misses too much is read again by tasks.receiptOcrBetter.
-      receipt_ocr = {
-        escalate = cfg.receiptOcr.escalate;
-        min_missing = cfg.receiptOcr.minMissing;
-      };
       trading212 = {
         enabled = cfg.trading212.enable;
         environment = cfg.trading212.environment;
@@ -147,7 +136,7 @@
       vision = mkOption {
         type = types.bool;
         default = false;
-        description = "Whether the model reads images. Only vision models may serve `tasks.receiptOcr` and `tasks.receiptOcrBetter`.";
+        description = "Whether the model reads images. Only vision models can read receipt pictures.";
       };
       maxConcurrent = mkOption {
         type = types.nullOr types.ints.positive;
@@ -176,10 +165,20 @@ in {
       `sync_api_key` in `services.maia.secretsFile`.'')
     (removed "modelApiKey" ''
       Model keys are secrets and no longer go through Nix. Declare models with
-      `services.maia.models`, assign them with `services.maia.tasks`, and set
-      each key under `models.<id>` in `services.maia.secretsFile`.'')
+      `services.maia.models`, assign them to tasks in the desktop's Settings ›
+      Models & pipelines, and set each key under `models.<id>` in
+      `services.maia.secretsFile`.'')
     (removed "modelName" ''
-      Replaced by `services.maia.models.<id>.model` plus `services.maia.tasks`.'')
+      Replaced by `services.maia.models.<id>.model`, assigned to tasks in the
+      desktop's Settings › Models & pipelines.'')
+    (removed "tasks" ''
+      Which models do each task (fallback routes, two-step OCR, field trust) is
+      kept in the database and set in the desktop's Settings › Models &
+      pipelines; pipelines already seeded from here are kept.'')
+    (removed "receiptOcr" ''
+      Whether a receipt is read again with better models, and how much a
+      reading may miss first, are set in the desktop's Settings › Models &
+      pipelines (`ai_settings`).'')
     (removed "sourceDir" ''
       Only the exercise media was read from the checkout. Set
       `services.maia.mediaDir` to `<checkout>/exercise_media` instead.'')
@@ -352,46 +351,6 @@ in {
       '';
     };
 
-    tasks = let
-      task = what: mkOption {
-        type = types.listOf types.str;
-        default = [];
-        description = ''
-          Seeds the pipeline for ${what} on the server's first start with
-          the database at schema v30, and is ignored after that: pipelines are
-          edited in the desktop's Settings › Models & pipelines. Model ids, in
-          fallback order.
-        '';
-      };
-    in {
-      receiptOcr = task "reading receipt images (vision models only)";
-      receiptOcrBetter = task "reading a receipt again when the first reading misses too much (vision models only)";
-      receiptMatching = task "proposing receipt store, transaction and line matches";
-      statementExtraction = task "reading activity out of statement PDFs";
-      statementExtractionBetter = task "reading a statement PDF again when its reading does not reconcile";
-    };
-
-    receiptOcr = {
-      escalate = mkOption {
-        type = types.enum ["auto" "button" "off"];
-        default = "auto";
-        description = ''
-          When a reading misses too much, read the receipt again with
-          `tasks.receiptOcrBetter`: `auto` at once, `button` only from the
-          receipt page, `off` never. Both readings are kept for comparing.
-        '';
-      };
-      minMissing = mkOption {
-        type = types.ints.positive;
-        default = 3;
-        description = ''
-          Empty optional fields (tax id, payment, address, VAT, lines…) and
-          failed checks that make a reading incomplete. A missing total, date,
-          currency or merchant always does.
-        '';
-      };
-    };
-
     statementsRoot = mkOption {
       type = types.nullOr types.str;
       # A string rather than `types.path` on purpose: a path value is copied
@@ -482,27 +441,6 @@ in {
   };
 
   config = mkIf cfg.enable {
-    assertions = let
-      tasks = {
-        "tasks.receiptOcr" = cfg.tasks.receiptOcr;
-        "tasks.receiptOcrBetter" = cfg.tasks.receiptOcrBetter;
-        "tasks.receiptMatching" = cfg.tasks.receiptMatching;
-        "tasks.statementExtraction" = cfg.tasks.statementExtraction;
-        "tasks.statementExtractionBetter" = cfg.tasks.statementExtractionBetter;
-      };
-      unknown = lib.concatLists (lib.mapAttrsToList (task: ids:
-        map (id: "${task} names `${id}`, which is not in services.maia.models")
-        (lib.filter (id: !(cfg.models ? ${id})) ids))
-      tasks);
-      notVision =
-        map (id: "tasks.receiptOcr or receiptOcrBetter names `${id}`, which is not a vision model (set models.${id}.vision = true)")
-        (lib.filter (id: cfg.models ? ${id} && !cfg.models.${id}.vision) (cfg.tasks.receiptOcr ++ cfg.tasks.receiptOcrBetter));
-    in
-      map (message: {
-        assertion = false;
-        message = "services.maia: ${message}";
-      }) (unknown ++ notVision);
-
     environment.etc."maia/config.json" = {
       source = pkgs.writeText "maia-config.json" (builtins.toJSON settings);
     };

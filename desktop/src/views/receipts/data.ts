@@ -1,4 +1,5 @@
 import { api, type Receipt, type ReceiptProgress } from "../../lib/api";
+import { aiApi, routeWords } from "../../lib/aiSetup";
 import { restingWords, taskHealth, type TaskHealth } from "../../lib/modelChoice";
 import { checklistDialog, confirmDialog, toast } from "../../lib/overlay";
 import { beforeConfirming, deletionChoices } from "../../lib/receiptPage";
@@ -109,15 +110,15 @@ export async function readAllAgain(receipts: Receipt[]): Promise<boolean> {
 }
 
 /** The label of the button that reads ticked receipts with a better model, or
- *  null when none is set up: `tasks.receiptOcrBetter` is empty or escalation is
- *  off. Same rule as the receipt's page. */
+ *  null when none is set up: the pipeline Read receipts again is empty or
+ *  reading again is off (Settings › Models & pipelines). Same rule as the
+ *  receipt's page. */
 export async function betterModelLabel(): Promise<string | null> {
   try {
-    const res = await api.readSettings();
-    const s = res.success ? res.data?.effective : null;
-    const models = s?.tasks?.receiptOcrBetter ?? [];
-    if (!s || s.receiptOcr?.escalate === "off" || !models.length) return null;
-    return models.length === 1 ? `Read with ${models[0]}` : "Read with a better model";
+    const [p, reading] = await Promise.all([aiApi.pipelines(), aiApi.reading()]);
+    const routes = p.pipelines.receiptOcrBetter ?? [];
+    if (reading.escalate === "off" || !routes.length) return null;
+    return routes.length === 1 ? `Read with ${routeWords(routes[0])}` : "Read with a better model";
   } catch {
     return null;
   }

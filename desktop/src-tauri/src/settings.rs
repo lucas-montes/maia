@@ -5,7 +5,7 @@
 //! hand-edited file it names (`secrets_file`). This shows what both say, and
 //! for a secret only whether it is set.
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use maia_read::Config;
 
@@ -79,17 +79,6 @@ fn effective(cfg: &Config) -> Value {
             "lookbackDays": cfg.t212.lookback_days,
         },
         "models": models,
-        "tasks": {
-            "receiptOcr": cfg.tasks.receipt_ocr,
-            "receiptOcrBetter": cfg.tasks.receipt_ocr_better,
-            "receiptMatching": cfg.tasks.receipt_matching,
-            "statementExtraction": cfg.tasks.statement_extraction,
-            "statementExtractionBetter": cfg.tasks.statement_extraction_better,
-        },
-        "receiptOcr": {
-            "escalate": cfg.receipt_reading.escalate.as_str(),
-            "minMissing": cfg.receipt_reading.min_missing,
-        },
     })
 }
 
@@ -136,8 +125,7 @@ mod tests {
             "bind_addr": "0.0.0.0:3031",
             "open_firewall": true,
             "statements": { "root": "/home/u/.local/share/maia/statements", "intake_dir": "/home/u/in" },
-            "models": { "flash": { "provider": "gemini", "model": "gemini-2.5-flash", "vision": true } },
-            "tasks": { "receipt_ocr": ["flash"] }
+            "models": { "flash": { "provider": "gemini", "model": "gemini-2.5-flash", "vision": true } }
         }))
         .unwrap();
         let e = effective(&Config::from_parts(file, Secrets::default()));
@@ -150,7 +138,6 @@ mod tests {
             e["models"]["flash"]["baseUrl"],
             "https://generativelanguage.googleapis.com/v1beta"
         );
-        assert_eq!(e["tasks"]["receiptOcr"], json!(["flash"]));
     }
 
     #[test]

@@ -518,9 +518,6 @@ export interface NixSettings {
   statementsIntakeDir?: string | null;
   trading212?: { enable?: boolean; environment?: "live" | "demo" | string; lookbackDays?: number };
   models?: Record<string, ModelSettings>;
-  tasks?: Partial<Record<TaskName, string[]>>;
-  /** When a reading misses too much, read again with `tasks.receiptOcrBetter`. */
-  receiptOcr?: { escalate?: "auto" | "button" | "off"; minMissing?: number };
 }
 
 /** What `read_settings` returns. */

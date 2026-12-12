@@ -134,7 +134,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
             label: "Read with local models",
             action: "read-local",
             disabled: !can || (health !== null && !local.usable),
-            hint: `Each local model (${health?.local.ids.join(", ") || "tasks.receiptOcr"}) reads it in turn, and every answer is kept to compare. The most complete becomes the final, unless you fixed it by hand.${local.note ? ` Now: ${local.note}.` : ""}`,
+            hint: `Each local model (${health?.local.ids.join(", ") || "the pipeline Read receipts"}) reads it in turn, and every answer is kept to compare. The most complete becomes the final, unless you fixed it by hand.${local.note ? ` Now: ${local.note}.` : ""}`,
           },
           ...(better && r.parsed
             ? [
@@ -142,7 +142,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
                   label: better.usable ? "Read with better models" : "Better models: none ready",
                   action: "read-better",
                   disabled: !can || !better.usable,
-                  hint: `The first of ${health?.better.ids.join(", ") || "tasks.receiptOcrBetter"} that answers reads it. Its reading becomes the final only if it misses less and you have not fixed anything.${better.note ? ` Now: ${better.note}.` : ""}`,
+                  hint: `The first of ${health?.better.ids.join(", ") || "the pipeline Read receipts again"} that answers reads it. Its reading becomes the final only if it misses less and you have not fixed anything.${better.note ? ` Now: ${better.note}.` : ""}`,
                 },
               ]
             : []),
@@ -776,7 +776,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
       if (!receipt) return;
       const h = await readingHealth(true);
       const picks = h ? readingModels(h) : [];
-      if (!picks.length) return toast("No model reads pictures: set tasks.receiptOcr or tasks.receiptOcrBetter", "err");
+      if (!picks.length) return toast("No model reads pictures: add one to Read receipts in Settings › Models & pipelines", "err");
       const attempts = page?.readings ?? [];
       const picked = await pickOne(
         "Read with which model?",

@@ -58,8 +58,8 @@ Settled, NeedsReview, Failed (and Locked, which only Unlock leaves).
 | | Receipt | Statement PDF |
 |---|---|---|
 | key | receipt id | the file's `source_hash` |
-| passes | the reading does not miss too much (`receipt_completeness`, `receiptOcr.minMissing`) | it adds up: start cash + rows = end cash, rows inside the period (`firstrade_pdf::reconcile`) |
-| better models | the `receipt_ocr_better` pipeline, only when `receiptOcr.escalate = auto` | the `statement_extraction_better` pipeline |
+| passes | the reading does not miss too much (`receipt_completeness`, `minMissing` from Settings) | it adds up: start cash + rows = end cash, rows inside the period (`firstrade_pdf::reconcile`) |
+| better models | the `receipt_ocr_better` pipeline, only when `escalate` is `auto` (Settings) | the `statement_extraction_better` pipeline |
 | "better" answer | misses less (`Completeness::better_than`), never over a correction; with field trust set, the answer merged with the other models' readings (`receipt_merge`, a `merged` row) is what competes, and wins unless the current one misses less | adds up better (`adds_up_better`: cash, then count) |
 | current reading | `receipts.parsed_json`; `current_reading_id` names its `receipt_readings` row (a model's, or `merged`), or `corrected` | `document_reads.current_json`; id of its `statement_readings` row, or `merged` |
 | applying it | matching again (`matching::after_parse`), or the correction's effects | staging again (`statements::restage_firstrade_pdf`, `store::Staging::ReadAgain`) |

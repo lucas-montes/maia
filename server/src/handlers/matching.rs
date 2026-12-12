@@ -157,8 +157,8 @@ pub(super) fn escalation(state: &AppState) -> Value {
         })
         .collect();
     json!({
-        "mode": state.config.receipt_reading.escalate.as_str(),
-        "minMissing": state.config.receipt_reading.min_missing,
+        "mode": state.ai().setup.reading.escalate.as_str(),
+        "minMissing": state.ai().setup.reading.min_missing,
         "models": models,
     })
 }
@@ -224,7 +224,7 @@ pub async fn get_matching(
         // read it again (`POST /receipt-pictures/:id/read`).
         "completeness": reading.as_ref().map(|r| {
             let c = crate::receipt_completeness::of(r, chrono::Utc::now().date_naive());
-            let incomplete = c.incomplete(state.config.receipt_reading.min_missing);
+            let incomplete = c.incomplete(state.ai().setup.reading.min_missing);
             json!({ "report": c, "incomplete": incomplete })
         }),
         "escalation": escalation(&state),
