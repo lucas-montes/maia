@@ -11,6 +11,7 @@ import { addFiles, guessSource, importAll, loadFeed, loadFiles, readFeed, scanFo
 
 /** The server reads new files by itself; this is how often the list looks. */
 const EVERY_MS = 15_000;
+const READING_MS = 3_000;
 
 const sourceName = (source: string): string => SOURCES.find(([s]) => s === source)?.[1] ?? source;
 
@@ -48,12 +49,15 @@ export function mountStatementList(root: HTMLElement): () => void {
       { title: "Now", cell: (row) => `<span class="${row.nowState ? `ui-state-${row.nowState}` : "rv-quiet"}">${escapeHtml(row.now)}</span>` },
     ],
     stages: [
+      { key: "reading", label: "Being read", state: "busy", match: (row) => row.stage === "reading" },
       { key: "you", label: "Needs you", state: "waiting", match: (row) => row.stage === "you" || row.stage === "failed" },
       { key: "imported", label: "Imported", state: "done", match: (row) => row.stage === "imported" },
       { key: "ignored", label: "Ignored", match: (row) => row.stage === "ignored" },
     ],
     status: { names: FILE_STEPS, of: (row) => row.steps },
     next: nextStep,
+    // A file still being read has no page until its statements are staged.
+    opens: (row) => row.statements.length > 0,
     actions: [
       { label: "Read Trading 212 now", action: "feed" },
       { label: "Look for new files", action: "scan" },
@@ -74,7 +78,8 @@ export function mountStatementList(root: HTMLElement): () => void {
       if (action === "feed") void showFeed();
     },
     load: loadFiles,
-    every: () => EVERY_MS,
+    // Look more often while a file is being read, so it turns up once staged.
+    every: (rows) => (rows.some((row) => row.stage === "reading") ? READING_MS : EVERY_MS),
     banner: () => feedLine(feed),
     empty: { title: "No statements yet", how: "Add the files your bank exports, or read Trading 212." },
   });

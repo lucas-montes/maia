@@ -114,7 +114,10 @@ run against one `maia.db`.
   question. A user-owned intake folder (`services.maia.statementsIntakeDir`) is drained into
   `<dump>/<source>/` by file name. `POST /statements/preview` is the real import run in a
   transaction and rolled back. Files move through `staged/`, `parsed/` (every entry imported or
-  skipped), `discarded/` and `failed/`, derived from their statements' state. See
+  skipped), `discarded/` and `failed/`, derived from their statements' state. A file is read
+  while it still lies in `dump/` (a PDF can take a minute) and has no rows until it is staged;
+  `GET /statements` lists such files under `reading` (`watch::waiting_files`), and the desktop
+  list shows them as "Being read" under the same key their statements get (`source_path`). See
   `context/statements/entry-lifecycle.md`, `account-tree.md`, `trades.md`, `pdf-readings.md`.
 - **Accounts** are leaves of server-only institution roots (`account_roots`), typed
   `cash` / `savings` / `securities`; ids are UUID v7, identity set or moved with

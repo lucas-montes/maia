@@ -140,7 +140,10 @@ counterpart still cannot be paired: the money is already booked, and pairing
 it again would duplicate the transaction.
 
 `GET /statements` reports `errorCount` alongside `pendingCount` and
-`importedCount`, so a failure is visible before the file is opened.
+`importedCount`, so a failure is visible before the file is opened. Its
+`reading` lists the statement files still in `dump/` (`path`, `name`,
+`source`, `since`): dropped, not yet staged, so without rows. Left out when a
+`status` filter is given.
 
 ## When the review holds nothing to import
 

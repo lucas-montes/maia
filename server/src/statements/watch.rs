@@ -287,6 +287,61 @@ pub async fn scan_folder(state: &AppState) -> Vec<anyhow::Result<Vec<SaveOutcome
     results
 }
 
+/// A file in the dump tree that the watcher has not finished with: it is being
+/// read now, or waits for the file ahead of it. It has no statement rows yet,
+/// so `GET /statements` lists it apart.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitingFile {
+    /// Where it lies; once staged, its statements carry this as `source_path`.
+    pub path: String,
+    pub name: String,
+    pub source: String,
+    /// When it was dropped (the file's modification time), epoch milliseconds.
+    pub since: i64,
+}
+
+/// The statement files lying in the dump tree, one source's or every source's.
+/// Junk the watcher would park is left out: it never becomes a statement.
+pub fn waiting_files(state: &AppState, source: Option<&str>) -> Vec<WaitingFile> {
+    let Ok(dirs) = std::fs::read_dir(&state.config.statements.dump) else {
+        return Vec::new();
+    };
+    let mut waiting = Vec::new();
+    for dir in dirs.flatten() {
+        let folder = dir.file_name().to_string_lossy().into_owned();
+        let Some(id) = SourceId::parse(&folder) else {
+            continue;
+        };
+        if source.is_some_and(|s| s != id.as_str()) {
+            continue;
+        }
+        let Ok(files) = std::fs::read_dir(dir.path()) else {
+            continue;
+        };
+        for file in files.flatten() {
+            let path = file.path();
+            if !path.is_file() || !is_statement_file(&path) {
+                continue;
+            }
+            let since = file
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_millis() as i64);
+            waiting.push(WaitingFile {
+                path: path.display().to_string(),
+                name: file.file_name().to_string_lossy().into_owned(),
+                source: id.as_str().to_string(),
+                since,
+            });
+        }
+    }
+    waiting.sort_by_key(|w| w.since);
+    waiting
+}
+
 const UNSUPPORTED_ROOT: &str =
     "file was dropped directly in the dump folder, not in a source folder";
 
@@ -815,6 +870,32 @@ mod tests {
                 .join("export-2.csv")
         );
         assert_eq!(std::fs::read_to_string(&moved).unwrap(), "new content");
+    }
+
+    #[test]
+    fn files_still_in_the_dump_folder_are_listed_as_waiting() {
+        let tmp = TempDir::new("waiting");
+        let lifecycle = tmp.statements();
+        let state = lifecycle.state(crate::db::init_memory().unwrap());
+        let firstrade = lifecycle.dump.join("firstrade");
+        std::fs::create_dir_all(&firstrade).unwrap();
+        std::fs::create_dir_all(lifecycle.dump.join("credit_agricole")).unwrap();
+        std::fs::create_dir_all(lifecycle.dump.join("not_a_source")).unwrap();
+        let pdf = write(&firstrade, "statement.pdf", "%PDF");
+        write(&firstrade, ".DS_Store", "junk");
+        write(&lifecycle.dump.join("credit_agricole"), "ca.csv", "a;b");
+        write(&lifecycle.dump.join("not_a_source"), "x.csv", "a;b");
+
+        let every = waiting_files(&state, None);
+        let mut names: Vec<_> = every.iter().map(|w| w.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["ca.csv", "statement.pdf"]);
+
+        let one = waiting_files(&state, Some("firstrade"));
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].path, pdf.display().to_string(), "the path its statements will carry");
+        assert_eq!(one[0].source, "firstrade");
+        assert!(one[0].since > 0);
     }
 
     #[test]

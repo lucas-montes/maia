@@ -300,6 +300,17 @@ export interface Receipt {
   readings: number;
 }
 
+/** A dropped file the server has not finished reading, as `GET /statements`
+ *  lists it under `reading`. Once read, its statements carry `path` as their
+ *  `sourcePath`. */
+export interface StatementWaitingFile {
+  path: string;
+  name: string;
+  source: string;
+  /** When it was dropped, epoch milliseconds. */
+  since: number;
+}
+
 /** A staged statement section or provider bucket, as `GET /statements` returns it. */
 export interface StatementSummary {
   id: string;
@@ -1321,7 +1332,7 @@ export const api = {
   // ---- Statements ----
 
   listStatements: (args: { status?: string; source?: string } = {}) =>
-    invoke<Envelope<{ items: StatementSummary[] }>>("list_statements", args),
+    invoke<Envelope<{ items: StatementSummary[]; reading?: StatementWaitingFile[] }>>("list_statements", args),
 
   getStatement: (id: string) =>
     invoke<Envelope<StatementDetail>>("get_statement", { id }),

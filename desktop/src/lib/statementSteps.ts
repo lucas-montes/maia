@@ -1,5 +1,5 @@
 import type { Step, StepState } from "../ui/review";
-import type { ImportPreview, StatementDetail, StatementSummary } from "./api";
+import type { ImportPreview, StatementDetail, StatementSummary, StatementWaitingFile } from "./api";
 import { extractedBy, parsedRowsSummary, reviewEmptiness, selectableLineIds } from "./statementReview";
 
 /* How far each dropped file got, for the list, and what is decided and left in
@@ -8,7 +8,8 @@ import { extractedBy, parsedRowsSummary, reviewEmptiness, selectableLineIds } fr
 
 export const FILE_STEPS = ["Added", "Read", "Accounts", "Imported"] as const;
 
-export type FileStage = "failed" | "you" | "imported" | "ignored";
+/** `reading`: dropped, and the server has not finished reading it. */
+export type FileStage = "reading" | "failed" | "you" | "imported" | "ignored";
 
 export interface FileRow {
   /** The file's path, or `~<statement id>` for a feed's statement. */
@@ -27,7 +28,9 @@ export interface FileRow {
   stage: FileStage;
   steps: StepState[];
   now: string;
-  nowState: "failed" | "waiting" | "done" | "";
+  nowState: "failed" | "waiting" | "done" | "busy" | "";
+  /** When it was dropped or last staged, for the order. */
+  at: number;
   action: "open" | "check" | "import" | null;
 }
 
@@ -90,20 +93,51 @@ function fileRow(key: string, statements: StatementSummary[]): FileRow {
     steps,
     now,
     nowState,
+    at: Math.max(...statements.map((s) => s.createdAt)),
     action,
   };
 }
 
-/** One row per file, the ones that need the user first, then the newest. */
-export function fileRows(items: StatementSummary[]): FileRow[] {
+/** A file still being read: dropped, its statements not staged yet. A file
+ *  dropped again under a name already read keeps its old statements while the
+ *  new bytes are read. */
+function readingRow(file: StatementWaitingFile, statements: StatementSummary[]): FileRow {
+  return {
+    key: file.path,
+    name: file.name,
+    source: file.source,
+    institution: statements[0]?.institution ?? "",
+    statements,
+    period: periodOf(statements.map((s) => s.periodStart), statements.map((s) => s.periodEnd)),
+    entries: statements.reduce((n, s) => n + s.lineCount, 0),
+    left: 0,
+    imported: 0,
+    newAccounts: 0,
+    stage: "reading",
+    steps: ["done", "busy", "todo", "todo"],
+    now: "Being read",
+    nowState: "busy",
+    at: file.since,
+    action: null,
+  };
+}
+
+/** One row per file, the ones being read or needing the user first, then the
+ *  newest. [reading] are the dropped files the server is still reading. */
+export function fileRows(items: StatementSummary[], reading: StatementWaitingFile[] = []): FileRow[] {
   const groups = new Map<string, StatementSummary[]>();
   for (const s of items) {
     const key = s.sourcePath ?? `~${s.id}`;
     groups.set(key, [...(groups.get(key) ?? []), s]);
   }
-  const rank: Record<FileStage, number> = { failed: 0, you: 0, imported: 1, ignored: 2 };
-  const newest = (r: FileRow): number => Math.max(...r.statements.map((s) => s.createdAt));
-  return [...groups].map(([key, statements]) => fileRow(key, statements)).sort((a, b) => rank[a.stage] - rank[b.stage] || newest(b) - newest(a));
+  const waiting = new Map(reading.map((f) => [f.path, f]));
+  const rows = [...groups].map(([key, statements]) => {
+    const file = waiting.get(key);
+    return file ? readingRow(file, statements) : fileRow(key, statements);
+  });
+  for (const file of reading) if (!groups.has(file.path)) rows.push(readingRow(file, []));
+  const rank: Record<FileStage, number> = { reading: 0, failed: 0, you: 0, imported: 1, ignored: 2 };
+  return rows.sort((a, b) => rank[a.stage] - rank[b.stage] || b.at - a.at);
 }
 
 export const needsUser = (row: FileRow): boolean => row.stage === "failed" || row.stage === "you";

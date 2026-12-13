@@ -46,6 +46,8 @@ export interface QueuePage<T> {
   issues?: { label: string; names: [key: string, words: string][]; of: (row: T) => string[] };
   /** What each row can do next without opening it. */
   next: (row: T) => ButtonSpec | null;
+  /** Whether a row has a page to open; every row has one when left out. */
+  opens?: (row: T) => boolean;
   /** Rows that can be ticked, and what can be done to every ticked row at once.
    *  `run` answers true when it did something: the ticks are then cleared. */
   bulk?: {
@@ -134,12 +136,13 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
     const pick = !bulk
       ? ""
       : `<td class="rv-tick">${bulk.can(row) ? `<input type="checkbox" class="ui-check" data-pick aria-label="Tick ${escapeHtml(page.text(row).slice(0, 60))}"${ticked.has(id) ? " checked" : ""} />` : ""}</td>`;
+    const opens = page.opens?.(row) ?? true;
     const cells = page.columns.map((c, i) => {
       const html = c.cell(row);
-      return `<td class="${c.className ?? ""}">${i === 0 ? `<a href="${escapeHtml(formatAddress({ view: page.view, item: id }))}">${html}</a>` : html}</td>`;
+      return `<td class="${c.className ?? ""}">${i === 0 && opens ? `<a href="${escapeHtml(formatAddress({ view: page.view, item: id }))}">${html}</a>` : html}</td>`;
     });
     const next = page.next(row);
-    return `<tr data-id="${escapeHtml(id)}" class="ui-opens">${pick}${cells.join("")}<td class="rv-next">${next ? button(next) : ""}</td></tr>`;
+    return `<tr data-id="${escapeHtml(id)}"${opens ? ` class="ui-opens"` : ""}>${pick}${cells.join("")}<td class="rv-next">${next ? button(next) : ""}</td></tr>`;
   };
 
   /** How many are ticked, what can be done to them, and a way to tick every one
@@ -314,7 +317,7 @@ export function mountQueuePage<T>(root: HTMLElement, page: QueuePage<T>): Mounte
     const row = line ? (state.rows?.find((r) => page.id(r) === line.dataset.id) ?? null) : null;
     const pressed = target.closest<HTMLButtonElement>("[data-action]");
     if (pressed) void page.onAction(pressed.dataset.action!, row, pressed);
-    else if (row && !target.closest("a") && !window.getSelection()?.toString()) goTo(page.view, page.id(row));
+    else if (row && (page.opens?.(row) ?? true) && !target.closest("a") && !window.getSelection()?.toString()) goTo(page.view, page.id(row));
   });
 
   /** The tick boxes and the bar under the table; true when the click was theirs. */

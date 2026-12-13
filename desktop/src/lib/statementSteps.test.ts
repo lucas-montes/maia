@@ -32,6 +32,20 @@ describe("fileRows", () => {
     const rows = fileRows([summary("1", { sourcePath: "/a", pendingCount: 0, createdAt: 9 }), summary("2", { sourcePath: "/b" })]);
     expect(rows.map((r) => r.key)).toEqual(["/b", "/a"]);
   });
+
+  it("shows a dropped file while it is being read, then under the same key", () => {
+    const dropped = { path: "/dump/firstrade/sept.pdf", name: "sept.pdf", source: "firstrade", since: 5 };
+    const [reading, other] = fileRows([summary("1", { pendingCount: 0, importedCount: 4 })], [dropped]);
+    expect([reading.key, reading.name, reading.stage, reading.steps.join(" "), reading.now, reading.action, reading.statements]).toEqual(["/dump/firstrade/sept.pdf", "sept.pdf", "reading", "done busy todo todo", "Being read", null, []]);
+    expect(other.key).toBe("/x/november.csv");
+    // Once staged, its statements carry the dropped path, so the row keeps its key.
+    expect(fileRows([summary("1", { sourcePath: dropped.path })]).map((r) => [r.key, r.stage])).toEqual([[dropped.path, "you"]]);
+  });
+
+  it("keeps a file dropped again under an old name as one row, being read", () => {
+    const rows = fileRows([summary("1")], [{ path: "/x/november.csv", name: "november.csv", source: "credit_agricole", since: 5 }]);
+    expect(rows.map((r) => [r.key, r.stage, r.entries])).toEqual([["/x/november.csv", "reading", 4]]);
+  });
 });
 
 it("periodOf skips what is missing", () => {

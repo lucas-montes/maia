@@ -278,8 +278,15 @@ pub struct Config {
 
 impl Config {
     /// Every default, with the database at [db_path] and [api_key] as the sync
-    /// key: what a test or a checkout wants.
+    /// key: what a test wants. The statement folders sit beside the database
+    /// too, not in the user's data folder: a server started here runs the
+    /// folder watcher, which would take the user's dropped files and leave its
+    /// own in their folders.
     pub fn new(db_path: PathBuf, api_key: String) -> Self {
+        let beside = db_path
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .map_or_else(std::env::temp_dir, Path::to_path_buf);
         let mut cfg = Self::from_parts(
             File {
                 database: Some(db_path),
@@ -287,6 +294,10 @@ impl Config {
             },
             Secrets::default(),
         );
+        cfg.statements = StatementDirs {
+            store: cfg.statements.store.clone(),
+            ..StatementDirs::under(&beside.join("statement_files"))
+        };
         cfg.api_key = api_key;
         cfg
     }
@@ -570,6 +581,15 @@ mod tests {
         assert_eq!(
             cfg.mail_tokens_file,
             PathBuf::from("/var/lib/maia/mail_tokens.json")
+        );
+        assert_eq!(
+            cfg.statements.dump,
+            PathBuf::from("/var/lib/maia/statement_files/dump"),
+            "never the user's own statement folders"
+        );
+        assert_eq!(
+            cfg.statements.staged,
+            PathBuf::from("/var/lib/maia/statement_files/staged")
         );
     }
 

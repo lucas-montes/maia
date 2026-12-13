@@ -1,4 +1,4 @@
-import { api, isEnvelopeFailure, unwrapList, type FinanceAccountRoot, type StatementDetail, type StatementFeedStatus, type StatementImportBatchEntry, type StatementSummary } from "../../lib/api";
+import { api, isEnvelopeFailure, unwrapList, type FinanceAccountRoot, type StatementDetail, type StatementFeedStatus, type StatementImportBatchEntry, type StatementSummary, type StatementWaitingFile } from "../../lib/api";
 import { toast } from "../../lib/overlay";
 import { selectableLineIds } from "../../lib/statementReview";
 import { fileRows, needsUser, type FileRow } from "../../lib/statementSteps";
@@ -7,6 +7,8 @@ import { listState } from "../../ui/listState";
 /* Every dropped file, and what can be done to one, for the list and the page alike. */
 
 let items: StatementSummary[] = [];
+/** Dropped files the server is still reading. */
+let reading: StatementWaitingFile[] = [];
 
 export const SOURCES: [string, string][] = [
   ["credit_agricole", "Crédit Agricole"],
@@ -18,8 +20,9 @@ export async function loadFiles(): Promise<FileRow[]> {
   const res = await api.listStatements();
   if (!res.success || !res.data) throw new Error(res.error ?? "no answer");
   items = res.data.items ?? [];
+  reading = res.data.reading ?? [];
   const source = listState("statements").filters.source ?? "";
-  return fileRows(items).filter((row) => !source || row.source === source);
+  return fileRows(items, reading).filter((row) => !source || row.source === source);
 }
 
 /** The files that need the user, in the list's order. */

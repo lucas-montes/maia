@@ -111,7 +111,15 @@ pub async fn list_statements(
         .filter_map(Result::ok)
         .collect::<Vec<_>>();
 
-    Ok(Json(serde_json::json!({ "items": items })))
+    // Dropped files the watcher is still reading have no rows yet. A status
+    // filter asks for statements in that status, which these are not.
+    let reading = if query.status.is_none() {
+        statements::watch::waiting_files(&state, query.source.as_deref())
+    } else {
+        Vec::new()
+    };
+
+    Ok(Json(serde_json::json!({ "items": items, "reading": reading })))
 }
 
 /// Assembles one statement's full payload (statement + lines + matches).
