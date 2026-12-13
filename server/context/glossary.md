@@ -10,6 +10,9 @@
 | **Product** | What a shop sells, as its receipts print it, food or not (`products`, per store). Optionally linked to an ingredient; open while it has no category, or is food or drink without an ingredient. See `receipts/products.md` |
 | **Sighting** | One receipt line seen as a product (`product_sightings`), with its price that day |
 | **Fact (product)** | One value given to a product field, with where it came from: receipt, manual, openfoodfacts or ai (`product_facts`) |
+| **Instrument** | One security (`instruments`, v36, server-only): ticker, ISIN, CUSIP, name, currency, kind. Trades, opening positions and income are tied to one; positions are held by instrument. Spellings a source prints are its aliases. See `statements/trades.md#instruments` |
+| **ISIN** | 12-character security id (country, 9 characters, a Luhn check digit). A US ISIN is `US` + CUSIP + the digit, so each gives the other |
+| **CUSIP** | 9-character North American security id; Firstrade's PDFs print it. `00099A109` is its cash sweep, not a holding |
 | **Strategy** | Named steps and a logic that read receipts or statement PDFs (`ai_strategies`, v35). One per kind reads new documents; any other is chosen from Read ▾. See `receipts/reading.md#strategies` |
 | **Route (step)** | One model, or two: one transcribes the picture, the other fills the schema. A strategy's steps and the matching pipeline are routes |
 | **Logic** | How a strategy runs its steps: `first` (stops at the first usable answer), `untilComplete` (stops once the current reading is not incomplete), `every` (every step, every answer kept) |
@@ -20,7 +23,7 @@
 | **Knowledge Base** | System for storing notes, bookmarks, and links with similarity search (not yet implemented) |
 | **Native Messaging Host** | Chrome extension companion binary that receives browser events and saves them locally |
 | **Saved URL** | A link captured from the Chrome tool or added manually, stored as a DB-only record with title, URL, source, tags, and is_new flag. No snapshot files or note/goal linking — opened externally via `tauri-plugin-opener`. |
-| **Sync Server** | The root `maia` crate (Axum+rusqlite+tokio) implementing FitFat OpenAPI on deterministic `0.0.0.0:3030`; runs as the `maia` NixOS service as its own process. The desktop app is a client of it. Schema versioned by `PRAGMA user_version` (v35), history in `MIGRATIONS` in `src/db.rs` |
+| **Sync Server** | The root `maia` crate (Axum+rusqlite+tokio) implementing FitFat OpenAPI on deterministic `0.0.0.0:3030`; runs as the `maia` NixOS service as its own process. The desktop app is a client of it. Schema versioned by `PRAGMA user_version` (v36), history in `MIGRATIONS` in `src/db.rs` |
 | **SyncAck** | Push response `{server_time}` (OpenAPI `SyncAck`); client ignores body, `204` also accepted |
 | **server_time** | Epoch-ms cursor returned by every Pull (`server_time`); persisted as next `since` per resource |
 | **since cursor** | Epoch-ms query param `?since=<ms>`; server returns only rows where `updated_at > since` and `deleted_at > since` for `deleted[]` |

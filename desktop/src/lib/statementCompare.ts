@@ -83,7 +83,18 @@ export function columnsOf(readings: StatementReading[], current: string | null, 
   return columns;
 }
 
-const same = (a: Row | undefined, b: Row | undefined): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+/** A row as text, its empty fields left out and its keys in order: the final
+ *  the server keeps spells out every field, a model's answer may not. */
+const canonical = (r: Row | undefined): string =>
+  r
+    ? JSON.stringify(
+        Object.keys(r)
+          .filter((k) => r[k] !== null && r[k] !== undefined && r[k] !== "")
+          .sort()
+          .map((k) => [k, r[k]]),
+      )
+    : "null";
+const same = (a: Row | undefined, b: Row | undefined): boolean => canonical(a) === canonical(b);
 
 export function compare(columns: Column[]): Comparison {
   const rows = pairRows(

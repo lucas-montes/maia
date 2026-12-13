@@ -11,7 +11,7 @@ run against one `maia.db`.
   FitFat offline-first sync API on `0.0.0.0:3030`: Bearer `Authorization`, `server_time` epoch
   ms, `since` cursors, `deleted[]` tombstones, WAL + foreign keys, UUID v7 TEXT keys. Binary
   `serve` / `migrate` / `status`; runs as the `maia` NixOS service. Schema versioned by
-  `PRAGMA user_version` (`LATEST_VERSION` in `src/db.rs`, now v29).
+  `PRAGMA user_version` (`LATEST_VERSION` in `src/db.rs`, now v36).
 - **Shared reads** (`maia-read`, `server/read/`): `config.rs` and every read of `maia.db`, used by
   the server and the desktop. Nothing in it writes.
 - **Desktop** (`maia-ui`, `desktop/`): opens `maia.db` with `maia_read::open_read_only`
@@ -117,14 +117,19 @@ run against one `maia.db`.
   skipped), `discarded/` and `failed/`, derived from their statements' state. A file is read
   while it still lies in `dump/` (a PDF can take a minute) and has no rows until it is staged;
   `GET /statements` lists such files under `reading` (`watch::waiting_files`), and the desktop
-  list shows them as "Being read" under the same key their statements get (`source_path`). See
+  list shows them as "Being read" under the same key their statements get (`source_path`).
+  Files in `failed/` are listed under `failed` with their log's error, and `POST
+  /statements/retry` sends one back to `dump/`. The file page is built like a receipt's: the
+  file and its final JSON, blocks, entries fixed in place. See
   `context/statements/entry-lifecycle.md`, `account-tree.md`, `trades.md`, `pdf-readings.md`.
 - **Accounts** are leaves of server-only institution roots (`account_roots`), typed
   `cash` / `savings` / `securities`; ids are UUID v7, identity set or moved with
   `PUT /accounts/:id/identity` (desktop-only).
 - **Trades** book their cash leg (one transfer, cash ↔ securities leaf, plus a server-only
   `trades` row); positions, average cost and realised gain are derived; `opening_positions`
-  seeds a cost basis.
+  seeds a cost basis. Each trade, opening and income line is tied to an **instrument**
+  (ticker, ISIN, CUSIP; v36), which positions group by; `/instruments` lists, edits and merges
+  them, and a Firstrade PDF's holdings are checked against the trades.
 - **Scenarios** (`finance_scenarios`, `/finance-scenarios/*`) project the usual month forward,
   deterministically.
 

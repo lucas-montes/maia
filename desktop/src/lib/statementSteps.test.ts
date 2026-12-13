@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import type { StatementDetail, StatementLine, StatementSummary } from "./api";
-import { fileRows, fileSteps, periodOf } from "./statementSteps";
+import type { StatementSummary } from "./api";
+import { fileRows, needsUser, onlyFailed, periodOf } from "./statementSteps";
 
 vi.mock("../styles/review.css", () => ({}));
 
@@ -36,10 +36,36 @@ describe("fileRows", () => {
   it("shows a dropped file while it is being read, then under the same key", () => {
     const dropped = { path: "/dump/firstrade/sept.pdf", name: "sept.pdf", source: "firstrade", since: 5 };
     const [reading, other] = fileRows([summary("1", { pendingCount: 0, importedCount: 4 })], [dropped]);
-    expect([reading.key, reading.name, reading.stage, reading.steps.join(" "), reading.now, reading.action, reading.statements]).toEqual(["/dump/firstrade/sept.pdf", "sept.pdf", "reading", "done busy todo todo", "Being read", null, []]);
+    expect([reading.key, reading.name, reading.stage, reading.steps.join(" "), reading.now, reading.action, reading.statements]).toEqual(["/dump/firstrade/sept.pdf", "sept.pdf", "reading", "done busy todo todo", "Waiting for its turn", null, []]);
+    expect(reading.since).toBeNull();
     expect(other.key).toBe("/x/november.csv");
     // Once staged, its statements carry the dropped path, so the row keeps its key.
     expect(fileRows([summary("1", { sourcePath: dropped.path })]).map((r) => [r.key, r.stage])).toEqual([[dropped.path, "you"]]);
+  });
+
+  it("says which strategy reads a dropped PDF, at which step, and since when", () => {
+    const [row] = fileRows([], [{ path: "/d/a.pdf", name: "a.pdf", source: "firstrade", since: 7, reading: true, strategy: "Usual models", step: 2, steps: 2 }]);
+    expect([row.now, row.detail, row.since]).toEqual(["Being read", "Usual models, step 2 of 2", 7]);
+  });
+
+  it("lists a file that could not be read, with why, to read again", () => {
+    const rows = fileRows([summary("1")], [], [{ path: "/failed/firstrade/jul.pdf", name: "jul.pdf", source: "firstrade", since: 9, error: "timed out" }]);
+    const failed = rows.find((r) => r.key === "/failed/firstrade/jul.pdf")!;
+    expect([failed.stage, failed.now, failed.detail, failed.action, failed.issues, failed.steps.join(" ")]).toEqual(["failed", "Not read", "timed out", "retry", ["unread"], "done failed todo todo"]);
+    expect(onlyFailed(failed)).toBe(true);
+    expect(needsUser(failed)).toBe(false);
+  });
+
+  it("puts a statement read again among the files being read", () => {
+    const r = row(summary("1", { reading: true, sourcePath: "/x/a.pdf" }));
+    expect([r.stage, r.now, r.action]).toEqual(["reading", "Being read again", null]);
+  });
+
+  it("names what is wrong with a file, and counts a PDF's readings", () => {
+    const r = row(summary("1", { sourcePath: "/x/a.pdf", accountId: null, warnings: ["PDF totals do not reconcile: off by 3"], noAmountCount: 1, duplicateCount: 2, readings: 2 }));
+    expect(r.issues).toEqual(["cash", "amount", "account", "duplicate"]);
+    expect([r.now, r.action, r.readings, r.steps[1]]).toEqual(["1 entry without an amount", "check", 2, "left"]);
+    expect(row(summary("1")).readings).toBeNull();
   });
 
   it("keeps a file dropped again under an old name as one row, being read", () => {
@@ -52,26 +78,3 @@ it("periodOf skips what is missing", () => {
   expect(periodOf([null], ["2026-01-01"])).toBe("");
 });
 
-describe("fileSteps", () => {
-  const line = (id: string, status = "pending"): StatementLine => ({ id, sourceRef: null, postedAt: 0, description: id, amount: -1, currencyCode: "EUR", balanceAfter: null, categoryHint: null, lineKind: "entry", suggestedType: null, suggestedCategory: null, metadata: null, status, transactionId: null, importError: null, duplicateOf: null });
-  const detail = (id: string, lines: StatementLine[], more: Partial<StatementSummary> = {}): StatementDetail => ({ statement: { ...summary(id, more), storedPath: null, sourcePath: "/x", parsed: { rowsRead: 3, rowsKept: 3, rowsSkipped: 0 } }, lines, matches: [] });
-  const say = (steps: ReturnType<typeof fileSteps>) => steps.map((s) => `${s.state}: ${s.title}. ${s.detail}`);
-
-  it("says what is decided and left", () => {
-    const details = [detail("1", [line("a"), line("b"), line("c", "duplicate")], { resolvedAccountName: "Everyday" }), detail("2", [line("d")], { accountId: null, accountName: "Savings" })];
-    expect(say(fileSteps(details, null, new Set(["a", "d"])))).toEqual([
-      "done: Read. 4 entries, 3 rows read · 3 kept · 0 skipped",
-      "left: 1 of 2 accounts known. New: Savings. The import creates it",
-      "done: 2 of 3 ticked. Types and categories as shown",
-      "todo: Import. Books the ticked entries",
-    ]);
-  });
-
-  it("names what blocks the import", () => {
-    expect(fileSteps([detail("1", [line("a", "error")])], null, new Set())[2]).toMatchObject({ state: "left", detail: "1 entry cannot be imported yet" });
-  });
-
-  it("is done once everything is imported", () => {
-    expect(say(fileSteps([detail("1", [line("a", "imported")])], null, new Set())).slice(2)).toEqual(["done: Entries. Nothing left to import", "done: Imported. 1 entry"]);
-  });
-});

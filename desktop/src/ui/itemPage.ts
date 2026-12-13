@@ -23,6 +23,9 @@ export interface ItemPage<T> {
   onDetails?: (element: HTMLElement, item: T, reload: () => Promise<void>) => void | (() => void);
   /** HTML between the heading and the details. */
   above?: () => string;
+  /** Buttons of the page's own, before Edit; `run` gets the item and a way to
+   *  read it again. */
+  actions?: { label: string; action: string; run: (item: T, reload: () => Promise<void>) => void | Promise<void> }[];
   /** Why there is no form, when it is not that the phone manages it. */
   note?: string;
   /** Null when the item cannot be changed here. */
@@ -71,6 +74,7 @@ export function mountItemPage<T>(root: HTMLElement, id: string, page: ItemPage<T
         ${heading(page.title(item))}
         <div class="ui-actions">
           ${previous || next ? step("Previous", previous) + step("Next", next) : ""}
+          ${(page.actions ?? []).map((a) => button({ label: a.label, action: a.action })).join("")}
           ${page.form ? button({ label: "Edit", kind: "main", action: "edit" }) : page.note ? `<span class="ui-note">${escapeHtml(page.note)}</span>` : phoneNote}
         </div>
       </header>
@@ -159,6 +163,10 @@ export function mountItemPage<T>(root: HTMLElement, id: string, page: ItemPage<T
     else if (target?.dataset.action === "cancel") void cancel(false);
     else if (target?.dataset.action === "remove") void remove();
     else if (target?.dataset.action === "step" && target.dataset.to) goTo(page.view, target.dataset.to);
+    else {
+      const own = page.actions?.find((a) => a.action === target?.dataset.action);
+      if (own && item) void own.run(item, () => load());
+    }
   });
   view.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || !release) return;

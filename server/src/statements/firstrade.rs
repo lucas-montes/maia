@@ -22,7 +22,7 @@ use chrono::{Datelike, NaiveDate};
 use super::{
     DocumentKind, ParseContext, Parser, RawDocument, SourceError, SourceId, ToDatabaseRecord,
     draft::{LineKind, StatementDraft, StatementLineDraft, SuggestedType, TradeDetails, TradeSide},
-    firstrade_pdf::{self, PdfExtract, PdfTransaction},
+    firstrade_pdf::{self, PdfExtract, PdfHolding, PdfTransaction},
     sha256_hex,
 };
 
@@ -154,10 +154,13 @@ impl Parser for FirstradeSource {
             };
             let trade = if line_kind == LineKind::Trade && !row.security_only {
                 TradeSide::from_action(&row.action).map(|side| TradeDetails {
-                    side,
-                    symbol: row.symbol.clone(),
-                    quantity: row.quantity.map(f64::abs),
-                    price: row.price,
+                    cusip: row.extra_text("cusip"),
+                    name: row.extra_text("name"),
+                    ..TradeDetails::new(side, if row.symbol.is_empty() {
+                        row.extra_text("ticker").unwrap_or_default()
+                    } else {
+                        row.symbol.clone()
+                    }, row.quantity.map(f64::abs), row.price)
                 })
             } else {
                 None
@@ -262,6 +265,7 @@ impl Parser for FirstradeSource {
             rows_read,
             rows_skipped,
             extracted_by: pdf.and_then(|extract| extract.extracted_by.clone()),
+            holdings: pdf.map(|extract| extract.holdings.clone()).unwrap_or_default(),
             lines,
             warnings,
         }])
@@ -300,6 +304,8 @@ pub struct FirstradeStatement {
     pub rows_skipped: usize,
     /// The model that read a PDF's activity; `None` for a CSV.
     pub extracted_by: Option<String>,
+    /// What a PDF says was held at its period end; empty for a CSV.
+    pub holdings: Vec<firstrade_pdf::PdfHolding>,
     pub lines: Vec<StatementLineDraft>,
     pub warnings: Vec<String>,
 }
@@ -346,6 +352,7 @@ impl FirstradeStatement {
                 "periodStart": self.period_start,
                 "periodEnd": self.period_end,
                 "extractedBy": self.extracted_by,
+                "holdings": self.holdings,
             }),
             warnings: self.warnings,
             lines: self.lines,
@@ -370,6 +377,17 @@ struct FirstradeRow {
     extra: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
+impl FirstradeRow {
+    /// A text a format kept beside the row (a PDF's CUSIP, its holding's name).
+    fn extra_text(&self, key: &str) -> Option<String> {
+        self.extra
+            .as_ref()?
+            .get(key)?
+            .as_str()
+            .map(str::to_owned)
+    }
+}
+
 /// The model's reading of a PDF statement, as the rows a CSV would give.
 ///
 /// The TRANSACTION words are normalised onto the vocabulary [`classify`] and
@@ -378,10 +396,24 @@ struct FirstradeRow {
 /// Out`. A journal that costs money (the ADR custody fee) becomes `Fee`. Any
 /// row that moves no cash only moved a security.
 fn rows_from_pdf(extract: &PdfExtract) -> Vec<FirstradeRow> {
-    extract.transactions.iter().map(pdf_row).collect()
+    extract
+        .transactions
+        .iter()
+        .map(|t| pdf_row(t, &extract.holdings))
+        .collect()
 }
 
-fn pdf_row(t: &PdfTransaction) -> FirstradeRow {
+/// The holding an activity row is about: the one with its CUSIP, else the one
+/// whose name its description starts with.
+fn holding_of<'a>(t: &PdfTransaction, holdings: &'a [PdfHolding]) -> Option<&'a PdfHolding> {
+    let cusip = t.cusip.as_deref().map(str::trim).filter(|c| !c.is_empty());
+    holdings
+        .iter()
+        .find(|h| cusip.is_some() && h.cusip.as_deref().map(str::trim) == cusip)
+        .or_else(|| holdings.iter().find(|h| h.names(&t.description)))
+}
+
+fn pdf_row(t: &PdfTransaction, holdings: &[PdfHolding]) -> FirstradeRow {
     let amount = t.net();
     let upper = t.action.trim().to_uppercase();
     let description = t
@@ -413,10 +445,27 @@ fn pdf_row(t: &PdfTransaction) -> FirstradeRow {
     if let Some(section) = &t.section {
         extra.insert("section".into(), section.clone().into());
     }
+    // The holdings table names the security a row gave no ticker for.
+    let holding = holding_of(t, holdings);
+    if let Some(name) = holding.map(|h| h.name.trim()).filter(|n| !n.is_empty()) {
+        extra.insert("name".into(), name.into());
+    }
+    // The printed symbol stays the row's: it is part of the line's identity,
+    // and a line staged before must keep its id. The holding's ticker goes
+    // beside it, where the trade and the instrument read it.
+    let symbol = t.symbol.clone().unwrap_or_default().trim().to_uppercase();
+    if symbol.is_empty()
+        && let Some(ticker) = holding
+            .and_then(|h| h.symbol.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        extra.insert("ticker".into(), ticker.to_uppercase().into());
+    }
     FirstradeRow {
         posted_at: parse_pdf_date(&t.date),
         action,
-        symbol: t.symbol.clone().unwrap_or_default().trim().to_uppercase(),
+        symbol,
         description,
         quantity: t.quantity,
         price: t.price,
@@ -716,12 +765,7 @@ mod tests {
         assert_eq!(lines[1].amount, -200.0);
         assert_eq!(
             lines[1].trade,
-            Some(TradeDetails {
-                side: TradeSide::Buy,
-                symbol: "VWCE".to_string(),
-                quantity: Some(2.0),
-                price: Some(100.0),
-            })
+            Some(TradeDetails::new(TradeSide::Buy, "VWCE".to_string(), Some(2.0), Some(100.0)))
         );
         assert_eq!(lines[2].line_kind, LineKind::Dividend);
         assert_eq!(lines[2].amount, 12.34);
@@ -796,12 +840,7 @@ mod tests {
         assert_eq!(buy.amount, -370.35, "a buy spends cash");
         assert_eq!(
             buy.trade,
-            Some(TradeDetails {
-                side: TradeSide::Buy,
-                symbol: "TECV".to_string(),
-                quantity: Some(3.0),
-                price: Some(123.45),
-            })
+            Some(TradeDetails::new(TradeSide::Buy, "TECV".to_string(), Some(3.0), Some(123.45)))
         );
         // The export writes a sale's quantity negative; the side carries the
         // direction, so the quantity is kept positive.
@@ -992,12 +1031,27 @@ mod tests {
             closing_cash: Some(100.0 + 1568.70 + 49.64 + 11160.91 - 0.32),
             extracted_by: None,
             reading_id: None,
+            holdings: vec![
+                PdfHolding {
+                    name: "INTEL CORP".into(),
+                    symbol: Some("INTC".into()),
+                    quantity: Some(160.0),
+                    ..Default::default()
+                },
+                PdfHolding {
+                    name: "VANGUARD S&P 500 ETF".into(),
+                    symbol: Some("VOO".into()),
+                    quantity: Some(4.0),
+                    ..Default::default()
+                },
+            ],
             transactions: vec![
                 PdfTransaction {
                     symbol: Some("baba".into()),
                     quantity: Some(16.0),
                     price: Some(98.0447),
                     credit: Some(1568.70),
+                    cusip: Some("01609W102".into()),
                     section: Some("buy_sell".into()),
                     ..pdf_row(
                         "2023-03-30",
@@ -1045,6 +1099,32 @@ mod tests {
             .parse(&[doc], &ctx())
     }
 
+    /// The model gave the user's VOO buy no ticker, only its CUSIP: the
+    /// holdings table names it, so it is staged as VOO with the holding's name,
+    /// and the holdings are kept on the statement.
+    #[test]
+    fn a_row_with_no_ticker_takes_its_holdings_one() {
+        let mut reading = pdf_reading();
+        reading.transactions.push(PdfTransaction {
+            quantity: Some(1.0),
+            debit: Some(400.0),
+            cusip: Some("922908363".into()),
+            ..pdf_row("2023-03-20", "BOUGHT", "VANGUARD S&P 500 ETF UNSOLICITED")
+        });
+        reading.closing_cash = reading.closing_cash.map(|c| c - 400.0);
+        let statement = parse_pdf(Ok(Some(reading))).unwrap().remove(0);
+        let buy = statement.lines.last().unwrap();
+        let trade = buy.trade.as_ref().unwrap();
+        assert_eq!(trade.symbol, "VOO");
+        assert_eq!(trade.cusip.as_deref(), Some("922908363"));
+        assert_eq!(trade.name.as_deref(), Some("VANGUARD S&P 500 ETF"));
+        // The line keeps the symbol it printed, which its identity is made of.
+        assert_eq!(buy.metadata["symbol"], "");
+        assert_eq!(buy.metadata["ticker"], "VOO");
+        let draft = statement.into_draft();
+        assert_eq!(draft.parsed["holdings"][1]["symbol"], "VOO");
+    }
+
     #[test]
     fn a_pdf_reading_lowers_onto_the_csv_line_kinds() {
         let statements = parse_pdf(Ok(Some(pdf_reading()))).unwrap();
@@ -1059,6 +1139,7 @@ mod tests {
         let trade = sold.trade.as_ref().expect("a sale has trade details");
         assert_eq!(trade.side, TradeSide::Sell);
         assert_eq!(trade.symbol, "BABA");
+        assert_eq!(trade.cusip.as_deref(), Some("01609W102"), "the trade keeps its CUSIP");
         assert_eq!(sold.description, "ALIBABA GROUP HOLDING LTD SPONSORED ADR");
 
         // Net of withholding, like the CSV records it.

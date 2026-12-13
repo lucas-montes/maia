@@ -1,5 +1,7 @@
-import { api, isEnvelopeFailure, unwrapList, type FinanceAccountRoot, type StatementDetail, type StatementFeedStatus, type StatementImportBatchEntry, type StatementSummary, type StatementWaitingFile } from "../../lib/api";
-import { toast } from "../../lib/overlay";
+import { api, isEnvelopeFailure, unwrapList, type FinanceAccountRoot, type StatementDetail, type StatementFeedStatus, type StatementImportBatchEntry, type StatementFailedFile, type StatementSummary, type StatementWaitingFile } from "../../lib/api";
+import { aiApi, logicLabel, strategyChoices, strategyMenu, type StrategyChoice } from "../../lib/aiSetup";
+import { confirmDialog, toast } from "../../lib/overlay";
+import { openMenu } from "../../ui/menu";
 import { selectableLineIds } from "../../lib/statementReview";
 import { fileRows, needsUser, type FileRow } from "../../lib/statementSteps";
 import { listState } from "../../ui/listState";
@@ -9,6 +11,8 @@ import { listState } from "../../ui/listState";
 let items: StatementSummary[] = [];
 /** Dropped files the server is still reading. */
 let reading: StatementWaitingFile[] = [];
+/** Files the server could not read. */
+let failed: StatementFailedFile[] = [];
 
 export const SOURCES: [string, string][] = [
   ["credit_agricole", "Crédit Agricole"],
@@ -21,8 +25,9 @@ export async function loadFiles(): Promise<FileRow[]> {
   if (!res.success || !res.data) throw new Error(res.error ?? "no answer");
   items = res.data.items ?? [];
   reading = res.data.reading ?? [];
+  failed = res.data.failed ?? [];
   const source = listState("statements").filters.source ?? "";
-  return fileRows(items, reading).filter((row) => !source || row.source === source);
+  return fileRows(items, reading, failed).filter((row) => !source || row.source === source);
 }
 
 /** The files that need the user, in the list's order. */
@@ -116,6 +121,79 @@ const asBase64 = (file: File): Promise<string> =>
     reader.onerror = () => reject(new Error(`could not read ${file.name}`));
     reader.readAsDataURL(file);
   });
+
+/** The strategies that read statement PDFs; [] without the server. */
+export async function statementStrategies(): Promise<StrategyChoice[]> {
+  try {
+    return strategyChoices(await aiApi.strategies(), "statement");
+  } catch {
+    return [];
+  }
+}
+
+/** Opens Read ▾ under `anchor`: the strategy chosen, or null. */
+export async function pickStatementStrategy(anchor: HTMLElement, choices?: StrategyChoice[]): Promise<StrategyChoice | null> {
+  const all = choices ?? (await statementStrategies());
+  if (!all.length) {
+    toast("No strategy reads statements: add one in Settings › Models & pipelines", "err");
+    return null;
+  }
+  const id = await openMenu(anchor, strategyMenu(all, "reads new statements"), "Read with");
+  return all.find((c) => c.id === id) ?? null;
+}
+
+/** Reads the PDF statements of [rows] again with [strategy], after one
+ *  question when there are many. A new reading is staged only when it adds up
+ *  better, never over your fixes. */
+export function readFilesWith(rows: FileRow[], strategy: StrategyChoice): Promise<boolean> {
+  return readStatementsWith(
+    rows.flatMap((r) => r.statements.filter((s) => s.status !== "ignored").map((s) => s.id)),
+    rows.length,
+    strategy,
+  );
+}
+
+/** Reads statements again with [strategy]; [files] is how many files they
+ *  come from, to ask first when there are many. */
+export async function readStatementsWith(ids: string[], files: number, strategy: StrategyChoice): Promise<boolean> {
+  if (!ids.length) return false;
+  if (files > 1 && !(await confirmDialog(`Read ${files} files with ${strategy.name}?`, `${logicLabel(strategy.logic)}. Every answer is kept to compare; a new reading is staged only when it adds up better, never over your fixes.`, "Read"))) return false;
+  const refused: string[] = [];
+  for (const id of ids) {
+    try {
+      const res = await api.readStatementAgain(id, strategy.id);
+      if (!res.success) refused.push(res.error ?? "refused");
+    } catch (e) {
+      refused.push(e instanceof Error ? e.message : String(e));
+    }
+  }
+  const sent = ids.length - refused.length;
+  if (sent) toast(`${sent} ${sent === 1 ? "file" : "files"} sent to ${strategy.name}${refused.length ? `; ${refused.length} refused: ${refused[0]}` : ""}`, refused.length ? "err" : "ok");
+  else toast(`Not sent: ${refused[0] ?? "nothing to read"}`, "err");
+  return sent > 0;
+}
+
+/** Sends a file the server could not read back to be read again. */
+export async function retryFile(path: string): Promise<boolean> {
+  try {
+    const res = await api.retryStatementFile(path);
+    if (!res.success) return say("Not sent back", res.error);
+    toast("Sent back to be read again", "ok");
+    return true;
+  } catch (e) {
+    return say("Not sent back", e);
+  }
+}
+
+/** Opens a statement's file in its own app, or shows it in its folder. */
+export async function openFile(path: string, reveal = false): Promise<void> {
+  try {
+    const res = await (reveal ? api.revealStatementFile(path) : api.openStatementFile(path));
+    if (!res.success) say(reveal ? "Not shown" : "Not opened", res.error);
+  } catch (e) {
+    say(reveal ? "Not shown" : "Not opened", e);
+  }
+}
 
 /** Puts files where the server's watcher reads them; it stages them by itself. */
 export async function addFiles(source: string, files: File[]): Promise<number> {

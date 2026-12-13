@@ -1,13 +1,14 @@
 import { goTo } from "../../lib/address";
 import type { StatementFeedStatus } from "../../lib/api";
 import { escapeHtml, formatEpoch } from "../../lib/dom";
-import { FILE_STEPS, type FileRow } from "../../lib/statementSteps";
+import { readingFor } from "../../lib/receiptProgress";
+import { FILE_STEPS, ISSUES, isPdfKey, needsUser, onlyFailed, type FileRow } from "../../lib/statementSteps";
 import { listState } from "../../ui/listState";
 import { notice, problem, type ButtonSpec } from "../../ui/parts";
 import { askFields } from "../../ui/picker";
 import { mountQueuePage } from "../../ui/queuePage";
 import { progressHead, progressHtml, reached } from "../../ui/review";
-import { addFiles, guessSource, importAll, loadFeed, loadFiles, readFeed, scanFolders, SOURCES } from "./data";
+import { addFiles, guessSource, importAll, loadFeed, loadFiles, pickStatementStrategy, readFeed, readFilesWith, retryFile, scanFolders, SOURCES } from "./data";
 
 /** The server reads new files by itself; this is how often the list looks. */
 const EVERY_MS = 15_000;
@@ -16,10 +17,21 @@ const READING_MS = 3_000;
 const sourceName = (source: string): string => SOURCES.find(([s]) => s === source)?.[1] ?? source;
 
 function nextStep(row: FileRow): ButtonSpec | null {
+  if (row.action === "retry") return { label: "Read again", action: "retry", hint: "Send the file back to be read, as if dropped anew. Why it failed is under Status." };
   if (row.action === "import") return { label: "Import", kind: "main", action: "import" };
   if (row.action === "check") return { label: "Check", action: "check" };
   return row.action === "open" ? { label: "Open", action: "check" } : null;
 }
+
+/** What is happening to the file, with the strategy reading it or why it failed; a clock while read. */
+function statusCell(row: FileRow): string {
+  const cls = row.nowState ? `ui-state-${row.nowState}` : "rv-quiet";
+  const now = row.since === null ? escapeHtml(row.now) : `<span data-since="${row.since}">${escapeHtml(readingFor(Date.now() - row.since))}</span>`;
+  return `<span class="${cls}">${now}</span>${row.detail ? `<br><small class="rv-quiet">${escapeHtml(row.detail)}</small>` : ""}`;
+}
+
+/** A file whose PDF can be read again: staged, not being read, not ignored. */
+const canRead = (row: FileRow): boolean => isPdfKey(row.key) && row.stage !== "reading" && row.statements.some((s) => s.status !== "ignored");
 
 function feedLine(feed: StatementFeedStatus | null): string {
   if (!feed?.enabled) return "";
@@ -44,20 +56,32 @@ export function mountStatementList(root: HTMLElement): () => void {
     columns: [
       { title: "File", sort: (row) => row.name, cell: (row) => `${escapeHtml(row.name)}<br><small class="rv-quiet">${escapeHtml(sourceName(row.source))}${row.statements.length > 1 ? `, ${row.statements.length} accounts` : ""}</small>` },
       { title: "Period", cell: (row) => escapeHtml(row.period), sort: (row) => row.statements.map((s) => s.periodStart ?? "").sort()[0], className: "rv-date ui-hide-narrow" },
-      { title: "Entries", cell: (row) => row.entries.toLocaleString(), sort: (row) => row.entries, className: "ui-number" },
+      { title: "JSONs", className: "ui-number ui-hide-narrow", cell: (row) => (row.readings === null ? "" : String(row.readings)), sort: (row) => row.readings ?? -1 },
+      { title: "Entries", cell: (row) => (row.statements.length ? row.entries.toLocaleString() : ""), sort: (row) => row.entries, className: "ui-number" },
       { title: progressHead(FILE_STEPS), className: "rv-steps-cell", cell: (row) => progressHtml(FILE_STEPS, row.steps), sort: (row) => reached(row.steps) },
-      { title: "Now", cell: (row) => `<span class="${row.nowState ? `ui-state-${row.nowState}` : "rv-quiet"}">${escapeHtml(row.now)}</span>` },
+      { title: "Status", cell: statusCell },
     ],
     stages: [
+      { key: "you", label: "Needs you", state: "waiting", match: needsUser },
+      { key: "failed", label: "Not read", state: "failed", match: (row) => row.stage === "failed" },
       { key: "reading", label: "Being read", state: "busy", match: (row) => row.stage === "reading" },
-      { key: "you", label: "Needs you", state: "waiting", match: (row) => row.stage === "you" || row.stage === "failed" },
       { key: "imported", label: "Imported", state: "done", match: (row) => row.stage === "imported" },
       { key: "ignored", label: "Ignored", match: (row) => row.stage === "ignored" },
     ],
     status: { names: FILE_STEPS, of: (row) => row.steps },
+    issues: { label: "Issue", names: ISSUES, of: (row) => row.issues },
     next: nextStep,
-    // A file still being read has no page until its statements are staged.
+    // A file still being read, or only lying in failed/, has no page.
     opens: (row) => row.statements.length > 0,
+    // Tick PDFs (shift for a run of them, or every one shown) and read them again.
+    bulk: {
+      can: canRead,
+      actions: [{ label: "Read ▾", kind: "main", action: "read", hint: "Choose a strategy (Settings › Models & pipelines) to read every ticked PDF with. Every answer is kept to compare. A CSV is read by code and has nothing to read again." }],
+      run: async (_, rows, pressed) => {
+        const strategy = await pickStatementStrategy(pressed);
+        return !!strategy && readFilesWith(rows, strategy);
+      },
+    },
     actions: [
       { label: "Read Trading 212 now", action: "feed" },
       { label: "Look for new files", action: "scan" },
@@ -72,7 +96,15 @@ export function mountStatementList(root: HTMLElement): () => void {
       }
       if (row && action === "check") return goTo("statements", row.key);
       pressed.disabled = true;
-      const done = await (action === "feed" ? readFeed() : action === "scan" ? scanFolders() : row && action === "import" ? importAll(row.key) : Promise.resolve(false));
+      const done = await (action === "feed"
+        ? readFeed()
+        : action === "scan"
+          ? scanFolders()
+          : row && action === "import"
+            ? importAll(row.key)
+            : row && action === "retry" && onlyFailed(row)
+              ? retryFile(row.key)
+              : Promise.resolve(false));
       pressed.disabled = false;
       if (done) await list.reload();
       if (action === "feed") void showFeed();
@@ -117,5 +149,13 @@ export function mountStatementList(root: HTMLElement): () => void {
     );
   });
 
-  return () => list.dispose();
+  const clock = window.setInterval(() => {
+    list.element.querySelectorAll<HTMLElement>("[data-since]").forEach((cell) => {
+      cell.textContent = readingFor(Date.now() - Number(cell.dataset.since));
+    });
+  }, 1000);
+  return () => {
+    window.clearInterval(clock);
+    list.dispose();
+  };
 }

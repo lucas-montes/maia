@@ -144,9 +144,18 @@ pub async fn list(
         "state": row.as_ref().map(|r| r.state),
         "lastError": row.as_ref().and_then(|r| r.last_error.clone()),
         "current": row.as_ref().and_then(|r| r.current_reading_id.clone()),
-        "header": current.map(|r| json!({
+        "header": current.as_ref().map(|r| json!({
             "periodStart": r.period_start, "periodEnd": r.period_end,
             "openingCash": r.opening_cash, "closingCash": r.closing_cash,
+        })),
+        // The reading the statement is staged from, the user's fixes included:
+        // the page's final JSON.
+        "final": current.as_ref().map(|r| json!({
+            "transactions": r.transactions,
+            "holdings": r.holdings,
+            "readingId": r.reading_id,
+            "by": r.extracted_by,
+            "fixed": r.reading_id.as_deref() == Some(statement_readings::MERGED),
         })),
         "reading": row.as_ref().is_some_and(|r| r.state.busy()),
         "strategies": strategies(&state),
@@ -364,8 +373,8 @@ pub async fn choose(
         }
         (None, Some(rows)) => (
             json!({ "transactions": rows }),
-            "merged".to_string(),
-            Some("merged by you".to_string()),
+            statement_readings::MERGED.to_string(),
+            Some("fixed by you".to_string()),
         ),
         _ => {
             return Err(error(
@@ -374,12 +383,24 @@ pub async fn choose(
             ));
         }
     };
+    let holdings = statement_readings::holdings(&rows);
     let rows =
         statement_readings::transactions(&rows).map_err(|e| error(StatusCode::BAD_REQUEST, e))?;
     let (prepared, bytes) = prepared(&state, &file).await?;
     let (mut reading, problems) = statement_readings::checked(&prepared.header, rows);
     reading.reading_id = Some(reading_id);
     reading.extracted_by = by;
+    reading.holdings = holdings;
+    if reading.holdings.is_empty() {
+        // Rows the user fixed carry no holdings: the current reading's stay.
+        let conn = state.db.get().map_err(internal)?;
+        reading.holdings = firstrade_pdf::record(&state, &conn, &file.source_hash)
+            .map_err(internal)?
+            .as_ref()
+            .and_then(firstrade_pdf::current_of)
+            .map(|current| current.holdings)
+            .unwrap_or_default();
+    }
     let event = reads::Event::Choose {
         passes: problems.is_empty(),
     };

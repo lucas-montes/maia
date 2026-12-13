@@ -15,6 +15,9 @@ use crate::statements::firstrade_pdf::{self, PdfExtract, PdfTransaction};
 
 pub const OK: &str = "ok";
 
+/// The reading id of rows the user fixed or put together from several readings.
+pub const MERGED: &str = "merged";
+
 /// What asked for the reading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cause {
@@ -86,6 +89,17 @@ pub fn transactions(value: &Value) -> Result<Vec<PdfTransaction>, String> {
         .cloned()
         .unwrap_or(Value::Array(vec![]));
     serde_json::from_value(rows).map_err(|e| e.to_string())
+}
+
+/// The holdings of a model's JSON. A reading from before holdings were
+/// read has none; one that does not fit has none either, since the
+/// holdings only check and name the activity, which stands without them.
+pub fn holdings(value: &Value) -> Vec<firstrade_pdf::PdfHolding> {
+    value
+        .get("holdings")
+        .cloned()
+        .and_then(|rows| serde_json::from_value(rows).ok())
+        .unwrap_or_default()
 }
 
 /// The header with [rows] as its activity, and what does not add up in it.

@@ -660,4 +660,66 @@
       grid-template-columns: minmax(0, 1fr);
     }
   }
+
+  /* ---- Instruments: a holding's ticker with its name under it, and one instrument ---- */
+
+  .money-holding {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.25rem;
+  }
+  a.money-holding:hover b {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+  .money-holding b {
+    font-weight: 500;
+  }
+  .money-holding-name {
+    font-size: 0.75rem;
+    line-height: 1rem;
+  }
+  .ui-details:has(> .instrument-main) {
+    grid-template-columns: minmax(16rem, 20rem) minmax(0, 1fr);
+  }
+  .instrument-side,
+  .instrument-main {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    min-width: 0;
+  }
+  .instrument-main td {
+    white-space: nowrap;
+  }
+  .instrument-main td.instrument-what {
+    width: 100%;
+    max-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .instrument-figures {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 3rem;
+  }
+  .instrument-figures > div {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+  }
+  .instrument-figures small {
+    color: var(--p-muted);
+    font-size: 0.75rem;
+  }
+  .instrument-figures b {
+    font-size: 1.25rem;
+    line-height: 1.75rem;
+    font-weight: 600;
+  }
+  @media (max-width: 56rem) {
+    .ui-details:has(> .instrument-main) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
 }

@@ -140,10 +140,23 @@ counterpart still cannot be paired: the money is already booked, and pairing
 it again would duplicate the transaction.
 
 `GET /statements` reports `errorCount` alongside `pendingCount` and
-`importedCount`, so a failure is visible before the file is opened. Its
-`reading` lists the statement files still in `dump/` (`path`, `name`,
-`source`, `since`): dropped, not yet staged, so without rows. Left out when a
-`status` filter is given.
+`importedCount`, so a failure is visible before the file is opened, and per
+statement `readings` (usable model readings of its PDF), `reading` (a model
+reads it again now), `duplicateCount` and `noAmountCount` (PDF entries of an
+action that moves cash read with no amount). Beside `items`, when no `status`
+filter is given:
+- `reading`: the statement files still in `dump/` (`path`, `name`, `source`,
+  `since`, and for a PDF a model has started: `reading`, `strategy`, `step`,
+  `steps` from `document_reads`), dropped and not yet staged, so without rows
+  (`watch::waiting_files`);
+- `failed`: the files in `failed/` (`path`, `name`, `source`, `since`,
+  `error` from the `error:` line of `<name>.log`), which have no rows
+  (`watch::failed_files`).
+
+`POST /statements/retry {path}` moves a file of `failed/<source>/` back to
+`dump/<source>/` (renamed with a suffix when the name is taken) and deletes its
+log; the watcher reads it again. A path outside `failed/` is a `400`
+(`watch::retry_failed`).
 
 ## When the review holds nothing to import
 
@@ -207,18 +220,37 @@ Open:
 
 - **List** (`views/statements/list.ts`, `lib/statementSteps.ts`, on the shared
   `ui/queuePage.ts`): one row per dropped file (a feed's statement stands
-  alone), with its steps (added, read, accounts, imported), what is left, and a
-  button for the next step. "Import" from the list books every entry the file
-  offers as the parser suggested; a file with a new account or a blocked entry
-  says "Check" instead. Stages: Needs you, Imported, Ignored; a source filter;
-  a status filter (the last step done) and ordering by clicking the steps header.
-- **File page** (`views/statements/detail.ts`, on `ui/review.ts`): every button
-  on top ("Import N and next", tick, skip, ignore, delete), the four steps, and
-  one table of entries grouped by account. Each account row says where its
-  entries go, offers the institution and "Choose an account" (which writes the
-  number on it through `PUT /accounts/:id/identity`). A transfer is one row. An
-  entry the preview says cannot be booked is marked, with the reason. The raw
-  JSON shows alone or beside the table; the last choice is remembered.
+  alone), with its JSONs (a PDF's usable readings), its steps (added, read,
+  accounts, imported) and a Status saying what is left: the strategy and step
+  reading it with a clock, or why it failed. "Import" from the list books every
+  entry the file offers as the parser suggested; a file with a new account, a
+  blocked entry, cash that does not add up or an entry with no amount says
+  "Check" instead; a file in `failed/` offers "Read again" (retry). Stages:
+  Needs you, Not read, Being read, Imported, Ignored; a source filter, an Issue
+  filter (not read, cash, no amount, new account, blocked, duplicates) and a
+  status filter. PDFs can be ticked and read again with Read ▾ (a strategy).
+- **File page** (`views/statements/detail.ts`, `lib/statementPage.ts`), built
+  like a receipt's: two bars (where it is, Previous / Next; Read ▾, Compare
+  readings · N and "Import N and next"), a notes strip, then on the left the
+  file (its name opens it with the system's app, `xdg-open` through the Tauri
+  opener; "Show in folder") and its final JSON (a PDF's `final`; a CSV's lines,
+  read-only, read by code); on the right blocks: Account per account (where its
+  entries go, institution, "Choose an account", which writes the number on it
+  through `PUT /accounts/:id/identity`; open while new), Period (entries dated
+  outside it), Cash for a PDF or Balance per CSV account (printed end, start +
+  the entries, the difference and why), Entries (tick, printed, what it is,
+  amount; a transfer is one row; an entry the preview says cannot be booked is
+  marked with the reason; tick all, skip ticked) and Details (read by, readings,
+  file, ignore, delete). A CSV has no reading options.
+- **Fixing a PDF's reading**, as a receipt's: an entry opens in place (date,
+  action, symbol, printed, quantity, price, debit, credit, tax withheld) with
+  the cash worked out as it is typed, then Done, or Remove entry; "Add an
+  entry"; "Settle N open entries" goes through the entries read with no
+  amount; Edit (the final as JSON); Compare with models (the final beside one
+  reading, only what differs, a row taken across with ←). Each saves through
+  `PUT /statements/:id/reading` and the statement is staged again. Lines are
+  paired with the final's rows by the `[date, action, description]` each keeps
+  in `metadata.raw` (`statementPage.linkLines`).
 - What the page says the import will do is `POST /statements/preview`, asked
   again whenever the ticks or an institution change.
 

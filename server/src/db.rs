@@ -477,7 +477,72 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
     // until complete), which replace the reading pipelines and escalation.
     // context/receipts/reading.md.
     (35, Step::Guarded(add_reading_strategies)),
+    // Instruments: the securities held, as their own records. A trade and an
+    // opening position point at one; income is tied to one. Server-only.
+    // context/statements/trades.md#instruments.
+    (36, Step::Guarded(add_instruments)),
 ];
+
+/// v36: `instruments` (ticker, ISIN and CUSIP, the last two unique when set),
+/// `instrument_aliases` (a ticker as one source prints it),
+/// `transaction_instruments` (income tied to its security), and
+/// `instrument_id` on `trades` and `opening_positions`, null until resolved.
+fn add_instruments(conn: &Connection) -> anyhow::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS instruments (
+            id TEXT PRIMARY KEY,
+            symbol TEXT,
+            isin TEXT,
+            cusip TEXT,
+            name TEXT,
+            currency_code TEXT,
+            kind TEXT NOT NULL DEFAULT 'other'
+                CHECK (kind IN ('etf', 'stock', 'fund', 'bond', 'other')),
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_instruments_isin
+            ON instruments(isin) WHERE isin IS NOT NULL;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_instruments_cusip
+            ON instruments(cusip) WHERE cusip IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_instruments_symbol ON instruments(symbol);
+        CREATE TABLE IF NOT EXISTS instrument_aliases (
+            source TEXT NOT NULL,
+            symbol TEXT NOT NULL,
+            instrument_id TEXT NOT NULL REFERENCES instruments(id) ON DELETE CASCADE,
+            PRIMARY KEY (source, symbol)
+        );
+        CREATE TABLE IF NOT EXISTS transaction_instruments (
+            transaction_id TEXT PRIMARY KEY
+                REFERENCES transactions(id) ON DELETE CASCADE,
+            instrument_id TEXT NOT NULL REFERENCES instruments(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_transaction_instruments_instrument
+            ON transaction_instruments(instrument_id);",
+    )?;
+    for table in ["trades", "opening_positions"] {
+        if !column_exists(conn, table, "instrument_id")? {
+            // Both names come from the list above, never from input.
+            conn.execute_batch(&format!(
+                "ALTER TABLE {table} ADD COLUMN instrument_id TEXT REFERENCES instruments(id);
+                 CREATE INDEX IF NOT EXISTS idx_{table}_instrument ON {table}(instrument_id);"
+            ))?;
+        }
+    }
+    // What was booked before: trades, opening positions and income, read
+    // from the lines they were booked from.
+    let report = crate::instruments::backfill(conn, server_time_ms())?;
+    tracing::info!(
+        trades = report.trades,
+        openings = report.openings,
+        income = report.income,
+        "instruments resolved for what was booked"
+    );
+    for conflict in &report.conflicts {
+        tracing::warn!("instrument backfill: {conflict}");
+    }
+    Ok(())
+}
 
 /// v35: `ai_strategies` and their steps; `document_reads.strategy_id` and
 /// `steps_done` (a JSON array of step positions), so a restart carries on.
@@ -1073,7 +1138,7 @@ fn add_receipt_matching(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 35;
+pub const LATEST_VERSION: i64 = 36;
 
 /// The v1 schema, exactly as it shipped.
 ///
@@ -2537,6 +2602,69 @@ mod tests {
             )
             .unwrap();
         assert_eq!((task.as_str(), state.as_str()), ("receipt_ocr", "queued"));
+    }
+
+    /// v36 adds instruments beside the trades: a trade and an opening position
+    /// from before it are resolved to one each and keep working, and an ISIN or
+    /// CUSIP names one instrument only.
+    #[test]
+    fn migration_v36_adds_instruments_and_keeps_existing_trades() {
+        let pool = init_memory().unwrap();
+        let conn = pool.get().unwrap();
+        super::migrate(&conn).unwrap();
+        conn.execute_batch(
+            "DROP TABLE transaction_instruments; DROP TABLE instrument_aliases;
+             DROP INDEX idx_trades_instrument; DROP INDEX idx_opening_positions_instrument;
+             ALTER TABLE trades DROP COLUMN instrument_id;
+             ALTER TABLE opening_positions DROP COLUMN instrument_id;
+             DROP TABLE instruments;
+             INSERT INTO accounts (id, name, type, opening_balance, created_at, updated_at)
+               VALUES ('sec', 'Securities', 'securities', 0, 1, 1);
+             INSERT INTO transactions (id, type, amount, currency_code, amount_base, rate_used,
+               account_id, to_account_id, date, created_at)
+               VALUES ('t1', 'transfer', 10, 'USD', 10, 1, 'sec', 'sec', 1, 1);
+             INSERT INTO trades (transaction_id, side, symbol, quantity, created_at)
+               VALUES ('t1', 'buy', 'VOO', 1, 1);
+             INSERT INTO opening_positions (account_id, symbol, quantity, cost_basis, as_of, created_at)
+               VALUES ('sec', 'INTC', 5, 100, 1, 1);",
+        )
+        .unwrap();
+        super::set_user_version(&conn, 35).unwrap();
+        super::migrate(&conn).unwrap();
+
+        let unresolved: (Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT (SELECT instrument_id FROM trades), (SELECT instrument_id FROM opening_positions)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert!(
+            matches!(&unresolved, (Some(a), Some(b)) if a != b),
+            "the backfill resolves what was booked: {unresolved:?}"
+        );
+        assert_eq!(maia_read::trades::positions(&conn).unwrap().len(), 2);
+
+        let add = |id: &str, isin: &str| {
+            conn.execute(
+                "INSERT INTO instruments (id, isin, created_at, updated_at) VALUES (?1, ?2, 1, 1)",
+                params![id, isin],
+            )
+        };
+        add("a", "US9229083632").unwrap();
+        assert!(add("b", "US9229083632").is_err(), "one ISIN, one instrument");
+        conn.execute(
+            "INSERT INTO instruments (id, created_at, updated_at) VALUES ('c', 1, 1), ('d', 1, 1)",
+            [],
+        )
+        .unwrap();
+        assert!(
+            conn.execute(
+                "INSERT INTO instruments (id, kind, created_at, updated_at) VALUES ('e', 'crypto', 1, 1)",
+                [],
+            )
+            .is_err()
+        );
     }
 
     #[test]

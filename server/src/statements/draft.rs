@@ -198,12 +198,7 @@ mod tests {
     /// Exports disagree on the sign of a trade's cash; the side decides it.
     #[test]
     fn a_trades_cash_is_signed_by_its_side() {
-        let trade = |side| TradeDetails {
-            side,
-            symbol: "VOO".to_string(),
-            quantity: Some(2.0),
-            price: Some(100.0),
-        };
+        let trade = |side| TradeDetails::new(side, "VOO".to_string(), Some(2.0), Some(100.0));
         assert_eq!(trade(TradeSide::Buy).cash_amount(Some(201.5)), -201.5);
         assert_eq!(trade(TradeSide::Buy).cash_amount(Some(-201.5)), -201.5);
         assert_eq!(trade(TradeSide::Sell).cash_amount(Some(-199.0)), 199.0);

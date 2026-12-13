@@ -4,6 +4,7 @@ pub mod ai_setup;
 pub mod backup;
 pub mod finance_scenarios;
 pub mod health;
+pub mod instruments;
 pub mod lookup;
 pub mod mail_accounts;
 pub mod matching;

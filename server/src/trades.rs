@@ -21,22 +21,24 @@ pub fn record_trade(
     conn: &Connection,
     transaction_id: &str,
     trade: &TradeDetails,
+    instrument_id: Option<&str>,
     now: i64,
 ) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO trades
-            (transaction_id, side, symbol, quantity, price, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+            (transaction_id, side, symbol, quantity, price, instrument_id, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
          ON CONFLICT(transaction_id) DO UPDATE SET
             side=excluded.side, symbol=excluded.symbol,
             quantity=excluded.quantity, price=excluded.price,
-            updated_at=excluded.updated_at",
+            instrument_id=excluded.instrument_id, updated_at=excluded.updated_at",
         params![
             transaction_id,
             trade.side.as_str(),
             trade.symbol,
             trade.quantity,
             trade.price,
+            instrument_id,
             now
         ],
     )?;
@@ -49,19 +51,22 @@ pub fn set_opening_position(
     conn: &Connection,
     account_id: &str,
     symbol: &str,
+    instrument_id: Option<&str>,
     opening: &OpeningPosition,
     now: i64,
 ) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO opening_positions
-            (account_id, symbol, quantity, cost_basis, as_of, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+            (account_id, symbol, instrument_id, quantity, cost_basis, as_of, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
          ON CONFLICT(account_id, symbol) DO UPDATE SET
+            instrument_id=excluded.instrument_id,
             quantity=excluded.quantity, cost_basis=excluded.cost_basis,
             as_of=excluded.as_of, updated_at=excluded.updated_at",
         params![
             account_id,
             symbol,
+            instrument_id,
             opening.quantity,
             opening.cost_basis,
             opening.as_of,
@@ -128,13 +133,8 @@ mod tests {
             params![id, cash, from, to, day * DAY],
         )
         .unwrap();
-        let trade = TradeDetails {
-            side,
-            symbol: symbol.to_string(),
-            quantity: Some(quantity),
-            price: Some(cash / quantity),
-        };
-        record_trade(conn, id, &trade, 1).unwrap();
+        let trade = TradeDetails::new(side, symbol.to_string(), Some(quantity), Some(cash / quantity));
+        record_trade(conn, id, &trade, None, 1).unwrap();
     }
 
     fn close(a: Option<f64>, b: f64) -> bool {
@@ -210,7 +210,7 @@ mod tests {
             cost_basis: 2_000.0,
             as_of: DAY + 5,
         };
-        set_opening_position(&conn, "sec", "INTC", &opening, 1).unwrap();
+        set_opening_position(&conn, "sec", "INTC", None, &opening, 1).unwrap();
 
         let intc = &positions(&conn).unwrap()[0];
         assert_eq!(intc.trades, 2, "the buy on the opening's day is in it");
@@ -222,6 +222,53 @@ mod tests {
         assert!(clear_opening_position(&conn, "sec", "INTC").unwrap());
         assert_eq!(positions(&conn).unwrap()[0].opening, None);
         assert!(!clear_opening_position(&conn, "sec", "INTC").unwrap());
+    }
+
+    /// Two spellings of one fund are one instrument, so one position, named
+    /// by the instrument; a dividend tied to it is its income.
+    #[test]
+    fn a_position_is_held_by_instrument_with_its_income() {
+        let pool = db::init_memory().unwrap();
+        let conn = pool.get().unwrap();
+        broker(&conn);
+        book(&conn, "b1", 1, TradeSide::Buy, "VWCE", 1.0, 100.0);
+        book(&conn, "b2", 2, TradeSide::Buy, "VWCEd_EQ", 1.0, 110.0);
+        let fund = crate::instruments::SecurityRef {
+            isin: Some("IE00BK5BQT80".into()),
+            name: Some("Vanguard FTSE All-World (Acc)".into()),
+            ..Default::default()
+        };
+        let id = crate::instruments::resolve(&conn, "t212", &fund, 1)
+            .unwrap()
+            .unwrap()
+            .instrument_id;
+        conn.execute("UPDATE trades SET instrument_id = ?1", [&id]).unwrap();
+        conn.execute(
+            "INSERT INTO transactions
+                (id, type, amount, currency_code, amount_base, rate_used, account_id, date, created_at)
+             VALUES ('d1', 'income', 3.5, 'USD', 3.5, 1.0, 'cash', ?1, 1)",
+            [3 * DAY],
+        )
+        .unwrap();
+        crate::instruments::tie_transaction(&conn, "d1", &id).unwrap();
+
+        let all = positions(&conn).unwrap();
+        assert_eq!(all.len(), 1, "{all:?}");
+        let fund = &all[0];
+        assert_eq!(fund.quantity, 2.0);
+        assert_eq!(fund.name.as_deref(), Some("Vanguard FTSE All-World (Acc)"));
+        assert_eq!(fund.isin.as_deref(), Some("IE00BK5BQT80"));
+        assert_eq!(
+            fund.income,
+            [Money {
+                currency_code: "USD".into(),
+                amount: 3.5
+            }]
+        );
+        // As the statement of day 1 saw it: one share, no income yet.
+        let then = positions_until(&conn, Some(DAY)).unwrap();
+        assert_eq!(then[0].quantity, 1.0);
+        assert!(then[0].income.is_empty());
     }
 
     /// A trade the user deleted is not money that moved.
@@ -249,12 +296,7 @@ mod tests {
     }
 
     fn voo() -> TradeDetails {
-        TradeDetails {
-            side: TradeSide::Buy,
-            symbol: "VOO".to_string(),
-            quantity: Some(1.0),
-            price: Some(696.7199),
-        }
+        TradeDetails::new(TradeSide::Buy, "VOO".to_string(), Some(1.0), Some(696.7199))
     }
 
     #[test]
@@ -270,14 +312,14 @@ mod tests {
         let pool = db::init_memory().unwrap();
         let conn = pool.get().unwrap();
         transaction(&conn, "t1");
-        record_trade(&conn, "t1", &voo(), 10).unwrap();
+        record_trade(&conn, "t1", &voo(), None, 10).unwrap();
         assert_eq!(trade_of(&conn, "t1").unwrap(), Some(voo()));
 
         let corrected = TradeDetails {
             quantity: Some(2.0),
             ..voo()
         };
-        record_trade(&conn, "t1", &corrected, 20).unwrap();
+        record_trade(&conn, "t1", &corrected, None, 20).unwrap();
         assert_eq!(trade_of(&conn, "t1").unwrap(), Some(corrected));
         let rows: i64 = conn
             .query_row("SELECT COUNT(*) FROM trades", [], |r| r.get(0))
@@ -292,7 +334,7 @@ mod tests {
         let pool = db::init_memory().unwrap();
         let conn = pool.get().unwrap();
         transaction(&conn, "t1");
-        record_trade(&conn, "t1", &voo(), 10).unwrap();
+        record_trade(&conn, "t1", &voo(), None, 10).unwrap();
         conn.execute("DELETE FROM transactions WHERE id='t1'", [])
             .unwrap();
         assert_eq!(trade_of(&conn, "t1").unwrap(), None);
@@ -304,7 +346,7 @@ mod tests {
     fn the_table_refuses_an_orphan_or_an_unknown_side() {
         let pool = db::init_memory().unwrap();
         let conn = pool.get().unwrap();
-        assert!(record_trade(&conn, "missing", &voo(), 10).is_err());
+        assert!(record_trade(&conn, "missing", &voo(), None, 10).is_err());
         transaction(&conn, "t1");
         assert!(
             conn.execute(

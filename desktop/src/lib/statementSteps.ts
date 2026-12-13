@@ -1,6 +1,5 @@
-import type { Step, StepState } from "../ui/review";
-import type { ImportPreview, StatementDetail, StatementSummary, StatementWaitingFile } from "./api";
-import { extractedBy, parsedRowsSummary, reviewEmptiness, selectableLineIds } from "./statementReview";
+import type { StepState } from "../ui/review";
+import type { StatementDetail, StatementFailedFile, StatementSummary, StatementWaitingFile } from "./api";
 
 /* How far each dropped file got, for the list, and what is decided and left in
    it, for its page. A file is what the user dropped; it holds one statement per
@@ -25,13 +24,21 @@ export interface FileRow {
   imported: number;
   /** Accounts the import would create. */
   newAccounts: number;
+  /** Usable model readings of a PDF; null for a CSV, a feed or a file not staged. */
+  readings: number | null;
+  /** Keys of [ISSUES] the file has. */
+  issues: string[];
   stage: FileStage;
   steps: StepState[];
   now: string;
   nowState: "failed" | "waiting" | "done" | "busy" | "";
+  /** More about [now]: the strategy reading it, or why it failed. */
+  detail: string;
+  /** While a model reads it: since when, for the clock. */
+  since: number | null;
   /** When it was dropped or last staged, for the order. */
   at: number;
-  action: "open" | "check" | "import" | null;
+  action: "open" | "check" | "import" | "retry" | null;
 }
 
 const count = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString()} ${n === 1 ? one : many}`;
@@ -50,6 +57,22 @@ export function periodOf(starts: (string | null)[], ends: (string | null)[]): st
   return `${day(from, from.slice(0, 4) !== to.slice(0, 4))} – ${day(to, true)}`;
 }
 
+/** What can be wrong with a file, for the list's Issue filter. */
+export const ISSUES: [key: string, words: string][] = [
+  ["unread", "Not read"],
+  ["cash", "Cash does not add up"],
+  ["amount", "An entry has no amount"],
+  ["account", "A new account"],
+  ["blocked", "Entries cannot be imported"],
+  ["duplicate", "Entries in another file"],
+];
+
+/** The warning the server gives when a PDF's entries do not reach its printed cash. */
+export const CASH_OFF = "do not reconcile";
+
+/** A file a model can read: a statement PDF (Firstrade), not a CSV or a feed. */
+export const isPdfKey = (key: string): boolean => /\.pdf$/i.test(key);
+
 function fileRow(key: string, statements: StatementSummary[]): FileRow {
   const first = statements[0];
   const sum = (f: (s: StatementSummary) => number): number => statements.reduce((n, s) => n + f(s), 0);
@@ -59,25 +82,42 @@ function fileRow(key: string, statements: StatementSummary[]): FileRow {
   const failed = sum((s) => (s.status === "ignored" ? 0 : s.errorCount));
   const imported = sum((s) => s.importedCount);
   const newAccounts = new Set(live.filter((s) => !s.accountId).map((s) => s.accountNumber ?? s.id)).size;
-  const stage: FileStage = unread ? "failed" : !live.length ? "ignored" : left ? "you" : "imported";
+  const rereading = statements.some((s) => s.reading);
+  const stage: FileStage = rereading ? "reading" : unread ? "failed" : !live.length ? "ignored" : left ? "you" : "imported";
+  const cashOff = live.some((s) => s.warnings.some((w) => w.includes(CASH_OFF)));
+  const noAmount = sum((s) => (s.status === "ignored" ? 0 : (s.noAmountCount ?? 0)));
 
   const accounts: StepState = unread || !live.length ? "todo" : newAccounts && left ? "left" : "done";
   const importing: StepState = stage === "imported" ? "done" : stage === "you" ? (failed ? "failed" : "left") : "todo";
-  const steps: StepState[] = ["done", unread ? "failed" : "done", accounts, importing];
+  const steps: StepState[] = ["done", rereading ? "busy" : unread ? "failed" : cashOff || noAmount ? "left" : "done", accounts, importing];
 
   const [now, nowState]: [string, FileRow["nowState"]] =
-    stage === "failed"
-      ? [first.parseError ? "Could not be read" : "Nothing could be read", "failed"]
-      : stage === "ignored"
-        ? ["Ignored", ""]
-        : stage === "imported"
-          ? [imported ? "Imported" : "Nothing to import", imported ? "done" : ""]
-          : failed
-            ? [`${count(failed, "entry", "entries")} cannot be imported yet`, "failed"]
-            : newAccounts
-              ? [`${count(left, "entry", "entries")}, ${count(newAccounts, "new account")}`, "waiting"]
-              : [`${count(left, "entry", "entries")} to import`, "waiting"];
-  const action: FileRow["action"] = stage === "failed" ? "open" : stage !== "you" ? null : failed || newAccounts ? "check" : "import";
+    stage === "reading"
+      ? ["Being read again", "busy"]
+      : stage === "failed"
+        ? [first.parseError ? "Could not be read" : "Nothing could be read", "failed"]
+        : stage === "ignored"
+          ? ["Ignored", ""]
+          : stage === "imported"
+            ? [imported ? "Imported" : "Nothing to import", imported ? "done" : ""]
+            : failed
+              ? [`${count(failed, "entry", "entries")} cannot be imported yet`, "failed"]
+              : noAmount
+                ? [`${count(noAmount, "entry", "entries")} without an amount`, "waiting"]
+                : cashOff
+                  ? ["Cash does not add up", "waiting"]
+                  : newAccounts
+                    ? [`${count(left, "entry", "entries")}, ${count(newAccounts, "new account")}`, "waiting"]
+                    : [`${count(left, "entry", "entries")} to import`, "waiting"];
+  const action: FileRow["action"] = stage === "failed" ? "open" : stage !== "you" ? null : failed || newAccounts || cashOff || noAmount ? "check" : "import";
+  const issues = [
+    unread ? "unread" : "",
+    cashOff ? "cash" : "",
+    noAmount ? "amount" : "",
+    newAccounts && left ? "account" : "",
+    failed ? "blocked" : "",
+    sum((s) => s.duplicateCount ?? 0) ? "duplicate" : "",
+  ].filter(Boolean);
   return {
     key,
     name: key.startsWith("~") ? `${first.institution}, ${first.accountName}` : basename(key),
@@ -89,10 +129,14 @@ function fileRow(key: string, statements: StatementSummary[]): FileRow {
     left,
     imported,
     newAccounts,
+    readings: isPdfKey(key) ? Math.max(0, ...statements.map((s) => s.readings ?? 0)) : null,
+    issues,
     stage,
     steps,
     now,
     nowState,
+    detail: "",
+    since: null,
     at: Math.max(...statements.map((s) => s.createdAt)),
     action,
   };
@@ -102,6 +146,7 @@ function fileRow(key: string, statements: StatementSummary[]): FileRow {
  *  dropped again under a name already read keeps its old statements while the
  *  new bytes are read. */
 function readingRow(file: StatementWaitingFile, statements: StatementSummary[]): FileRow {
+  const step = file.strategy ? `${file.strategy}${file.step && file.steps ? `, step ${Math.min(file.step, file.steps)} of ${file.steps}` : ""}` : "";
   return {
     key: file.path,
     name: file.name,
@@ -113,18 +158,49 @@ function readingRow(file: StatementWaitingFile, statements: StatementSummary[]):
     left: 0,
     imported: 0,
     newAccounts: 0,
+    readings: null,
+    issues: [],
     stage: "reading",
     steps: ["done", "busy", "todo", "todo"],
-    now: "Being read",
+    now: file.reading || !isPdfKey(file.path) ? "Being read" : "Waiting for its turn",
     nowState: "busy",
+    detail: step,
+    since: file.reading ? file.since : null,
     at: file.since,
     action: null,
   };
 }
 
+/** A file the server could not read: it lies in `failed/`, with why. */
+function failedRow(file: StatementFailedFile): FileRow {
+  return {
+    key: file.path,
+    name: file.name,
+    source: file.source,
+    institution: "",
+    statements: [],
+    period: "",
+    entries: 0,
+    left: 0,
+    imported: 0,
+    newAccounts: 0,
+    readings: null,
+    issues: ["unread"],
+    stage: "failed",
+    steps: ["done", "failed", "todo", "todo"],
+    now: "Not read",
+    nowState: "failed",
+    detail: file.error ?? "",
+    since: null,
+    at: file.since,
+    action: "retry",
+  };
+}
+
 /** One row per file, the ones being read or needing the user first, then the
- *  newest. [reading] are the dropped files the server is still reading. */
-export function fileRows(items: StatementSummary[], reading: StatementWaitingFile[] = []): FileRow[] {
+ *  newest. [reading] are the dropped files the server is still reading,
+ *  [failed] the ones it could not read. */
+export function fileRows(items: StatementSummary[], reading: StatementWaitingFile[] = [], failed: StatementFailedFile[] = []): FileRow[] {
   const groups = new Map<string, StatementSummary[]>();
   for (const s of items) {
     const key = s.sourcePath ?? `~${s.id}`;
@@ -136,11 +212,15 @@ export function fileRows(items: StatementSummary[], reading: StatementWaitingFil
     return file ? readingRow(file, statements) : fileRow(key, statements);
   });
   for (const file of reading) if (!groups.has(file.path)) rows.push(readingRow(file, []));
+  rows.push(...failed.map(failedRow));
   const rank: Record<FileStage, number> = { reading: 0, failed: 0, you: 0, imported: 1, ignored: 2 };
   return rows.sort((a, b) => rank[a.stage] - rank[b.stage] || b.at - a.at);
 }
 
-export const needsUser = (row: FileRow): boolean => row.stage === "failed" || row.stage === "you";
+export const needsUser = (row: FileRow): boolean => (row.stage === "failed" && row.statements.length > 0) || row.stage === "you";
+
+/** A file that only lies in `failed/`: no statement, nothing to open. */
+export const onlyFailed = (row: FileRow): boolean => row.action === "retry";
 
 /** The accounts of a file: one per account number, however many statements feed it. */
 export function accountGroups(details: StatementDetail[]): StatementDetail[][] {
@@ -150,44 +230,4 @@ export function accountGroups(details: StatementDetail[]): StatementDetail[][] {
     groups.set(key, [...(groups.get(key) ?? []), d]);
   }
   return [...groups.values()];
-}
-
-/** What is decided in a file, by whom, and what is left. */
-export function fileSteps(details: StatementDetail[], preview: ImportPreview | null, selected: Set<string>): Step[] {
-  const statements = details.map((d) => d.statement);
-  const lines = details.flatMap((d) => d.lines);
-  const live = details.filter((d) => d.statement.status !== "ignored");
-  const broken = statements.find((s) => s.parseError);
-  const warnings = statements.flatMap((s) => s.warnings);
-  const how = [parsedRowsSummary(statements[0]?.parsed), extractedBy(statements[0]?.parsed) ? `by ${extractedBy(statements[0].parsed)}` : ""].filter(Boolean).join(", ");
-  const read: Step = broken
-    ? { state: "failed", title: "Not read", detail: broken.parseError ?? "" }
-    : { state: "done", title: "Read", detail: [`${count(lines.length, "entry", "entries")}`, how, warnings.length ? count(warnings.length, "warning") : ""].filter(Boolean).join(", ") };
-
-  const groups = accountGroups(live);
-  const name = (g: StatementDetail[]): string => g[0].statement.resolvedAccountName ?? g[0].statement.accountName;
-  const unknown = groups.filter((g) => !g[0].statement.accountId);
-  const accounts: Step = !groups.length
-    ? { state: "todo", title: "Accounts", detail: "Ignored" }
-    : unknown.length
-      ? { state: "left", title: `${groups.length - unknown.length} of ${count(groups.length, "account")} known`, detail: `New: ${unknown.map(name).join(", ")}. The import creates ${unknown.length === 1 ? "it" : "them"}` }
-      : { state: "done", title: groups.length === 1 ? "Account known" : `${groups.length} accounts known`, detail: groups.map(name).join(", ") };
-
-  const selectable = selectableLineIds(live);
-  const emptiness = reviewEmptiness(live);
-  const blocked = preview?.totals.errors ?? lines.filter((l) => l.status === "error").length;
-  const ticked = [...selected].filter((id) => selectable.has(id)).length;
-  const entries: Step = !selectable.size
-    ? { state: "done", title: "Entries", detail: emptiness.duplicates && !lines.some((l) => l.status === "imported") ? `Every entry duplicates another file` : "Nothing left to import" }
-    : blocked
-      ? { state: "left", title: `${ticked} of ${selectable.size} ticked`, detail: `${count(blocked, "entry", "entries")} cannot be imported yet` }
-      : { state: ticked ? "done" : "left", title: `${ticked} of ${selectable.size} ticked`, detail: ticked ? "Types and categories as shown" : "Tick what to import" };
-
-  const imported = lines.filter((l) => l.status === "imported").length;
-  const importing: Step = !live.length
-    ? { state: "todo", title: "Ignored", detail: "Nothing from it is imported" }
-    : !selectable.size
-      ? { state: imported ? "done" : "todo", title: imported ? "Imported" : "Import", detail: imported ? count(imported, "entry", "entries") : "Nothing to import" }
-      : { state: "todo", title: "Import", detail: preview ? `Makes ${count(preview.totals.transactions, "transaction")}` : imported ? `${imported} imported so far` : "Books the ticked entries" };
-  return [read, accounts, entries, importing];
 }

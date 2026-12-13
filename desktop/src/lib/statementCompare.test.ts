@@ -32,6 +32,12 @@ const readings = [
   reading("x", "broken", [], { outcome: "timeout", parsed: null, checks: null }),
 ];
 
+it("counts a row with its empty fields spelled out as the same", () => {
+  const final = { id: "final", label: "Final", note: "", current: true, checks: [], rows: [{ date: "2023-09-25", action: "BOUGHT", debit: null, section: null, quantity: 1 }], rawText: null, inputText: null };
+  const model = { ...final, id: "m", current: false, rows: [{ quantity: 1, action: "BOUGHT", date: "2023-09-25" }] };
+  expect(compare([final, model]).rows.map((r) => r.same)).toEqual([true]);
+});
+
 describe("statement readings side by side", () => {
   it("puts the staged reading first and shows each distinct answer once", () => {
     const cols = columnsOf(readings, "a", () => "today");

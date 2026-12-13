@@ -61,7 +61,15 @@ pub async fn list_statements(
                     (SELECT COUNT(*) FROM bank_statement_lines l WHERE l.statement_id=s.id AND l.status='pending'),
                     (SELECT COUNT(*) FROM bank_statement_lines l WHERE l.statement_id=s.id AND l.status='imported'),
                     (SELECT COUNT(*) FROM bank_statement_lines l WHERE l.statement_id=s.id AND l.status='error'),
-                    a.name, s.source_path
+                    a.name, s.source_path,
+                    (SELECT COUNT(*) FROM statement_readings r
+                      WHERE r.source_hash = s.source_hash AND r.outcome = 'ok' AND r.parsed_json IS NOT NULL),
+                    EXISTS(SELECT 1 FROM document_reads d
+                      WHERE d.kind = 'statement' AND d.key = s.source_hash AND d.state IN ('queued', 'reading')),
+                    (SELECT COUNT(*) FROM bank_statement_lines l WHERE l.statement_id=s.id AND l.status='duplicate'),
+                    (SELECT COUNT(*) FROM bank_statement_lines l WHERE l.statement_id=s.id AND l.status='informational'
+                       AND json_extract(l.metadata_json, '$.format') = 'pdf'
+                       AND json_extract(l.metadata_json, '$.action') IN ('BOUGHT', 'SOLD', 'DIVIDEND', 'INTEREST', 'WIRE', 'FEE'))
              FROM bank_statements s
              LEFT JOIN accounts a ON a.id = s.account_id
              WHERE s.deleted_at IS NULL
@@ -104,6 +112,13 @@ pub async fn list_statements(
                     "importedCount": row.get::<_, i64>(18)?,
                     "errorCount": row.get::<_, i64>(19)?,
                     "sourcePath": row.get::<_, Option<String>>(21)?,
+                    // Usable model readings of its PDF; 0 for a CSV.
+                    "readings": row.get::<_, i64>(22)?,
+                    // A model is reading it again now.
+                    "reading": row.get::<_, bool>(23)?,
+                    "duplicateCount": row.get::<_, i64>(24)?,
+                    // PDF rows of an action that moves cash, read without an amount.
+                    "noAmountCount": row.get::<_, i64>(25)?,
                 }))
             },
         )
@@ -111,15 +126,21 @@ pub async fn list_statements(
         .filter_map(Result::ok)
         .collect::<Vec<_>>();
 
-    // Dropped files the watcher is still reading have no rows yet. A status
-    // filter asks for statements in that status, which these are not.
-    let reading = if query.status.is_none() {
-        statements::watch::waiting_files(&state, query.source.as_deref())
+    // Dropped files the watcher is still reading, and files it could not
+    // read, have no rows. A status filter asks for statements in that status,
+    // which these are not.
+    let (reading, failed) = if query.status.is_none() {
+        (
+            statements::watch::waiting_files(&state, query.source.as_deref()),
+            statements::watch::failed_files(&state, query.source.as_deref()),
+        )
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
 
-    Ok(Json(serde_json::json!({ "items": items, "reading": reading })))
+    Ok(Json(
+        serde_json::json!({ "items": items, "reading": reading, "failed": failed }),
+    ))
 }
 
 /// Assembles one statement's full payload (statement + lines + matches).
@@ -127,7 +148,7 @@ pub async fn list_statements(
 /// Shared by the single-statement endpoint and the per-file endpoint, which
 /// needs the same assembly for every statement a dropped file produced.
 fn statement_payload(conn: &rusqlite::Connection, id: &str) -> Result<serde_json::Value, ApiError> {
-    let statement = conn
+    let mut statement = conn
         .query_row(
             "SELECT s.id, s.source, s.institution, s.account_name, s.account_number,
                     s.account_id, s.currency_code, s.period_start, s.period_end,
@@ -169,6 +190,13 @@ fn statement_payload(conn: &rusqlite::Connection, id: &str) -> Result<serde_json
             rusqlite::Error::QueryReturnedNoRows => error(StatusCode::NOT_FOUND, "statement not found"),
             other => error(StatusCode::INTERNAL_SERVER_ERROR, other.to_string()),
         })?;
+    // What the statement says was held against what its trades make, worked
+    // out now: the trades are booked after the statement is staged.
+    let held = maia_read::instruments::holdings_check(conn, id)
+        .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    if let Some(warnings) = statement["warnings"].as_array_mut() {
+        warnings.extend(held.into_iter().map(serde_json::Value::String));
+    }
 
     let mut line_stmt = conn
         .prepare(
@@ -562,6 +590,26 @@ pub async fn scan_statements(State(state): State<AppState>) -> Json<serde_json::
         })
         .collect::<Vec<_>>();
     Json(serde_json::json!({ "items": items }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RetryBody {
+    /// A file of `failed/<source>/`, as `GET /statements` lists it.
+    pub path: String,
+}
+
+/// `POST /statements/retry {path}`: a file the watcher could not read goes
+/// back to its dump folder and is read again, as if dropped anew. `400` for
+/// a path outside the failed folder.
+pub async fn retry_statement(
+    State(state): State<AppState>,
+    Json(body): Json<RetryBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let moved = statements::watch::retry_failed(&state, std::path::Path::new(&body.path))
+        .map_err(|e| error(StatusCode::BAD_REQUEST, e.to_string()))?;
+    // The watcher sees the file arrive in dump/ and reads it; a scan started
+    // here could read it a second time beside the watcher's own.
+    Ok(Json(serde_json::json!({ "path": moved.display().to_string() })))
 }
 
 pub async fn upload_statement(

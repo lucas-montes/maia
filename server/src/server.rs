@@ -283,6 +283,16 @@ pub fn create_router(state: AppState) -> Router {
             axum::routing::put(crate::handlers::positions::put_opening_position)
                 .delete(crate::handlers::positions::delete_opening_position),
         )
+        // Desktop-only: the securities held. context/statements/trades.md.
+        .route("/instruments", get(crate::handlers::instruments::list))
+        .route(
+            "/instruments/:id",
+            get(crate::handlers::instruments::get).put(crate::handlers::instruments::update),
+        )
+        .route(
+            "/instruments/:id/merge",
+            post(crate::handlers::instruments::merge),
+        )
         .route(
             "/statements",
             get(crate::handlers::statements::list_statements),
@@ -290,6 +300,10 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/statements/scan",
             post(crate::handlers::statements::scan_statements),
+        )
+        .route(
+            "/statements/retry",
+            post(crate::handlers::statements::retry_statement),
         )
         .route(
             "/statements/upload",

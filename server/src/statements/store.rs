@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use super::{
     LINE_NS, STATEMENT_NS, TRANSACTION_NS, TRANSFER_NS,
     draft::{
-        SaveOutcome, StatementDraft, StatementLineDraft, SuggestedType, TradeDetails, TradeSide,
+        LineKind, SaveOutcome, StatementDraft, StatementLineDraft, SuggestedType, TradeDetails,
+        TradeSide,
     },
     root_for_source, stable_uuid,
 };
@@ -314,6 +315,8 @@ pub fn save_statement_as(
         }
     }
 
+    resolve_holdings(tx, draft.source.as_str(), &draft.parsed, &draft.currency_code, now)?;
+
     refresh_statement_status(tx, &statement_id, now)?;
     let counts = counts(tx, &statement_id)?;
     Ok(SaveOutcome {
@@ -328,6 +331,34 @@ pub fn save_statement_as(
         warnings: draft.warnings,
         skipped_reason,
     })
+}
+
+/// The securities a statement says were held (`parsed.holdings`, from a
+/// Firstrade PDF) name their instruments: a ticker learns its CUSIP and
+/// name, so a later row printing only the CUSIP finds it.
+fn resolve_holdings(
+    tx: &Transaction<'_>,
+    source: &str,
+    parsed: &serde_json::Value,
+    currency_code: &str,
+    now: i64,
+) -> anyhow::Result<()> {
+    let Some(holdings) = parsed.get("holdings").and_then(serde_json::Value::as_array) else {
+        return Ok(());
+    };
+    for holding in holdings {
+        let text = |key: &str| holding.get(key).and_then(serde_json::Value::as_str).map(str::to_owned);
+        let security = crate::instruments::SecurityRef {
+            symbol: text("symbol"),
+            isin: text("isin"),
+            cusip: text("cusip"),
+            name: text("name"),
+            currency_code: crate::instruments::source_currency(source, currency_code)
+                .map(str::to_owned),
+        };
+        crate::instruments::resolve(tx, source, &security, now)?;
+    }
+    Ok(())
 }
 
 /// Release the entries a dead statement was holding.
@@ -711,8 +742,11 @@ struct LineRow {
     status: String,
     dedupe_key: String,
     is_trade: bool,
+    line_kind: LineKind,
     /// What the line bought or sold, when it is a trade that can be booked.
     trade: Option<TradeDetails>,
+    /// The source's metadata, where the security a line names is read from.
+    metadata: serde_json::Value,
 }
 
 #[derive(Debug, Clone)]
@@ -744,11 +778,16 @@ fn line_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<LineRow> {
         status: r.get(8)?,
         dedupe_key: r.get(9)?,
         is_trade: line_kind == "trade",
+        line_kind: LineKind::parse(&line_kind),
         trade: if line_kind == "trade" {
             stored_trade(metadata_json.as_deref())
         } else {
             None
         },
+        metadata: metadata_json
+            .as_deref()
+            .and_then(|m| serde_json::from_str(m).ok())
+            .unwrap_or(serde_json::Value::Null),
     })
 }
 
@@ -1098,6 +1137,10 @@ pub fn import_statement_with(
                 base_currency,
                 now,
             )
+            .and_then(|transaction_id| {
+                tie_income(tx, &statement, &line, &transaction_id, now)?;
+                Ok(transaction_id)
+            })
         };
         match result {
             Ok(transaction_id) => {
@@ -1362,10 +1405,68 @@ fn import_trade(
         &line.description,
         now,
     )?;
-    crate::trades::record_trade(tx, &id, trade, now)?;
+    let instrument = resolve_instrument(tx, statement, line, now)?;
+    let mut trade = trade.clone();
+    if trade.symbol.is_empty()
+        && let Some(symbol) = instrument.as_ref().and_then(|i| i.symbol.clone())
+    {
+        trade.symbol = symbol;
+    }
+    crate::trades::record_trade(
+        tx,
+        &id,
+        &trade,
+        instrument.as_ref().map(|i| i.instrument_id.as_str()),
+        now,
+    )?;
     mark_imported(tx, &line.id, &id, now)?;
     Ok(id)
 }
+
+/// The instrument a line names, read from its metadata: found, filled in or
+/// created (`crate::instruments::resolve`). `None` when it names no security.
+fn resolve_instrument(
+    tx: &Transaction<'_>,
+    statement: &StatementRow,
+    line: &LineRow,
+    now: i64,
+) -> anyhow::Result<Option<crate::instruments::Resolution>> {
+    Ok(crate::instruments::resolve(
+        tx,
+        &statement.source,
+        &line_security(&statement.source, line),
+        now,
+    )?)
+}
+
+/// What a stored line says about its security.
+fn line_security(source: &str, line: &LineRow) -> crate::instruments::SecurityRef {
+    crate::instruments::SecurityRef::from_metadata(
+        &line.metadata,
+        crate::instruments::source_currency(source, &line.currency_code),
+    )
+}
+
+/// Ties a booked income line to the security it is about.
+fn tie_income(
+    tx: &Transaction<'_>,
+    statement: &StatementRow,
+    line: &LineRow,
+    transaction_id: &str,
+    now: i64,
+) -> anyhow::Result<()> {
+    let currency = crate::instruments::source_currency(&statement.source, &line.currency_code);
+    let Some(security) =
+        crate::instruments::income_security(line.line_kind.as_str(), &line.metadata, currency)
+    else {
+        return Ok(());
+    };
+    if let Some(found) = crate::instruments::resolve(tx, &statement.source, &security, now)? {
+        crate::instruments::tie_transaction(tx, transaction_id, &found.instrument_id)?;
+    }
+    Ok(())
+}
+
 
 /// The securities account of an institution, created on its first trade.
 ///

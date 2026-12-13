@@ -42,6 +42,7 @@ deleted once what it built is described in the files above.
 |---|---|---|
 | `mail-and-calendar-accounts` | T01, T08 and T09 of 11 done; T02 and T03 built but not tried with real accounts | Outlook and Gmail accounts owned by the server: OAuth, mail sync, reading, tagging, trashing, drafts (no sending), with a desktop Mail page. Calendar events are tasks: made on the desktop, or read in from Google and Outlook |
 | `reading-strategies` | Built and tested; left: one real batch against Ollama, then delete the plan | Named steps with a logic (first usable, every step, until complete) read receipts and statement PDFs, chosen from Read ▾; one per kind reads new documents |
+| `instruments` | Built and tested; left: T04's real model read (needs the user's OK) and the commit, then delete | Instruments (ticker, ISIN, CUSIP) for trades, opening positions and income; positions by instrument; Firstrade PDF holdings and the holdings check; `/instruments` endpoints; desktop Instruments page |
 
 ### Not started
 | Plan | Description |

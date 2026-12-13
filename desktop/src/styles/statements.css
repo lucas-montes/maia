@@ -65,17 +65,77 @@
     font-weight: 500;
   }
 
-  /* The raw JSON: alone it takes the page, beside the entries a third of it. */
-  .st-page .rv-body[data-look="json"] .rv-source {
-    flex: 1;
-    border-right: 0;
+  /* The file, a link that opens it, above the final JSON, which takes the rest. */
+  .st-page .rv-source {
+    overflow: hidden;
   }
-  .st-page .rv-body[data-look="both"] .rv-source {
-    flex: 0 0 34%;
-  }
-  .st-page .rv-source .rv-json {
+  .st-page .rv-final {
     flex: 1;
     min-height: 0;
-    overflow: auto;
+  }
+  .st-file {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--p-hairline);
+  }
+  .st-file small {
+    overflow-wrap: anywhere;
+  }
+  .st-file-link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--p-accent-text);
+    font: inherit;
+    font-weight: 500;
+    text-align: left;
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+  .st-file .ui-actions {
+    margin-top: 0.25rem;
+  }
+  .st-institution {
+    margin-top: 0.5rem;
+    max-width: 18rem;
+  }
+  .st-institution .ui-labelled {
+    gap: 0.125rem;
+    color: var(--p-muted);
+    font-size: 0.75rem;
+  }
+  /* The entry form, two rows of five: the date, action, symbol and the words
+     printed (twice as wide), then the numbers. */
+  .st-entry > small {
+    display: block;
+    margin-bottom: 0.25rem;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+  }
+  .rv-edit.st-entry-edit {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .rv-edit.st-entry-edit > .ui-labelled {
+    min-width: 0;
+  }
+  .rv-edit.st-entry-edit > .ui-labelled:nth-child(4) {
+    grid-column: span 2;
+  }
+  @container main (max-width: 48rem) {
+    .rv-edit.st-entry-edit {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  .st-json-text {
+    width: 100%;
+    height: calc(100vh - 13rem);
+    min-height: 16rem;
+    font: 0.75rem/1.1rem ui-monospace, monospace;
   }
 }

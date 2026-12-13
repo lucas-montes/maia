@@ -350,11 +350,18 @@ fn collect_statement(rows: Vec<Row>, ctx: &ParseContext) -> Vec<T212CsvStatement
         };
         let trade = TradeSide::from_action(&row.action)
             .filter(|_| row.action == "Market buy" || row.action == "Market sell")
-            .map(|side| TradeDetails {
-                side,
-                symbol: row.ticker.clone(),
-                quantity: row.shares.parse::<f64>().ok().map(f64::abs),
-                price: row.price.parse::<f64>().ok(),
+            .map(|side| {
+                let text = |value: &str| (!value.is_empty()).then(|| value.to_string());
+                TradeDetails {
+                    isin: text(&row.isin),
+                    name: text(&row.name),
+                    ..TradeDetails::new(
+                        side,
+                        row.ticker.clone(),
+                        row.shares.parse::<f64>().ok().map(f64::abs),
+                        row.price.parse::<f64>().ok(),
+                    )
+                }
             });
         // A trade's amount is its Total: the cash the order moved, fees
         // included, in the account's currency. No fallback to shares × price,
@@ -569,11 +576,11 @@ mod tests {
         assert_eq!(
             trade.trade,
             Some(TradeDetails {
-                side: TradeSide::Buy,
-                symbol: "VWCE".to_string(),
-                quantity: Some(0.00939772),
-                price: Some(145.78),
-            })
+                isin: Some("IE00BK5BQT80".into()),
+                name: Some("Vanguard FTSE All-World (Acc)".into()),
+                ..TradeDetails::new(TradeSide::Buy, "VWCE", Some(0.00939772), Some(145.78))
+            }),
+            "the trade keeps the ISIN and name the row printed"
         );
         assert_eq!(trade.line_kind, LineKind::Trade);
         assert_eq!(trade.description, "Buy 0.009398 VWCE");

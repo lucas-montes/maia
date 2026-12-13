@@ -59,6 +59,38 @@ pub struct PdfExtract {
     /// together from several, `None` for one read before readings were kept.
     #[serde(default)]
     pub reading_id: Option<String>,
+    /// What the statement says was held at the period end. Empty for a
+    /// reading from before holdings were read.
+    #[serde(default)]
+    pub holdings: Vec<PdfHolding>,
+}
+
+/// One row of the holdings table, as the model read it. The SYMBOL/CUSIP
+/// column prints the ticker when there is one, else the CUSIP.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PdfHolding {
+    #[serde(default)]
+    pub symbol: Option<String>,
+    #[serde(default)]
+    pub cusip: Option<String>,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub quantity: Option<f64>,
+    #[serde(default)]
+    pub price: Option<f64>,
+    #[serde(default)]
+    pub value: Option<f64>,
+}
+
+impl PdfHolding {
+    /// Whether an activity row's description is about this holding: it
+    /// starts with the holding's name, as both tables print it.
+    pub fn names(&self, description: &str) -> bool {
+        let words = |s: &str| s.split_whitespace().map(str::to_uppercase).collect::<Vec<_>>();
+        let name = words(&self.name);
+        !name.is_empty() && words(description).starts_with(&name)
+    }
 }
 
 /// One activity row as the model read it. Amounts are positive magnitudes in
@@ -375,9 +407,15 @@ pub fn answer(
     let Ok((reading, problems)) = result else {
         return Ok(current_problems.map(|p| p.is_empty()));
     };
-    let better = current_problems
+    // A reading the user fixed or put together stays: a model's answer is kept
+    // among the readings to compare, never staged over it.
+    let fixed = current
         .as_ref()
-        .is_none_or(|now| adds_up_better(&problems, now));
+        .is_some_and(|c| c.reading_id.as_deref() == Some(statement_readings::MERGED));
+    let better = !fixed
+        && current_problems
+            .as_ref()
+            .is_none_or(|now| adds_up_better(&problems, now));
     if reads::machine::keeps(current.is_some(), better) {
         set_current(&conn, prepared, &reading).map_err(db_error)?;
         return Ok(Some(problems.is_empty()));
@@ -431,6 +469,7 @@ pub async fn read(
         ))
     })?;
     let (mut reading, problems) = statement_readings::checked(header, rows);
+    reading.holdings = statement_readings::holdings(&generated.value);
     reading.extracted_by = Some(generated.model.to_string());
     reading.reading_id = reading_id;
     Ok((reading, problems))
@@ -607,11 +646,12 @@ pub fn activity_text(text: &str) -> String {
     let mut kept = Vec::new();
     let mut pending = false;
     for page in text.split('\x0c') {
-        let has_activity = page.lines().any(|line| {
+        let has_table = page.lines().any(|line| {
             let words: Vec<&str> = line.split_whitespace().collect();
             words.windows(2).any(|pair| pair == ["TRANSACTION", "DATE"])
+                || words.iter().any(|word| word.starts_with("SYMBOL/"))
         });
-        if !has_activity {
+        if !has_table {
             continue;
         }
         let mut lines = Vec::new();
@@ -686,7 +726,7 @@ pub fn reconcile(reading: &PdfExtract) -> Vec<String> {
 
 const SYSTEM: &str = "You read the account activity of a US brokerage statement (Firstrade, cleared by Apex Clearing). \
 The text was extracted from a PDF with its column layout preserved. \
-Return one entry per transaction row in the ACCOUNT ACTIVITY tables, in the order printed. \
+Return one entry per transaction row in the ACCOUNT ACTIVITY tables, in the order printed, in `transactions`, and one entry per security in the holdings table (the one with a SYMBOL/CUSIP column), in `holdings`. \
 A row starts with a TRANSACTION word (BOUGHT, SOLD, DIVIDEND, INTEREST, WIRE, JOURNAL, REC, DEL, …) and a MM/DD/YY date. \
 The indented lines under it continue its description: join them, with single spaces, into `description`, but put the CUSIP into `cusip` instead. \
 Skip the 'Total …' rows, section titles and column headers. \
@@ -695,7 +735,8 @@ Put an amount in `debit` or `credit` according to the column it is aligned under
 Leave out amounts that are not printed; never compute or guess one. \
 `date` is the row's date as YYYY-MM-DD (the years are 20YY). \
 `symbol` is the ticker: take it from the holdings table when the same security is listed there, otherwise give the US ticker only if you are certain of it, otherwise null. \
-`section` is the table the row is under.";
+`section` is the table the row is under. \
+In `holdings`, `name` is the DESCRIPTION column; the SYMBOL/CUSIP column holds a ticker (put it in `symbol`) or, when there is none, a 9-character CUSIP (put it in `cusip`); `quantity`, `price` and `value` (MARKET VALUE) are copied as printed. Skip the Total rows and the cash lines.";
 
 /// Gemini `responseSchema` dialect, hand-written for `nullable` and `enum` as
 /// in `receipt_ocr`.
@@ -730,8 +771,23 @@ pub fn schema() -> Value {
                     "required": ["date", "action", "description"],
                 },
             },
+            "holdings": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": text("DESCRIPTION column"),
+                        "symbol": nullable_text("ticker, when the SYMBOL/CUSIP column shows one"),
+                        "cusip": nullable_text("CUSIP, when the SYMBOL/CUSIP column shows one"),
+                        "quantity": number("QUANTITY column"),
+                        "price": number("PRICE column"),
+                        "value": number("MARKET VALUE column"),
+                    },
+                    "required": ["name"],
+                },
+            },
         },
-        "required": ["transactions"],
+        "required": ["transactions", "holdings"],
     })
 }
 
@@ -908,6 +964,7 @@ U    Total Executed Trades Pending Settlement                                   
             closing_cash: Some(2350.47),
             extracted_by: None,
             reading_id: None,
+            holdings: vec![],
             transactions: vec![
                 row("SOLD", None, Some(1568.70), None),
                 row("DIVIDEND", None, Some(58.40), Some(8.76)),

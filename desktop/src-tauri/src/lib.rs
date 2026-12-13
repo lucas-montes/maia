@@ -1323,6 +1323,53 @@ async fn scan_statements() -> CommandResult<serde_json::Value> {
     json_result(api::post("/statements/scan", &serde_json::json!({})).await)
 }
 
+/// A file the statement folders hold, from the path the server gave; any
+/// other path is refused, so the page cannot open what it likes.
+fn statement_file(path: &str) -> Result<PathBuf, String> {
+    let dirs = &sync_config().statements;
+    let file = std::fs::canonicalize(path).map_err(|_| "The file is not where the server says".to_string())?;
+    let inside = [&dirs.dump, &dirs.staged, &dirs.parsed, &dirs.discarded, &dirs.failed]
+        .into_iter()
+        .filter_map(|dir| std::fs::canonicalize(dir).ok())
+        .any(|dir| file.starts_with(dir));
+    if !inside || !file.is_file() {
+        return Err("Only a file of the statement folders can be opened".into());
+    }
+    Ok(file)
+}
+
+/// Opens a statement's file in the system's own app for it (`xdg-open`).
+#[tauri::command]
+fn open_statement_file(app: tauri::AppHandle, path: String) -> CommandResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    match statement_file(&path) {
+        Ok(file) => match app.opener().open_path(file.to_string_lossy(), None::<&str>) {
+            Ok(()) => CommandResult::ok(()),
+            Err(e) => CommandResult::fail(e),
+        },
+        Err(e) => CommandResult::fail(e),
+    }
+}
+
+/// Shows a statement's file in the file manager.
+#[tauri::command]
+fn reveal_statement_file(app: tauri::AppHandle, path: String) -> CommandResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    match statement_file(&path) {
+        Ok(file) => match app.opener().reveal_item_in_dir(&file) {
+            Ok(()) => CommandResult::ok(()),
+            Err(e) => CommandResult::fail(e),
+        },
+        Err(e) => CommandResult::fail(e),
+    }
+}
+
+/// A file the server could not read goes back to be read again.
+#[tauri::command]
+async fn retry_statement_file(path: String) -> CommandResult<serde_json::Value> {
+    json_result(api::post("/statements/retry", &serde_json::json!({ "path": path })).await)
+}
+
 #[tauri::command]
 async fn list_statement_feeds() -> CommandResult<serde_json::Value> {
     json_result(api::get("/statement-feeds").await)
@@ -1630,6 +1677,23 @@ fn list_positions(
     read(&state, finance::positions)
 }
 
+/// Every instrument with its positions (`maia_read::instruments::overview`).
+#[tauri::command]
+fn list_instruments(
+    state: tauri::State<AppState>,
+) -> CommandResult<Vec<maia_read::instruments::InstrumentSummary>> {
+    read(&state, maia_read::instruments::overview)
+}
+
+/// One instrument with its spellings, positions, trades, income and openings.
+#[tauri::command]
+fn get_instrument(
+    state: tauri::State<AppState>,
+    id: String,
+) -> CommandResult<maia_read::instruments::InstrumentDetail> {
+    read_one(&state, "Instrument", |conn| maia_read::instruments::detail(conn, &id))
+}
+
 /// A path segment with everything but the unreserved characters escaped, so
 /// a symbol such as `BRK/B` stays one segment.
 fn path_segment(raw: &str) -> String {
@@ -1835,6 +1899,7 @@ async fn matching_request(
         "/receipt-effects",
         "/models/",
         "/statements/",
+        "/instruments/",
         "/products",
         "/ai/",
     ];
@@ -2488,6 +2553,8 @@ pub fn run() {
             list_accounts,
             list_account_roots,
             list_positions,
+            list_instruments,
+            get_instrument,
             set_opening_position,
             clear_opening_position,
             create_account_root,
@@ -2514,6 +2581,9 @@ pub fn run() {
             ignore_statement,
             add_statement_files,
             scan_statements,
+            open_statement_file,
+            reveal_statement_file,
+            retry_statement_file,
             list_statement_feeds,
             sync_statement_feed,
             create_store,

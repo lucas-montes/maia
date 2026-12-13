@@ -8,6 +8,7 @@ pub mod error;
 pub mod finance_scenarios;
 pub mod fx;
 pub mod handlers;
+pub mod instruments;
 pub mod logs;
 pub mod mail_accounts;
 pub mod matching;
@@ -4197,6 +4198,33 @@ mod tests {
             "needs_review",
             "a merge that does not add up needs review"
         );
+        let page = get().await;
+        assert_eq!(page["final"]["fixed"], true, "{page}");
+        assert_eq!(page["final"]["by"], "fixed by you");
+        assert_eq!(page["final"]["transactions"][0]["credit"], 1600.0);
+
+        // A model's answer that adds up is kept among the readings, but never
+        // staged over the rows the user fixed.
+        let docs = vec![crate::statements::RawDocument::file(
+            crate::statements::DocumentKind::Pdf,
+            std::fs::read(&pdf).unwrap(),
+            pdf.clone(),
+        )];
+        let prepared = crate::statements::firstrade_pdf::prepare(&state, &docs)
+            .await
+            .unwrap()
+            .unwrap();
+        let rows = crate::statement_readings::transactions(
+            &serde_json::from_str::<serde_json::Value>(&wire(1623.61)).unwrap(),
+        )
+        .unwrap();
+        let (mut adds_up, problems) =
+            crate::statement_readings::checked(&prepared.header, rows);
+        assert!(problems.is_empty(), "{problems:?}");
+        adds_up.reading_id = Some("a-model".into());
+        crate::statements::firstrade_pdf::answer(&state, &prepared, Ok((adds_up, problems)))
+            .unwrap();
+        assert_eq!(get().await["current"], "merged", "the fix stays");
 
         // While a model reads it, nothing else moves; a restart carries on
         // with the steps not done (none here), so it keeps what it had.
@@ -5346,21 +5374,11 @@ mod statement_tests {
         buy.line_kind = LineKind::Trade;
         buy.suggested_type = None;
         buy.metadata = serde_json::json!({ "action": "Bought" });
-        buy.trade = Some(TradeDetails {
-            side: TradeSide::Buy,
-            symbol: "VOO".to_string(),
-            quantity: Some(7.0),
-            price: Some(500.0),
-        });
+        buy.trade = Some(TradeDetails::new(TradeSide::Buy, "VOO".to_string(), Some(7.0), Some(500.0)));
         // A line whose source wrote no metadata at all still keeps the trade.
         let mut sale = trade_line("Sold 3 NVDA", ms(2026, 9, 11), "sale");
         sale.amount = 359.75;
-        sale.trade = Some(TradeDetails {
-            side: TradeSide::Sell,
-            symbol: "NVDA".to_string(),
-            quantity: Some(3.0),
-            price: None,
-        });
+        sale.trade = Some(TradeDetails::new(TradeSide::Sell, "NVDA".to_string(), Some(3.0), None));
         save(
             &pool,
             vec![draft(
@@ -5406,12 +5424,7 @@ mod statement_tests {
     ) -> StatementLineDraft {
         let mut line = trade_line(description, posted_at, key);
         line.amount = amount;
-        line.trade = Some(TradeDetails {
-            side,
-            symbol: "VOO".to_string(),
-            quantity: Some(1.0),
-            price: Some(amount.abs()),
-        });
+        line.trade = Some(TradeDetails::new(side, "VOO".to_string(), Some(1.0), Some(amount.abs())));
         line
     }
 
@@ -5454,6 +5467,127 @@ mod statement_tests {
     /// moves it back: two transfers between the institution's own accounts,
     /// never an expense or an income, with what was traded recorded beside
     /// each. The securities account is made once, on the first trade.
+    /// Booking ties each trade to its instrument: a buy a PDF read with only
+    /// a CUSIP is found by it and booked under the ticker the instrument
+    /// already has, and a dividend naming the ticker is tied to it too.
+    #[test]
+    fn a_booked_trade_and_its_dividend_are_tied_to_their_instrument() {
+        let pool = db::init_memory().unwrap();
+        let mut csv_buy = traded("Bought 1 VOO", -500.0, ms(2026, 9, 10), "buy", TradeSide::Buy);
+        csv_buy.trade.as_mut().unwrap().cusip = Some("922908363".into());
+        let mut pdf_buy = traded("VANGUARD S&P 500 ETF", -510.0, ms(2026, 9, 12), "pdf", TradeSide::Buy);
+        let trade = pdf_buy.trade.as_mut().unwrap();
+        trade.symbol = String::new();
+        trade.cusip = Some("922908363".into());
+        let mut dividend = line("Dividend VOO", 4.2, ms(2026, 9, 20), "div");
+        dividend.line_kind = LineKind::Dividend;
+        dividend.suggested_type = Some(SuggestedType::Income);
+        dividend.metadata = serde_json::json!({ "symbol": "VOO" });
+        let mut interest = line("Interest on credit", 0.2, ms(2026, 9, 21), "int");
+        interest.line_kind = LineKind::Interest;
+        interest.suggested_type = Some(SuggestedType::Income);
+        interest.metadata = serde_json::json!({ "symbol": "", "cusip": "00099A109" });
+        let outcomes = save(
+            &pool,
+            vec![firstrade("hash", vec![csv_buy, pdf_buy, dividend, interest])],
+        );
+        let outcome = import(&pool, &outcomes[0].statement_id, empty_request());
+        assert_eq!(outcome.errors, 0, "{:?}", outcome.lines);
+
+        let conn = pool.get().unwrap();
+        let instruments: Vec<(String, Option<String>, Option<String>)> = conn
+            .prepare("SELECT id, symbol, isin FROM instruments")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(instruments.len(), 1, "{instruments:?}");
+        let (voo, symbol, isin) = &instruments[0];
+        assert_eq!(symbol.as_deref(), Some("VOO"));
+        assert_eq!(isin.as_deref(), Some("US9229083632"));
+        let trades: Vec<(String, Option<String>)> = conn
+            .prepare("SELECT symbol, instrument_id FROM trades")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            trades,
+            vec![("VOO".to_string(), Some(voo.clone())); 2],
+            "the PDF's buy is booked as VOO"
+        );
+        let tied: Vec<String> = conn
+            .prepare("SELECT instrument_id FROM transaction_instruments")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(tied, [voo.clone()], "the dividend only; the cash sweep's interest is no holding");
+    }
+
+    /// A statement's holdings are checked against what its institution's
+    /// trades make at its period end, like the cash: a difference warns, a
+    /// match says nothing, and a later trade does not count.
+    #[test]
+    fn the_holdings_a_statement_prints_are_checked_against_the_trades() {
+        let pool = db::init_memory().unwrap();
+        let buy = |key: &str, day: u32| {
+            let mut line = traded("Bought 1 VOO", -500.0, ms(2026, 9, day), key, TradeSide::Buy);
+            line.trade.as_mut().unwrap().cusip = Some("922908363".into());
+            line
+        };
+        let statement = |held: f64, hash: &str, lines| {
+            let mut statement = firstrade(hash, lines);
+            statement.period_end = Some("2026-09-30".into());
+            statement.parsed = serde_json::json!({
+                "holdings": [{ "name": "VANGUARD S&P 500 ETF", "symbol": "VOO", "quantity": held }]
+            });
+            statement
+        };
+        let outcomes = save(
+            &pool,
+            vec![statement(
+                6.0,
+                "planted",
+                vec![buy("a", 10), buy("b", 12), {
+                    let mut late = buy("c", 1);
+                    late.posted_at = ms(2026, 10, 2);
+                    late
+                }],
+            )],
+        );
+        let id = &outcomes[0].statement_id;
+        let outcome = import(&pool, id, empty_request());
+        assert_eq!(outcome.errors, 0, "{:?}", outcome.lines);
+
+        let conn = pool.get().unwrap();
+        assert_eq!(
+            maia_read::instruments::holdings_check(&conn, id).unwrap(),
+            ["VOO: the statement holds 6, the trades make 2"]
+        );
+        conn.execute(
+            "UPDATE bank_statements SET parsed_json = ?1 WHERE id = ?2",
+            rusqlite::params![
+                r#"{"holdings":[{"name":"VANGUARD S&P 500 ETF","symbol":"VOO","quantity":2}]}"#,
+                id
+            ],
+        )
+        .unwrap();
+        assert!(maia_read::instruments::holdings_check(&conn, id).unwrap().is_empty());
+        conn.execute(
+            "UPDATE bank_statements SET parsed_json = '{\"holdings\":[]}' WHERE id = ?1",
+            [id],
+        )
+        .unwrap();
+        assert!(
+            maia_read::instruments::holdings_check(&conn, id).unwrap().is_empty(),
+            "no holdings read, nothing to check"
+        );
+    }
+
     #[test]
     fn a_trade_books_cash_between_the_brokers_two_accounts() {
         let pool = db::init_memory().unwrap();

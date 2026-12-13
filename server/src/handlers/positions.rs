@@ -44,6 +44,10 @@ pub struct OpeningRequest {
     pub cost_basis: f64,
     /// Epoch milliseconds: the day the holding is stated at the end of.
     pub as_of: i64,
+    /// The instrument held; when absent, the symbol is resolved to one the
+    /// way an import of the account's source would.
+    #[serde(default)]
+    pub instrument_id: Option<String>,
 }
 
 /// Symbols are compared as the broker writes them, which is upper case.
@@ -107,11 +111,40 @@ pub async fn put_opening_position(
         cost_basis: request.cost_basis,
         as_of: request.as_of,
     };
-    trades::set_opening_position(&conn, &id, &symbol, &opening, db::server_time_ms())
+    let now = db::server_time_ms();
+    let instrument_id = match request.instrument_id {
+        Some(instrument_id) => {
+            crate::instruments::get(&conn, &instrument_id)
+                .map_err(internal)?
+                .ok_or_else(|| {
+                    error(StatusCode::NOT_FOUND, format!("instrument {instrument_id} not found"))
+                })?;
+            instrument_id
+        }
+        None => {
+            let source: Option<String> = conn
+                .query_row(
+                    "SELECT source FROM accounts WHERE id = ?1",
+                    rusqlite::params![id],
+                    |r| r.get(0),
+                )
+                .map_err(internal)?;
+            let security = crate::instruments::SecurityRef {
+                symbol: Some(symbol.clone()),
+                ..Default::default()
+            };
+            crate::instruments::resolve(&conn, source.as_deref().unwrap_or(""), &security, now)
+                .map_err(internal)?
+                .map(|found| found.instrument_id)
+                .ok_or_else(|| error(StatusCode::BAD_REQUEST, "a position needs a symbol"))?
+        }
+    };
+    trades::set_opening_position(&conn, &id, &symbol, Some(&instrument_id), &opening, now)
         .map_err(internal)?;
     Ok(Json(serde_json::json!({
         "accountId": id,
         "symbol": symbol,
+        "instrumentId": instrument_id,
         "opening": opening,
     })))
 }
@@ -175,6 +208,7 @@ mod tests {
                 quantity,
                 cost_basis: 2_000.0,
                 as_of: 0,
+                instrument_id: None,
             }),
         )
         .await

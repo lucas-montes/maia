@@ -51,6 +51,7 @@ import {
   TrendingUp,
   Upload,
   Utensils,
+  Landmark,
   Wallet,
   X,
   Receipt,
@@ -113,6 +114,7 @@ const registry: Partial<Icons> = {
   TrendingUp,
   Upload,
   Utensils,
+  Landmark,
   Wallet,
   X,
 };

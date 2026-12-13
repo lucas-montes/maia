@@ -24,6 +24,7 @@ export const NAV: NavGroup[] = [
     pages: [
       page("transactions", "Transactions", "credit-card"),
       page("accounts", "Accounts", "wallet"),
+      page("instruments", "Instruments", "landmark"),
       page("simulations", "Simulations", "trending-up"),
       page("fxRates", "Exchange rates", "coins"),
     ],

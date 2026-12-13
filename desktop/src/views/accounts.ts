@@ -13,6 +13,7 @@ import { rootsForLeaf } from "../lib/accountTree";
 import { el, escapeHtml } from "../lib/dom";
 import { guardForm } from "../lib/leave";
 import { balanceSeries, cents, effect, flow, signed, whole } from "../lib/money";
+import { held as heldOf, moneyText } from "../lib/instruments";
 import { heldAtCost, positionCells } from "../lib/positions";
 import { blocks, flowChart, splitBar } from "../ui/breakdown";
 import { datedLine, type DrawnChart } from "../ui/chart";
@@ -366,7 +367,11 @@ function holdingsHtml({ account: a, money: m }: Loaded, opening: string | null):
     .map((p) => {
       const c = positionCells(p);
       const part = total && p.costBasis !== null && p.quantity > 0 ? `${Math.round((p.costBasis / total) * 100)}%` : "";
-      return `<tr data-symbol="${escapeHtml(p.symbol)}"><td>${escapeHtml(p.symbol)}</td><td class="ui-number" data-v="${part ? (p.costBasis ?? "") : ""}">${part}</td><td class="ui-number" data-v="${p.quantity}">${escapeHtml(c.shares)}</td><td class="ui-number ui-hide-medium" data-v="${p.quantity === 0 ? "" : (p.averagePrice ?? "")}">${escapeHtml(c.averagePrice)}</td><td class="ui-number${c.needsOpening ? " ui-state-waiting" : ""}" data-v="${p.quantity === 0 ? "" : (p.costBasis ?? "")}">${escapeHtml(c.cost)}</td><td class="ui-number ui-note ui-hide-narrow" data-v="${p.realisedGain ?? ""}">${escapeHtml(c.realisedGain)}</td>
+      const income = moneyText(heldOf([p]).income);
+      const symbol = escapeHtml(p.symbol || "no ticker");
+      const name = p.name ? `<small class="ui-note money-holding-name">${escapeHtml(p.name)}</small>` : "";
+      const instrument = p.instrumentId ? `<a class="money-holding" href="${formatAddress({ view: "instruments", item: p.instrumentId })}"><b>${symbol}</b>${name}</a>` : `<span class="money-holding"><b>${symbol}</b>${name}</span>`;
+      return `<tr data-symbol="${escapeHtml(p.symbol)}"><td data-v="${escapeHtml(p.symbol)}">${instrument}</td><td class="ui-number" data-v="${part ? (p.costBasis ?? "") : ""}">${part}</td><td class="ui-number" data-v="${p.quantity}">${escapeHtml(c.shares)}</td><td class="ui-number ui-hide-medium" data-v="${p.quantity === 0 ? "" : (p.averagePrice ?? "")}">${escapeHtml(c.averagePrice)}</td><td class="ui-number${c.needsOpening ? " ui-state-waiting" : ""}" data-v="${p.quantity === 0 ? "" : (p.costBasis ?? "")}">${escapeHtml(c.cost)}</td><td class="ui-number ui-note ui-hide-narrow" data-v="${p.realisedGain ?? ""}">${escapeHtml(c.realisedGain)}</td><td class="ui-number ui-hide-narrow" data-v="${p.income.reduce((s, m) => s + m.amount, 0) || ""}">${income === "–" ? `<span class="ui-note">–</span>` : escapeHtml(income)}</td>
         <td class="ui-row-actions"><div>${button({ label: p.opening || c.needsOpening ? "Opening" : "Add opening", action: "opening" })}${p.opening ? button({ label: "Clear", action: "clear-opening" }) : ""}</div></td></tr>`;
     })
     .join("");
@@ -385,7 +390,7 @@ function holdingsHtml({ account: a, money: m }: Loaded, opening: string | null):
         </form>`;
   return `
     ${holdingsBlocks(held, true)}
-    ${held.length ? `<div class="money-scroll"><table class="ui-table" data-sorts="holdings"><thead><tr><th scope="col">${sortButton("0", "Symbol")}</th><th scope="col" class="ui-number">${sortButton("1", "Part")}</th><th scope="col" class="ui-number">${sortButton("2", "Shares")}</th><th scope="col" class="ui-number ui-hide-medium">${sortButton("3", "Average price")}</th><th scope="col" class="ui-number">${sortButton("4", "Paid")}</th><th scope="col" class="ui-number ui-hide-narrow">${sortButton("5", "Gain from sales")}</th><th class="ui-row-actions"><span class="sr-only">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="ui-note">No trades booked into this account yet.</p>`}
+    ${held.length ? `<div class="money-scroll"><table class="ui-table" data-sorts="holdings"><thead><tr><th scope="col">${sortButton("0", "Instrument")}</th><th scope="col" class="ui-number">${sortButton("1", "Part")}</th><th scope="col" class="ui-number">${sortButton("2", "Shares")}</th><th scope="col" class="ui-number ui-hide-medium">${sortButton("3", "Average price")}</th><th scope="col" class="ui-number">${sortButton("4", "Paid")}</th><th scope="col" class="ui-number ui-hide-narrow">${sortButton("5", "Gain from sales")}</th><th scope="col" class="ui-number ui-hide-narrow">${sortButton("6", "Income")}</th><th class="ui-row-actions"><span class="sr-only">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="ui-note">No trades booked into this account yet.</p>`}
     <div>${form}</div>`;
 }
 

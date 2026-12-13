@@ -198,7 +198,12 @@ export interface OpeningPosition {
 export interface Position {
   accountId: string;
   accountName: string;
+  /** The instrument held; null for trades none could be resolved for. */
+  instrumentId: string | null;
+  /** The instrument's ticker, else the trades' own. */
   symbol: string;
+  name: string | null;
+  isin: string | null;
   currencyCode: string | null;
   quantity: number;
   costBasis: number | null;
@@ -206,6 +211,15 @@ export interface Position {
   realisedGain: number | null;
   trades: number;
   opening: OpeningPosition | null;
+  /** Dividends and other income tied to the instrument at the same
+   *  institution, net of tax tied to it, per currency. */
+  income: Money[];
+}
+
+/** An amount in one currency. */
+export interface Money {
+  currencyCode: string;
+  amount: number;
 }
 
 /** One row of the desktop `list_transactions` command. */
@@ -309,6 +323,22 @@ export interface StatementWaitingFile {
   source: string;
   /** When it was dropped, epoch milliseconds. */
   since: number;
+  /** A model is at it, rather than the file waiting for its turn. */
+  reading?: boolean;
+  /** The strategy reading it, and the step it is on, from 1. */
+  strategy?: string | null;
+  step?: number | null;
+  steps?: number | null;
+}
+
+/** A file the server could not read, lying in `failed/`, as `GET /statements`
+ *  lists it under `failed`. */
+export interface StatementFailedFile {
+  path: string;
+  name: string;
+  source: string;
+  since: number;
+  error: string | null;
 }
 
 /** A staged statement section or provider bucket, as `GET /statements` returns it. */
@@ -338,6 +368,13 @@ export interface StatementSummary {
   errorCount: number;
   /** The file the statement was staged from; statements of one dropped file share it. */
   sourcePath?: string | null;
+  /** Usable model readings of its PDF; 0 for a CSV. */
+  readings?: number;
+  /** A model is reading it again now. */
+  reading?: boolean;
+  duplicateCount?: number;
+  /** PDF entries of an action that moves cash, read without an amount. */
+  noAmountCount?: number;
 }
 
 export interface StatementLine {
@@ -1332,7 +1369,16 @@ export const api = {
   // ---- Statements ----
 
   listStatements: (args: { status?: string; source?: string } = {}) =>
-    invoke<Envelope<{ items: StatementSummary[]; reading?: StatementWaitingFile[] }>>("list_statements", args),
+    invoke<Envelope<{ items: StatementSummary[]; reading?: StatementWaitingFile[]; failed?: StatementFailedFile[] }>>("list_statements", args),
+
+  /** Opens a statement's file in the system's own app for it. */
+  openStatementFile: (path: string) => invoke<Envelope<null>>("open_statement_file", { path }),
+
+  /** Shows a statement's file in the file manager. */
+  revealStatementFile: (path: string) => invoke<Envelope<null>>("reveal_statement_file", { path }),
+
+  /** Sends a file the server could not read back to be read again. */
+  retryStatementFile: (path: string) => invoke<Envelope<{ path: string }>>("retry_statement_file", { path }),
 
   getStatement: (id: string) =>
     invoke<Envelope<StatementDetail>>("get_statement", { id }),
@@ -1786,6 +1832,17 @@ export interface StatementReading {
   inputText?: string | null;
 }
 
+/** The reading a statement PDF is staged from. */
+export interface StatementFinal {
+  transactions: Record<string, unknown>[];
+  /** A `statement_readings` id, or `merged` once the user fixed it. */
+  readingId: string | null;
+  /** Who read it: `<id> (<model>)`, or "fixed by you". */
+  by: string | null;
+  /** The user fixed it: a model's answer is never staged over it. */
+  fixed: boolean;
+}
+
 /** `GET /statements/:id/readings`. */
 export interface StatementReadings {
   statementId: string;
@@ -1798,6 +1855,8 @@ export interface StatementReadings {
   header: { periodStart: string | null; periodEnd: string | null; openingCash: number | null; closingCash: number | null } | null;
   /** A model is reading it again now. */
   reading: boolean;
+  /** The reading it is staged from, the user's fixes included. */
+  final: StatementFinal | null;
   /** The strategies it can be read with. */
   strategies: StrategyChoice[];
 }

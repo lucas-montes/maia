@@ -299,15 +299,42 @@ pub struct WaitingFile {
     pub source: String,
     /// When it was dropped (the file's modification time), epoch milliseconds.
     pub since: i64,
+    /// A model is at it (rather than the file waiting for its turn).
+    pub reading: bool,
+    /// The strategy reading it, by name.
+    pub strategy: Option<String>,
+    /// The step it is on, from 1, and how many the strategy has.
+    pub step: Option<usize>,
+    pub steps: Option<usize>,
 }
 
-/// The statement files lying in the dump tree, one source's or every source's.
-/// Junk the watcher would park is left out: it never becomes a statement.
-pub fn waiting_files(state: &AppState, source: Option<&str>) -> Vec<WaitingFile> {
-    let Ok(dirs) = std::fs::read_dir(&state.config.statements.dump) else {
+/// A file the watcher could not read: it lies in `failed/` with a log beside it.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FailedFile {
+    pub path: String,
+    pub name: String,
+    pub source: String,
+    /// When it failed (the file's modification time), epoch milliseconds.
+    pub since: i64,
+    /// Why, from its log.
+    pub error: Option<String>,
+}
+
+fn modified_ms(meta: std::io::Result<std::fs::Metadata>) -> i64 {
+    meta.and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// The statement files of each source folder under [root], one source's or
+/// every source's, with that source.
+fn source_files(root: &Path, source: Option<&str>) -> Vec<(SourceId, std::fs::DirEntry)> {
+    let Ok(dirs) = std::fs::read_dir(root) else {
         return Vec::new();
     };
-    let mut waiting = Vec::new();
+    let mut found = Vec::new();
     for dir in dirs.flatten() {
         let folder = dir.file_name().to_string_lossy().into_owned();
         let Some(id) = SourceId::parse(&folder) else {
@@ -319,27 +346,111 @@ pub fn waiting_files(state: &AppState, source: Option<&str>) -> Vec<WaitingFile>
         let Ok(files) = std::fs::read_dir(dir.path()) else {
             continue;
         };
-        for file in files.flatten() {
+        found.extend(
+            files
+                .flatten()
+                .filter(|f| f.path().is_file() && is_statement_file(&f.path()))
+                .map(|f| (id, f)),
+        );
+    }
+    found
+}
+
+/// Where reading a dropped PDF stands: the machine's row for its bytes.
+fn read_state(state: &AppState, path: &Path) -> Option<crate::reads::Record> {
+    if !path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+    {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    let doc = super::RawDocument::file(super::DocumentKind::Pdf, bytes, path.to_path_buf());
+    let hash = super::hash_documents(std::slice::from_ref(&doc));
+    let conn = state.db.get().ok()?;
+    crate::reads::load(&conn, crate::reads::Kind::Statement, &hash).ok()?
+}
+
+/// The statement files lying in the dump tree, one source's or every source's.
+/// Junk the watcher would park is left out: it never becomes a statement.
+pub fn waiting_files(state: &AppState, source: Option<&str>) -> Vec<WaitingFile> {
+    let mut waiting: Vec<WaitingFile> = source_files(&state.config.statements.dump, source)
+        .into_iter()
+        .map(|(id, file)| {
             let path = file.path();
-            if !path.is_file() || !is_statement_file(&path) {
-                continue;
-            }
-            let since = file
-                .metadata()
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_millis() as i64);
-            waiting.push(WaitingFile {
+            let record = read_state(state, &path).filter(|r| r.state.busy());
+            let strategy = record
+                .as_ref()
+                .and_then(|r| r.strategy_id.as_deref())
+                .and_then(|id| state.ai().setup.strategy(id).cloned());
+            WaitingFile {
                 path: path.display().to_string(),
                 name: file.file_name().to_string_lossy().into_owned(),
                 source: id.as_str().to_string(),
-                since,
-            });
-        }
-    }
+                since: modified_ms(file.metadata()),
+                reading: record.is_some(),
+                step: record.as_ref().map(|r| r.steps_done.len() + 1),
+                steps: strategy.as_ref().map(|s| s.steps.len()),
+                strategy: strategy.map(|s| s.name),
+            }
+        })
+        .collect();
     waiting.sort_by_key(|w| w.since);
     waiting
+}
+
+/// The files in `failed/`, one source's or every source's, newest first, each
+/// with the error its log gives.
+pub fn failed_files(state: &AppState, source: Option<&str>) -> Vec<FailedFile> {
+    let mut failed: Vec<FailedFile> = source_files(&state.config.statements.failed, source)
+        .into_iter()
+        .map(|(id, file)| {
+            let path = file.path();
+            let name = file.file_name().to_string_lossy().into_owned();
+            let error = std::fs::read_to_string(path.with_file_name(format!("{name}.log")))
+                .ok()
+                .and_then(|log| {
+                    log.lines()
+                        .find_map(|l| l.strip_prefix("error: ").map(str::to_string))
+                });
+            FailedFile {
+                path: path.display().to_string(),
+                name,
+                source: id.as_str().to_string(),
+                since: modified_ms(file.metadata()),
+                error,
+            }
+        })
+        .collect();
+    failed.sort_by_key(|f| std::cmp::Reverse(f.since));
+    failed
+}
+
+/// Moves a file the watcher could not read back into its source's dump
+/// folder, so it is read again; its log goes. [path] must be a file of
+/// `failed/<source>/`. Returns where it now lies.
+pub fn retry_failed(state: &AppState, path: &Path) -> anyhow::Result<PathBuf> {
+    let failed = &state.config.statements.failed;
+    let source = path
+        .parent()
+        .filter(|dir| dir.parent() == Some(failed.as_path()))
+        .and_then(|dir| dir.file_name())
+        .and_then(|name| SourceId::parse(&name.to_string_lossy()))
+        .ok_or_else(|| anyhow::anyhow!("not a file of the failed folder"))?;
+    if !path.is_file() || !is_statement_file(path) {
+        anyhow::bail!("no such statement file in the failed folder");
+    }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let log = path.with_file_name(format!("{name}.log"));
+    let moved = relocate_to(
+        &state.config.statements.dump.join(source.as_str()),
+        path,
+    )?;
+    let _ = std::fs::remove_file(log);
+    Ok(moved)
 }
 
 const UNSUPPORTED_ROOT: &str =
@@ -461,8 +572,12 @@ fn relocate(
     source: &str,
     path: &Path,
 ) -> anyhow::Result<PathBuf> {
-    let dir = destination_root(state, destination).join(source);
-    std::fs::create_dir_all(&dir)
+    relocate_to(&destination_root(state, destination).join(source), path)
+}
+
+/// Moves [path] into [dir], renamed with a suffix when the name is taken.
+fn relocate_to(dir: &Path, path: &Path) -> anyhow::Result<PathBuf> {
+    std::fs::create_dir_all(dir)
         .map_err(|error| anyhow::anyhow!("creating {}: {error}", dir.display()))?;
     let name = path
         .file_name()
@@ -896,6 +1011,52 @@ mod tests {
         assert_eq!(one[0].path, pdf.display().to_string(), "the path its statements will carry");
         assert_eq!(one[0].source, "firstrade");
         assert!(one[0].since > 0);
+        assert!(!one[0].reading, "no model has started on it");
+        assert_eq!(one[0].strategy, None);
+    }
+
+    #[test]
+    fn a_failed_file_is_listed_with_its_error_and_can_be_read_again() {
+        let tmp = TempDir::new("failed-retry");
+        let lifecycle = tmp.statements();
+        let state = lifecycle.state(crate::db::init_memory().unwrap());
+        let folder = lifecycle.failed.join("firstrade");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(lifecycle.dump.join("firstrade")).unwrap();
+        let pdf = write(&folder, "sept.pdf", "%PDF");
+        write_failure_log("firstrade", &pdf, &pdf, "model call failed: timed out");
+
+        let failed = failed_files(&state, None);
+        assert_eq!(failed.len(), 1, "the log is not a file of its own");
+        assert_eq!(failed[0].name, "sept.pdf");
+        assert_eq!(failed[0].source, "firstrade");
+        assert_eq!(
+            failed[0].error.as_deref(),
+            Some("model call failed: timed out")
+        );
+        assert!(failed_files(&state, Some("credit_agricole")).is_empty());
+
+        let moved = retry_failed(&state, &pdf).unwrap();
+        assert_eq!(moved, lifecycle.dump.join("firstrade").join("sept.pdf"));
+        assert!(moved.is_file());
+        assert!(!pdf.exists());
+        assert!(
+            !folder.join("sept.pdf.log").exists(),
+            "its log goes with it"
+        );
+        assert!(failed_files(&state, None).is_empty());
+    }
+
+    #[test]
+    fn only_a_file_of_the_failed_folder_can_be_read_again() {
+        let tmp = TempDir::new("retry-outside");
+        let lifecycle = tmp.statements();
+        let state = lifecycle.state(crate::db::init_memory().unwrap());
+        std::fs::create_dir_all(lifecycle.staged.join("firstrade")).unwrap();
+        let staged = write(&lifecycle.staged.join("firstrade"), "a.pdf", "%PDF");
+        assert!(retry_failed(&state, &staged).is_err());
+        assert!(staged.exists(), "left where it was");
+        assert!(retry_failed(&state, &lifecycle.failed.join("firstrade").join("none.pdf")).is_err());
     }
 
     #[test]

@@ -6,7 +6,10 @@ function position(over: Partial<Position> = {}): Position {
   return {
     accountId: "sec",
     accountName: "Firstrade Securities",
+    instrumentId: "voo",
     symbol: "VOO",
+    name: null,
+    isin: null,
     currencyCode: "USD",
     quantity: 2,
     costBasis: 220,
@@ -14,6 +17,7 @@ function position(over: Partial<Position> = {}): Position {
     realisedGain: 40,
     trades: 3,
     opening: null,
+    income: [],
     ...over,
   };
 }
