@@ -156,11 +156,16 @@ impl Parser for FirstradeSource {
                 TradeSide::from_action(&row.action).map(|side| TradeDetails {
                     cusip: row.extra_text("cusip"),
                     name: row.extra_text("name"),
-                    ..TradeDetails::new(side, if row.symbol.is_empty() {
-                        row.extra_text("ticker").unwrap_or_default()
-                    } else {
-                        row.symbol.clone()
-                    }, row.quantity.map(f64::abs), row.price)
+                    ..TradeDetails::new(
+                        side,
+                        if row.symbol.is_empty() {
+                            row.extra_text("ticker").unwrap_or_default()
+                        } else {
+                            row.symbol.clone()
+                        },
+                        row.quantity.map(f64::abs),
+                        row.price,
+                    )
                 })
             } else {
                 None
@@ -265,7 +270,9 @@ impl Parser for FirstradeSource {
             rows_read,
             rows_skipped,
             extracted_by: pdf.and_then(|extract| extract.extracted_by.clone()),
-            holdings: pdf.map(|extract| extract.holdings.clone()).unwrap_or_default(),
+            holdings: pdf
+                .map(|extract| extract.holdings.clone())
+                .unwrap_or_default(),
             lines,
             warnings,
         }])
@@ -380,11 +387,7 @@ struct FirstradeRow {
 impl FirstradeRow {
     /// A text a format kept beside the row (a PDF's CUSIP, its holding's name).
     fn extra_text(&self, key: &str) -> Option<String> {
-        self.extra
-            .as_ref()?
-            .get(key)?
-            .as_str()
-            .map(str::to_owned)
+        self.extra.as_ref()?.get(key)?.as_str().map(str::to_owned)
     }
 }
 
@@ -765,7 +768,12 @@ mod tests {
         assert_eq!(lines[1].amount, -200.0);
         assert_eq!(
             lines[1].trade,
-            Some(TradeDetails::new(TradeSide::Buy, "VWCE".to_string(), Some(2.0), Some(100.0)))
+            Some(TradeDetails::new(
+                TradeSide::Buy,
+                "VWCE".to_string(),
+                Some(2.0),
+                Some(100.0)
+            ))
         );
         assert_eq!(lines[2].line_kind, LineKind::Dividend);
         assert_eq!(lines[2].amount, 12.34);
@@ -840,7 +848,12 @@ mod tests {
         assert_eq!(buy.amount, -370.35, "a buy spends cash");
         assert_eq!(
             buy.trade,
-            Some(TradeDetails::new(TradeSide::Buy, "TECV".to_string(), Some(3.0), Some(123.45)))
+            Some(TradeDetails::new(
+                TradeSide::Buy,
+                "TECV".to_string(),
+                Some(3.0),
+                Some(123.45)
+            ))
         );
         // The export writes a sale's quantity negative; the side carries the
         // direction, so the quantity is kept positive.
@@ -1139,7 +1152,11 @@ mod tests {
         let trade = sold.trade.as_ref().expect("a sale has trade details");
         assert_eq!(trade.side, TradeSide::Sell);
         assert_eq!(trade.symbol, "BABA");
-        assert_eq!(trade.cusip.as_deref(), Some("01609W102"), "the trade keeps its CUSIP");
+        assert_eq!(
+            trade.cusip.as_deref(),
+            Some("01609W102"),
+            "the trade keeps its CUSIP"
+        );
         assert_eq!(sold.description, "ALIBABA GROUP HOLDING LTD SPONSORED ADR");
 
         // Net of withholding, like the CSV records it.

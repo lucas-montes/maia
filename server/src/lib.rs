@@ -4218,8 +4218,7 @@ mod tests {
             &serde_json::from_str::<serde_json::Value>(&wire(1623.61)).unwrap(),
         )
         .unwrap();
-        let (mut adds_up, problems) =
-            crate::statement_readings::checked(&prepared.header, rows);
+        let (mut adds_up, problems) = crate::statement_readings::checked(&prepared.header, rows);
         assert!(problems.is_empty(), "{problems:?}");
         adds_up.reading_id = Some("a-model".into());
         crate::statements::firstrade_pdf::answer(&state, &prepared, Ok((adds_up, problems)))
@@ -5374,11 +5373,21 @@ mod statement_tests {
         buy.line_kind = LineKind::Trade;
         buy.suggested_type = None;
         buy.metadata = serde_json::json!({ "action": "Bought" });
-        buy.trade = Some(TradeDetails::new(TradeSide::Buy, "VOO".to_string(), Some(7.0), Some(500.0)));
+        buy.trade = Some(TradeDetails::new(
+            TradeSide::Buy,
+            "VOO".to_string(),
+            Some(7.0),
+            Some(500.0),
+        ));
         // A line whose source wrote no metadata at all still keeps the trade.
         let mut sale = trade_line("Sold 3 NVDA", ms(2026, 9, 11), "sale");
         sale.amount = 359.75;
-        sale.trade = Some(TradeDetails::new(TradeSide::Sell, "NVDA".to_string(), Some(3.0), None));
+        sale.trade = Some(TradeDetails::new(
+            TradeSide::Sell,
+            "NVDA".to_string(),
+            Some(3.0),
+            None,
+        ));
         save(
             &pool,
             vec![draft(
@@ -5424,7 +5433,12 @@ mod statement_tests {
     ) -> StatementLineDraft {
         let mut line = trade_line(description, posted_at, key);
         line.amount = amount;
-        line.trade = Some(TradeDetails::new(side, "VOO".to_string(), Some(1.0), Some(amount.abs())));
+        line.trade = Some(TradeDetails::new(
+            side,
+            "VOO".to_string(),
+            Some(1.0),
+            Some(amount.abs()),
+        ));
         line
     }
 
@@ -5473,9 +5487,21 @@ mod statement_tests {
     #[test]
     fn a_booked_trade_and_its_dividend_are_tied_to_their_instrument() {
         let pool = db::init_memory().unwrap();
-        let mut csv_buy = traded("Bought 1 VOO", -500.0, ms(2026, 9, 10), "buy", TradeSide::Buy);
+        let mut csv_buy = traded(
+            "Bought 1 VOO",
+            -500.0,
+            ms(2026, 9, 10),
+            "buy",
+            TradeSide::Buy,
+        );
         csv_buy.trade.as_mut().unwrap().cusip = Some("922908363".into());
-        let mut pdf_buy = traded("VANGUARD S&P 500 ETF", -510.0, ms(2026, 9, 12), "pdf", TradeSide::Buy);
+        let mut pdf_buy = traded(
+            "VANGUARD S&P 500 ETF",
+            -510.0,
+            ms(2026, 9, 12),
+            "pdf",
+            TradeSide::Buy,
+        );
         let trade = pdf_buy.trade.as_mut().unwrap();
         trade.symbol = String::new();
         trade.cusip = Some("922908363".into());
@@ -5489,7 +5515,10 @@ mod statement_tests {
         interest.metadata = serde_json::json!({ "symbol": "", "cusip": "00099A109" });
         let outcomes = save(
             &pool,
-            vec![firstrade("hash", vec![csv_buy, pdf_buy, dividend, interest])],
+            vec![firstrade(
+                "hash",
+                vec![csv_buy, pdf_buy, dividend, interest],
+            )],
         );
         let outcome = import(&pool, &outcomes[0].statement_id, empty_request());
         assert_eq!(outcome.errors, 0, "{:?}", outcome.lines);
@@ -5525,7 +5554,11 @@ mod statement_tests {
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap();
-        assert_eq!(tied, [voo.clone()], "the dividend only; the cash sweep's interest is no holding");
+        assert_eq!(
+            tied,
+            [voo.clone()],
+            "the dividend only; the cash sweep's interest is no holding"
+        );
     }
 
     /// A statement's holdings are checked against what its institution's
@@ -5535,7 +5568,13 @@ mod statement_tests {
     fn the_holdings_a_statement_prints_are_checked_against_the_trades() {
         let pool = db::init_memory().unwrap();
         let buy = |key: &str, day: u32| {
-            let mut line = traded("Bought 1 VOO", -500.0, ms(2026, 9, day), key, TradeSide::Buy);
+            let mut line = traded(
+                "Bought 1 VOO",
+                -500.0,
+                ms(2026, 9, day),
+                key,
+                TradeSide::Buy,
+            );
             line.trade.as_mut().unwrap().cusip = Some("922908363".into());
             line
         };
@@ -5576,14 +5615,20 @@ mod statement_tests {
             ],
         )
         .unwrap();
-        assert!(maia_read::instruments::holdings_check(&conn, id).unwrap().is_empty());
+        assert!(
+            maia_read::instruments::holdings_check(&conn, id)
+                .unwrap()
+                .is_empty()
+        );
         conn.execute(
             "UPDATE bank_statements SET parsed_json = '{\"holdings\":[]}' WHERE id = ?1",
             [id],
         )
         .unwrap();
         assert!(
-            maia_read::instruments::holdings_check(&conn, id).unwrap().is_empty(),
+            maia_read::instruments::holdings_check(&conn, id)
+                .unwrap()
+                .is_empty(),
             "no holdings read, nothing to check"
         );
     }

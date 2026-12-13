@@ -87,7 +87,11 @@ impl PdfHolding {
     /// Whether an activity row's description is about this holding: it
     /// starts with the holding's name, as both tables print it.
     pub fn names(&self, description: &str) -> bool {
-        let words = |s: &str| s.split_whitespace().map(str::to_uppercase).collect::<Vec<_>>();
+        let words = |s: &str| {
+            s.split_whitespace()
+                .map(str::to_uppercase)
+                .collect::<Vec<_>>()
+        };
         let name = words(&self.name);
         !name.is_empty() && words(description).starts_with(&name)
     }

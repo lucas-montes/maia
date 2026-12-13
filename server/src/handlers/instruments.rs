@@ -98,7 +98,8 @@ pub async fn merge(
         return Ok(Json(serde_json::json!({ "merged": false, "plan": plan })));
     }
     let tx = conn.unchecked_transaction().map_err(internal)?;
-    let plan = instruments::merge(&tx, &id, &request.into, db::server_time_ms()).map_err(refused)?;
+    let plan =
+        instruments::merge(&tx, &id, &request.into, db::server_time_ms()).map_err(refused)?;
     tx.commit().map_err(internal)?;
     Ok(Json(serde_json::json!({ "merged": true, "plan": plan })))
 }
@@ -130,7 +131,10 @@ mod tests {
             .unwrap();
         }
         let mut ids = Vec::new();
-        for (n, (symbol, cusip)) in [("VOO", None), ("", Some("922908363"))].into_iter().enumerate() {
+        for (n, (symbol, cusip)) in [("VOO", None), ("", Some("922908363"))]
+            .into_iter()
+            .enumerate()
+        {
             let security = SecurityRef {
                 symbol: Some(symbol.to_string()),
                 cusip: cusip.map(str::to_owned),
@@ -203,7 +207,10 @@ mod tests {
         assert_eq!(preview["merged"], false);
         assert_eq!(preview["plan"]["trades"], 1);
         assert_eq!(preview["plan"]["income"], 1);
-        assert_eq!(preview["plan"]["fills"], serde_json::json!(["isin", "cusip"]));
+        assert_eq!(
+            preview["plan"]["fills"],
+            serde_json::json!(["isin", "cusip"])
+        );
         assert_eq!(
             list(State(state.clone())).await.unwrap().0["items"]
                 .as_array()
@@ -226,7 +233,10 @@ mod tests {
         assert_eq!(detail.positions[0].quantity, 5.0);
         assert_eq!(detail.positions[0].cost_basis, Some(450.0));
         assert_eq!(
-            get(State(state.clone()), Path(cusip_only)).await.unwrap_err().0,
+            get(State(state.clone()), Path(cusip_only))
+                .await
+                .unwrap_err()
+                .0,
             StatusCode::NOT_FOUND
         );
     }
@@ -244,7 +254,9 @@ mod tests {
         )
         .await
         .unwrap();
-        let refused = merge_call(&state, &cusip_only, &voo, false).await.unwrap_err();
+        let refused = merge_call(&state, &cusip_only, &voo, false)
+            .await
+            .unwrap_err();
         assert_eq!(refused.0, StatusCode::CONFLICT);
     }
 
@@ -307,6 +319,10 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(keyed.isin.as_deref(), Some("US0378331005"), "the CUSIP gives the ISIN");
+        assert_eq!(
+            keyed.isin.as_deref(),
+            Some("US0378331005"),
+            "the CUSIP gives the ISIN"
+        );
     }
 }

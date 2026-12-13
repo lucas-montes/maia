@@ -127,7 +127,10 @@ pub fn trade_of(conn: &Connection, transaction_id: &str) -> rusqlite::Result<Opt
             let quantity: Option<f64> = row.get(2)?;
             let price: Option<f64> = row.get(3)?;
             // The table's CHECK keeps `side` to the two known values.
-            Ok(TradeSide::parse(&side).map(|side| TradeDetails::new(side, symbol, quantity, price)))
+            Ok(
+                TradeSide::parse(&side)
+                    .map(|side| TradeDetails::new(side, symbol, quantity, price)),
+            )
         },
     )
     .optional()
@@ -431,7 +434,11 @@ pub fn positions_until(conn: &Connection, until: Option<i64>) -> rusqlite::Resul
         })
         .collect();
     positions.sort_by(|a, b| {
-        (&a.account_id, &a.symbol, &a.instrument_id).cmp(&(&b.account_id, &b.symbol, &b.instrument_id))
+        (&a.account_id, &a.symbol, &a.instrument_id).cmp(&(
+            &b.account_id,
+            &b.symbol,
+            &b.instrument_id,
+        ))
     });
     Ok(positions)
 }

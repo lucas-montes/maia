@@ -117,7 +117,10 @@ pub async fn put_opening_position(
             crate::instruments::get(&conn, &instrument_id)
                 .map_err(internal)?
                 .ok_or_else(|| {
-                    error(StatusCode::NOT_FOUND, format!("instrument {instrument_id} not found"))
+                    error(
+                        StatusCode::NOT_FOUND,
+                        format!("instrument {instrument_id} not found"),
+                    )
                 })?;
             instrument_id
         }

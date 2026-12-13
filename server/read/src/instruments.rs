@@ -260,7 +260,11 @@ fn find(conn: &Connection, column: &str, value: &str) -> rusqlite::Result<Option
 }
 
 /// The instrument with this ISIN or CUSIP.
-pub fn by_key(conn: &Connection, column: &str, value: &str) -> rusqlite::Result<Option<Instrument>> {
+pub fn by_key(
+    conn: &Connection,
+    column: &str,
+    value: &str,
+) -> rusqlite::Result<Option<Instrument>> {
     match column {
         "isin" | "cusip" => find(conn, column, value),
         _ => Ok(None),
@@ -269,9 +273,7 @@ pub fn by_key(conn: &Connection, column: &str, value: &str) -> rusqlite::Result<
 
 /// Whether the row's ISIN or CUSIP differs from one the instrument has.
 pub fn contradicts(instrument: &Instrument, row: &SecurityRef) -> bool {
-    let differs = |have: &Option<String>, given: &Option<String>| {
-        matches!((have, given), (Some(a), Some(b)) if a != b)
-    };
+    let differs = |have: &Option<String>, given: &Option<String>| matches!((have, given), (Some(a), Some(b)) if a != b);
     differs(&instrument.isin, &row.isin) || differs(&instrument.cusip, &row.cusip)
 }
 
@@ -647,16 +649,32 @@ mod tests {
 
     #[test]
     fn a_us_isin_is_built_from_its_cusip() {
-        assert_eq!(isin_from_cusip("922908363").as_deref(), Some("US9229083632"));
-        assert_eq!(isin_from_cusip("458140100").as_deref(), Some("US4581401001"));
-        assert_eq!(cusip_from_isin("US9229083632").as_deref(), Some("922908363"));
+        assert_eq!(
+            isin_from_cusip("922908363").as_deref(),
+            Some("US9229083632")
+        );
+        assert_eq!(
+            isin_from_cusip("458140100").as_deref(),
+            Some("US4581401001")
+        );
+        assert_eq!(
+            cusip_from_isin("US9229083632").as_deref(),
+            Some("922908363")
+        );
     }
 
     #[test]
     fn check_digits_are_verified() {
         assert_eq!(valid_isin("IE00BK5BQT80").as_deref(), Some("IE00BK5BQT80"));
-        assert_eq!(valid_isin(" ie00bk5bqt80 ").as_deref(), Some("IE00BK5BQT80"));
-        assert_eq!(valid_isin("IE00BK5BQT81"), None, "a bad check digit is refused");
+        assert_eq!(
+            valid_isin(" ie00bk5bqt80 ").as_deref(),
+            Some("IE00BK5BQT80")
+        );
+        assert_eq!(
+            valid_isin("IE00BK5BQT81"),
+            None,
+            "a bad check digit is refused"
+        );
         assert_eq!(valid_isin("IE00BK5BQT8"), None);
         assert_eq!(valid_cusip("922908363").as_deref(), Some("922908363"));
         assert_eq!(valid_cusip("922908364"), None);

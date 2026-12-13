@@ -133,7 +133,12 @@ mod tests {
             params![id, cash, from, to, day * DAY],
         )
         .unwrap();
-        let trade = TradeDetails::new(side, symbol.to_string(), Some(quantity), Some(cash / quantity));
+        let trade = TradeDetails::new(
+            side,
+            symbol.to_string(),
+            Some(quantity),
+            Some(cash / quantity),
+        );
         record_trade(conn, id, &trade, None, 1).unwrap();
     }
 
@@ -242,7 +247,8 @@ mod tests {
             .unwrap()
             .unwrap()
             .instrument_id;
-        conn.execute("UPDATE trades SET instrument_id = ?1", [&id]).unwrap();
+        conn.execute("UPDATE trades SET instrument_id = ?1", [&id])
+            .unwrap();
         conn.execute(
             "INSERT INTO transactions
                 (id, type, amount, currency_code, amount_base, rate_used, account_id, date, created_at)

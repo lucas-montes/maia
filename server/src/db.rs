@@ -2652,7 +2652,10 @@ mod tests {
             )
         };
         add("a", "US9229083632").unwrap();
-        assert!(add("b", "US9229083632").is_err(), "one ISIN, one instrument");
+        assert!(
+            add("b", "US9229083632").is_err(),
+            "one ISIN, one instrument"
+        );
         conn.execute(
             "INSERT INTO instruments (id, created_at, updated_at) VALUES ('c', 1, 1), ('d', 1, 1)",
             [],

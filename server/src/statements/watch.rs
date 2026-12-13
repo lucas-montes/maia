@@ -445,10 +445,7 @@ pub fn retry_failed(state: &AppState, path: &Path) -> anyhow::Result<PathBuf> {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let log = path.with_file_name(format!("{name}.log"));
-    let moved = relocate_to(
-        &state.config.statements.dump.join(source.as_str()),
-        path,
-    )?;
+    let moved = relocate_to(&state.config.statements.dump.join(source.as_str()), path)?;
     let _ = std::fs::remove_file(log);
     Ok(moved)
 }
@@ -1008,7 +1005,11 @@ mod tests {
 
         let one = waiting_files(&state, Some("firstrade"));
         assert_eq!(one.len(), 1);
-        assert_eq!(one[0].path, pdf.display().to_string(), "the path its statements will carry");
+        assert_eq!(
+            one[0].path,
+            pdf.display().to_string(),
+            "the path its statements will carry"
+        );
         assert_eq!(one[0].source, "firstrade");
         assert!(one[0].since > 0);
         assert!(!one[0].reading, "no model has started on it");
@@ -1056,7 +1057,9 @@ mod tests {
         let staged = write(&lifecycle.staged.join("firstrade"), "a.pdf", "%PDF");
         assert!(retry_failed(&state, &staged).is_err());
         assert!(staged.exists(), "left where it was");
-        assert!(retry_failed(&state, &lifecycle.failed.join("firstrade").join("none.pdf")).is_err());
+        assert!(
+            retry_failed(&state, &lifecycle.failed.join("firstrade").join("none.pdf")).is_err()
+        );
     }
 
     #[test]

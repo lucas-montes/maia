@@ -315,7 +315,13 @@ pub fn save_statement_as(
         }
     }
 
-    resolve_holdings(tx, draft.source.as_str(), &draft.parsed, &draft.currency_code, now)?;
+    resolve_holdings(
+        tx,
+        draft.source.as_str(),
+        &draft.parsed,
+        &draft.currency_code,
+        now,
+    )?;
 
     refresh_statement_status(tx, &statement_id, now)?;
     let counts = counts(tx, &statement_id)?;
@@ -347,7 +353,12 @@ fn resolve_holdings(
         return Ok(());
     };
     for holding in holdings {
-        let text = |key: &str| holding.get(key).and_then(serde_json::Value::as_str).map(str::to_owned);
+        let text = |key: &str| {
+            holding
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        };
         let security = crate::instruments::SecurityRef {
             symbol: text("symbol"),
             isin: text("isin"),
@@ -1466,7 +1477,6 @@ fn tie_income(
     }
     Ok(())
 }
-
 
 /// The securities account of an institution, created on its first trade.
 ///

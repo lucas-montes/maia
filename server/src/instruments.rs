@@ -75,7 +75,10 @@ pub fn resolve(
 /// A guess at the kind from the name; the user corrects it on the page.
 fn kind_from_name(name: Option<&str>) -> &'static str {
     let upper = name.unwrap_or("").to_uppercase();
-    if upper.split(|c: char| !c.is_alphanumeric()).any(|w| w == "ETF" || w == "UCITS") {
+    if upper
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| w == "ETF" || w == "UCITS")
+    {
         "etf"
     } else {
         "other"
@@ -84,7 +87,12 @@ fn kind_from_name(name: Option<&str>) -> &'static str {
 
 /// An ISIN or CUSIP another instrument already has cannot be given to this
 /// one: it is reported instead.
-fn key_free(conn: &Connection, column: &str, value: &str, id: Option<&str>) -> rusqlite::Result<bool> {
+fn key_free(
+    conn: &Connection,
+    column: &str,
+    value: &str,
+    id: Option<&str>,
+) -> rusqlite::Result<bool> {
     Ok(by_key(conn, column, value)?.is_none_or(|other| Some(other.id.as_str()) == id))
 }
 
@@ -101,7 +109,10 @@ fn create(
         if let Some(v) = value.clone()
             && !key_free(conn, column, &v, None)?
         {
-            conflicts.push(format!("{} {v} already names another instrument", column.to_uppercase()));
+            conflicts.push(format!(
+                "{} {v} already names another instrument",
+                column.to_uppercase()
+            ));
             *value = None;
         }
     }
@@ -130,40 +141,47 @@ fn fill(
     now: i64,
 ) -> rusqlite::Result<()> {
     let mut changed = false;
-    let mut set = |column: &str, have: &Option<String>, given: &Option<String>| -> rusqlite::Result<()> {
-        match (have, given) {
-            (None, Some(value)) => {
-                if matches!(column, "isin" | "cusip") && !key_free(conn, column, value, Some(&instrument.id))? {
-                    conflicts.push(format!(
-                        "{} {value} already names another instrument than {}",
-                        column.to_uppercase(),
-                        instrument.label()
-                    ));
-                    return Ok(());
+    let mut set =
+        |column: &str, have: &Option<String>, given: &Option<String>| -> rusqlite::Result<()> {
+            match (have, given) {
+                (None, Some(value)) => {
+                    if matches!(column, "isin" | "cusip")
+                        && !key_free(conn, column, value, Some(&instrument.id))?
+                    {
+                        conflicts.push(format!(
+                            "{} {value} already names another instrument than {}",
+                            column.to_uppercase(),
+                            instrument.label()
+                        ));
+                        return Ok(());
+                    }
+                    // `column` is one of the literals below.
+                    conn.execute(
+                        &format!("UPDATE instruments SET {column} = ?1 WHERE id = ?2"),
+                        params![value, instrument.id],
+                    )?;
+                    changed = true;
                 }
-                // `column` is one of the literals below.
-                conn.execute(
-                    &format!("UPDATE instruments SET {column} = ?1 WHERE id = ?2"),
-                    params![value, instrument.id],
-                )?;
-                changed = true;
+                (Some(a), Some(b)) if a != b && matches!(column, "isin" | "cusip") => {
+                    conflicts.push(format!(
+                        "{} has {} {a}; a row gives {b}",
+                        instrument.label(),
+                        column.to_uppercase()
+                    ));
+                }
+                _ => {}
             }
-            (Some(a), Some(b)) if a != b && matches!(column, "isin" | "cusip") => {
-                conflicts.push(format!(
-                    "{} has {} {a}; a row gives {b}",
-                    instrument.label(),
-                    column.to_uppercase()
-                ));
-            }
-            _ => {}
-        }
-        Ok(())
-    };
+            Ok(())
+        };
     set("isin", &instrument.isin, &row.isin)?;
     set("cusip", &instrument.cusip, &row.cusip)?;
     set("symbol", &instrument.symbol, &row.symbol)?;
     set("name", &instrument.name, &row.name)?;
-    set("currency_code", &instrument.currency_code, &row.currency_code)?;
+    set(
+        "currency_code",
+        &instrument.currency_code,
+        &row.currency_code,
+    )?;
     if changed {
         conn.execute(
             "UPDATE instruments SET updated_at = ?1 WHERE id = ?2",
@@ -245,7 +263,9 @@ pub fn backfill(conn: &Connection, now: i64) -> rusqlite::Result<Backfill> {
          ORDER BY t.date, tr.transaction_id",
     )?;
     let rows: Vec<TradeRow> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
         .collect::<rusqlite::Result<_>>()?;
     let mut refs: Vec<(String, String, SecurityRef)> = rows
         .into_iter()
@@ -314,14 +334,15 @@ pub fn backfill(conn: &Connection, now: i64) -> rusqlite::Result<Backfill> {
     )?;
     type IncomeRow = (String, String, String, String, String);
     let lines: Vec<IncomeRow> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
         .collect::<rusqlite::Result<_>>()?;
     let mut income: Vec<(String, String, SecurityRef)> = lines
         .into_iter()
         .filter_map(|(transaction_id, source, kind, metadata, currency)| {
             let metadata: serde_json::Value = serde_json::from_str(&metadata).ok()?;
-            let security =
-                income_security(&kind, &metadata, source_currency(&source, &currency))?;
+            let security = income_security(&kind, &metadata, source_currency(&source, &currency))?;
             Some((transaction_id, source, security))
         })
         .collect();
@@ -389,18 +410,27 @@ pub fn edit(conn: &Connection, id: &str, edit: &Edit, now: i64) -> Result<Instru
     if let Some(kind) = &edit.kind
         && !KINDS.contains(&kind.as_str())
     {
-        return Err(Refusal::Invalid(format!("kind is one of {}", KINDS.join(", "))));
+        return Err(Refusal::Invalid(format!(
+            "kind is one of {}",
+            KINDS.join(", ")
+        )));
     }
     let mut keys = Vec::new();
     for (column, given, have, valid) in [
-        ("isin", &edit.isin, &instrument.isin, valid_isin as fn(&str) -> Option<String>),
+        (
+            "isin",
+            &edit.isin,
+            &instrument.isin,
+            valid_isin as fn(&str) -> Option<String>,
+        ),
         ("cusip", &edit.cusip, &instrument.cusip, valid_cusip),
     ] {
         let Some(given) = given.as_deref().map(str::trim).filter(|v| !v.is_empty()) else {
             continue;
         };
-        let value = valid(given)
-            .ok_or_else(|| Refusal::Invalid(format!("{given} is not a valid {}", column.to_uppercase())))?;
+        let value = valid(given).ok_or_else(|| {
+            Refusal::Invalid(format!("{given} is not a valid {}", column.to_uppercase()))
+        })?;
         match have {
             Some(have) if *have == value => continue,
             Some(have) => {
@@ -429,7 +459,11 @@ pub fn edit(conn: &Connection, id: &str, edit: &Edit, now: i64) -> Result<Instru
         })
         .collect();
     for (column, value) in derived {
-        let have = if column == "isin" { &instrument.isin } else { &instrument.cusip };
+        let have = if column == "isin" {
+            &instrument.isin
+        } else {
+            &instrument.cusip
+        };
         if let Some(value) = value
             && have.is_none()
             && !keys.iter().any(|(c, _)| *c == column)
@@ -452,7 +486,10 @@ pub fn edit(conn: &Connection, id: &str, edit: &Edit, now: i64) -> Result<Instru
         )?;
     }
     if let Some(name) = blank_to_none(&edit.name) {
-        conn.execute("UPDATE instruments SET name = ?1 WHERE id = ?2", params![name, id])?;
+        conn.execute(
+            "UPDATE instruments SET name = ?1 WHERE id = ?2",
+            params![name, id],
+        )?;
     }
     if let Some(currency) = blank_to_none(&edit.currency_code) {
         conn.execute(
@@ -461,7 +498,10 @@ pub fn edit(conn: &Connection, id: &str, edit: &Edit, now: i64) -> Result<Instru
         )?;
     }
     if let Some(kind) = &edit.kind {
-        conn.execute("UPDATE instruments SET kind = ?1 WHERE id = ?2", params![kind, id])?;
+        conn.execute(
+            "UPDATE instruments SET kind = ?1 WHERE id = ?2",
+            params![kind, id],
+        )?;
     }
     conn.execute(
         "UPDATE instruments SET updated_at = ?1 WHERE id = ?2",
@@ -494,16 +534,30 @@ fn count(conn: &Connection, sql: &str, id: &str) -> rusqlite::Result<usize> {
 /// with an opening position for each would hold two openings of one.
 pub fn merge_plan(conn: &Connection, from_id: &str, into_id: &str) -> Result<MergePlan, Refusal> {
     if from_id == into_id {
-        return Err(Refusal::Invalid("an instrument cannot be merged into itself".into()));
+        return Err(Refusal::Invalid(
+            "an instrument cannot be merged into itself".into(),
+        ));
     }
     let from = get(conn, from_id)?.ok_or(Refusal::NotFound)?;
     let into = get(conn, into_id)?.ok_or(Refusal::NotFound)?;
     // A key one lacks is read from the other's: a CUSIP is the middle of a
     // North American ISIN, so VOO's CUSIP and an Irish ISIN still clash.
-    let isin = |i: &Instrument| i.isin.clone().or_else(|| i.cusip.as_deref().and_then(isin_from_cusip));
-    let cusip = |i: &Instrument| i.cusip.clone().or_else(|| i.isin.as_deref().and_then(cusip_from_isin));
-    let (from_isin, into_isin, from_cusip, into_cusip) = (isin(&from), isin(&into), cusip(&from), cusip(&into));
-    for (column, a, b) in [("ISIN", &from_isin, &into_isin), ("CUSIP", &from_cusip, &into_cusip)] {
+    let isin = |i: &Instrument| {
+        i.isin
+            .clone()
+            .or_else(|| i.cusip.as_deref().and_then(isin_from_cusip))
+    };
+    let cusip = |i: &Instrument| {
+        i.cusip
+            .clone()
+            .or_else(|| i.isin.as_deref().and_then(cusip_from_isin))
+    };
+    let (from_isin, into_isin, from_cusip, into_cusip) =
+        (isin(&from), isin(&into), cusip(&from), cusip(&into));
+    for (column, a, b) in [
+        ("ISIN", &from_isin, &into_isin),
+        ("CUSIP", &from_cusip, &into_cusip),
+    ] {
         if let (Some(a), Some(b)) = (a, b)
             && a != b
         {
@@ -539,7 +593,11 @@ pub fn merge_plan(conn: &Connection, from_id: &str, into_id: &str) -> Result<Mer
         }
     }
     Ok(MergePlan {
-        trades: count(conn, "SELECT COUNT(*) FROM trades WHERE instrument_id = ?1", from_id)?,
+        trades: count(
+            conn,
+            "SELECT COUNT(*) FROM trades WHERE instrument_id = ?1",
+            from_id,
+        )?,
         income: count(
             conn,
             "SELECT COUNT(*) FROM transaction_instruments WHERE instrument_id = ?1",
@@ -564,7 +622,12 @@ pub fn merge_plan(conn: &Connection, from_id: &str, into_id: &str) -> Result<Mer
 /// Merges `from` into `into`: its trades, income, aliases and opening
 /// positions move, `into` takes the keys it lacks, and `from` is removed.
 /// Run inside a transaction.
-pub fn merge(conn: &Connection, from_id: &str, into_id: &str, now: i64) -> Result<MergePlan, Refusal> {
+pub fn merge(
+    conn: &Connection,
+    from_id: &str,
+    into_id: &str,
+    now: i64,
+) -> Result<MergePlan, Refusal> {
     let plan = merge_plan(conn, from_id, into_id)?;
     let from = plan.from.clone().ok_or(Refusal::NotFound)?;
     for (table, column) in [
@@ -631,8 +694,14 @@ mod tests {
              INSERT INTO instruments (id, symbol, isin, created_at, updated_at) VALUES ('us', NULL, 'US9229083632', 1, 1);",
         )
         .unwrap();
-        assert!(matches!(merge_plan(&conn, "voo", "vuaa"), Err(Refusal::Conflict(_))));
-        assert!(matches!(merge_plan(&conn, "vuaa", "voo"), Err(Refusal::Conflict(_))));
+        assert!(matches!(
+            merge_plan(&conn, "voo", "vuaa"),
+            Err(Refusal::Conflict(_))
+        ));
+        assert!(matches!(
+            merge_plan(&conn, "vuaa", "voo"),
+            Err(Refusal::Conflict(_))
+        ));
         // The ISIN the CUSIP gives is the same security.
         let plan = merge_plan(&conn, "us", "voo").unwrap();
         assert_eq!(plan.fills, vec!["isin".to_string()]);
@@ -642,13 +711,23 @@ mod tests {
     fn each_key_alone_finds_the_instrument() {
         let pool = db::init_memory().unwrap();
         let conn = pool.get().unwrap();
-        let voo = resolve(&conn, "firstrade", &row(Some("VOO"), None, Some("922908363")), 1)
-            .unwrap()
-            .unwrap();
+        let voo = resolve(
+            &conn,
+            "firstrade",
+            &row(Some("VOO"), None, Some("922908363")),
+            1,
+        )
+        .unwrap()
+        .unwrap();
         assert!(voo.created);
-        let by_isin = resolve(&conn, "trading212", &row(None, Some("US9229083632"), None), 2)
-            .unwrap()
-            .unwrap();
+        let by_isin = resolve(
+            &conn,
+            "trading212",
+            &row(None, Some("US9229083632"), None),
+            2,
+        )
+        .unwrap()
+        .unwrap();
         let by_cusip = resolve(&conn, "firstrade", &row(None, None, Some("922908363")), 3)
             .unwrap()
             .unwrap();
@@ -687,12 +766,22 @@ mod tests {
         assert_eq!(voo.kind, "etf");
 
         // Another spelling of the same fund, found by its ISIN.
-        let t212 = resolve(&conn, "trading212", &row(Some("VWCE"), Some("IE00BK5BQT80"), None), 3)
-            .unwrap()
-            .unwrap();
-        let d_eq = resolve(&conn, "trading212", &row(Some("VWCEd_EQ"), Some("IE00BK5BQT80"), None), 4)
-            .unwrap()
-            .unwrap();
+        let t212 = resolve(
+            &conn,
+            "trading212",
+            &row(Some("VWCE"), Some("IE00BK5BQT80"), None),
+            3,
+        )
+        .unwrap()
+        .unwrap();
+        let d_eq = resolve(
+            &conn,
+            "trading212",
+            &row(Some("VWCEd_EQ"), Some("IE00BK5BQT80"), None),
+            4,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(t212.instrument_id, d_eq.instrument_id);
         let spellings: Vec<String> = aliases(&conn, &t212.instrument_id)
             .unwrap()
@@ -723,15 +812,27 @@ mod tests {
         assert_eq!(c.instrument_id, b.instrument_id);
         assert_eq!(c.conflicts.len(), 1, "{:?}", c.conflicts);
         let first = get(&conn, &a.instrument_id).unwrap().unwrap();
-        assert_eq!(first.isin.as_deref(), Some("IE00BK5BQT80"), "never overwritten");
+        assert_eq!(
+            first.isin.as_deref(),
+            Some("IE00BK5BQT80"),
+            "never overwritten"
+        );
         // A bare ticker that fits both is ambiguous: a new instrument, not a guess.
-        assert!(resolve(&conn, "z", &row(Some("ABC"), None, None), 4).unwrap().unwrap().created);
+        assert!(
+            resolve(&conn, "z", &row(Some("ABC"), None, None), 4)
+                .unwrap()
+                .unwrap()
+                .created
+        );
     }
 
     #[test]
     fn a_row_naming_nothing_resolves_to_nothing() {
         let pool = db::init_memory().unwrap();
         let conn = pool.get().unwrap();
-        assert_eq!(resolve(&conn, "x", &row(Some(" "), Some("US9229083631"), None), 1).unwrap(), None);
+        assert_eq!(
+            resolve(&conn, "x", &row(Some(" "), Some("US9229083631"), None), 1).unwrap(),
+            None
+        );
     }
 }

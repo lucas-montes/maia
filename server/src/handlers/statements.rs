@@ -609,7 +609,9 @@ pub async fn retry_statement(
         .map_err(|e| error(StatusCode::BAD_REQUEST, e.to_string()))?;
     // The watcher sees the file arrive in dump/ and reads it; a scan started
     // here could read it a second time beside the watcher's own.
-    Ok(Json(serde_json::json!({ "path": moved.display().to_string() })))
+    Ok(Json(
+        serde_json::json!({ "path": moved.display().to_string() }),
+    ))
 }
 
 pub async fn upload_statement(

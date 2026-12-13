@@ -396,7 +396,8 @@ impl Parser for Trading212Source {
             // The cash the fill moved is its wallet impact, signed by the side.
             // The fingerprint above keeps the zero it always used, so a trade
             // staged before keeps its id.
-            let trade = TradeSide::from_action(&side).map(|side| TradeDetails::new(side, ticker.clone(), quantity.map(f64::abs), price));
+            let trade = TradeSide::from_action(&side)
+                .map(|side| TradeDetails::new(side, ticker.clone(), quantity.map(f64::abs), price));
             let amount = match &trade {
                 Some(trade) => trade.side.cash_sign() * net_value.unwrap_or(0.0).abs(),
                 None => net_value.unwrap_or(0.0),
@@ -799,7 +800,12 @@ mod tests {
         assert_eq!(trade.amount, -200.0, "the fill's wallet impact");
         assert_eq!(
             trade.trade,
-            Some(TradeDetails::new(TradeSide::Buy, "VWCE".to_string(), Some(2.0), Some(100.0)))
+            Some(TradeDetails::new(
+                TradeSide::Buy,
+                "VWCE".to_string(),
+                Some(2.0),
+                Some(100.0)
+            ))
         );
         assert!(trade.suggested_type.is_none());
         assert_eq!(trade.metadata["ticker"], "VWCE");
