@@ -22,8 +22,8 @@ pub enum Cause {
     Import,
     /// The user asked for it from the statement's page.
     Reread,
-    /// The first reading did not reconcile.
-    Escalate,
+    /// A read a server restart cut short.
+    Resume,
 }
 
 impl Cause {
@@ -31,7 +31,7 @@ impl Cause {
         match self {
             Cause::Import => "import",
             Cause::Reread => "reread",
-            Cause::Escalate => "escalate",
+            Cause::Resume => "resume",
         }
     }
 }
@@ -172,10 +172,7 @@ pub fn record(
         .transpose()?;
     let source = format!("statement:{}", run.source);
     let origin = crate::model_errors::Origin {
-        task: match run.cause {
-            Cause::Escalate => maia_read::config::Task::StatementExtractionBetter.key(),
-            _ => maia_read::config::Task::StatementExtraction.key(),
-        },
+        task: maia_read::config::Task::StatementExtraction.key(),
         source: &source,
     };
     crate::model_errors::log_attempts(&tx, &origin, failed, now)?;

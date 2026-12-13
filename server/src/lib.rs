@@ -2643,7 +2643,7 @@ mod tests {
             body["message"]
                 .as_str()
                 .unwrap()
-                .contains("ocr not configured"),
+                .contains("no strategy reads receipts"),
             "unexpected body {body}"
         );
         handle.abort();
@@ -3181,6 +3181,35 @@ mod tests {
         serde_json::json!({ "choices": [{ "message": { "role": "assistant", "content": content } }] })
     }
 
+    use maia_read::ai_setup::Logic;
+
+    /// A receipt strategy of one-model steps [ids], as Settings adds it.
+    fn strategy_for_tests(
+        pool: &crate::db::DbPool,
+        name: &str,
+        logic: Logic,
+        ids: &[&str],
+    ) -> String {
+        crate::ai_setup::add_strategy(
+            &pool.get().unwrap(),
+            crate::ai_setup::StrategyInput {
+                kind: Some(maia_read::ai_setup::ReadKind::Receipt),
+                name: name.into(),
+                logic,
+                steps: ids
+                    .iter()
+                    .map(|id| maia_read::ai_setup::Route {
+                        model_id: id.to_string(),
+                        ocr_model_id: None,
+                        with_picture: true,
+                    })
+                    .collect(),
+            },
+            0,
+        )
+        .unwrap()
+    }
+
     fn openai_spec(id: &str, base_url: String) -> ai::ModelSpec {
         ai::ModelSpec {
             id: id.into(),
@@ -3524,6 +3553,71 @@ mod tests {
         stub.abort();
     }
 
+    /// A local model is unloaded (`keep_alive: 0` on Ollama's
+    /// `/api/generate`) once a batch of calls to it is over: once, after the
+    /// last of them, and not while a next call comes within the pause.
+    #[tokio::test]
+    async fn a_local_model_is_unloaded_once_its_batch_is_over() {
+        use std::sync::{Arc, Mutex};
+        type Log = Arc<Mutex<Vec<(String, serde_json::Value)>>>;
+        async fn answer(
+            axum::extract::State(log): axum::extract::State<Log>,
+            uri: axum::http::Uri,
+            axum::Json(body): axum::Json<serde_json::Value>,
+        ) -> axum::Json<serde_json::Value> {
+            log.lock().unwrap().push((uri.path().to_string(), body));
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            axum::Json(chat_reply(r#"{"ok": true}"#))
+        }
+        let log = Log::default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let app = axum::Router::new()
+            .fallback(axum::routing::post(answer))
+            .with_state(log.clone());
+        let stub = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let set = ai::ModelSet::new(&[openai_spec("a", format!("http://127.0.0.1:{port}/v1"))]);
+        set.unload_idle_after(Some(std::time::Duration::from_millis(150)));
+        let chain = set.chain(&["a".to_string()], false);
+        let schema = serde_json::json!({"type": "object"});
+        let unloads = |log: &Log| {
+            log.lock()
+                .unwrap()
+                .iter()
+                .filter(|(path, _)| path == "/api/generate")
+                .map(|(_, body)| body.clone())
+                .collect::<Vec<_>>()
+        };
+
+        let (x, y, z) = tokio::join!(
+            chain.generate_json("s", "p", &schema),
+            chain.generate_json("s", "p", &schema),
+            chain.generate_json("s", "p", &schema),
+        );
+        assert!([x, y, z].iter().all(|r| r.is_ok()));
+        assert!(unloads(&log).is_empty(), "not while the batch may go on");
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert_eq!(
+            unloads(&log),
+            vec![serde_json::json!({"model": "qwen2.5vl:7b", "keep_alive": 0})]
+        );
+        assert_eq!(
+            log.lock().unwrap().last().unwrap().0,
+            "/api/generate",
+            "after the last call"
+        );
+
+        // A call that comes within the pause keeps it loaded.
+        chain.generate_json("s", "p", &schema).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        chain.generate_json("s", "p", &schema).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert_eq!(unloads(&log).len(), 2, "one more unload, after both");
+        stub.abort();
+    }
+
     /// Each model takes its own number of calls at once, shared by every
     /// chain built from one set, and a slot is held only during the call: a
     /// receipt falling back to the second model frees the first for the next.
@@ -3673,7 +3767,7 @@ mod tests {
             .collect();
         assert_eq!(
             causes,
-            [("escalate", "better"), ("resume", "local")],
+            [("resume", "better"), ("resume", "local")],
             "both readings are kept, newest first"
         );
         assert_eq!(readings[1].missing.as_ref().unwrap().missing_key, ["total"]);
@@ -3691,7 +3785,7 @@ mod tests {
         );
         // Confirming while a model reads it is refused.
         conn.execute(
-            "UPDATE document_reads SET state = 'rereading' WHERE key = 'r'",
+            "UPDATE document_reads SET state = 'reading' WHERE key = 'r'",
             [],
         )
         .unwrap();
@@ -3711,10 +3805,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Many receipts with each model go model by model, so a local server
-    /// loads each model once; every receipt keeps every model's answer.
+    /// Many receipts read with a strategy go step by step, so a local server
+    /// loads each model once; with `every`, each receipt keeps every answer.
     #[tokio::test]
-    async fn many_receipts_are_read_model_by_model() {
+    async fn many_receipts_are_read_step_by_step() {
         use axum::response::IntoResponse;
         let good = r#"{"merchant":"Lidl","date":"2026-11-01","total":1.5,"currency":"EUR","items":[{"name":"Bread","price":1.5,"currency":"EUR"}]}"#;
         let (url, seen, stub) =
@@ -3744,10 +3838,16 @@ mod tests {
                 ('s', '', 'receipt_pictures/s.jpg', 2, 0, 1, 1, NULL),
                 ('gone', '', NULL, 2, 0, 1, 1, NULL);",
         ).unwrap();
+        let every = strategy_for_tests(&pool, "Every", Logic::Every, &["gemma", "glm"]);
         let state = crate::AppState::new(config, pool.clone());
-        let answer = crate::handlers::receipt_ocr::read_many_with_each_model(
+        let answer = crate::handlers::receipt_ocr::read_receipts(
             axum::extract::State(state),
-            axum::Json(serde_json::json!({ "ids": ["r", "s", "gone"] })),
+            axum::Json(
+                serde_json::from_value(
+                    serde_json::json!({ "ids": ["r", "s", "gone"], "strategy": every }),
+                )
+                .unwrap(),
+            ),
         )
         .await
         .into_response();
@@ -3795,7 +3895,7 @@ mod tests {
             assert!(
                 readings
                     .iter()
-                    .all(|r| r.cause == "each" && r.outcome == "ok")
+                    .all(|r| r.cause == "reread" && r.outcome == "ok")
             );
         }
         stub.abort();
@@ -3837,11 +3937,17 @@ mod tests {
             "INSERT INTO receipts (id, local_path, remote_path, upload_status, parsed, created_at, updated_at, deleted_at) VALUES
                 ('r', '', 'receipt_pictures/r.jpg', 2, 0, 1, 1, NULL);",
         ).unwrap();
+        let every = strategy_for_tests(&pool, "Every", Logic::Every, &["a", "b", "c"]);
         let state = crate::AppState::new(config, pool.clone());
-        let answer = crate::handlers::receipt_ocr::read_with_each_model(
+        let read = || {
+            axum::Json(
+                serde_json::from_value(serde_json::json!({ "ids": ["r"], "strategy": every }))
+                    .unwrap(),
+            )
+        };
+        let answer = crate::handlers::receipt_ocr::read_receipts(
             axum::extract::State(state.clone()),
-            axum::extract::Path("r".to_string()),
-            None,
+            read(),
         )
         .await
         .into_response();
@@ -3866,7 +3972,7 @@ mod tests {
             .collect();
         seen.sort();
         assert_eq!(seen.len(), 3, "{seen:?}");
-        assert!(seen.iter().all(|(cause, _, _)| *cause == "each"));
+        assert!(seen.iter().all(|(cause, _, _)| *cause == "reread"));
         assert_eq!(seen.iter().filter(|(_, _, o)| *o == "ok").count(), 2);
         let model: Option<String> = pool
             .get()
@@ -3894,18 +4000,27 @@ mod tests {
         pool.get()
             .unwrap()
             .execute(
-                "UPDATE document_reads SET state = 'rereading' WHERE key = 'r'",
+                "UPDATE document_reads SET state = 'reading' WHERE key = 'r'",
                 [],
             )
             .unwrap();
-        let again = crate::handlers::receipt_ocr::read_with_each_model(
-            axum::extract::State(state),
-            axum::extract::Path("r".to_string()),
-            None,
+        let again =
+            crate::handlers::receipt_ocr::read_receipts(axum::extract::State(state), read())
+                .await
+                .into_response();
+        let body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(again.into_body(), usize::MAX)
+                .await
+                .unwrap(),
         )
-        .await
-        .into_response();
-        assert_eq!(again.status(), axum::http::StatusCode::CONFLICT);
+        .unwrap();
+        assert!(
+            body["refused"][0]["error"]
+                .as_str()
+                .unwrap()
+                .contains("being read"),
+            "{body}"
+        );
         a.abort();
         b.abort();
         c.abort();
@@ -4017,7 +4132,7 @@ mod tests {
             .collect();
         assert_eq!(
             summary,
-            [("escalate", "better", 0), ("import", "local", 1)],
+            [("import", "better", 0), ("import", "local", 1)],
             "{page}"
         );
         assert_eq!(page["current"], readings[0]["id"]);
@@ -4083,11 +4198,12 @@ mod tests {
             "a merge that does not add up needs review"
         );
 
-        // While a model reads it, nothing else moves; a restart gives that read up.
+        // While a model reads it, nothing else moves; a restart carries on
+        // with the steps not done (none here), so it keeps what it had.
         pool.get()
             .unwrap()
             .execute(
-                "UPDATE document_reads SET state = 'rereading' WHERE kind = 'statement'",
+                "UPDATE document_reads SET state = 'reading' WHERE kind = 'statement'",
                 [],
             )
             .unwrap();
@@ -4098,7 +4214,13 @@ mod tests {
             409
         );
         assert_eq!(get().await["reading"], true);
-        crate::statements::firstrade_pdf::abandon_unfinished(&state);
+        crate::handlers::statement_readings::resume_unfinished(&state);
+        for _ in 0..200 {
+            if get().await["reading"] == false {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        }
         assert_eq!(
             get().await["state"],
             "needs_review",
@@ -4107,6 +4229,69 @@ mod tests {
         server.abort();
         local.abort();
         better.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A receipt a restart cut short carries on with its strategy from the
+    /// step it had reached: the steps done are not asked again.
+    #[tokio::test]
+    async fn a_resumed_read_carries_on_from_the_step_it_reached() {
+        let reading =
+            r#"{"merchant":"Lidl","date":"2026-11-01","total":1,"currency":"EUR","items":[]}"#;
+        let (url, seen, stub) =
+            stub_openai(vec![(axum::http::StatusCode::OK, chat_reply(reading))]).await;
+        let dir = std::env::temp_dir().join(format!("maia-test-carry-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("receipt_pictures")).unwrap();
+        std::fs::write(dir.join("receipt_pictures/cut.jpg"), b"\xff\xd8\xff").unwrap();
+        let mut config = crate::config::Config::new(dir.join("maia.db"), "test-key".to_string());
+        let mut second = openai_spec("second", url.clone());
+        second.model = "glm-ocr:latest".into();
+        config.models = vec![openai_spec("first", url), second];
+        let pool = crate::db::init_db(&config.db_path).unwrap();
+        crate::ai_setup::route_for_tests(&pool.get().unwrap(), &config, &[]);
+        let every = strategy_for_tests(&pool, "Every", Logic::Every, &["first", "second"]);
+        pool.get().unwrap().execute(
+            "INSERT INTO receipts (id, local_path, remote_path, upload_status, parsed, created_at, updated_at, deleted_at) VALUES
+                ('cut', '', 'receipt_pictures/cut.jpg', 4, 0, 1, 1, NULL);",
+            [],
+        ).unwrap();
+        pool.get()
+            .unwrap()
+            .execute(
+                "INSERT INTO document_reads (kind, key, state, strategy_id, steps_done, updated_at)
+                 VALUES ('receipt', 'cut', 'reading', ?1, '[0]', 1)",
+                [&every],
+            )
+            .unwrap();
+        crate::handlers::receipt_ocr::resume_unfinished(&crate::AppState::new(
+            config,
+            pool.clone(),
+        ));
+        let busy = || {
+            crate::reads::load(&pool.get().unwrap(), crate::reads::Kind::Receipt, "cut")
+                .unwrap()
+                .is_some_and(|r| r.state.busy())
+        };
+        for _ in 0..100 {
+            if !busy() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        }
+        assert!(!busy());
+        let asked: Vec<String> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|b| b["model"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(asked, ["glm-ocr:latest"], "only the step not done");
+        let record = crate::reads::load(&pool.get().unwrap(), crate::reads::Kind::Receipt, "cut")
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.steps_done, [0, 1]);
+        assert_eq!(record.strategy_id.as_deref(), Some(every.as_str()));
+        stub.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4381,7 +4566,17 @@ mod tests {
         assert_eq!(progress["review"]["r1"]["unmatchedLines"], 1);
 
         let full = get("/r1/readings").await;
-        let (first, second) = (&full["readings"][0], &full["readings"][1]);
+        // Each step is a run of its own, newest first.
+        let by = |id: &str| {
+            full["readings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["modelId"] == id)
+                .unwrap()
+                .clone()
+        };
+        let (first, second) = (&by("first"), &by("second"));
         assert_eq!(first["modelId"], "first");
         assert_eq!(first["outcome"], "schema_mismatch");
         assert!(
@@ -4396,7 +4591,10 @@ mod tests {
         assert_eq!(second["checks"][0]["status"], "failed");
         assert_eq!(second["cause"], "upload");
         assert_eq!(second["imageBytes"], 3);
-        assert_eq!(first["runId"], second["runId"]);
+        assert_ne!(
+            first["runId"], second["runId"],
+            "each step is a run of its own"
+        );
 
         let resp = client
             .post(url("/r1/parse"))

@@ -38,6 +38,9 @@ pub struct Receipt {
     pub confirmed_at: Option<i64>,
     /// The user changed what the model read.
     pub corrected: bool,
+    /// The models' usable readings kept for it: each answer that gave JSON,
+    /// without transcripts and merges (`receipt_readings`).
+    pub readings: i64,
 }
 
 const RECEIPT_COLUMNS: &str = "id, local_path, remote_path, upload_status, parsed, parsed_json, \
@@ -61,7 +64,14 @@ fn receipt_columns(conn: &Connection) -> String {
     } else {
         "0"
     };
-    format!("{RECEIPT_COLUMNS}, {extra}, {confirmed}, {corrected}")
+    let readings = if column_exists(conn, "receipt_readings", "step") {
+        "(SELECT count(*) FROM receipt_readings r
+           WHERE r.receipt_id = receipts.id AND r.outcome = 'ok' AND r.parsed_json IS NOT NULL
+             AND r.step != 'ocr' AND r.model_id != 'merged')"
+    } else {
+        "0"
+    };
+    format!("{RECEIPT_COLUMNS}, {extra}, {confirmed}, {corrected}, {readings}")
 }
 
 /// Builds a [`Receipt`] from a `receipts` row, columns in `receipt_columns` order.
@@ -84,6 +94,7 @@ fn map_receipt(r: &rusqlite::Row<'_>) -> rusqlite::Result<Receipt> {
         link_source: r.get(14)?,
         confirmed_at: r.get(15)?,
         corrected: r.get(16)?,
+        readings: r.get(17)?,
     })
 }
 

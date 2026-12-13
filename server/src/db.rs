@@ -473,7 +473,154 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
     // file) and `app_settings` for small values that are not about models,
     // such as how many backups are kept. src/phone_backups.rs.
     (34, Step::Sql(V34_PHONE_BACKUPS)),
+    // Reading strategies: named lists of routes with a logic (first, every,
+    // until complete), which replace the reading pipelines and escalation.
+    // context/receipts/reading.md.
+    (35, Step::Guarded(add_reading_strategies)),
 ];
+
+/// v35: `ai_strategies` and their steps; `document_reads.strategy_id` and
+/// `steps_done` (a JSON array of step positions), so a restart carries on.
+/// The pipelines `receipt_ocr`, `receipt_ocr_better`, `statement_extraction`
+/// and `statement_extraction_better` become strategies, and the automatic
+/// one per kind reads, then reads with the better models when `escalate` was
+/// `auto` (always for statements). Field trust of the better pipeline joins
+/// the receipt one; error-log rows of the better tasks join theirs. A read
+/// that was escalating or re-reading is queued again.
+fn add_reading_strategies(conn: &Connection) -> anyhow::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS ai_strategies (
+            id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL CHECK (kind IN ('receipt', 'statement')),
+            name TEXT NOT NULL,
+            logic TEXT NOT NULL CHECK (logic IN ('first', 'every', 'until_complete')),
+            position INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            UNIQUE (kind, name)
+        );
+        CREATE TABLE IF NOT EXISTS ai_strategy_steps (
+            strategy_id TEXT NOT NULL REFERENCES ai_strategies(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL,
+            model_id TEXT NOT NULL REFERENCES ai_models(id),
+            ocr_model_id TEXT REFERENCES ai_models(id),
+            with_picture INTEGER NOT NULL DEFAULT 1,
+            PRIMARY KEY (strategy_id, position)
+        );",
+    )?;
+    for column in ["strategy_id", "steps_done"] {
+        if !column_exists(conn, "document_reads", column)? {
+            conn.execute_batch(&format!(
+                "ALTER TABLE document_reads ADD COLUMN {column} TEXT;"
+            ))?;
+        }
+    }
+    type Row = (String, Option<String>, bool);
+    let routes = |task: &str| -> rusqlite::Result<Vec<Row>> {
+        let mut stmt = conn.prepare(
+            "SELECT model_id, ocr_model_id, with_picture FROM ai_routes WHERE task = ?1 ORDER BY position",
+        )?;
+        stmt.query_map([task], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect()
+    };
+    let now = server_time_ms();
+    let mut position = 0;
+    let mut add = |kind: &str,
+                   name: &str,
+                   logic: &str,
+                   steps: &[Row]|
+     -> rusqlite::Result<String> {
+        let id = uuid::Uuid::now_v7().to_string();
+        conn.execute(
+            "INSERT INTO ai_strategies (id, kind, name, logic, position, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+            params![id, kind, name, logic, position, now],
+        )?;
+        position += 1;
+        for (i, (model, ocr, picture)) in steps.iter().enumerate() {
+            conn.execute(
+                "INSERT INTO ai_strategy_steps (strategy_id, position, model_id, ocr_model_id, with_picture)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![id, i as i64, model, ocr, picture],
+            )?;
+        }
+        Ok(id)
+    };
+    let escalate = conn
+        .query_row(
+            "SELECT value FROM ai_settings WHERE key = 'receipt_escalate'",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+        .unwrap_or_else(|| "auto".into());
+    let already: i64 = conn.query_row("SELECT count(*) FROM ai_strategies", [], |r| r.get(0))?;
+    if already == 0 {
+        for (kind, first, better, escalates, key) in [
+            (
+                "receipt",
+                "receipt_ocr",
+                "receipt_ocr_better",
+                escalate == "auto",
+                "receipt_strategy",
+            ),
+            (
+                "statement",
+                "statement_extraction",
+                "statement_extraction_better",
+                true,
+                "statement_strategy",
+            ),
+        ] {
+            let (first, better) = (routes(first)?, routes(better)?);
+            let read = (!first.is_empty())
+                .then(|| add(kind, "Usual models", "first", &first))
+                .transpose()?;
+            if !better.is_empty() {
+                add(kind, "Better models", "first", &better)?;
+            }
+            let singles: Vec<Row> = first.iter().filter(|r| r.1.is_none()).cloned().collect();
+            if kind == "receipt" && singles.len() > 1 {
+                add(kind, "Every usual model", "every", &singles)?;
+            }
+            let automatic = if escalates && !first.is_empty() && !better.is_empty() {
+                let both: Vec<Row> = first.iter().chain(&better).cloned().collect();
+                Some(add(
+                    kind,
+                    "Usual, then better models",
+                    "until_complete",
+                    &both,
+                )?)
+            } else {
+                read
+            };
+            if let Some(id) = automatic {
+                conn.execute(
+                    "INSERT INTO ai_settings (key, value) VALUES (?1, ?2)
+                     ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                    params![key, id],
+                )?;
+            }
+        }
+    }
+    conn.execute_batch(
+        "INSERT INTO ai_field_trust (task, field_group, position, model_id)
+           SELECT 'receipt_ocr', b.field_group, 1000 + b.position, b.model_id
+             FROM ai_field_trust b
+            WHERE b.task = 'receipt_ocr_better'
+              AND NOT EXISTS (SELECT 1 FROM ai_field_trust o
+                               WHERE o.task = 'receipt_ocr' AND o.field_group = b.field_group
+                                 AND o.model_id = b.model_id);
+         DELETE FROM ai_field_trust WHERE task = 'receipt_ocr_better';
+         UPDATE model_errors SET task = 'receipt_ocr' WHERE task = 'receipt_ocr_better';
+         UPDATE model_errors SET task = 'statement_extraction' WHERE task = 'statement_extraction_better';
+         DELETE FROM ai_routes WHERE task IN
+            ('receipt_ocr', 'receipt_ocr_better', 'statement_extraction', 'statement_extraction_better');
+         DELETE FROM ai_settings WHERE key = 'receipt_escalate';
+         UPDATE document_reads SET state = 'queued' WHERE state IN ('escalating', 'rereading');",
+    )?;
+    Ok(())
+}
 
 /// v34: `phone_backups` (`tables` is `{table: rows}` as JSON, null when the
 /// backup could not be read, then `error` says why) and `app_settings`.
@@ -926,7 +1073,7 @@ fn add_receipt_matching(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 34;
+pub const LATEST_VERSION: i64 = 35;
 
 /// The v1 schema, exactly as it shipped.
 ///
@@ -2315,6 +2462,83 @@ mod tests {
 
     /// v13 gives the accounts a tree: a root for the institution, the accounts
     /// as its leaves, and a `type` that says what the account holds.
+    /// v35 turns the reading pipelines into strategies: the usual and the
+    /// better models, every usual model, and, when a reading escalated, the
+    /// usual then the better models until complete, which reads new receipts.
+    /// Field trust and the error log of the better task join the usual one,
+    /// and a read that was escalating is queued again.
+    #[test]
+    fn migration_v35_turns_the_reading_pipelines_into_strategies() {
+        let pool = init_memory().unwrap();
+        let conn = pool.get().unwrap();
+        super::migrate(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO ai_models (id, provider, model, vision, created_at, updated_at) VALUES
+               ('a', 'openai', 'a', 1, 1, 1), ('b', 'openai', 'b', 1, 1, 1),
+               ('g', 'gemini', 'g', 1, 1, 1), ('t', 'openai', 't', 0, 1, 1);
+             INSERT INTO ai_routes (task, position, model_id) VALUES
+               ('receipt_ocr', 0, 'a'), ('receipt_ocr', 1, 'b'),
+               ('receipt_ocr_better', 0, 'g'),
+               ('statement_extraction', 0, 't'),
+               ('receipt_matching', 0, 't');
+             INSERT INTO ai_field_trust (task, field_group, position, model_id) VALUES
+               ('receipt_ocr', 'date', 0, 'a'),
+               ('receipt_ocr_better', 'date', 0, 'a'), ('receipt_ocr_better', 'date', 1, 'g');
+             INSERT INTO ai_settings (key, value) VALUES ('receipt_escalate', 'auto');
+             INSERT INTO model_errors (id, created_at, task, model_id, kind, detail)
+               VALUES ('e', 1, 'receipt_ocr_better', 'g', 'timeout', 'slow');
+             INSERT INTO document_reads (kind, key, state, updated_at)
+               VALUES ('receipt', 'r', 'escalating', 1);",
+        )
+        .unwrap();
+        super::set_user_version(&conn, 34).unwrap();
+        super::migrate(&conn).unwrap();
+
+        let setup = maia_read::ai_setup::load(&conn).unwrap();
+        let named = |kind, name: &str| {
+            setup
+                .strategies
+                .iter()
+                .find(|s| s.kind == kind && s.name == name)
+                .unwrap_or_else(|| panic!("no {name}"))
+        };
+        use maia_read::ai_setup::{Logic, ReadKind};
+        let steps = |s: &maia_read::ai_setup::Strategy| -> Vec<String> {
+            s.steps.iter().map(|r| r.model_id.clone()).collect()
+        };
+        let both = named(ReadKind::Receipt, "Usual, then better models");
+        assert_eq!(
+            (both.logic, steps(both)),
+            (
+                Logic::UntilComplete,
+                vec!["a".into(), "b".into(), "g".into()]
+            )
+        );
+        assert_eq!(setup.automatic(ReadKind::Receipt), Some(both));
+        assert_eq!(steps(named(ReadKind::Receipt, "Better models")), ["g"]);
+        assert_eq!(
+            named(ReadKind::Receipt, "Every usual model").logic,
+            Logic::Every
+        );
+        let statements = named(ReadKind::Statement, "Usual models");
+        assert_eq!(setup.automatic(ReadKind::Statement), Some(statements));
+        assert_eq!(
+            setup.routes.keys().copied().collect::<Vec<_>>(),
+            ["receipt_matching"],
+            "only matching keeps a pipeline"
+        );
+        let trust = maia_read::ai_setup::trust(&conn, maia_read::config::Task::ReceiptOcr).unwrap();
+        assert_eq!(trust["date"], ["a", "g"]);
+        let (task, state): (String, String) = conn
+            .query_row(
+                "SELECT (SELECT task FROM model_errors), (SELECT state FROM document_reads)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((task.as_str(), state.as_str()), ("receipt_ocr", "queued"));
+    }
+
     #[test]
     fn migration_v13_builds_the_account_tree_and_remaps_the_types() {
         let pool = init_memory().unwrap();

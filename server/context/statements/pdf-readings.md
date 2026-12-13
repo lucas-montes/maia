@@ -11,9 +11,9 @@ staging and the entry statuses are in [entry-lifecycle.md](entry-lifecycle.md).
 | 1 | `pdftotext -layout` turns the PDF into text, one page per form feed | `pdf_to_text` |
 | 2 | Code reads the period and the cash at the start and end (`Cash account <opening> <closing>`) | `read_header` |
 | 3 | Code keeps the pages with the `TRANSACTION DATE` header, drops disclosures and account-number lines, and cuts out "Executed Trades Pending Settlement" (its `TRADE SETTLEMENT` header to its `Total` line, across a page break) | `activity_text` |
-| 4 | The `statementExtraction` models read the kept text into rows (`generate_json_waiting`: a short rate limit is waited out) | `read` |
+| 4 | The strategy that reads new statements reads the kept text into rows, step by step, each step one model (`generate_json_waiting`: a short rate limit is waited out) | `run`, `read` |
 | 5 | Each reading is checked: start cash + every row's credit − debit − tax withheld = end cash, and every row inside the period | `reconcile` |
-| 6 | When it does not add up and the `statement_extraction_better` pipeline has a model, the machine escalates: those models read it too, and the reading that adds up better is kept (cash first, then the number of problems) | `extract`, `answer`, `adds_up_better` |
+| 6 | Each answer that adds up better than the current reading replaces it (cash first, then the number of problems); the strategy's logic decides whether more steps read it: `first` stops at the first answer, `untilComplete` once the current reading adds up, `every` never ([../receipts/reading.md](../receipts/reading.md#strategies)) | `run`, `answer`, `adds_up_better`, `ai_setup::stops` |
 | 7 | The kept reading becomes the file's current reading (`document_reads.current_json`) and its rows are staged | `set_current`, `firstrade::parse` |
 
 Pending trades are cut because they have moved no cash yet: the statement's
@@ -32,7 +32,7 @@ before its statement row exists).
 
 | Column | Meaning |
 |---|---|
-| `run_id`, `position`, `cause` | the read it belongs to, its place in the order tried, and `import`, `escalate` or `reread` |
+| `run_id`, `position`, `cause` | the step it belongs to, its place in it, and `import`, `reread` or `resume` (`escalate` on rows from before v35) |
 | `model_id`, `provider`, `model` | the config id, the provider, the provider's model name |
 | `outcome`, `error` | `ok`, or an `ai::Failure` and its message |
 | `raw_text` | the model's own text |
@@ -49,8 +49,8 @@ The saved reading names the row it came from (`PdfExtract.reading_id`), or
 
 | Route | Does |
 |---|---|
-| `GET /statements/:id/readings` | every reading with its JSON, text and checks; `state` and `lastError` (the machine); `current` (the reading staged); `header` (period, cash); `reading` (a model is reading it now); `models` (the statement models, `better` marked) |
-| `POST /statements/:id/read {model?}` | reads again with that model, else the better list, else the usual one; `202`; `409` while one is under way. The answer is staged when it adds up better than the current one |
+| `GET /statements/:id/readings` | every reading with its JSON, text and checks; `state` and `lastError` (the machine); `current` (the reading staged); `header` (period, cash); `reading` (a model is reading it now); `strategies` (the statement strategies: `id`, `name`, `logic`, `available`, `automatic`) |
+| `POST /statements/:id/read {strategy?}` | reads again with that strategy, else the one that reads new statements; `202`; `404` for an unknown strategy; `503` with none, or when none of its steps can run; `409` while one is under way. An answer is staged when it adds up better than the current one. The desktop's Read ▾ over the readings offers the strategies |
 | `PUT /statements/:id/reading {readingId \| transactions}` | stages the statement again from that reading, or from merged rows; answers with what does not add up |
 
 **Staging again** (`statements::restage_firstrade_pdf`): the same bytes are

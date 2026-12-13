@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ReadingAttempt, MatchingPage, ReceiptEffect } from "./api";
-import { attemptSummary, beforeConfirming, betterModelOffer, deletionChoices, failedChecks, folderLeftovers, effectSentence, missingSentence, openItems, openTarget, readingNote, recommendationSentence, splitEffects } from "./receiptPage";
+import { attemptSummary, beforeConfirming, deletionChoices, failedChecks, folderLeftovers, effectSentence, missingSentence, openItems, openTarget, readingNote, recommendationSentence, splitEffects } from "./receiptPage";
 
 function effect(over: Partial<ReceiptEffect>): ReceiptEffect {
   return {
@@ -150,35 +150,26 @@ test("confirming mentions failed checks first, then what is open", () => {
 });
 
 describe("a reading that misses things", () => {
-  const page = (over: Partial<MatchingPage>): MatchingPage => ({ completeness: null, escalation: undefined, readings: [], ...over }) as MatchingPage;
-  const better = (ids: string[], mode: "auto" | "button" | "off" = "auto") => ({
-    mode,
+  const page = (over: Partial<MatchingPage>): MatchingPage => ({ completeness: null, readWith: undefined, readings: [], ...over }) as MatchingPage;
+  const strategies = (...names: string[]) => ({
     minMissing: 3,
-    models: ids.map((id) => ({ id, model: id, available: true, state: "ok" as const })),
+    strategies: names.map((name, i) => ({ id: `s${i}`, name, logic: "first" as const, available: true, automatic: i === 0 })),
   });
   const report = { missingKey: ["total"], missing: ["tax_id", "card_last4"], failedChecks: [], count: 2 };
 
-  test("says what is missing, and that a better model may read more", () => {
-    expect(missingSentence(page({ completeness: { report, incomplete: true }, escalation: better(["pro"]) }))).toBe(
-      "Not read: total. Not on the reading: tax number, card digits. A better model may read more.",
+  test("says what is missing, and that another strategy may read more", () => {
+    expect(missingSentence(page({ completeness: { report, incomplete: true }, readWith: strategies("Local", "Gemini") }))).toBe(
+      "Not read: total. Not on the reading: tax number, card digits. Another strategy may read more: Read ▾.",
     );
-    expect(missingSentence(page({ completeness: { report, incomplete: true } }))).toBe("Not read: total. Not on the reading: tax number, card digits.");
+    expect(missingSentence(page({ completeness: { report, incomplete: true }, readWith: strategies("Local") }))).toBe("Not read: total. Not on the reading: tax number, card digits.");
     expect(missingSentence(page({ completeness: { report: { ...report, missingKey: [], missing: [] }, incomplete: false } }))).toBe("");
     expect(missingSentence(null)).toBe("");
-  });
-
-  test("offers a better model only when one is set up and escalation is on", () => {
-    expect(betterModelOffer(page({ escalation: better(["pro"]) }))).toBe("Read with pro");
-    expect(betterModelOffer(page({ escalation: better(["pro", "router"], "button") }))).toBe("Read with a better model");
-    expect(betterModelOffer(page({ escalation: better(["pro"], "off") }))).toBeNull();
-    expect(betterModelOffer(page({ escalation: better([]) }))).toBeNull();
   });
 });
 
 describe("what a model is doing", () => {
-  test("follows the server's state", () => {
-    expect(readingNote("escalating", null)).toMatch(/better model is reading it too/);
-    expect(readingNote("rereading", "gemini-pro")).toBe("gemini-pro is reading it again. Both readings are kept.");
+  test("follows the server's state, with the strategy at it", () => {
+    expect(readingNote("reading", "Small models")).toBe("Being read by Small models. Every answer is kept.");
     expect(readingNote("queued", null)).toBe("Waiting for its turn to be read.");
     for (const resting of ["settled", "needs_review", "failed", "locked", null, undefined] as const) expect(readingNote(resting, null)).toBe("");
   });

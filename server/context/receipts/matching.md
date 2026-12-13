@@ -161,8 +161,8 @@ A price edited by hand is left alone. If no store fits any more, the matched
 lines whose price needs one are open again.
 
 `receipts.model_json` (v23) keeps what the model read while the reading is
-corrected, and is NULL when the reading is the model's own. "Read again"
-replaces a correction, after asking; a better model's reading never does. The
+corrected, and is NULL when the reading is the model's own. No reading again,
+with any strategy, replaces a correction. The
 desktop corrects one line, the date, the total or the payment method in place,
 and anything else in Compare: a value typed into the final or taken from a
 model reading, or the final edited as JSON, saved as a correction (see
@@ -226,7 +226,7 @@ is applied; accepting one uses the same endpoint as a manual choice with
 
 | Route | Does |
 |---|---|
-| `GET /receipt-pictures/:id/matching` | the page: reading, `readBy`, checks, `completeness`, `escalation`, reading attempts, store, `storeSource`, recommendations, `transactionId`, `linkSource`, candidates, lines, effects with target labels |
+| `GET /receipt-pictures/:id/matching` | the page: reading, `readBy`, checks, `completeness`, `readWith` (the receipt strategies), `readState`, reading attempts, store, `storeSource`, recommendations, `transactionId`, `linkSource`, candidates, lines, effects with target labels |
 | `GET /receipt-pictures/progress` | for the desktop's list: who is being read (`reading`, with `elapsedMs` and `model`), who waits, in order (`waiting`), the model each waits for (`waitingFor`), and for each receipt to review its failed checks and unmatched product lines (`review`); for each confirmed receipt that leaves something open, whether it lacks a transaction (never for a cash reading) and how many products are open (`stillOpen`) |
 | `POST /receipt-pictures/:id/match`, `POST /receipt-pictures/match` | run the rules on one receipt, or on all |
 | `PUT /receipt-pictures/:id/store {storeId, source?}` / `POST … {name?, details?, source?}` | choose a store, or create one from the reading; `details` (camelCase columns, as `PUT /stores/:id/details`) replace the read identifiers, null or "" leaves one empty; the printed name is learned either way |
@@ -235,9 +235,8 @@ is applied; accepting one uses the same endpoint as a manual choice with
 | `POST /receipt-pictures/:id/effects/:effect/undo` | undo one effect; `409` when its target changed since |
 | `POST /receipt-pictures/:id/assist` | AI proposals |
 | `PUT /receipt-pictures/:id/reading` | correct what was read; also how Compare saves the final |
-| `POST /receipt-pictures/:id/read {model?}` | read again with a better model ([reading.md](reading.md#reading-again-with-a-better-model)) |
-| `POST /receipt-pictures/:id/read-each {models?}` | read with each local model, every answer kept ([reading.md](reading.md#reading-with-every-local-model)) |
-| `POST /receipt-pictures/read-each {ids, models?}` | the same for many receipts, model by model; `accepted` and `refused` |
+| `POST /receipt-pictures/:id/parse` | read again with the strategy that reads new receipts |
+| `POST /receipt-pictures/read {ids, strategy?}` | read one or many receipts with a strategy, step by step; `accepted` and `refused` ([reading.md](reading.md#strategies)) |
 | `POST /receipt-pictures/:id/confirm`, `/reopen` | lock a checked receipt and file its picture, or unlock it |
 | `POST /receipt-pictures/:id/delete {undo}` | delete the receipt and its picture, and undo the chosen effects |
 | `GET /receipt-pictures/:id/readings` | every attempt at reading it, with the model's raw text |
@@ -251,7 +250,9 @@ is applied; accepting one uses the same endpoint as a manual choice with
   shared `ui/queuePage.ts`): one table with the stages All, Needs you (failed and
   to review), Not read (failed), Being read, Still open (confirmed, but without
   a transaction or with products to identify: "Confirmed, 2 open") and Confirmed. A reading
-  that says cash never counts as missing a transaction. Each row shows its steps (uploaded, read,
+  that says cash never counts as missing a transaction. Each row shows **JSONs**,
+  its usable model readings (`maia_read::receipts` `readings`: `receipt_readings`
+  rows `ok` with JSON, no transcripts or merges; sortable, hidden when narrow), its steps (uploaded, read,
   matched, confirmed), its **Status** (what is happening or missing), and a
   button for the next step. The **Issue** filter (tick boxes with counts, any
   of them) narrows to receipts with a failed check (total, line prices, VAT,
@@ -263,34 +264,23 @@ is applied; accepting one uses the same endpoint as a manual choice with
   ticks a run, the header box the page, "Tick all N shown" everything the stage,
   status, issue and search show; ticks hold across pages, but a row filtered out, gone
   or being read is unticked (`ui/selection.ts`), and Escape clears them. A bar
-  under the table says how many and offers "Read again": one question (naming
-  how many have corrections), then one `POST /receipt-pictures/:id/parse` per
-  receipt, with a toast of how many were sent. When a better model is set up
-  (the `receipt_ocr_better` pipeline non-empty, escalation not `off`, read from
-  `read_settings` by `betterModelLabel`), the bar also offers "Read with <id>" /
-  "Read with a better model": one question, then one `POST /:id/read` per ticked
-  receipt already read (unread ones are left out; `readAllBetter`). A status
+  under the table says how many and offers **Read ▾**: a menu of the receipt
+  strategies (`pickStrategy`), then one question naming the strategy and its
+  logic, then one `POST /receipt-pictures/read {ids, strategy}` for all of them
+  (`readWithStrategy`), with a toast of how many were sent and why any were
+  refused. A status
   filter (the last step done, or "Not uploaded") and a click on the steps header
-  (ascending, descending, off) narrow and order the rows. The ticked bar also
-  offers **Read with local models** (`readAllLocal`: one question naming the
-  models and any resting, then one `POST /receipt-pictures/read-each` for all
-  of them, read model by model); the better
-  models' button says beforehand which of them can answer, and is off when none
-  can. The rows
+  (ascending, descending, off) narrow and order the rows. The rows
   come from the database and the rest from `GET /receipt-pictures/progress`;
   without the server no row is called ready to confirm. It refreshes every 3
   seconds while a receipt is being read, otherwise every 15.
 - **Receipt page** (`views/receipts/detail.ts`, `compareView.ts`, `pickers.ts`;
   pure helpers in `lib/receiptFacts.ts`, `lib/receiptCompare.ts`,
   `lib/receiptCandidates.ts`, `lib/modelChoice.ts`): on top only Previous/Next,
-  **Read with local models** (`POST …/read-each`), **Read with better models**
-  (`POST …/read`), **Read with…** (one chosen model, `readWithModel`), **Compare readings · N**, Match again, and Confirm and next
-  (Reopen when confirmed, Read when never read). Before a click the page knows,
-  from `GET /models/health`, which of each task's models can answer: a better
-  model resting (quota used up, rate limited, key refused) is named beside the
-  button with when it is back, and the button is off when none can answer
-  (`readButtonState`; health asked at most every 20 s, `readingHealth` in
-  `data.ts`). On the left the
+  **Read ▾** (the strategy menu; it names the models of each that rest now and
+  greys out one that cannot run), **Compare readings · N**, Match again, and
+  Confirm and next (Reopen when confirmed; Read ▾ is the main button when never
+  read). While it is read, the page says by which strategy. On the left the
   picture and the **final JSON** (the current reading, with the user's fixes),
   each on its own, with Edit and Compare with models. The picture zooms where it
   stands (`ui/zoomPan.ts`): the wheel at the pointer, a drag moves it,
@@ -356,12 +346,10 @@ What each desktop button does and when to use it. The hover hints say the same.
 |---|---|---|
 | Import pictures | uploads the chosen pictures; each is read and matched | new receipts on this computer |
 | Import a folder | sends every picture in a folder and its subfolders, skipping ones already sent | an old phone backup |
-| Read / Read again (row) | reads the picture (`POST /:id/parse`) | not read yet, or reading failed (timeout, busy model) |
+| Read / Read again (row) | reads the picture with the strategy that reads new receipts (`POST /:id/parse`) | not read yet, or reading failed (timeout, busy model) |
 | Check (row) | opens the receipt | the rules left something open |
 | Confirm (row) | confirms as is | everything is matched |
-| Read with local models (bulk) | every local model reads each ticked receipt, every answer kept | to compare the cheap models before paying for better ones |
-| Read again (bulk) | reads every ticked receipt again, after one question | after changing models, or a misread batch |
-| Read with a better model (bulk) | reads every ticked receipt already read with the `receipt_ocr_better` pipeline; replaces only a reading that misses more and was not corrected | a batch with missing lines, totals or shops |
+| Read ▾ (bulk) | reads every ticked receipt with the strategy chosen, after one question; every answer kept, the current replaced only by a better one, never over a correction | to compare models on a batch, a misread batch, or one with missing lines, totals or shops |
 | Tick all N shown / Clear | ticks every row the stage, status, issue and search show / unticks (Escape) | |
 
 **Receipt page, top** (`views/receipts/detail.ts`, `head`)
@@ -369,9 +357,7 @@ What each desktop button does and when to use it. The hover hints say the same.
 | Button | Does | Use it |
 |---|---|---|
 | Previous / Next | the receipt before or after, among those that need you | |
-| Read with local models | `POST /:id/read-each`: each of the `receipt_ocr` pipeline in turn, every answer kept; the most complete becomes the final unless corrected | first try, and to judge the local models |
-| Read with better models | `POST /:id/read`: the first of the `receipt_ocr_better` pipeline that answers; kept only when it misses less; off, with why, when none can answer now | the local readings miss too much |
-| Read with… | a picker of every model of the `receipt_ocr` pipeline then the `receipt_ocr_better` pipeline (`readingModels`), each with its health, how often it read this receipt and which read the final; sends `POST /read-each {ids: [id], models: [chosen]}`, so the answer is kept and becomes the final under the usual rule; a resting model can still be chosen | to try one model, local or better, on its own |
+| Read ▾ | a menu of the receipt strategies, each with its logic and resting models; `POST /read {ids: [id], strategy}`; every answer kept, the final replaced only by a better one, never over a correction | to try other models, or when the reading misses too much |
 | Compare readings · N | the final beside each model's reading | after reading with several models |
 | Match again | runs the rules for shop, transaction and lines; choices stay | after a statement import, new ingredients or shops |
 | Confirm / Confirm and next | locks it, files the picture, then the next one that needs you | shop, lines and payment look right |

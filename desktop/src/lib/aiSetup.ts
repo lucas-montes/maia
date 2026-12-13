@@ -1,12 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Envelope } from "./api";
+import type { MenuItem } from "../ui/menu";
 
 /* Settings › Models & pipelines: the server's `/ai/*` routes (models,
-   pipelines, field trust, the error log), and what the page works out from
-   them. The server writes all of it and applies a change at once;
-   context/receipts/reading.md. */
+   reading strategies, the matching pipeline, field trust, the error log), and
+   what the page works out from them. The server writes all of it and applies
+   a change at once; context/receipts/reading.md. */
 
-export type TaskName = "receiptOcr" | "receiptOcrBetter" | "receiptMatching" | "statementExtraction" | "statementExtractionBetter";
+/** What a model is used for, as the server names it: reading receipts and
+ *  statements (by strategies), matching receipts (a pipeline). */
+export type TaskName = "receiptOcr" | "receiptMatching" | "statementExtraction";
 
 export interface Task {
   id: TaskName;
@@ -17,10 +20,8 @@ export interface Task {
 
 export const TASKS: Task[] = [
   { id: "receiptOcr", label: "Read receipts", vision: true },
-  { id: "receiptOcrBetter", label: "Read receipts again", vision: true },
   { id: "receiptMatching", label: "Match receipts", vision: false },
   { id: "statementExtraction", label: "Read statements", vision: false },
-  { id: "statementExtractionBetter", label: "Read statements again", vision: false },
 ];
 
 /** A pipeline key (`receipt_ocr`) or API name in words. */
@@ -50,7 +51,7 @@ export interface AiModel {
   /** `nix`: seeded from Nix; `user`: added here. */
   origin: string;
   keySet: boolean;
-  /** API names of the pipelines it is in. */
+  /** API names of the tasks it is used for, in a strategy or a pipeline. */
   tasks: TaskName[];
   figures: Figures;
 }
@@ -79,14 +80,88 @@ export interface ModelInput {
   enabled?: boolean;
 }
 
-/** Whether a receipt that misses too much is read again with the pipeline Read receipts again. */
-export type Escalate = "auto" | "button" | "off";
-
-/** What happens after a receipt is read (`GET/PUT /ai/reading`). */
+/** When a receipt reading is incomplete (`GET/PUT /ai/reading`): an
+ *  until-complete strategy reads on past it. */
 export interface ReceiptReading {
-  escalate: Escalate;
   /** Missing optional fields and failed checks that make a reading incomplete, 1 to 50. */
   minMissing: number;
+}
+
+/** What a strategy reads. */
+export type ReadKind = "receipt" | "statement";
+
+/** How a strategy runs its steps. */
+export type Logic = "first" | "every" | "untilComplete";
+
+/** Each logic: its name, and what it does. */
+export const LOGICS: [Logic, string, string][] = [
+  ["first", "First usable answer", "The steps in order; the first usable reading ends it. A resting model is tried last."],
+  ["untilComplete", "Until complete", "The steps in order, until a reading misses less than Too much is. Every answer is kept."],
+  ["every", "Every step", "Each step reads, and every answer is kept to compare; the current reading takes each field from the model you trust."],
+];
+
+export const logicLabel = (l: Logic): string => LOGICS.find(([k]) => k === l)?.[1] ?? l;
+
+/** Named steps and how to run them, chosen when reading (`/ai/strategies`). */
+export interface Strategy {
+  id: string;
+  kind: ReadKind;
+  name: string;
+  logic: Logic;
+  steps: Route[];
+  /** Whether a step can be called: its models are on and have their keys. */
+  available: boolean;
+}
+
+export interface Strategies {
+  strategies: Strategy[];
+  /** The strategy that reads each new document of a kind. */
+  automatic: Record<ReadKind, string | null>;
+}
+
+/** What `POST`/`PUT /ai/strategies` take; the kind only when adding. */
+export interface StrategyInput {
+  kind?: ReadKind;
+  name: string;
+  logic: Logic;
+  steps: Route[];
+}
+
+/** A strategy as the receipt and statement pages offer it. */
+export interface StrategyChoice {
+  id: string;
+  name: string;
+  logic: Logic;
+  available: boolean;
+  /** It reads new documents of its kind. */
+  automatic: boolean;
+  /** Which of its models rest now, in words: "gemini: quota used up, back in 20 min". */
+  resting?: string;
+}
+
+/** The strategies of a kind, as the reading pages offer them. */
+export function strategyChoices(s: Strategies, kind: ReadKind): StrategyChoice[] {
+  return s.strategies
+    .filter((x) => x.kind === kind)
+    .map((x) => ({ id: x.id, name: x.name, logic: x.logic, available: x.available, automatic: s.automatic[kind] === x.id }));
+}
+
+/** Read ▾'s lines: each strategy, its logic, the usual one marked (`usual`
+ *  says what it does: "reads new receipts"); one that cannot run says why. */
+export function strategyMenu(choices: StrategyChoice[], usual: string): MenuItem[] {
+  return choices.map((c) => ({
+    id: c.id,
+    label: c.name,
+    detail: c.available ? [logicLabel(c.logic), c.automatic ? usual : "", c.resting ? `resting: ${c.resting}` : ""].filter(Boolean).join(" · ") : "Cannot run: its models are off or have no key",
+    disabled: !c.available,
+    current: c.automatic,
+  }));
+}
+
+/** How local models are treated (`GET/PUT /ai/local`). */
+export interface LocalModels {
+  /** Seconds an idle local model stays loaded, 0 to 3600; 0 never unloads it. */
+  unloadAfterSecs: number;
 }
 
 export interface ErrorRow {
@@ -153,6 +228,13 @@ export const aiApi = {
   },
   reading: () => send<ReceiptReading>("GET", "/ai/reading"),
   setReading: (r: ReceiptReading) => send<null>("PUT", "/ai/reading", r),
+  strategies: () => send<Strategies>("GET", "/ai/strategies"),
+  addStrategy: (input: StrategyInput) => send<{ id: string }>("POST", "/ai/strategies", input),
+  updateStrategy: (id: string, input: StrategyInput) => send<null>("PUT", `/ai/strategies/${enc(id)}`, input),
+  deleteStrategy: (id: string) => send<null>("DELETE", `/ai/strategies/${enc(id)}`),
+  setAutomatic: (automatic: Record<ReadKind, string | null>) => send<null>("PUT", "/ai/automatic", automatic),
+  local: () => send<LocalModels>("GET", "/ai/local"),
+  setLocal: (l: LocalModels) => send<null>("PUT", "/ai/local", l),
   setRetention: (days: number) => send<{ errors: number; receiptAttempts: number; statementAttempts: number }>("PUT", "/ai/errors/retention", { days }),
 };
 

@@ -142,27 +142,26 @@ pub(super) fn describe(
     })
 }
 
-/// How a receipt can be read again by a better model: the setting, and the
-/// models of `tasks.receipt_ocr_better` with whether each is available now.
-pub(super) fn escalation(state: &AppState) -> Value {
-    let models: Vec<Value> = state
-        .chain(maia_read::config::Task::ReceiptOcrBetter)
-        .as_deref()
-        .map(|chain| chain.models())
-        .unwrap_or_default()
+/// The strategies a receipt can be read with, for the page's Read menu:
+/// each with whether one of its steps can run and whether it reads new
+/// receipts; and how much a reading may miss.
+pub(super) fn reading_strategies(state: &AppState) -> Value {
+    let ai = state.ai();
+    let automatic = ai.setup.automatic.receipt.clone();
+    let strategies: Vec<Value> = ai
+        .setup
+        .strategies
         .iter()
-        .map(|m| {
-            let status = m.status();
-            json!({ "id": m.id(), "model": m.name(), "available": status.available, "state": status.health.state })
+        .filter(|s| s.kind == maia_read::ai_setup::ReadKind::Receipt)
+        .map(|s| {
+            json!({
+                "id": s.id, "name": s.name, "logic": s.logic,
+                "available": ai.can_run(s), "automatic": automatic.as_deref() == Some(s.id.as_str()),
+            })
         })
         .collect();
-    json!({
-        "mode": state.ai().setup.reading.escalate.as_str(),
-        "minMissing": state.ai().setup.reading.min_missing,
-        "models": models,
-    })
+    json!({ "minMissing": ai.setup.reading.min_missing, "strategies": strategies })
 }
-
 /// `GET /receipt-pictures/:id/matching`
 pub async fn get_matching(
     State(state): State<AppState>,
@@ -220,14 +219,13 @@ pub async fn get_matching(
         "corrected": corrected,
         // Run on the current reading, so one older than the checks has them too.
         "checks": reading.as_ref().map(|r| receipt_checks::run(r, chrono::Utc::now().date_naive())).unwrap_or_default(),
-        // What the current reading misses, and whether a better model can
-        // read it again (`POST /receipt-pictures/:id/read`).
+        // What the current reading misses.
         "completeness": reading.as_ref().map(|r| {
             let c = crate::receipt_completeness::of(r, chrono::Utc::now().date_naive());
             let incomplete = c.incomplete(state.ai().setup.reading.min_missing);
             json!({ "report": c, "incomplete": incomplete })
         }),
-        "escalation": escalation(&state),
+        "readWith": reading_strategies(&state),
         // Where reading it stands (`reads::machine::State`), and why the last read failed.
         "readState": super::receipt_ocr::record(&state, &conn, &id).map_err(internal)?,
         // Every model call made to read it, without the texts.

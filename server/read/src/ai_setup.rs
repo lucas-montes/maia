@@ -70,8 +70,14 @@ pub struct Setup {
     pub models: Vec<ModelRow>,
     /// Each task's routes, in order. A task without routes has no entry.
     pub routes: BTreeMap<&'static str, Vec<Route>>,
-    /// Whether and when a receipt is read again with better models.
+    /// How much a receipt reading may miss.
     pub reading: ReceiptReading,
+    /// When an idle local model is unloaded.
+    pub local: LocalModels,
+    /// The strategies documents are read with.
+    pub strategies: Vec<Strategy>,
+    /// Which strategy reads each new document.
+    pub automatic: Automatic,
 }
 
 impl Setup {
@@ -102,17 +108,49 @@ impl Setup {
             .collect()
     }
 
-    /// The tasks [id] has a route in, as their keys.
-    pub fn tasks_of(&self, id: &str) -> Vec<&'static str> {
-        self.routes
+    pub fn strategy(&self, id: &str) -> Option<&Strategy> {
+        self.strategies.iter().find(|s| s.id == id)
+    }
+
+    /// The strategy that reads each new document of [kind].
+    pub fn automatic(&self, kind: ReadKind) -> Option<&Strategy> {
+        self.automatic.of(kind).and_then(|id| self.strategy(id))
+    }
+
+    /// The names of the strategies with a step that uses model [id].
+    pub fn strategies_of(&self, id: &str) -> Vec<String> {
+        self.strategies
             .iter()
-            .filter(|(_, routes)| {
-                routes
+            .filter(|s| {
+                s.steps
                     .iter()
                     .any(|r| r.model_id == id || r.ocr_model_id.as_deref() == Some(id))
             })
-            .map(|(task, _)| *task)
+            .map(|s| s.name.clone())
             .collect()
+    }
+
+    /// The tasks [id] does, as their keys: a route of a pipeline, or a step of
+    /// a strategy (receipts are `receipt_ocr`, statements
+    /// `statement_extraction`).
+    pub fn tasks_of(&self, id: &str) -> Vec<&'static str> {
+        let uses = |r: &Route| r.model_id == id || r.ocr_model_id.as_deref() == Some(id);
+        let mut tasks: Vec<&'static str> = self
+            .routes
+            .iter()
+            .filter(|(_, routes)| routes.iter().any(uses))
+            .map(|(task, _)| *task)
+            .collect();
+        for s in self.strategies.iter().filter(|s| s.steps.iter().any(uses)) {
+            let task = match s.kind {
+                ReadKind::Receipt => Task::ReceiptOcr.key(),
+                ReadKind::Statement => Task::StatementExtraction.key(),
+            };
+            if !tasks.contains(&task) {
+                tasks.push(task);
+            }
+        }
+        tasks
     }
 }
 
@@ -160,11 +198,160 @@ pub fn load(conn: &Connection) -> rusqlite::Result<Setup> {
         }
     }
     let reading = receipt_reading(conn)?;
+    let local = local_models(conn)?;
+    let strategies = strategies(conn)?;
+    let automatic = Automatic {
+        receipt: setting(conn, RECEIPT_STRATEGY_KEY)?
+            .filter(|id| strategies.iter().any(|s| &s.id == id)),
+        statement: setting(conn, STATEMENT_STRATEGY_KEY)?
+            .filter(|id| strategies.iter().any(|s| &s.id == id)),
+    };
     Ok(Setup {
         models,
         routes,
         reading,
+        local,
+        strategies,
+        automatic,
     })
+}
+
+/// What a strategy reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReadKind {
+    /// A receipt's picture: every model must read pictures.
+    Receipt,
+    /// A statement PDF's text.
+    Statement,
+}
+
+impl ReadKind {
+    pub const ALL: [ReadKind; 2] = [ReadKind::Receipt, ReadKind::Statement];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReadKind::Receipt => "receipt",
+            ReadKind::Statement => "statement",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.as_str() == value)
+    }
+
+    /// Whether its models read pictures.
+    pub fn vision(self) -> bool {
+        self == ReadKind::Receipt
+    }
+}
+
+/// How a strategy runs its steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Logic {
+    /// In order; the first usable answer wins.
+    First,
+    /// Every step reads; every answer is kept, the best becomes current.
+    Every,
+    /// In order, until the current reading passes its checks (a receipt that
+    /// does not miss too much, a statement that adds up).
+    UntilComplete,
+}
+
+impl Logic {
+    pub const ALL: [Logic; 3] = [Logic::First, Logic::Every, Logic::UntilComplete];
+
+    /// Its spelling in the database.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Logic::First => "first",
+            Logic::Every => "every",
+            Logic::UntilComplete => "until_complete",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|l| l.as_str() == value)
+    }
+}
+
+/// A named, ordered list of steps (routes) with the logic that runs them,
+/// chosen when a document is read (Settings › Models & pipelines ›
+/// Strategies).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Strategy {
+    pub id: String,
+    pub kind: ReadKind,
+    pub name: String,
+    pub logic: Logic,
+    pub steps: Vec<Route>,
+}
+
+/// The strategy that reads each new document of a kind, by id.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Automatic {
+    pub receipt: Option<String>,
+    pub statement: Option<String>,
+}
+
+impl Automatic {
+    pub fn of(&self, kind: ReadKind) -> Option<&str> {
+        match kind {
+            ReadKind::Receipt => self.receipt.as_deref(),
+            ReadKind::Statement => self.statement.as_deref(),
+        }
+    }
+}
+
+/// `ai_settings` keys of [Automatic].
+pub const RECEIPT_STRATEGY_KEY: &str = "receipt_strategy";
+pub const STATEMENT_STRATEGY_KEY: &str = "statement_strategy";
+
+/// Every strategy, by kind and position, with its steps.
+pub fn strategies(conn: &Connection) -> rusqlite::Result<Vec<Strategy>> {
+    let mut stmt = conn
+        .prepare("SELECT id, kind, name, logic FROM ai_strategies ORDER BY kind, position, name")?;
+    let heads = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut steps = conn.prepare(
+        "SELECT model_id, ocr_model_id, with_picture FROM ai_strategy_steps
+          WHERE strategy_id = ?1 ORDER BY position",
+    )?;
+    let mut out = Vec::new();
+    for (id, kind, name, logic) in heads {
+        let (Some(kind), Some(logic)) = (ReadKind::parse(&kind), Logic::parse(&logic)) else {
+            tracing::warn!(%id, %kind, %logic, "a strategy of an unknown kind or logic; skipped");
+            continue;
+        };
+        let routes = steps
+            .query_map([&id], |r| {
+                Ok(Route {
+                    model_id: r.get(0)?,
+                    ocr_model_id: r.get(1)?,
+                    with_picture: r.get(2)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        out.push(Strategy {
+            id,
+            kind,
+            name,
+            logic,
+            steps: routes,
+        });
+    }
+    Ok(out)
 }
 
 /// A value of `ai_settings`.
@@ -175,49 +362,16 @@ pub fn setting(conn: &Connection, key: &str) -> rusqlite::Result<Option<String>>
     .optional()
 }
 
-/// Whether a receipt reading that misses too much is read again with the
-/// `receipt_ocr_better` pipeline.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Escalate {
-    /// At once, by the reading job.
-    Auto,
-    /// Only when the user asks, from the receipt page.
-    Button,
-    Off,
-}
-
-impl Escalate {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Escalate::Auto => "auto",
-            Escalate::Button => "button",
-            Escalate::Off => "off",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "auto" => Some(Escalate::Auto),
-            "button" => Some(Escalate::Button),
-            "off" => Some(Escalate::Off),
-            _ => None,
-        }
-    }
-}
-
-/// `ai_settings` keys of [ReceiptReading].
-pub const ESCALATE_KEY: &str = "receipt_escalate";
+/// `ai_settings` key of [ReceiptReading::min_missing].
 pub const MIN_MISSING_KEY: &str = "receipt_min_missing";
 /// The most [ReceiptReading::min_missing] can be.
 pub const MAX_MIN_MISSING: u32 = 50;
 
-/// What happens after a receipt is read: whether it is read again, and how
-/// much a reading may miss first. Set in Settings › Models & pipelines.
+/// How much a receipt reading may miss before it needs the user, and before
+/// an until-complete strategy reads on. Set in Settings › Models & pipelines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReceiptReading {
-    pub escalate: Escalate,
     /// Missing optional fields and failed checks that make a reading
     /// incomplete (1 to [MAX_MIN_MISSING]). A missing key field always does.
     pub min_missing: u32,
@@ -225,10 +379,7 @@ pub struct ReceiptReading {
 
 impl Default for ReceiptReading {
     fn default() -> Self {
-        Self {
-            escalate: Escalate::Auto,
-            min_missing: 3,
-        }
+        Self { min_missing: 3 }
     }
 }
 
@@ -236,13 +387,45 @@ impl Default for ReceiptReading {
 pub fn receipt_reading(conn: &Connection) -> rusqlite::Result<ReceiptReading> {
     let d = ReceiptReading::default();
     Ok(ReceiptReading {
-        escalate: setting(conn, ESCALATE_KEY)?
-            .and_then(|v| Escalate::parse(&v))
-            .unwrap_or(d.escalate),
         min_missing: setting(conn, MIN_MISSING_KEY)?
             .and_then(|v| v.parse().ok())
             .filter(|n| (1..=MAX_MIN_MISSING).contains(n))
             .unwrap_or(d.min_missing),
+    })
+}
+
+/// `ai_settings` key of [LocalModels::unload_after_secs].
+pub const UNLOAD_AFTER_KEY: &str = "local_unload_after_secs";
+/// The longest [LocalModels::unload_after_secs] can be: an hour.
+pub const MAX_UNLOAD_AFTER_SECS: u32 = 3600;
+
+/// How the server treats models on a local server (Ollama). Set in Settings ›
+/// Models & pipelines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LocalModels {
+    /// Seconds a local model sits idle, no call waiting or running, before it
+    /// is unloaded from the server's memory (0 to [MAX_UNLOAD_AFTER_SECS]);
+    /// 0 never unloads it.
+    pub unload_after_secs: u32,
+}
+
+impl Default for LocalModels {
+    fn default() -> Self {
+        Self {
+            unload_after_secs: 5,
+        }
+    }
+}
+
+/// The local model settings, the defaults for any not set.
+pub fn local_models(conn: &Connection) -> rusqlite::Result<LocalModels> {
+    let d = LocalModels::default();
+    Ok(LocalModels {
+        unload_after_secs: setting(conn, UNLOAD_AFTER_KEY)?
+            .and_then(|v| v.parse().ok())
+            .filter(|n| *n <= MAX_UNLOAD_AFTER_SECS)
+            .unwrap_or(d.unload_after_secs),
     })
 }
 

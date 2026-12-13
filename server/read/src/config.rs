@@ -137,29 +137,23 @@ pub struct OAuthClient {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Task {
     ReceiptOcr,
-    ReceiptOcrBetter,
     ReceiptMatching,
     StatementExtraction,
-    StatementExtractionBetter,
 }
 
 impl Task {
-    pub const ALL: [Task; 5] = [
+    pub const ALL: [Task; 3] = [
         Task::ReceiptOcr,
-        Task::ReceiptOcrBetter,
         Task::ReceiptMatching,
         Task::StatementExtraction,
-        Task::StatementExtractionBetter,
     ];
 
     /// Its name in the database and the API.
     pub fn key(self) -> &'static str {
         match self {
             Task::ReceiptOcr => "receipt_ocr",
-            Task::ReceiptOcrBetter => "receipt_ocr_better",
             Task::ReceiptMatching => "receipt_matching",
             Task::StatementExtraction => "statement_extraction",
-            Task::StatementExtractionBetter => "statement_extraction_better",
         }
     }
 
@@ -173,16 +167,14 @@ impl Task {
     pub fn api_name(self) -> &'static str {
         match self {
             Task::ReceiptOcr => "receiptOcr",
-            Task::ReceiptOcrBetter => "receiptOcrBetter",
             Task::ReceiptMatching => "receiptMatching",
             Task::StatementExtraction => "statementExtraction",
-            Task::StatementExtractionBetter => "statementExtractionBetter",
         }
     }
 
     /// Whether its models must read pictures.
     pub fn vision(self) -> bool {
-        matches!(self, Task::ReceiptOcr | Task::ReceiptOcrBetter)
+        matches!(self, Task::ReceiptOcr)
     }
 }
 

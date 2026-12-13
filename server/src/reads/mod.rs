@@ -31,8 +31,11 @@ pub struct Record {
     /// Fingerprint of what the model was given for the current reading.
     #[serde(skip)]
     pub reader: Option<String>,
-    /// The model a re-read asked for.
-    pub requested_model: Option<String>,
+    /// The strategy reading it (`ai_strategies` id), kept after the read.
+    pub strategy_id: Option<String>,
+    /// The positions of the strategy's steps done in this read, so a
+    /// restart carries on.
+    pub steps_done: Vec<usize>,
     pub last_error: Option<String>,
     pub updated_at: i64,
 }
@@ -62,7 +65,7 @@ impl From<rusqlite::Error> for MoveError {
 
 pub fn load(conn: &Connection, kind: Kind, key: &str) -> rusqlite::Result<Option<Record>> {
     conn.query_row(
-        "SELECT state, current_reading_id, current_json, reader, requested_model, last_error, updated_at
+        "SELECT state, current_reading_id, current_json, reader, strategy_id, steps_done, last_error, updated_at
            FROM document_reads WHERE kind = ?1 AND key = ?2",
         params![kind.as_str(), key],
         |r| {
@@ -71,9 +74,13 @@ pub fn load(conn: &Connection, kind: Kind, key: &str) -> rusqlite::Result<Option
                 current_reading_id: r.get(1)?,
                 current_json: r.get(2)?,
                 reader: r.get(3)?,
-                requested_model: r.get(4)?,
-                last_error: r.get(5)?,
-                updated_at: r.get(6)?,
+                strategy_id: r.get(4)?,
+                steps_done: r
+                    .get::<_, Option<String>>(5)?
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or_default(),
+                last_error: r.get(6)?,
+                updated_at: r.get(7)?,
             })
         },
     )
@@ -83,12 +90,13 @@ pub fn load(conn: &Connection, kind: Kind, key: &str) -> rusqlite::Result<Option
 fn save(conn: &Connection, kind: Kind, key: &str, record: &Record) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO document_reads
-            (kind, key, state, current_reading_id, current_json, reader, requested_model, last_error, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            (kind, key, state, current_reading_id, current_json, reader, strategy_id, steps_done, last_error, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT(kind, key) DO UPDATE SET
             state = excluded.state, current_reading_id = excluded.current_reading_id,
             current_json = excluded.current_json, reader = excluded.reader,
-            requested_model = excluded.requested_model, last_error = excluded.last_error,
+            strategy_id = excluded.strategy_id, steps_done = excluded.steps_done,
+            last_error = excluded.last_error,
             updated_at = excluded.updated_at",
         params![
             kind.as_str(),
@@ -97,7 +105,8 @@ fn save(conn: &Connection, kind: Kind, key: &str, record: &Record) -> rusqlite::
             record.current_reading_id,
             record.current_json,
             record.reader,
-            record.requested_model,
+            record.strategy_id,
+            serde_json::to_string(&record.steps_done).unwrap_or_else(|_| "[]".into()),
             record.last_error,
             record.updated_at
         ],
@@ -121,11 +130,10 @@ pub fn apply(
     event: Event,
     now: i64,
 ) -> Result<(Record, Vec<Effect>), MoveError> {
-    let reread = match &event {
-        Event::Reread { model } => Some(model.clone()),
+    let strategy = match &event {
+        Event::Read { strategy } => Some(strategy.clone()),
         _ => None,
     };
-    let failed = matches!(event, Event::AllFailed { .. });
     let (state, effects) =
         machine::transition(from.as_ref().map(|r| r.state), event).map_err(MoveError::Refused)?;
     let mut record = from.unwrap_or(Record {
@@ -133,24 +141,49 @@ pub fn apply(
         current_reading_id: None,
         current_json: None,
         reader: None,
-        requested_model: None,
+        strategy_id: None,
+        steps_done: Vec::new(),
         last_error: None,
         updated_at: now,
     });
     record.state = state;
     record.updated_at = now;
-    if let Some(model) = reread {
-        record.requested_model = model;
+    // A new read starts with no steps done and no error; a choice clears the
+    // error too. Finishing keeps the one the driver put on [from].
+    if let Some(strategy) = strategy {
+        record.strategy_id = Some(strategy);
+        record.steps_done.clear();
+        record.last_error = None;
     }
-    if !failed && state != State::Failed {
-        // An error belongs to the read that failed; any other move clears it.
-        if !matches!(state, State::Settled | State::NeedsReview) || effects.contains(&Effect::Apply)
-        {
-            record.last_error = None;
-        }
+    if effects.contains(&Effect::Apply) {
+        record.last_error = None;
     }
     save(conn, kind, key, &record)?;
     Ok((record, effects))
+}
+
+/// Notes that the step at [position] of the strategy read the document.
+pub fn step_done(
+    conn: &Connection,
+    kind: Kind,
+    key: &str,
+    position: usize,
+) -> rusqlite::Result<()> {
+    let Some(mut record) = load(conn, kind, key)? else {
+        return Ok(());
+    };
+    if !record.steps_done.contains(&position) {
+        record.steps_done.push(position);
+        conn.execute(
+            "UPDATE document_reads SET steps_done = ?3 WHERE kind = ?1 AND key = ?2",
+            params![
+                kind.as_str(),
+                key,
+                serde_json::to_string(&record.steps_done).unwrap_or_default()
+            ],
+        )?;
+    }
+    Ok(())
 }
 
 /// Notes why the last read failed, on a row that already exists.
@@ -190,7 +223,7 @@ pub fn set_current(
 /// The documents of [kind] a model was at work on, with their rows.
 pub fn busy(conn: &Connection, kind: Kind) -> rusqlite::Result<Vec<(String, Record)>> {
     let mut stmt = conn.prepare(
-        "SELECT key FROM document_reads WHERE kind = ?1 AND state IN ('queued', 'reading', 'escalating', 'rereading')",
+        "SELECT key FROM document_reads WHERE kind = ?1 AND state IN ('queued', 'reading')",
     )?;
     let keys: Vec<String> = stmt
         .query_map([kind.as_str()], |r| r.get(0))?
@@ -202,15 +235,6 @@ pub fn busy(conn: &Connection, kind: Kind) -> rusqlite::Result<Vec<(String, Reco
                 .map(|r| r.map(|r| (key, r)))
         })
         .collect()
-}
-
-/// Forgets a document's row (a statement whose import never finished).
-pub fn forget(conn: &Connection, kind: Kind, key: &str) -> rusqlite::Result<()> {
-    conn.execute(
-        "DELETE FROM document_reads WHERE kind = ?1 AND key = ?2",
-        params![kind.as_str(), key],
-    )?;
-    Ok(())
 }
 
 /// A receipt's row, or the one its columns imply when it was read before
@@ -265,7 +289,8 @@ pub fn load_receipt(
         },
         current_json: None,
         reader: None,
-        requested_model: None,
+        strategy_id: None,
+        steps_done: Vec::new(),
         last_error: error,
         updated_at: 0,
     }))
@@ -292,7 +317,8 @@ pub fn load_statement(
             .and_then(|v| v.get("reading_id")?.as_str().map(str::to_string)),
         current_json: Some(json),
         reader: Some(reader),
-        requested_model: None,
+        strategy_id: None,
+        steps_done: Vec::new(),
         last_error: None,
         updated_at: 0,
     }))
@@ -308,17 +334,25 @@ mod tests {
         conn
     }
 
+    fn read() -> Event {
+        Event::Read {
+            strategy: "s".into(),
+        }
+    }
+
     #[test]
     fn a_move_is_stored_and_a_refused_one_changes_nothing() {
         let conn = conn();
-        let (record, effects) =
-            apply(&conn, Kind::Statement, "h", None, Event::Enqueue, 1).unwrap();
-        assert_eq!(
-            (record.state, effects),
-            (State::Queued, vec![Effect::ReadFirst])
-        );
+        let (record, effects) = apply(&conn, Kind::Statement, "h", None, read(), 1).unwrap();
+        assert_eq!((record.state, effects), (State::Queued, vec![Effect::Read]));
+        assert_eq!(record.strategy_id.as_deref(), Some("s"));
+        step_done(&conn, Kind::Statement, "h", 2).unwrap();
+        step_done(&conn, Kind::Statement, "h", 2).unwrap();
         let stored = load(&conn, Kind::Statement, "h").unwrap().unwrap();
-        assert_eq!(stored.state, State::Queued);
+        assert_eq!(
+            (stored.state, &stored.steps_done),
+            (State::Queued, &vec![2])
+        );
         let refused = apply(
             &conn,
             Kind::Statement,
@@ -346,7 +380,7 @@ mod tests {
             )
             .unwrap()
         };
-        let (queued, _) = apply(&conn, Kind::Receipt, "r", None, Event::Enqueue, 2).unwrap();
+        let (queued, _) = apply(&conn, Kind::Receipt, "r", None, read(), 2).unwrap();
         assert_eq!(status().0, 4);
         let (reading, _) = apply(&conn, Kind::Receipt, "r", Some(queued), Event::Start, 3).unwrap();
         set_error(&conn, Kind::Receipt, "r", "every model failed").unwrap();
@@ -359,14 +393,19 @@ mod tests {
             Kind::Receipt,
             "r",
             Some(reading),
-            Event::AllFailed { current: None },
+            Event::Finished { current: None },
             4,
         )
         .unwrap();
         assert_eq!(failed.state, State::Failed);
         assert_eq!(status(), (3, Some("every model failed".into())));
-        let (again, _) = apply(&conn, Kind::Receipt, "r", Some(failed), Event::Enqueue, 5).unwrap();
-        assert_eq!((again.last_error, status()), (None, (4, None)));
+        step_done(&conn, Kind::Receipt, "r", 0).unwrap();
+        let failed = load(&conn, Kind::Receipt, "r").unwrap().unwrap();
+        let (again, _) = apply(&conn, Kind::Receipt, "r", Some(failed), read(), 5).unwrap();
+        assert_eq!(
+            (again.last_error, again.steps_done, status()),
+            (None, vec![], (4, None))
+        );
     }
 
     #[test]

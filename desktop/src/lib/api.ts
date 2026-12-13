@@ -1,6 +1,7 @@
 import type { NewEvent } from "./eventForm";
 import { invoke } from "@tauri-apps/api/core";
 import type { Appearance, AppearanceData } from "./appearance";
+import type { StrategyChoice } from "./aiSetup";
 
 /**
  * Typed wrappers over every Tauri command the desktop app registers.
@@ -295,6 +296,8 @@ export interface Receipt {
   confirmedAt: number | null;
   /** The user changed what the model read. */
   corrected: boolean;
+  /** The models' usable readings kept for it (JSON answers; no transcripts or merges). */
+  readings: number;
 }
 
 /** A staged statement section or provider bucket, as `GET /statements` returns it. */
@@ -1056,12 +1059,13 @@ export const api = {
   statementReadings: (id: string) =>
     invoke<Envelope<StatementReadings>>("matching_request", { method: "GET", path: `/statements/${encodeURIComponent(id)}/readings`, body: null }),
 
-  /** Reads a statement PDF again with [model], else the better list; the answer lands later. */
-  readStatementAgain: (id: string, model?: string) =>
+  /** Reads a statement PDF again with a strategy, else the one that reads new
+   *  statements; the answer lands later. */
+  readStatementAgain: (id: string, strategy?: string) =>
     invoke<Envelope<{ statementId: string; reading: boolean }>>("matching_request", {
       method: "POST",
       path: `/statements/${encodeURIComponent(id)}/read`,
-      body: model ? { model } : {},
+      body: strategy ? { strategy } : {},
     }),
 
   /** Stages a statement again from one reading, or from merged rows. */
@@ -1082,21 +1086,14 @@ export const api = {
 
   reparseReceipt: (id: string) => invoke<Envelope<Receipt>>("reparse_receipt", { id }),
 
-  /** Reads a receipt again with a better model: [model], else the better list. */
-  /** Reads many receipts with each local model, model by model, so a local
-   *  server loads each model once. */
-  readManyWithEachModel: (ids: string[], models?: string[]) =>
-    invoke<Envelope<{ accepted: string[]; refused: { id: string; error: string }[]; models: string[] }>>("matching_request", {
+  /** Reads receipts with a strategy (Settings › Models & pipelines), else the
+   *  one that reads new receipts. The server reads them step by step, so a
+   *  local model loads once; receipts being read or confirmed are refused. */
+  readReceipts: (ids: string[], strategy?: string) =>
+    invoke<Envelope<{ accepted: string[]; refused: { id: string; error: string }[]; strategy: string }>>("matching_request", {
       method: "POST",
-      path: "/receipt-pictures/read-each",
-      body: models ? { ids, models } : { ids },
-    }),
-
-  readWithBetterModel: (id: string, model?: string) =>
-    invoke<Envelope<{ id: string; status: string }>>("matching_request", {
-      method: "POST",
-      path: `/receipt-pictures/${encodeURIComponent(id)}/read`,
-      body: model ? { model } : {},
+      path: "/receipt-pictures/read",
+      body: strategy ? { ids, strategy } : { ids },
     }),
 
   /** Every reading of a receipt, with what each model read. */
@@ -1690,22 +1687,24 @@ export interface Completeness {
   count: number;
 }
 
-/** How a receipt can be read again by a better model. */
-export interface Escalation {
-  mode: "auto" | "button" | "off";
+/** The strategies a receipt can be read with, and when a reading is incomplete. */
+export interface ReadWith {
   minMissing: number;
-  models: { id: string; model: string; available: boolean; state: ModelState }[];
+  strategies: StrategyChoice[];
 }
 
 export type ModelState = "ok" | "cooling" | "disabled";
 
 /** Where reading a document stands: the server's state machine (`reads::machine::State`). */
-export type ReadState = "queued" | "reading" | "escalating" | "rereading" | "settled" | "needs_review" | "failed" | "locked";
+export type ReadState = "queued" | "reading" | "settled" | "needs_review" | "failed" | "locked";
 
 export interface ReadRecord {
   state: ReadState;
   currentReadingId: string | null;
-  requestedModel: string | null;
+  /** The strategy reading it, or that read it last. */
+  strategyId: string | null;
+  /** The positions of the strategy's steps done in this read. */
+  stepsDone: number[];
   lastError: string | null;
   updatedAt: number;
 }
@@ -1739,7 +1738,8 @@ export interface MatchingPage {
   readings?: ReadingAttempt[];
   /** What the current reading misses; null before it is read. Absent from older servers. */
   completeness?: { report: Completeness; incomplete: boolean } | null;
-  escalation?: Escalation;
+  /** The strategies it can be read with; absent from older servers. */
+  readWith?: ReadWith;
   /** Where reading it stands (`reads::machine`); null for a receipt never sent to be read. */
   readState?: ReadRecord | null;
   store: StoreDetails | null;
@@ -1787,5 +1787,6 @@ export interface StatementReadings {
   header: { periodStart: string | null; periodEnd: string | null; openingCash: number | null; closingCash: number | null } | null;
   /** A model is reading it again now. */
   reading: boolean;
-  models: { id: string; model: string; available: boolean; better: boolean }[];
+  /** The strategies it can be read with. */
+  strategies: StrategyChoice[];
 }

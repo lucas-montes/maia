@@ -540,6 +540,45 @@
   .ui-state-busy {
     color: var(--p-muted);
   }
+
+  /* A list dropping under its button (ui/menu.ts): Read ▾. */
+  .ui-menu {
+    position: fixed;
+    z-index: 60;
+    display: flex;
+    flex-direction: column;
+    min-width: 14rem;
+    max-width: 24rem;
+    padding: 0.375rem;
+    border: 1px solid var(--p-line);
+    border-radius: var(--radius-maia-card);
+    background: var(--p-surface);
+    box-shadow: var(--shadow-maia-popover);
+  }
+  .ui-menu button {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.125rem;
+    padding: 0.4375rem 0.625rem;
+    border-radius: var(--radius-maia-control);
+    font-size: 0.875rem;
+    text-align: left;
+    cursor: pointer;
+  }
+  .ui-menu button:hover:not(:disabled),
+  .ui-menu button:focus-visible {
+    background: var(--p-surface2);
+    outline: none;
+  }
+  .ui-menu button:disabled {
+    cursor: default;
+    opacity: 0.55;
+  }
+  .ui-menu small {
+    color: var(--p-muted);
+    font-size: 0.75rem;
+  }
 }
 
 /* ---- Overview: the day on the left, the rest in rows beside it ---- */

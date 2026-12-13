@@ -72,7 +72,7 @@ export function columnsOf(readings: StatementReading[], current: string | null, 
     columns.push({
       id: r.id,
       label: `${r.modelId} (${r.model})`,
-      note: [r.id === current ? "staged" : "", when(r.createdAt), r.cause === "escalate" ? "better model" : r.cause === "reread" ? "read again" : ""].filter(Boolean).join(", "),
+      note: [r.id === current ? "staged" : "", when(r.createdAt), r.cause === "escalate" ? "better model" : r.cause === "reread" ? "read again" : r.cause === "resume" ? "after a restart" : ""].filter(Boolean).join(", "),
       current: r.id === current,
       checks: r.checks ?? [],
       rows,

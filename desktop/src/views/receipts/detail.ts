@@ -7,18 +7,17 @@ import { categoryWords, productState } from "../../lib/products";
 import { merged, mergeSources, withTyped, fromJsonText, type Column, type Group } from "../../lib/receiptCompare";
 import { dateDoubt, paidWith, storeEnrichment, totals } from "../../lib/receiptFacts";
 import type { Draft } from "../../lib/receiptEdit";
-import { attemptSummary, betterModelOffer, effectSentence, failedChecks, missingSentence, openTarget, readingNote, recommendationSentence, splitEffects } from "../../lib/receiptPage";
+import { attemptSummary, effectSentence, failedChecks, missingSentence, openTarget, readingNote, recommendationSentence, splitEffects } from "../../lib/receiptPage";
 import { addressLine, readReading, type Reading } from "../../lib/receiptReading";
 import { changesMade, decidedBy } from "../../lib/receiptSteps";
 import { listState } from "../../ui/listState";
 import { button, emptyList, errorText, notice, path, problem, type ButtonSpec } from "../../ui/parts";
-import { askFields, pickOne } from "../../ui/picker";
+import { askFields } from "../../ui/picker";
 import { afterThis, jsonHtml, placeIn } from "../../ui/review";
 import { mountZoom } from "../../ui/zoomPan";
 import { chooseReading, compareChanged, compareHtml, startCompare, type CompareState } from "./compareView";
 import { KIND_WORDS, lineFields, startCorrection, sumHtml, type Corrector } from "./correct";
-import { readButtonState, readingModels } from "../../lib/modelChoice";
-import { confirmReceipt, deleteReceipt, loadReceipts, readAgain, readAllLocal, readingHealth, readWithModel, reopenReceipt, waitingIds } from "./data";
+import { confirmReceipt, deleteReceipt, loadReceipts, pickStrategy, readWithStrategy, reopenReceipt, waitingIds } from "./data";
 import { money, receiptDay, receiptName } from "./list";
 import { askNewShop, askNotFood, findPayment, loadIngredients, newIngredient, pickIngredient, pickStore, type LineChoice } from "./pickers";
 
@@ -45,8 +44,6 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
   let closed = false;
   let release: (() => void) | null = null;
   let unzoom: (() => void) | null = null;
-  /** Which local and better models can answer now; null until known. */
-  let health: Awaited<ReturnType<typeof readingHealth>> = null;
 
   const view = el(`
     <div class="rv-page">
@@ -79,7 +76,8 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
   const renderNotes = (): void => {
     const checks = receipt?.confirmedAt ? [] : failedChecks(page?.checks?.filter((c) => !SHOWN_CHECKS.has(c.name)));
     const missing = receipt?.confirmedAt || receipt?.uploadStatus === 4 ? "" : missingSentence(page);
-    const reading = readingNote(page?.readState?.state, page?.readState?.requestedModel ?? null);
+    const strategy = page?.readWith?.strategies.find((s) => s.id === page?.readState?.strategyId)?.name ?? null;
+    const reading = readingNote(page?.readState?.state, strategy);
     slot("notes").innerHTML = [
       failure ? problem(failure) : "",
       offline ? problem(`Only what was read is shown, and nothing can be changed: ${offline}`) : "",
@@ -121,44 +119,20 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
           : r.parsed
             ? [{ label: place ? "Confirm and next" : "Confirm", kind: "main", action: "confirm", disabled: reading, hint: `Use once the shop, lines and payment look right. Locks the receipt and files its picture${place ? ", then opens the next receipt that needs you" : ""}. Reopen undoes it.` }]
             : stored
-              ? [{ label: "Read", kind: "main", action: "read", disabled: reading, hint: "Send the picture to the model to read the shop, date, lines and total." }]
+              ? [{ label: "Read ▾", kind: "main", action: "read", disabled: !can, hint: "Choose a strategy (Settings › Models & pipelines) to read the shop, date, lines and total." }]
               : [];
-    // Which models can answer is known before the click, from their health.
-    const local = readButtonState(health?.local ?? null);
-    // Unknown health (the request failed) says nothing either way.
-    const better = betterModelOffer(page) ? (health ? readButtonState(health.better) : { usable: true, note: "" }) : null;
     const ok = (page?.readings ?? []).filter((x) => x.outcome === "ok").length;
-    const reads: ButtonSpec[] = stored && pane.kind !== "compare"
-      ? [
-          {
-            label: "Read with local models",
-            action: "read-local",
-            disabled: !can || (health !== null && !local.usable),
-            hint: `Each local model (${health?.local.ids.join(", ") || "the pipeline Read receipts"}) reads it in turn, and every answer is kept to compare. The most complete becomes the final, unless you fixed it by hand.${local.note ? ` Now: ${local.note}.` : ""}`,
-          },
-          ...(better && r.parsed
-            ? [
-                {
-                  label: better.usable ? "Read with better models" : "Better models: none ready",
-                  action: "read-better",
-                  disabled: !can || !better.usable,
-                  hint: `The first of ${health?.better.ids.join(", ") || "the pipeline Read receipts again"} that answers reads it. Its reading becomes the final only if it misses less and you have not fixed anything.${better.note ? ` Now: ${better.note}.` : ""}`,
-                },
-              ]
-            : []),
-          {
-            label: "Read with…",
-            action: "read-with",
-            disabled: !can,
-            hint: "Choose the one model that reads it, local or better. Its answer is kept to compare, and becomes the final only if it misses less and you have not fixed anything.",
-          },
-          ...(r.parsed ? [{ label: `Compare readings${ok ? ` · ${ok}` : ""}`, action: "compare", disabled: !can, hint: "The final beside each model's reading: take a value across, type it, or edit it as JSON." }] : []),
-        ]
-      : [];
-    const note = better?.note ? `<small class="rv-model-note" title="${escapeHtml(better.note)}">Better models: ${escapeHtml(better.note)}</small>` : "";
+    // Once read, Read ▾ sits with the tools; before, it is the main button.
+    const reads: ButtonSpec[] =
+      stored && r.parsed && pane.kind !== "compare"
+        ? [
+            { label: "Read ▾", action: "read", disabled: !can, hint: "Read it again with a strategy you choose. Every answer is kept to compare; a new reading becomes the final only if it misses less and you have not fixed anything." },
+            { label: `Compare readings${ok ? ` · ${ok}` : ""}`, action: "compare", disabled: !can, hint: "The final beside each model's reading: take a value across, type it, or edit it as JSON." },
+          ]
+        : [];
     const rematch = page?.read && can && pane.kind !== "compare" ? button({ label: "Match again", action: "rematch", hint: "Run the rules again for the shop, the payment and the lines. Use after importing a statement or adding ingredients or shops. Nothing you chose is changed." }) : "";
     return `<div class="rv-bar">${path("Receipts", formatAddress({ view: "receipts", item: null }), [receiptName(r), receiptDay(r)].filter(Boolean).join(", "))}<span class="rv-space"></span><small>${escapeHtml(place)}</small>${step("Previous", previous)}${step("Next", next)}</div>
-      <div class="rv-bar rv-tools">${note}<span class="rv-space"></span>${reads.map(button).join("")}${rematch}${main.map(button).join("")}</div>`;
+      <div class="rv-bar rv-tools"><span class="rv-space"></span>${reads.map(button).join("")}${rematch}${main.map(button).join("")}</div>`;
   };
 
   // ---- The receipt ----
@@ -541,7 +515,6 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
       }
       receipt = row.data;
       page = matching.success && matching.data ? whole(matching.data) : null;
-      health = await readingHealth();
       offline = page ? "" : (matching.error ?? "the server does not answer");
     } catch (e) {
       failure = `Could not load the receipt: ${errorText(e)}`;
@@ -750,7 +723,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     else goTo("receipts");
   };
 
-  const act: Record<string, (d: DOMStringMap) => unknown> = {
+  const act: Record<string, (d: DOMStringMap, pressed?: HTMLElement) => unknown> = {
     step: (d) => d.to && goTo("receipts", d.to),
     confirm: async () => {
       const waiting = waitingIds();
@@ -762,43 +735,10 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
       }
     },
     reopen: async () => (await during("Reopening", () => reopenReceipt(id))) && load(),
-    read: async () => receipt && (await during("Sending it to the model", () => readAgain(receipt!))) && load(),
-    "read-local": async () => receipt && (await during("Sending it to the local models", () => readAllLocal([receipt!], false))) && load(),
-    "read-better": async () => {
-      const sent = await during("Sending it to a better model", async () => {
-        const res = await api.readWithBetterModel(id);
-        if (!res.success) throw new Error(res.error ?? "the server refused");
-        return true;
-      });
-      if (sent) await load();
-    },
-    "read-with": async () => {
+    read: async (_, pressed) => {
       if (!receipt) return;
-      const h = await readingHealth(true);
-      const picks = h ? readingModels(h) : [];
-      if (!picks.length) return toast("No model reads pictures: add one to Read receipts in Settings › Models & pipelines", "err");
-      const attempts = page?.readings ?? [];
-      const picked = await pickOne(
-        "Read with which model?",
-        "Its answer is kept to compare. It becomes the final only if it misses less and you have not fixed anything.",
-        (search) =>
-          picks
-            .filter((m) => m.id.toLowerCase().includes(search.toLowerCase()))
-            .map((m) => {
-              const tries = attempts.filter((a) => a.modelId === m.id);
-              const ok = tries.filter((a) => a.outcome === "ok").length;
-              return {
-                id: m.id,
-                title: m.id,
-                detail: [m.group === "local" ? "Local" : "Better", m.note, tries.length ? `read it ${tries.length}×, ${ok} usable` : ""].filter(Boolean).join(" · "),
-                side: page?.readBy?.startsWith(`${m.id} (`) ? "the final" : undefined,
-                current: page?.readBy?.startsWith(`${m.id} (`),
-              };
-            }),
-        "No model has that name",
-      );
-      if (!picked) return;
-      if (await during(`Sending it to ${picked.id}`, () => readWithModel(receipt!, picked.id))) await load();
+      const strategy = await pickStrategy(pressed ?? view);
+      if (strategy && (await during(`Sending it to ${strategy.name}`, () => readWithStrategy([receipt!], strategy)))) await load();
     },
     compare: () => openCompare("fields"),
     "edit-json": () => openCompare("json"),
@@ -975,7 +915,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     const target = (event.target as HTMLElement).closest<HTMLElement>("[data-action]");
     const action = target?.dataset.action;
     if (!target || !action || (target as HTMLButtonElement).disabled) return;
-    if (!busy || action === "step") void act[action]?.(target.dataset);
+    if (!busy || action === "step") void act[action]?.(target.dataset, target);
   });
   // Typing changes the draft in place, so the field keeps its focus.
   for (const type of ["input", "change"]) {

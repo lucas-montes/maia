@@ -85,6 +85,10 @@ impl Ai {
             Some(p) if p.specs == specs => p.models.clone(),
             _ => crate::model_health::model_set(&specs, pool),
         };
+        models.unload_idle_after(match setup.local.unload_after_secs {
+            0 => None,
+            secs => Some(std::time::Duration::from_secs(secs.into())),
+        });
         let chains = Task::ALL
             .into_iter()
             .filter_map(|task| {
@@ -116,24 +120,68 @@ impl Ai {
         self.chains.get(task.key()).cloned()
     }
 
-    /// Whether [task] has a route it can run: a model of its chain, or a
-    /// two-step route whose models are both running (an OCR model reads
-    /// pictures).
-    pub fn can_run(&self, task: Task) -> bool {
-        self.chain(task).is_some()
-            || self.setup.routes.get(task.key()).is_some_and(|routes| {
-                routes.iter().any(|r| {
-                    r.ocr_model_id.as_ref().is_some_and(|ocr| {
-                        self.models.get(ocr).is_some_and(|m| m.vision())
-                            && self.models.get(&r.model_id).is_some()
-                    })
-                })
-            })
+    /// Whether [route] can run now: its models are enabled and built, and
+    /// those that read the picture of a [vision] document can.
+    pub fn runnable(&self, route: &ai_setup::Route, vision: bool) -> bool {
+        let reads =
+            |id: &str, picture: bool| self.models.get(id).is_some_and(|m| !picture || m.vision());
+        match &route.ocr_model_id {
+            None => reads(&route.model_id, vision),
+            Some(ocr) => reads(ocr, true) && reads(&route.model_id, route.with_picture),
+        }
     }
 
-    /// The one-model routes of [task], by model id, in order.
-    pub fn ids(&self, task: Task) -> Vec<String> {
-        self.setup.single_model_ids(task)
+    /// Whether [strategy] has a step that can run.
+    pub fn can_run(&self, strategy: &ai_setup::Strategy) -> bool {
+        strategy
+            .steps
+            .iter()
+            .any(|r| self.runnable(r, strategy.kind.vision()))
+    }
+
+    /// The strategy that reads new documents of [kind], when one is chosen
+    /// and can run.
+    pub fn automatic(&self, kind: ai_setup::ReadKind) -> Option<&ai_setup::Strategy> {
+        self.setup.automatic(kind).filter(|s| self.can_run(s))
+    }
+
+    /// The steps of [strategy] still to run, with their positions, in the
+    /// order they run: those already [done] and those that cannot run left
+    /// out. In order for `every`; otherwise the steps whose models are ready
+    /// first, then those cooling down, each in order.
+    pub fn steps(
+        &self,
+        strategy: &ai_setup::Strategy,
+        done: &[usize],
+    ) -> Vec<(usize, ai_setup::Route)> {
+        let vision = strategy.kind.vision();
+        let todo = strategy
+            .steps
+            .iter()
+            .cloned()
+            .enumerate()
+            .filter(|(i, r)| !done.contains(i) && self.runnable(r, vision));
+        if strategy.logic == ai_setup::Logic::Every {
+            return todo.collect();
+        }
+        let ready = |(_, r): &(usize, ai_setup::Route)| {
+            std::iter::once(&r.model_id)
+                .chain(&r.ocr_model_id)
+                .all(|m| self.models.get(m).is_some_and(|m| m.ready()))
+        };
+        let (mut order, later): (Vec<_>, Vec<_>) = todo.partition(ready);
+        order.extend(later);
+        order
+    }
+}
+
+/// Whether a strategy stops after a step: `first` once a step answered,
+/// `untilComplete` once the current reading passes, `every` never.
+pub fn stops(logic: ai_setup::Logic, answered: bool, passes: bool) -> bool {
+    match logic {
+        ai_setup::Logic::First => answered,
+        ai_setup::Logic::UntilComplete => passes,
+        ai_setup::Logic::Every => false,
     }
 }
 
@@ -222,7 +270,12 @@ fn checked(row: &mut ai_setup::ModelRow) -> Result<(), Refusal> {
 /// The pipelines a model is in, by task key.
 fn routes_using(conn: &Connection, id: &str) -> rusqlite::Result<Vec<String>> {
     let mut stmt = conn.prepare(
-        "SELECT DISTINCT task FROM ai_routes WHERE model_id = ?1 OR ocr_model_id = ?1 ORDER BY task",
+        "SELECT DISTINCT task FROM ai_routes WHERE model_id = ?1 OR ocr_model_id = ?1
+         UNION
+         SELECT DISTINCT 'strategy ' || s.name FROM ai_strategy_steps st
+           JOIN ai_strategies s ON s.id = st.strategy_id
+          WHERE st.model_id = ?1 OR st.ocr_model_id = ?1
+         ORDER BY 1",
     )?;
     stmt.query_map([id], |r| r.get(0))?.collect()
 }
@@ -235,8 +288,13 @@ fn needs_vision(conn: &Connection, id: &str) -> rusqlite::Result<Vec<String>> {
         "SELECT DISTINCT task FROM ai_routes
           WHERE ocr_model_id = ?1
              OR (model_id = ?1 AND ocr_model_id IS NOT NULL AND with_picture = 1)
-             OR (model_id = ?1 AND ocr_model_id IS NULL AND task IN ('receipt_ocr', 'receipt_ocr_better'))
-          ORDER BY task",
+         UNION
+         SELECT DISTINCT 'strategy ' || s.name FROM ai_strategy_steps st
+           JOIN ai_strategies s ON s.id = st.strategy_id
+          WHERE st.ocr_model_id = ?1
+             OR (st.model_id = ?1 AND st.ocr_model_id IS NOT NULL AND st.with_picture = 1)
+             OR (st.model_id = ?1 AND st.ocr_model_id IS NULL AND s.kind = 'receipt')
+         ORDER BY 1",
     )?;
     stmt.query_map([id], |r| r.get(0))?.collect()
 }
@@ -376,52 +434,21 @@ pub fn delete_model(conn: &Connection, id: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Replaces [task]'s routes. Each model must exist; a reading task's routes
-/// read pictures, so a one-model route there, and the first step of any
-/// two-step route, must be a vision model, and so must a second step that
-/// gets the picture. Text tasks have no picture, so no two-step routes.
+/// Replaces [task]'s routes: only matching has a pipeline; documents are read
+/// by strategies. Each model must exist; text tasks have no picture, so no
+/// two-step routes.
 pub fn set_routes(
     conn: &Connection,
     task: Task,
     routes: &[ai_setup::Route],
 ) -> Result<(), Refusal> {
-    let setup = ai_setup::load(conn)?;
-    let model = |id: &str| -> Result<&ai_setup::ModelRow, Refusal> {
-        setup
-            .models
-            .iter()
-            .find(|m| m.id == id)
-            .ok_or_else(|| Refusal::Invalid(format!("no model {id}")))
-    };
-    let vision = |id: &str, why: &str| -> Result<(), Refusal> {
-        match model(id)?.vision {
-            true => Ok(()),
-            false => Err(Refusal::Invalid(format!(
-                "{id} cannot read pictures, and {why}"
-            ))),
-        }
-    };
-    for r in routes {
-        match &r.ocr_model_id {
-            None if task.vision() => vision(&r.model_id, "this pipeline reads pictures")?,
-            None => {
-                model(&r.model_id)?;
-            }
-            Some(_) if !task.vision() => {
-                return Err(Refusal::Invalid(
-                    "only a pipeline that reads pictures has two-step routes".into(),
-                ));
-            }
-            Some(ocr) => {
-                vision(ocr, "the first step transcribes the picture")?;
-                if r.with_picture {
-                    vision(&r.model_id, "the second step is sent the picture")?;
-                } else {
-                    model(&r.model_id)?;
-                }
-            }
-        }
+    if task != Task::ReceiptMatching {
+        return Err(Refusal::Invalid(format!(
+            "{} is done by strategies, not a pipeline",
+            task.api_name()
+        )));
     }
+    check_routes(&ai_setup::load(conn)?, false, routes)?;
     let tx = conn.unchecked_transaction()?;
     tx.execute("DELETE FROM ai_routes WHERE task = ?1", [task.key()])?;
     for (i, r) in routes.iter().enumerate() {
@@ -439,6 +466,222 @@ pub fn set_routes(
     }
     tx.commit()?;
     Ok(())
+}
+
+/// A strategy as Settings sends it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StrategyInput {
+    /// Only when adding one; it never changes.
+    pub kind: Option<ai_setup::ReadKind>,
+    pub name: String,
+    pub logic: ai_setup::Logic,
+    pub steps: Vec<ai_setup::Route>,
+}
+
+fn check_strategy(
+    conn: &Connection,
+    id: Option<&str>,
+    kind: ai_setup::ReadKind,
+    input: &StrategyInput,
+) -> Result<String, Refusal> {
+    let name = input.name.trim().to_string();
+    if name.is_empty() || name.chars().count() > 60 {
+        return Err(Refusal::Invalid(
+            "a strategy's name is 1 to 60 characters".into(),
+        ));
+    }
+    if input.steps.is_empty() {
+        return Err(Refusal::Invalid("a strategy needs a step".into()));
+    }
+    let taken: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM ai_strategies WHERE kind = ?1 AND name = ?2 AND id IS NOT ?3)",
+        params![kind.as_str(), name, id],
+        |r| r.get(0),
+    )?;
+    if taken {
+        return Err(Refusal::Conflict(format!(
+            "there is already a strategy {name}"
+        )));
+    }
+    check_routes(&ai_setup::load(conn)?, kind.vision(), &input.steps)?;
+    Ok(name)
+}
+
+fn write_steps(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    steps: &[ai_setup::Route],
+) -> rusqlite::Result<()> {
+    tx.execute("DELETE FROM ai_strategy_steps WHERE strategy_id = ?1", [id])?;
+    for (i, r) in steps.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO ai_strategy_steps (strategy_id, position, model_id, ocr_model_id, with_picture)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, i as i64, r.model_id, r.ocr_model_id, r.with_picture],
+        )?;
+    }
+    Ok(())
+}
+
+/// Adds a strategy, last of its kind; the first of a kind reads new documents
+/// of it.
+pub fn add_strategy(conn: &Connection, input: StrategyInput, now: i64) -> Result<String, Refusal> {
+    let kind = input
+        .kind
+        .ok_or_else(|| Refusal::Invalid("say what it reads: kind receipt or statement".into()))?;
+    let name = check_strategy(conn, None, kind, &input)?;
+    let id = uuid::Uuid::now_v7().to_string();
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "INSERT INTO ai_strategies (id, kind, name, logic, position, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4,
+                 (SELECT coalesce(max(position) + 1, 0) FROM ai_strategies WHERE kind = ?2), ?5, ?5)",
+        params![id, kind.as_str(), name, input.logic.as_str(), now],
+    )?;
+    write_steps(&tx, &id, &input.steps)?;
+    let key = automatic_key(kind);
+    tx.execute(
+        "INSERT OR IGNORE INTO ai_settings (key, value) VALUES (?1, ?2)",
+        params![key, id],
+    )?;
+    tx.commit()?;
+    Ok(id)
+}
+
+/// Changes a strategy's name, logic and steps. A read under way keeps the
+/// steps it started with.
+pub fn update_strategy(
+    conn: &Connection,
+    id: &str,
+    input: StrategyInput,
+    now: i64,
+) -> Result<(), Refusal> {
+    let kind = ai_setup::strategies(conn)?
+        .into_iter()
+        .find(|s| s.id == id)
+        .map(|s| s.kind)
+        .ok_or_else(|| Refusal::NotFound(format!("no strategy {id}")))?;
+    if input.kind.is_some_and(|k| k != kind) {
+        return Err(Refusal::Invalid("a strategy's kind does not change".into()));
+    }
+    let name = check_strategy(conn, Some(id), kind, &input)?;
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE ai_strategies SET name = ?2, logic = ?3, updated_at = ?4 WHERE id = ?1",
+        params![id, name, input.logic.as_str(), now],
+    )?;
+    write_steps(&tx, id, &input.steps)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Deletes a strategy. The one that reads new documents is refused: choose
+/// another first.
+pub fn delete_strategy(conn: &Connection, id: &str) -> Result<(), Refusal> {
+    let setup = ai_setup::load(conn)?;
+    let Some(strategy) = setup.strategy(id) else {
+        return Err(Refusal::NotFound(format!("no strategy {id}")));
+    };
+    if setup.automatic.of(strategy.kind) == Some(id) {
+        return Err(Refusal::Conflict(format!(
+            "{} reads new {}s: choose another for that first",
+            strategy.name,
+            strategy.kind.as_str()
+        )));
+    }
+    conn.execute("DELETE FROM ai_strategies WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+fn automatic_key(kind: ai_setup::ReadKind) -> &'static str {
+    match kind {
+        ai_setup::ReadKind::Receipt => ai_setup::RECEIPT_STRATEGY_KEY,
+        ai_setup::ReadKind::Statement => ai_setup::STATEMENT_STRATEGY_KEY,
+    }
+}
+
+/// Sets the strategy that reads new documents of each kind; `None` reads none
+/// of them until one is chosen.
+pub fn set_automatic(conn: &Connection, automatic: &ai_setup::Automatic) -> Result<(), Refusal> {
+    let strategies = ai_setup::strategies(conn)?;
+    let tx = conn.unchecked_transaction()?;
+    for kind in ai_setup::ReadKind::ALL {
+        let key = automatic_key(kind);
+        match automatic.of(kind) {
+            Some(id) => {
+                if !strategies.iter().any(|s| s.id == id && s.kind == kind) {
+                    return Err(Refusal::Invalid(format!(
+                        "no {} strategy {id}",
+                        kind.as_str()
+                    )));
+                }
+                tx.execute(
+                    "INSERT INTO ai_settings (key, value) VALUES (?1, ?2)
+                     ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                    params![key, id],
+                )?;
+            }
+            None => {
+                tx.execute("DELETE FROM ai_settings WHERE key = ?1", [key])?;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Each model of [routes] must exist. Where pictures are read ([vision]), a
+/// one-model route and the first step of a two-step route must read
+/// pictures, and so must a second step that gets the picture. Text has no
+/// picture, so no two-step routes.
+fn check_routes(
+    setup: &ai_setup::Setup,
+    vision: bool,
+    routes: &[ai_setup::Route],
+) -> Result<(), Refusal> {
+    let model = |id: &str| -> Result<&ai_setup::ModelRow, Refusal> {
+        setup
+            .models
+            .iter()
+            .find(|m| m.id == id)
+            .ok_or_else(|| Refusal::Invalid(format!("no model {id}")))
+    };
+    for r in routes {
+        match &r.ocr_model_id {
+            None if vision => vision_of(&model, &r.model_id, "this reads pictures")?,
+            None => {
+                model(&r.model_id)?;
+            }
+            Some(_) if !vision => {
+                return Err(Refusal::Invalid(
+                    "only what reads pictures has two-step routes".into(),
+                ));
+            }
+            Some(ocr) => {
+                vision_of(&model, ocr, "the first step transcribes the picture")?;
+                if r.with_picture {
+                    vision_of(&model, &r.model_id, "the second step is sent the picture")?;
+                } else {
+                    model(&r.model_id)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn vision_of<'a>(
+    model: &impl Fn(&str) -> Result<&'a ai_setup::ModelRow, Refusal>,
+    id: &str,
+    why: &str,
+) -> Result<(), Refusal> {
+    match model(id)?.vision {
+        true => Ok(()),
+        false => Err(Refusal::Invalid(format!(
+            "{id} cannot read pictures, and {why}"
+        ))),
+    }
 }
 
 /// Replaces [task]'s field trust: for each group, the models in trusted order.
@@ -481,8 +724,7 @@ pub fn set_trust(
     Ok(())
 }
 
-/// Sets the receipt reading settings: whether a reading that misses too much
-/// is read again, and how much it may miss.
+/// Sets how much a receipt reading may miss.
 pub fn set_receipt_reading(
     conn: &Connection,
     reading: ai_setup::ReceiptReading,
@@ -493,39 +735,108 @@ pub fn set_receipt_reading(
             ai_setup::MAX_MIN_MISSING
         )));
     }
-    let tx = conn.unchecked_transaction()?;
-    for (key, value) in [
-        (
-            ai_setup::ESCALATE_KEY,
-            reading.escalate.as_str().to_string(),
-        ),
-        (ai_setup::MIN_MISSING_KEY, reading.min_missing.to_string()),
-    ] {
-        tx.execute(
-            "INSERT INTO ai_settings (key, value) VALUES (?1, ?2)
-             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-            params![key, value],
-        )?;
+    conn.execute(
+        "INSERT INTO ai_settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        params![ai_setup::MIN_MISSING_KEY, reading.min_missing.to_string()],
+    )?;
+    Ok(())
+}
+
+/// Sets how long an idle local model stays loaded.
+pub fn set_local_models(conn: &Connection, local: ai_setup::LocalModels) -> Result<(), Refusal> {
+    if local.unload_after_secs > ai_setup::MAX_UNLOAD_AFTER_SECS {
+        return Err(Refusal::Invalid(format!(
+            "unloadAfterSecs is 0 to {}",
+            ai_setup::MAX_UNLOAD_AFTER_SECS
+        )));
     }
-    tx.commit()?;
+    conn.execute(
+        "INSERT INTO ai_settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        params![
+            ai_setup::UNLOAD_AFTER_KEY,
+            local.unload_after_secs.to_string()
+        ],
+    )?;
     Ok(())
 }
 
 /// For tests: the config's models seeded, then [routes] (task key → model
-/// ids, one-model routes in order) set, as Settings would.
+/// ids, one-model routes in order) set as Settings would. A reading task
+/// (`receipt_ocr`, `statement_extraction`, and their `_better` lists) becomes
+/// strategies, as migration v35 makes them: the usual models first; with a
+/// better list too, the usual then the better models until complete, which
+/// reads new documents.
 #[cfg(test)]
 pub fn route_for_tests(conn: &Connection, config: &Config, routes: &[(&str, &[&str])]) {
     seed(conn, config, 0).unwrap();
-    for (task, ids) in routes {
-        let routes: Vec<ai_setup::Route> = ids
-            .iter()
+    let steps = |ids: &[&str]| -> Vec<ai_setup::Route> {
+        ids.iter()
             .map(|id| ai_setup::Route {
                 model_id: id.to_string(),
                 ocr_model_id: None,
                 with_picture: true,
             })
-            .collect();
-        set_routes(conn, Task::parse(task).unwrap(), &routes).unwrap();
+            .collect()
+    };
+    let ids = |task: &str| {
+        routes
+            .iter()
+            .find(|(t, _)| *t == task)
+            .map(|(_, ids)| steps(ids))
+    };
+    for (kind, first, better) in [
+        (
+            ai_setup::ReadKind::Receipt,
+            "receipt_ocr",
+            "receipt_ocr_better",
+        ),
+        (
+            ai_setup::ReadKind::Statement,
+            "statement_extraction",
+            "statement_extraction_better",
+        ),
+    ] {
+        let add = |name: &str, logic, steps: Vec<ai_setup::Route>| {
+            add_strategy(
+                conn,
+                StrategyInput {
+                    kind: Some(kind),
+                    name: name.into(),
+                    logic,
+                    steps,
+                },
+                0,
+            )
+            .unwrap()
+        };
+        let (first, better) = (ids(first), ids(better));
+        if let Some(first) = first.clone() {
+            add("Usual models", ai_setup::Logic::First, first);
+        }
+        if let Some(better) = better.clone() {
+            add("Better models", ai_setup::Logic::First, better);
+        }
+        if let (Some(first), Some(better)) = (first, better) {
+            let both = first.into_iter().chain(better).collect();
+            let id = add(
+                "Usual, then better models",
+                ai_setup::Logic::UntilComplete,
+                both,
+            );
+            let mut automatic = ai_setup::load(conn).unwrap().automatic;
+            match kind {
+                ai_setup::ReadKind::Receipt => automatic.receipt = Some(id),
+                ai_setup::ReadKind::Statement => automatic.statement = Some(id),
+            }
+            set_automatic(conn, &automatic).unwrap();
+        }
+    }
+    for (task, ids) in routes {
+        if *task == Task::ReceiptMatching.key() || *task == Task::ReceiptMatching.api_name() {
+            set_routes(conn, Task::ReceiptMatching, &steps(ids)).unwrap();
+        }
     }
 }
 
@@ -550,6 +861,69 @@ mod tests {
         let mut c = Config::new(":memory:".into(), "k".into());
         c.models = vec![spec("local", true), spec("text", false)];
         c
+    }
+
+    /// `first` stops at the first answer, `untilComplete` once the current
+    /// reading passes, `every` never.
+    #[test]
+    fn each_logic_stops_when_it_should() {
+        use ai_setup::Logic::*;
+        for (logic, answered, passes, stop) in [
+            (First, false, false, false),
+            (First, true, false, true),
+            (UntilComplete, true, false, false),
+            (UntilComplete, true, true, true),
+            (Every, true, true, false),
+        ] {
+            assert_eq!(
+                stops(logic, answered, passes),
+                stop,
+                "{logic:?} {answered} {passes}"
+            );
+        }
+    }
+
+    /// The steps left run in list order, without those done; a receipt
+    /// strategy skips a step whose model cannot read pictures.
+    #[test]
+    fn a_strategy_runs_the_steps_left() {
+        let pool = db::init_db(std::path::Path::new(":memory:")).unwrap();
+        let c = config();
+        seed(&pool.get().unwrap(), &c, 1).unwrap();
+        let step = |id: &str| ai_setup::Route {
+            model_id: id.into(),
+            ocr_model_id: None,
+            with_picture: true,
+        };
+        for kind in [ai_setup::ReadKind::Receipt, ai_setup::ReadKind::Statement] {
+            add_strategy(
+                &pool.get().unwrap(),
+                StrategyInput {
+                    kind: Some(kind),
+                    name: "Both".into(),
+                    logic: ai_setup::Logic::Every,
+                    steps: vec![step("local"), step("local")],
+                },
+                1,
+            )
+            .unwrap();
+        }
+        // Written straight in, as an older version could have.
+        pool.get()
+            .unwrap()
+            .execute(
+                "UPDATE ai_strategy_steps SET model_id = 'text' WHERE position = 1",
+                [],
+            )
+            .unwrap();
+        let ai = Ai::load(&pool, &keys(&c), None).unwrap();
+        let positions = |kind, done: &[usize]| -> Vec<usize> {
+            let s = ai.setup.strategies.iter().find(|s| s.kind == kind).unwrap();
+            ai.steps(s, done).into_iter().map(|(i, _)| i).collect()
+        };
+        assert_eq!(positions(ai_setup::ReadKind::Receipt, &[]), [0]);
+        assert_eq!(positions(ai_setup::ReadKind::Statement, &[]), [0, 1]);
+        assert_eq!(positions(ai_setup::ReadKind::Statement, &[0]), [1]);
     }
 
     #[test]
@@ -603,7 +977,12 @@ mod tests {
         assert!(state.chain(Task::ReceiptMatching).is_none());
         // Work that took the setup before the reload keeps it.
         assert!(before.chain(Task::ReceiptMatching).is_some());
-        assert!(state.chain(Task::ReceiptOcr).is_some());
+        assert!(
+            state
+                .ai()
+                .automatic(maia_read::ai_setup::ReadKind::Receipt)
+                .is_some()
+        );
     }
 
     #[test]

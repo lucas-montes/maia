@@ -8,6 +8,8 @@ import { accountGroups, basename, fileSteps, periodOf } from "../../lib/statemen
 import { listState } from "../../ui/listState";
 import { button, emptyList, errorText, notice, path, problem, type ButtonSpec } from "../../ui/parts";
 import { pickOne } from "../../ui/picker";
+import { openMenu } from "../../ui/menu";
+import { strategyMenu } from "../../lib/aiSetup";
 import { afterThis, headHtml, jsonHtml, placeIn, rememberedView, rememberView, stepsHtml, switchHtml } from "../../ui/review";
 import type { StatementReadings } from "../../lib/api";
 import { cash, cell, columnsOf, compare, describe as rowWords, merged, pickColumn, wholeColumn, type Comparison } from "../../lib/statementCompare";
@@ -294,12 +296,12 @@ export function mountStatementDetail(root: HTMLElement, key: string): () => void
 
   const readingsHtml = (data: StatementReadings, cmp: Comparison): string => {
     const failed = data.readings.filter((r) => r.outcome !== "ok");
-    const models = data.models.map((m) => button({ label: `Read with ${m.id}${m.available ? "" : " (resting)"}`, action: "read-with", data: { model: m.id }, disabled: data.reading || !!busy }));
+    const models = [button({ label: "Read ▾", action: "read-with", disabled: data.reading || !!busy || !data.strategies.length, hint: data.strategies.length ? "Read it again with a strategy you choose; every answer is kept." : "No strategy reads statements: add one in Settings › Models & pipelines." })];
     const intro = `<p class="rv-quiet">Each model's answer is kept. Pick a whole reading at the top of its column, or row by row; "Stage this" stages the statement again from what you picked. Entries already imported or skipped stay as they are.</p>
       <div class="ui-actions">${models.join("")}${data.reading ? `<small>${escapeHtml(readingNote(data.state, null) || "A model is reading it.")}</small>` : ""}</div>
-      ${data.state === "needs_review" ? notice("<span>The reading it is staged from does not add up. Read it with another model, or pick rows from the readings below.</span>") : ""}
+      ${data.state === "needs_review" ? notice("<span>The reading it is staged from does not add up. Read it with another strategy, or pick rows from the readings below.</span>") : ""}
       ${data.lastError ? problem(`The last read failed: ${data.lastError}`) : ""}`;
-    if (!cmp.columns.length) return `${intro}${emptyList("No reading yet", "Read it with one of the models above.")}${failedHtml(failed)}`;
+    if (!cmp.columns.length) return `${intro}${emptyList("No reading yet", "Read it with a strategy: Read ▾ above.")}${failedHtml(failed)}`;
     const h = data.header;
     const { moved, off } = cash(cmp, h?.openingCash ?? null, h?.closingCash ?? null);
     const whole = wholeColumn(cmp);
@@ -509,7 +511,7 @@ export function mountStatementDetail(root: HTMLElement, key: string): () => void
     }
   };
 
-  const act: Record<string, (d: DOMStringMap) => unknown> = {
+  const act: Record<string, (d: DOMStringMap, pressed: HTMLElement) => unknown> = {
     step: (d) => d.to && goTo("statements", d.to),
     look: (d) => {
       look = d.value!;
@@ -525,15 +527,19 @@ export function mountStatementDetail(root: HTMLElement, key: string): () => void
       const id = pdfStatement();
       if (id) await during("Loading the readings", async () => (await loadReadings(id), false));
     },
-    "read-with": async (d) => {
+    "read-with": async (_, pressed) => {
       if (!readings) return;
       const { statementId } = readings;
-      const sent = await during(`Sending it to ${d.model}`, async () => {
-        ok(await api.readStatementAgain(statementId, d.model));
+      const { strategies } = readings.data;
+      const id = await openMenu(pressed, strategyMenu(strategies, "reads new statements"), "Read with");
+      const strategy = strategies.find((s) => s.id === id);
+      if (!strategy) return;
+      const sent = await during(`Sending it to ${strategy.name}`, async () => {
+        ok(await api.readStatementAgain(statementId, strategy.id));
         return true;
       });
       if (sent) {
-        toast(`${d.model} is reading it; its answer shows up here`, "ok");
+        toast(`${strategy.name} is reading it; each answer shows up here`, "ok");
         await loadReadings(statementId);
       }
     },
@@ -608,7 +614,7 @@ export function mountStatementDetail(root: HTMLElement, key: string): () => void
     const target = (event.target as HTMLElement).closest<HTMLElement>("[data-action]");
     const action = target?.dataset.action;
     if (!target || !action || (target as HTMLButtonElement).disabled) return;
-    if (!busy || ["step", "look"].includes(action)) void act[action]?.(target.dataset);
+    if (!busy || ["step", "look"].includes(action)) void act[action]?.(target.dataset, target);
   });
 
   view.addEventListener("input", (event) => {

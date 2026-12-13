@@ -64,6 +64,13 @@ pub fn routes() -> Router<AppState> {
         .route("/ai/pipelines/:task", get(get_pipeline).put(put_pipeline))
         .route("/ai/trust/:task", get(get_trust).put(put_trust))
         .route("/ai/reading", get(get_reading).put(put_reading))
+        .route("/ai/local", get(get_local).put(put_local))
+        .route("/ai/strategies", get(list_strategies).post(add_strategy))
+        .route(
+            "/ai/strategies/:id",
+            axum::routing::put(update_strategy).delete(delete_strategy),
+        )
+        .route("/ai/automatic", axum::routing::put(put_automatic))
         .route("/ai/errors", get(list_errors))
         .route(
             "/ai/errors/retention",
@@ -130,6 +137,7 @@ async fn list_models(State(state): State<AppState>) -> Result<Json<Value>, ApiEr
                     .map(|t| t.api_name())
                     .collect::<Vec<_>>()
             );
+            v["strategies"] = json!(setup.strategies_of(&m.id));
             v["figures"] = json!(figures.get(&m.id).cloned().unwrap_or_default());
             v
         })
@@ -223,7 +231,8 @@ async fn test_model(
 /// `GET /ai/pipelines`: every task's routes, in order.
 async fn list_pipelines(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let setup = ai_setup::load(&*state.db.get().map_err(internal)?).map_err(internal)?;
-    let pipelines: serde_json::Map<String, Value> = Task::ALL
+    // Only matching has a pipeline; documents are read by strategies.
+    let pipelines: serde_json::Map<String, Value> = [Task::ReceiptMatching]
         .into_iter()
         .map(|t| {
             let routes = setup.routes.get(t.key()).cloned().unwrap_or_default();
@@ -305,6 +314,96 @@ async fn put_reading(
     Json(body): Json<ai_setup::ReceiptReading>,
 ) -> Result<StatusCode, ApiError> {
     crate::ai_setup::set_receipt_reading(&*state.db.get().map_err(internal)?, body)
+        .map_err(refused)?;
+    apply(&state);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `GET /ai/strategies`: every strategy with its steps and whether one of
+/// them can run now (`available`), and which reads new documents of each
+/// kind (`automatic`: `{receipt, statement}`, ids).
+async fn list_strategies(State(state): State<AppState>) -> Json<Value> {
+    let ai = state.ai();
+    let strategies: Vec<Value> = ai
+        .setup
+        .strategies
+        .iter()
+        .map(|s| {
+            let mut v = serde_json::to_value(s).unwrap_or_default();
+            v["available"] = json!(ai.can_run(s));
+            v
+        })
+        .collect();
+    Json(json!({ "strategies": strategies, "automatic": ai.setup.automatic }))
+}
+
+/// `POST /ai/strategies {kind, name, logic, steps}`: `201 {id}`. The first
+/// of a kind reads new documents of it.
+async fn add_strategy(
+    State(state): State<AppState>,
+    Json(body): Json<crate::ai_setup::StrategyInput>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let id = crate::ai_setup::add_strategy(
+        &*state.db.get().map_err(internal)?,
+        body,
+        db::server_time_ms(),
+    )
+    .map_err(refused)?;
+    apply(&state);
+    Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
+}
+
+/// `PUT /ai/strategies/:id {name, logic, steps}`: a read under way keeps the
+/// steps it started with.
+async fn update_strategy(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<crate::ai_setup::StrategyInput>,
+) -> Result<StatusCode, ApiError> {
+    crate::ai_setup::update_strategy(
+        &*state.db.get().map_err(internal)?,
+        &id,
+        body,
+        db::server_time_ms(),
+    )
+    .map_err(refused)?;
+    apply(&state);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `DELETE /ai/strategies/:id`: `409` for the one that reads new documents.
+async fn delete_strategy(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    crate::ai_setup::delete_strategy(&*state.db.get().map_err(internal)?, &id).map_err(refused)?;
+    apply(&state);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `PUT /ai/automatic {receipt, statement}`: the strategy that reads new
+/// documents of each kind; `null` reads none until one is chosen.
+async fn put_automatic(
+    State(state): State<AppState>,
+    Json(body): Json<ai_setup::Automatic>,
+) -> Result<StatusCode, ApiError> {
+    crate::ai_setup::set_automatic(&*state.db.get().map_err(internal)?, &body).map_err(refused)?;
+    apply(&state);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `GET /ai/local`: `{unloadAfterSecs}`, how long a local model sits idle
+/// before it is unloaded; 0 keeps it loaded.
+async fn get_local(State(state): State<AppState>) -> Json<ai_setup::LocalModels> {
+    Json(state.ai().setup.local)
+}
+
+/// `PUT /ai/local {unloadAfterSecs}`: 0 to 3600, applied at once.
+async fn put_local(
+    State(state): State<AppState>,
+    Json(body): Json<ai_setup::LocalModels>,
+) -> Result<StatusCode, ApiError> {
+    crate::ai_setup::set_local_models(&*state.db.get().map_err(internal)?, body)
         .map_err(refused)?;
     apply(&state);
     Ok(StatusCode::NO_CONTENT)
@@ -420,30 +519,57 @@ mod tests {
                           "baseUrl": "http://127.0.0.1:9/v1"});
         assert_eq!(api.send(M::POST, "/ai/models", Some(text)).await.0, 201);
 
-        // A text model cannot read pictures, alone or as a step that gets one.
-        let put = |routes: Value| {
+        // Reading is done by strategies, not pipelines.
+        assert_eq!(
             api.send(
                 M::PUT,
                 "/ai/pipelines/receiptOcr",
-                Some(json!({"routes": routes})),
+                Some(json!({"routes": [{"modelId": "local"}]}))
+            )
+            .await
+            .0,
+            400
+        );
+        // A text model cannot read pictures, alone or as a step that gets one.
+        let add = |steps: Value| {
+            api.send(
+                M::POST,
+                "/ai/strategies",
+                Some(json!({"kind": "receipt", "name": "Local", "logic": "first", "steps": steps})),
             )
         };
-        assert_eq!(put(json!([{"modelId": "text"}])).await.0, 400);
+        assert_eq!(add(json!([{"modelId": "text"}])).await.0, 400);
         assert_eq!(
-            put(json!([{"ocrModelId": "local", "modelId": "text"}]))
+            add(json!([{"ocrModelId": "local", "modelId": "text"}]))
                 .await
                 .0,
             400
         );
+        let (status, made) = add(json!([{"modelId": "local"}, {"ocrModelId": "local", "modelId": "text", "withPicture": false}])).await;
+        assert_eq!(status, 201, "{made}");
+        let id = made["id"].as_str().unwrap().to_string();
         assert_eq!(
-            put(json!([{"modelId": "local"}, {"ocrModelId": "local", "modelId": "text", "withPicture": false}]))
-                .await
-                .0,
-            204
+            add(json!([{"modelId": "local"}])).await.0,
+            409,
+            "names are unique"
         );
-        let (_, all) = api.send(M::GET, "/ai/pipelines", None).await;
-        assert_eq!(all["pipelines"]["receiptOcr"][0]["modelId"], "local");
-        assert_eq!(all["pipelines"]["receiptOcr"][1]["ocrModelId"], "local");
+        let (_, all) = api.send(M::GET, "/ai/strategies", None).await;
+        let strategy = &all["strategies"][0];
+        assert_eq!(strategy["steps"][0]["modelId"], "local");
+        assert_eq!(strategy["steps"][1]["ocrModelId"], "local");
+        assert_eq!(
+            all["automatic"],
+            json!({"receipt": id, "statement": null}),
+            "the first of a kind reads new receipts"
+        );
+        let path = format!("/ai/strategies/{id}");
+        let put = |steps: Value| {
+            api.send(
+                M::PUT,
+                &path,
+                Some(json!({"name": "Local", "logic": "untilComplete", "steps": steps})),
+            )
+        };
 
         // Applied without a restart: the running models know their pipelines.
         let (_, health) = api.send(M::GET, "/models/health", None).await;
@@ -477,10 +603,28 @@ mod tests {
         let (status, body) = api.send(M::DELETE, "/ai/models/local", None).await;
         assert_eq!(status, 409);
         assert!(
-            body["message"].as_str().unwrap().contains("receipt_ocr"),
+            body["message"].as_str().unwrap().contains("strategy Local"),
             "{body}"
         );
-        assert_eq!(put(json!([])).await.0, 204);
+        assert_eq!(put(json!([])).await.0, 400, "a strategy needs a step");
+        assert_eq!(put(json!([{"modelId": "local"}])).await.0, 204);
+        let strategy = format!("/ai/strategies/{id}");
+        assert_eq!(
+            api.send(M::DELETE, &strategy, None).await.0,
+            409,
+            "it reads new receipts"
+        );
+        assert_eq!(
+            api.send(
+                M::PUT,
+                "/ai/automatic",
+                Some(json!({"receipt": null, "statement": null}))
+            )
+            .await
+            .0,
+            204
+        );
+        assert_eq!(api.send(M::DELETE, &strategy, None).await.0, 204);
         assert_eq!(
             api.send(M::PATCH, "/ai/models/local", Some(json!({"baseUrl": null})))
                 .await
@@ -494,26 +638,53 @@ mod tests {
         assert_eq!(api.send(M::GET, "/ai/pipelines/nothing", None).await.0, 404);
     }
 
-    /// Reading again is set here, not in Nix: the defaults, a change applied at
-    /// once, and a count out of range refused.
+    /// How much a reading may miss is set here, not in Nix: the default, a
+    /// change applied at once, a count out of range refused.
     #[tokio::test]
-    async fn reading_again_is_set_from_settings() {
+    async fn how_much_a_reading_may_miss_is_set_from_settings() {
         let api = api().await;
         let (_, reading) = api.send(M::GET, "/ai/reading", None).await;
-        assert_eq!(reading, json!({"escalate": "auto", "minMissing": 3}));
-        let set = json!({"escalate": "button", "minMissing": 5});
+        assert_eq!(reading, json!({"minMissing": 3}));
+        let set = json!({"minMissing": 5});
         assert_eq!(
             api.send(M::PUT, "/ai/reading", Some(set.clone())).await.0,
             204
         );
         assert_eq!(api.send(M::GET, "/ai/reading", None).await.1, set);
         for bad in [
-            json!({"escalate": "button", "minMissing": 0}),
-            json!({"escalate": "sometimes", "minMissing": 3}),
+            json!({"minMissing": 0}),
+            json!({"escalate": "auto", "minMissing": 3}),
         ] {
             assert!(api.send(M::PUT, "/ai/reading", Some(bad)).await.0 >= 400);
         }
         assert_eq!(api.send(M::GET, "/ai/reading", None).await.1, set);
+    }
+
+    /// How long an idle local model stays loaded: 5 s by default, 0 keeps it,
+    /// over an hour refused.
+    #[tokio::test]
+    async fn the_unload_pause_is_set_from_settings() {
+        let api = api().await;
+        let (_, local) = api.send(M::GET, "/ai/local", None).await;
+        assert_eq!(local, json!({"unloadAfterSecs": 5}));
+        for secs in [0, 120] {
+            let set = json!({ "unloadAfterSecs": secs });
+            assert_eq!(
+                api.send(M::PUT, "/ai/local", Some(set.clone())).await.0,
+                204
+            );
+            assert_eq!(api.send(M::GET, "/ai/local", None).await.1, set);
+        }
+        assert!(
+            api.send(M::PUT, "/ai/local", Some(json!({"unloadAfterSecs": 3601})))
+                .await
+                .0
+                >= 400
+        );
+        assert_eq!(
+            api.send(M::GET, "/ai/local", None).await.1,
+            json!({"unloadAfterSecs": 120})
+        );
     }
 
     #[tokio::test]
@@ -603,12 +774,15 @@ mod tests {
         }
         let (status, body) = api
             .send(
-                M::PUT,
-                "/ai/pipelines/receiptOcr",
-                Some(json!({"routes": [{"modelId": "extract", "ocrModelId": "ocr"}]})),
+                M::POST,
+                "/ai/strategies",
+                Some(
+                    json!({"kind": "receipt", "name": "Two steps", "logic": "first",
+                            "steps": [{"modelId": "extract", "ocrModelId": "ocr"}]}),
+                ),
             )
             .await;
-        assert_eq!(status, 204, "{body}");
+        assert_eq!(status, 201, "{body}");
 
         let part = reqwest::multipart::Part::bytes(b"\xff\xd8\xff".to_vec())
             .file_name("r1.jpg")
@@ -729,23 +903,25 @@ mod tests {
                 .await;
             assert_eq!(status, 201, "{id}: {body}");
         }
-        for (path, body) in [
-            (
-                "/ai/pipelines/receiptOcr",
-                json!({"routes": [{"modelId": "a"}]}),
-            ),
-            (
-                "/ai/pipelines/receiptOcrBetter",
-                json!({"routes": [{"modelId": "b"}]}),
-            ),
-            (
+        let (status, answer) = api
+            .send(
+                M::POST,
+                "/ai/strategies",
+                Some(
+                    json!({"kind": "receipt", "name": "Then b", "logic": "untilComplete",
+                            "steps": [{"modelId": "a"}, {"modelId": "b"}]}),
+                ),
+            )
+            .await;
+        assert_eq!(status, 201, "{answer}");
+        let (status, answer) = api
+            .send(
+                M::PUT,
                 "/ai/trust/receiptOcr",
-                json!({"groups": {"date": ["b"], "lines": ["a"]}}),
-            ),
-        ] {
-            let (status, answer) = api.send(M::PUT, path, Some(body)).await;
-            assert_eq!(status, 204, "{path}: {answer}");
-        }
+                Some(json!({"groups": {"date": ["b"], "lines": ["a"]}})),
+            )
+            .await;
+        assert_eq!(status, 204, "{answer}");
 
         let part = reqwest::multipart::Part::bytes(b"\xff\xd8\xff".to_vec())
             .file_name("r1.jpg")
@@ -813,7 +989,11 @@ mod tests {
         assert_eq!(errors["rows"][0]["task"], "receipt_ocr");
         assert_eq!(errors["rows"][0]["source"], "receipt:r1");
         let (_, by_task) = api
-            .send(M::GET, "/ai/errors?task=receiptOcrBetter&kind=check", None)
+            .send(
+                M::GET,
+                "/ai/errors?task=receiptOcr&model=b&kind=check",
+                None,
+            )
             .await;
         assert_eq!(
             by_task["rows"][0]["modelId"], "b",

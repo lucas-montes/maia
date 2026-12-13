@@ -26,8 +26,8 @@ run against one `maia.db`.
 - **FX puller** (`src/fx.rs`): see Money below.
 - **Chrome extension** (`chrome_ext/`): posts the current page, optionally its HTML, to `/urls`.
 - **AI** (`ai` crate): Gemini, OpenRouter or any OpenAI-compatible endpoint (OpenAI, Ollama).
-  Models and each task's pipeline (receipt OCR, reading again with better models, receipt
-  matching, Firstrade PDF extraction) live in the database and are edited in the desktop's
+  Models, the strategies that read receipts and Firstrade PDFs (named steps with a logic,
+  chosen from Read ▾), and receipt matching's pipeline live in the database and are edited in the desktop's
   Settings › Models & pipelines, applied without a restart; Nix only seeds the models, and
   keys stay in the secrets file. A pipeline is ordered routes: one model, or two steps (an
   OCR model transcribes, another fills the schema). Chains are cut from one `ai::ModelSet`,

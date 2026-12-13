@@ -7,7 +7,7 @@ function receipt(over: Partial<Receipt> = {}): Receipt {
     id: "r1", localPath: "", remotePath: "receipt_pictures/r1.jpg", uploadStatus: 2, parsed: true,
     parsedJson: JSON.stringify({ merchant: "Lidl", date: "2026-12-01 10:00:00", total: 1, currency: "EUR", items: [] }),
     parseError: null, transactionId: "t1", archivedPath: null, archivedAt: null, createdAt: 1, updatedAt: 1,
-    storeId: "s1", storeSource: "auto", linkSource: "auto", confirmedAt: null, corrected: false, ...over,
+    storeId: "s1", storeSource: "auto", linkSource: "auto", confirmedAt: null, corrected: false, readings: 1, ...over,
   };
 }
 const unread = { parsed: false, parsedJson: null, transactionId: null, storeId: null };

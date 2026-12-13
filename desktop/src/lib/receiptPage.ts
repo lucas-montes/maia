@@ -40,30 +40,19 @@ export function missingSentence(page: MatchingPage | null): string {
     report.missing.length ? `Not on the reading: ${words(report.missing)}.` : "",
   ].filter(Boolean);
   if (!parts.length) return "";
-  if (page?.completeness?.incomplete && betterModelOffer(page)) parts.push("A better model may read more.");
+  if (page?.completeness?.incomplete && (page.readWith?.strategies.length ?? 0) > 1) parts.push("Another strategy may read more: Read ▾.");
   return parts.join(" ");
 }
 
-/** The label of the button that reads the receipt with a better model, or
- *  null when none is set up. */
-export function betterModelOffer(page: MatchingPage | null): string | null {
-  const e = page?.escalation;
-  if (!e || e.mode === "off" || !e.models.length) return null;
-  return e.models.length === 1 ? `Read with ${e.models[0].id}` : "Read with a better model";
-}
-
-/** What a model is doing with a document, from the server's state machine;
- *  "" when none is at work. */
-export function readingNote(state: ReadState | null | undefined, model: string | null): string {
+/** What a model is doing with a document, from the server's state machine,
+ *  with the strategy reading it; "" when none is at work. */
+export function readingNote(state: ReadState | null | undefined, strategy: string | null): string {
+  const by = strategy ? ` by ${strategy}` : "";
   switch (state) {
     case "queued":
-      return "Waiting for its turn to be read.";
+      return `Waiting for its turn to be read${by}.`;
     case "reading":
-      return "Being read.";
-    case "escalating":
-      return "The first reading missed too much: a better model is reading it too. Both readings are kept.";
-    case "rereading":
-      return `${model ?? "A better model"} is reading it again. Both readings are kept.`;
+      return `Being read${by}. Every answer is kept.`;
     default:
       return "";
   }

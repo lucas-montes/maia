@@ -8,8 +8,7 @@ import { receiptsAtom } from "../../lib/stores";
 import { notice, problem, type ButtonSpec } from "../../ui/parts";
 import { mountQueuePage } from "../../ui/queuePage";
 import { progressHead, progressHtml, reached } from "../../ui/review";
-import { readButtonState } from "../../lib/modelChoice";
-import { betterModelLabel, canReadAgain, confirmReceipt, loadReceipts, needsUser, readAgain, readAllAgain, readAllBetter, readAllLocal, readingHealth, readingSince } from "./data";
+import { canReadAgain, confirmReceipt, loadReceipts, needsUser, pickStrategy, readAgain, readingSince, readWithStrategy } from "./data";
 import { importFiles, importFolder } from "./importing";
 
 /** How often the list looks for changes: often while a receipt is being read,
@@ -41,33 +40,13 @@ function statusCell(row: ReceiptRow): string {
 
 function nextStep(row: ReceiptRow): ButtonSpec | null {
   if (row.action === "confirm") return { label: "Confirm", kind: "main", action: "confirm", hint: "Everything is matched: lock the receipt as it is and file its picture." };
-  if (row.action === "read") return { label: row.stage === "failed" ? "Read again" : "Read", action: "read", hint: row.stage === "failed" ? "Reading failed. Try again, for a timeout or a model that was busy; the error is under Status." : "Send the picture to the model to read it." };
+  if (row.action === "read") return { label: row.stage === "failed" ? "Read again" : "Read", action: "read", hint: row.stage === "failed" ? "Reading failed. Try again with the strategy that reads new receipts, for a timeout or a model that was busy; the error is under Status. Tick it to choose another strategy." : "Send the picture to the strategy that reads new receipts. Tick it to choose another." };
   return row.action === "check" ? { label: "Check", action: "check", hint: "Open the receipt to settle what the rules left open." } : null;
 }
 
 /** Every receipt and how far it got. Pictures are sent from here too. */
 export function mountReceiptList(root: HTMLElement): () => void {
   const picker = Object.assign(document.createElement("input"), { type: "file", accept: "image/*", multiple: true, hidden: true });
-
-  // The ticked bar reads this array each time it is drawn, so the better-model
-  // button appears once the settings say one is set up.
-  const bulkActions: ButtonSpec[] = [
-    { label: "Read with local models", kind: "main", action: "read-local", hint: "Each local model reads every ticked receipt, one after the other, and every answer is kept to compare. The most complete becomes the final, unless you fixed it by hand." },
-    { label: "Read again", action: "read", hint: "Read every ticked receipt again from scratch, after one question. Use after changing models or for a batch that was misread." },
-  ];
-  // The better models' button says before a click which of them can answer.
-  void Promise.all([betterModelLabel(), readingHealth()]).then(([label, health]) => {
-    if (!label) return;
-    // Unknown health (the request failed) says nothing either way.
-    const { usable, note } = health ? readButtonState(health.better) : { usable: true, note: "" };
-    bulkActions.splice(1, 0, {
-      label: usable ? label : `${label} (none ready)`,
-      action: "read-better",
-      disabled: !usable,
-      hint: `Read every ticked receipt that was read already with a stronger model, after one question. Each new reading replaces the current one only if it misses less and you have not corrected it.${note ? ` Now: ${note}.` : ""}`,
-    });
-    list.redraw();
-  });
 
   const list = mountQueuePage<ReceiptRow>(root, {
     view: "receipts",
@@ -90,6 +69,7 @@ export function mountReceiptList(root: HTMLElement): () => void {
           return reading?.total === null || !reading ? "" : escapeHtml(money(reading.total, reading.currency));
         },
       },
+      { title: "JSONs", className: "ui-number ui-hide-narrow", cell: (row) => (row.receipt.readings ? String(row.receipt.readings) : ""), sort: (row) => row.receipt.readings },
       { title: progressHead(STEPS), className: "rv-steps-cell", cell: (row) => progressHtml(STEPS, rowSteps(row)), sort: (row) => reached(rowSteps(row)) },
       { title: "Status", cell: statusCell },
     ],
@@ -106,8 +86,14 @@ export function mountReceiptList(root: HTMLElement): () => void {
     // Tick receipts (shift for a run of them, or every one shown) and read them again.
     bulk: {
       can: canReadAgain,
-      actions: bulkActions,
-      run: (action, rows) => (action === "read-better" ? readAllBetter : action === "read-local" ? readAllLocal : readAllAgain)(rows.map((row) => row.receipt)),
+      actions: [{ label: "Read ▾", kind: "main", action: "read", hint: "Choose a strategy (Settings › Models & pipelines) to read every ticked receipt with. Every answer is kept to compare." }],
+      run: async (_, rows, pressed) => {
+        const strategy = await pickStrategy(pressed);
+        return !!strategy && readWithStrategy(
+          rows.map((row) => row.receipt),
+          strategy,
+        );
+      },
     },
     actions: [
       { label: "Import a folder", action: "folder", hint: "Send every picture in a folder, such as an old phone backup. Pictures already sent are skipped." },

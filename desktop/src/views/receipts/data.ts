@@ -1,6 +1,7 @@
 import { api, type Receipt, type ReceiptProgress } from "../../lib/api";
-import { aiApi, routeWords } from "../../lib/aiSetup";
-import { restingWords, taskHealth, type TaskHealth } from "../../lib/modelChoice";
+import { aiApi, LOGICS, logicLabel, routeModels, strategyChoices, strategyMenu, type StrategyChoice } from "../../lib/aiSetup";
+import { idsHealth, restingWords } from "../../lib/modelChoice";
+import { openMenu } from "../../ui/menu";
 import { checklistDialog, confirmDialog, toast } from "../../lib/overlay";
 import { beforeConfirming, deletionChoices } from "../../lib/receiptPage";
 import { paidInCash } from "../../lib/receiptReading";
@@ -65,10 +66,10 @@ export async function reopenReceipt(id: string): Promise<boolean> {
   }
 }
 
-/** Sends the picture to the model again, asking first when that would replace what
- *  the user corrected. The new reading arrives later. */
+/** Sends the picture to the strategy that reads new receipts again. A new
+ *  reading becomes the current one only when it misses less, never over your
+ *  corrections. The reading arrives later. */
 export async function readAgain(r: Receipt): Promise<boolean> {
-  if (r.corrected && !(await confirmDialog("Read again?", "A new reading replaces your corrections.", "Read again"))) return false;
   try {
     const res = await api.reparseReceipt(r.id);
     return res.success || say("Not read again", res.error);
@@ -82,115 +83,52 @@ export async function readAgain(r: Receipt): Promise<boolean> {
 export const canReadAgain = (row: ReceiptRow): boolean =>
   !row.receipt.confirmedAt && row.receipt.uploadStatus !== 4 && !!(row.receipt.remotePath || row.receipt.archivedPath);
 
-/** Sends many pictures to the model again, after one question. The server reads
- *  a few at a time; the list shows each one's turn. */
-export async function readAllAgain(receipts: Receipt[]): Promise<boolean> {
-  if (receipts.length === 1) return readAgain(receipts[0]);
-  const corrected = receipts.filter((r) => r.corrected).length;
-  const read = receipts.filter((r) => r.parsed).length;
-  const words = [
-    "Each picture goes to the model again; the server reads a few at a time.",
-    corrected ? `${corrected} ${corrected === 1 ? "has" : "have"} your corrections, which the new reading replaces.` : "",
-    read ? `${read === receipts.length ? "Those" : `The ${read}`} already read keep their reading if the new one fails.` : "",
-  ];
-  if (!(await confirmDialog(`Read ${receipts.length} receipts again?`, words.filter(Boolean).join(" "), "Read again"))) return false;
-  const failed: string[] = [];
-  for (const r of receipts) {
-    try {
-      const res = await api.reparseReceipt(r.id);
-      if (!res.success) failed.push(res.error ?? "no answer");
-    } catch (e) {
-      failed.push(e instanceof Error ? e.message : String(e));
-    }
+/** The strategies that read receipts, each with which of its models rest now;
+ *  [] without the server. */
+export async function receiptStrategies(): Promise<StrategyChoice[]> {
+  try {
+    const [s, h] = await Promise.all([aiApi.strategies(), api.modelHealth().catch(() => null)]);
+    const health = h?.success && h.data ? h.data.models : [];
+    return strategyChoices(s, "receipt").map((c) => {
+      const steps = s.strategies.find((x) => x.id === c.id)?.steps ?? [];
+      const resting = restingWords(idsHealth(health, steps.flatMap(routeModels)));
+      return resting ? { ...c, resting } : c;
+    });
+  } catch {
+    return [];
   }
-  const sent = receipts.length - failed.length;
-  if (failed.length) toast(`${sent} sent to be read again; ${failed.length} not: ${[...new Set(failed)].join("; ")}`, "err");
-  else toast(`${sent} receipts sent to be read again`, "ok");
-  return sent > 0;
 }
 
-/** The label of the button that reads ticked receipts with a better model, or
- *  null when none is set up: the pipeline Read receipts again is empty or
- *  reading again is off (Settings › Models & pipelines). Same rule as the
- *  receipt's page. */
-export async function betterModelLabel(): Promise<string | null> {
-  try {
-    const [p, reading] = await Promise.all([aiApi.pipelines(), aiApi.reading()]);
-    const routes = p.pipelines.receiptOcrBetter ?? [];
-    if (reading.escalate === "off" || !routes.length) return null;
-    return routes.length === 1 ? `Read with ${routeWords(routes[0])}` : "Read with a better model";
-  } catch {
+/** Opens Read ▾ under `anchor`: the strategy chosen, or null. */
+export async function pickStrategy(anchor: HTMLElement): Promise<StrategyChoice | null> {
+  const choices = await receiptStrategies();
+  if (!choices.length) {
+    toast("No strategy reads receipts: add one in Settings › Models & pipelines", "err");
     return null;
   }
+  const id = await openMenu(anchor, strategyMenu(choices, "reads new receipts"), "Read with");
+  return choices.find((c) => c.id === id) ?? null;
 }
 
-/** Sends many read receipts to the better models, after one question. Each new
- *  reading is kept beside the current one and replaces it only when it misses
- *  less and was not corrected. Receipts never read are skipped: read them first. */
-export async function readAllBetter(receipts: Receipt[]): Promise<boolean> {
-  const read = receipts.filter((r) => r.parsed);
-  const skipped = receipts.length - read.length;
-  if (!read.length) {
-    toast("None of the ticked receipts has been read yet: read them first", "err");
-    return false;
+/** Reads receipts with a strategy, after one question when there are many.
+ *  Every answer is kept to compare; a new reading becomes the current one only
+ *  when it misses less, never over your corrections. Receipts being read or
+ *  confirmed are refused by the server and counted. */
+export async function readWithStrategy(receipts: Receipt[], strategy: StrategyChoice): Promise<boolean> {
+  if (receipts.length > 1) {
+    const words = [
+      `${logicLabel(strategy.logic)}: ${LOGICS.find(([l]) => l === strategy.logic)?.[2] ?? ""}`,
+      "The server reads them step by step, so each local model loads once. A new reading becomes the current one only when it misses less, never over your corrections.",
+    ];
+    if (!(await confirmDialog(`Read ${receipts.length} receipts with ${strategy.name}?`, words.join(" "), "Read"))) return false;
   }
-  const words = [
-    `Each picture goes to the better model; the server reads a few at a time.`,
-    "A new reading replaces the current one only when it misses less and you have not corrected it; otherwise pick from it in Compare readings.",
-    skipped ? `${skipped} not read yet ${skipped === 1 ? "is" : "are"} left out.` : "",
-  ];
-  const title = read.length === 1 ? "Read it with a better model?" : `Read ${read.length} receipts with a better model?`;
-  if (!(await confirmDialog(title, words.filter(Boolean).join(" "), "Read"))) return false;
-  const failed: string[] = [];
-  for (const r of read) {
-    try {
-      const res = await api.readWithBetterModel(r.id);
-      if (!res.success) failed.push(res.error ?? "no answer");
-    } catch (e) {
-      failed.push(e instanceof Error ? e.message : String(e));
-    }
-  }
-  const sent = read.length - failed.length;
-  if (failed.length) toast(`${sent} sent to a better model; ${failed.length} not: ${[...new Set(failed)].join("; ")}`, "err");
-  else toast(`${sent} ${sent === 1 ? "receipt" : "receipts"} sent to a better model`, "ok");
-  return sent > 0;
-}
-
-/** The health of the local and the better models, for the buttons that read
- *  with them; null without the server. Asked again at most every 20 s. */
-let healthAt = 0;
-let health: { local: TaskHealth; better: TaskHealth } | null = null;
-export async function readingHealth(again = false): Promise<{ local: TaskHealth; better: TaskHealth } | null> {
-  if (!again && health && Date.now() - healthAt < 20_000) return health;
-  try {
-    const res = await api.modelHealth();
-    if (!res.success || !res.data) return health;
-    health = { local: taskHealth(res.data.models, "receiptOcr"), better: taskHealth(res.data.models, "receiptOcrBetter") };
-    healthAt = Date.now();
-  } catch {
-    // Keep what was known.
-  }
-  return health;
-}
-
-/** Sends receipts to every local model, each asked in turn and every answer
- *  kept, after one question unless `ask` is false (one receipt, from its page).
- *  Receipts being read or confirmed are refused by the server and counted. */
-export async function readAllLocal(receipts: Receipt[], ask = true): Promise<boolean> {
-  const h = await readingHealth(true);
-  const ids = h?.local.ids ?? [];
-  const words = [
-    ids.length ? `Each of ${ids.join(", ")} reads ${receipts.length === 1 ? "it" : "them"}, one model after the other (every receipt with the first, then with the next, so each loads once), and every answer is kept to compare.` : "Each local model reads it, and every answer is kept to compare.",
-    "The most complete becomes the final, unless you fixed it by hand.",
-    h?.local.resting.length ? `Resting now: ${restingWords(h.local)}.` : "",
-  ];
-  const title = receipts.length === 1 ? "Read it with every local model?" : `Read ${receipts.length} receipts with every local model?`;
-  if (ask && !(await confirmDialog(title, words.filter(Boolean).join(" "), "Read"))) return false;
-  // One request for all of them: the server reads them model by model.
   let sent = 0;
   let failed: string[] = [];
   try {
-    const res = await api.readManyWithEachModel(receipts.map((r) => r.id));
+    const res = await api.readReceipts(
+      receipts.map((r) => r.id),
+      strategy.id,
+    );
     if (!res.success || !res.data) failed = receipts.map(() => res.error ?? "no answer");
     else {
       sent = res.data.accepted.length;
@@ -199,8 +137,9 @@ export async function readAllLocal(receipts: Receipt[], ask = true): Promise<boo
   } catch (e) {
     failed = receipts.map(() => (e instanceof Error ? e.message : String(e)));
   }
-  if (failed.length) toast(`${sent} sent to the local models; ${failed.length} not: ${[...new Set(failed)].join("; ")}`, "err");
-  else toast(`${sent} ${sent === 1 ? "receipt" : "receipts"} sent to the local models`, "ok");
+  const what = sent === 1 ? "receipt" : "receipts";
+  if (failed.length) toast(`${sent} sent to ${strategy.name}; ${failed.length} not: ${[...new Set(failed)].join("; ")}`, "err");
+  else toast(receipts.length === 1 ? `Sent to ${strategy.name}` : `${sent} ${what} sent to ${strategy.name}`, "ok");
   return sent > 0;
 }
 
@@ -220,20 +159,5 @@ export async function deleteReceipt(id: string): Promise<boolean> {
     return true;
   } catch (e) {
     return say(failed, e);
-  }
-}
-
-/** Reads one receipt with the one model the user chose, local or better. The
- *  answer is kept with the others and becomes the final under the usual rule:
- *  on a first reading, or when it misses less, never over your fixes. */
-export async function readWithModel(r: Receipt, model: string): Promise<boolean> {
-  try {
-    const res = await api.readManyWithEachModel([r.id], [model]);
-    if (!res.success || !res.data) return say(`Not sent to ${model}`, res.error);
-    if (res.data.refused.length) return say(`Not sent to ${model}`, res.data.refused[0].error);
-    toast(`Sent to ${model}`, "ok");
-    return true;
-  } catch (e) {
-    return say(`Not sent to ${model}`, e);
   }
 }

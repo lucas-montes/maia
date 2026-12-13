@@ -201,12 +201,22 @@ fn db_error(e: impl std::fmt::Display) -> SourceError {
     SourceError::malformed(format!("recording the reading failed: {e}"))
 }
 
+/// The strategy that reads new statements, when one is chosen and can run.
+pub fn automatic(state: &AppState) -> Option<String> {
+    state
+        .ai()
+        .automatic(maia_read::ai_setup::ReadKind::Statement)
+        .map(|s| s.id.clone())
+}
+
+const NO_STRATEGY: &str =
+    "no strategy reads statements: choose one in Settings › Models & pipelines";
+
 /// Reads the PDF in `docs` as an import does. The same bytes read the same
-/// way keep the reading they have. Otherwise the machine reads them: the
-/// `statement_extraction` models, then the better ones when that reading does
-/// not add up, keeping the one that adds up better. Every call is kept in
-/// `statement_readings`; the current reading is the file's row in
-/// `document_reads`.
+/// way keep the reading they have. An import a restart cut short carries on
+/// with its strategy; otherwise the strategy that reads new statements reads
+/// them ([run]). Every call is kept in `statement_readings`; the current
+/// reading is the file's row in `document_reads`.
 pub async fn extract(
     state: &AppState,
     docs: &[RawDocument],
@@ -217,75 +227,51 @@ pub async fn extract(
     let hash = prepared.source_hash.clone();
     {
         let conn = state.db.get().map_err(db_error)?;
-        if let Some(row) = record(state, &conn, &hash).map_err(db_error)? {
-            match (row.state.busy(), current_of(&row)) {
-                // An import a restart cut short: give that read up.
-                (true, current) => {
-                    let current = current.map(|c| reconcile(&c).is_empty());
-                    move_statement(state, &conn, &hash, reads::Event::Abandon { current })
-                        .map_err(db_error)?;
-                }
-                (false, Some(current))
-                    if row.reader.as_deref() == Some(prepared.reader.as_str()) =>
-                {
-                    tracing::info!(hash = %hash, "firstrade pdf: reusing its reading");
-                    return Ok(Some(current));
-                }
-                _ => {}
+        let row = record(state, &conn, &hash).map_err(db_error)?;
+        let current = row.as_ref().and_then(current_of);
+        match (&row, current) {
+            (Some(row), Some(current))
+                if row.reader.as_deref() == Some(prepared.reader.as_str()) =>
+            {
+                tracing::info!(hash = %hash, "firstrade pdf: reusing its reading");
+                return Ok(Some(current));
+            }
+            // Read again from the page now: it keeps the reading it has.
+            (Some(row), Some(current)) if row.state.busy() => return Ok(Some(current)),
+            // An import a restart cut short: carry on.
+            (Some(row), None) if row.state.busy() => {
+                move_statement(state, &conn, &hash, reads::Event::Restart).map_err(db_error)?;
+            }
+            _ => {
+                let strategy = match (automatic(state), prepared.activity.is_empty()) {
+                    (Some(id), _) => id,
+                    // Nothing for a model to read: no strategy is needed.
+                    (None, true) => String::new(),
+                    (None, false) => return Err(SourceError::Config(NO_STRATEGY.into())),
+                };
+                move_statement(state, &conn, &hash, reads::Event::Read { strategy })
+                    .map_err(db_error)?;
             }
         }
-        move_statement(state, &conn, &hash, reads::Event::Enqueue).map_err(db_error)?;
-        move_statement(state, &conn, &hash, reads::Event::Start).map_err(db_error)?;
     }
     if prepared.activity.is_empty() {
         // Nothing for a model to read: the header is the reading.
         let conn = state.db.get().map_err(db_error)?;
+        move_statement(state, &conn, &hash, reads::Event::Start).map_err(db_error)?;
         set_current(&conn, &prepared, &prepared.header).map_err(db_error)?;
         let passes = reconcile(&prepared.header).is_empty();
         move_statement(
             state,
             &conn,
             &hash,
-            reads::Event::Answered {
-                passes,
-                better: false,
+            reads::Event::Finished {
+                current: Some(passes),
             },
         )
         .map_err(db_error)?;
         return Ok(Some(prepared.header));
     }
-    let Some(first) = state.chain(maia_read::config::Task::StatementExtraction) else {
-        let conn = state.db.get().map_err(db_error)?;
-        move_statement(
-            state,
-            &conn,
-            &hash,
-            reads::Event::AllFailed { current: None },
-        )
-        .map_err(db_error)?;
-        return Err(SourceError::Config(
-            "Firstrade PDF import needs a model assigned to statement extraction (Settings → Models)".to_string(),
-        ));
-    };
-    let mut models = first;
-    let mut cause = Cause::Import;
-    loop {
-        let effects = answer(
-            state,
-            &prepared,
-            read(state, &prepared, &models, cause).await,
-        )?;
-        match (
-            effects.contains(&reads::Effect::ReadBetter),
-            state.chain(maia_read::config::Task::StatementExtractionBetter),
-        ) {
-            (true, Some(better)) => {
-                models = better;
-                cause = Cause::Escalate;
-            }
-            _ => break,
-        }
-    }
+    run(state, &prepared, Cause::Import).await?;
     let conn = state.db.get().map_err(db_error)?;
     let row = record(state, &conn, &hash).map_err(db_error)?;
     row.as_ref().and_then(current_of).map(Some).ok_or_else(|| {
@@ -296,88 +282,107 @@ pub async fn extract(
     })
 }
 
-/// Moves the machine on a model's answer: a first reading always becomes
-/// current, a later one only when it adds up better. Returns what to do next.
-/// A failed read with no reading to fall back on is the import's error.
+/// Reads a queued file with its strategy (the one that reads new statements
+/// when it has none): the steps it has not done, in order, each answer kept
+/// when it adds up better ([answer]), until the strategy stops
+/// (`ai_setup::stops`). The file then rests by the reading it has.
+pub async fn run(state: &AppState, prepared: &Prepared, cause: Cause) -> Result<(), SourceError> {
+    let hash = &prepared.source_hash;
+    let ai = state.ai();
+    let started = {
+        let conn = state.db.get().map_err(db_error)?;
+        move_statement(state, &conn, hash, reads::Event::Start).map_err(db_error)?
+    };
+    let record = started.0;
+    let strategy = record
+        .strategy_id
+        .as_deref()
+        .and_then(|id| ai.setup.strategy(id))
+        .or_else(|| ai.automatic(maia_read::ai_setup::ReadKind::Statement));
+    let Some(strategy) = strategy else {
+        return finish(state, hash, Some(NO_STRATEGY.into()));
+    };
+    let mut answered_any = false;
+    let mut errors = Vec::new();
+    for (position, route) in ai.steps(strategy, &record.steps_done) {
+        let Some(model) = ai.models.get(&route.model_id) else {
+            continue;
+        };
+        tracing::info!(hash = %hash, strategy = %strategy.name, model = %route.model_id, "firstrade pdf: reading with one step");
+        let chain = ai::ModelChain::new(vec![model.clone()]);
+        let result = read(state, prepared, &chain, cause).await;
+        let ok = result.is_ok();
+        if let Err(e) = &result {
+            errors.push(e.to_string());
+        }
+        answered_any |= ok;
+        let passes = answer(state, prepared, result)?.unwrap_or(false);
+        if let Ok(conn) = state.db.get() {
+            let _ = reads::step_done(&conn, reads::Kind::Statement, hash, position);
+        }
+        if crate::ai_setup::stops(strategy.logic, ok, passes) {
+            break;
+        }
+    }
+    let error = (!answered_any).then(|| match errors.as_slice() {
+        [] => "no step of the strategy could read it".to_string(),
+        all => all.join("; "),
+    });
+    finish(state, hash, error)
+}
+
+/// Ends a file's read: it rests by the reading it has. [error]: why no step
+/// answered, kept as its error.
+fn finish(state: &AppState, hash: &str, error: Option<String>) -> Result<(), SourceError> {
+    let conn = state.db.get().map_err(db_error)?;
+    let from = record(state, &conn, hash).map_err(db_error)?;
+    let current = from
+        .as_ref()
+        .and_then(current_of)
+        .map(|c| reconcile(&c).is_empty());
+    if let Some(message) = &error {
+        tracing::warn!(hash = %hash, error = %message, "firstrade pdf: no step read it");
+        reads::set_error(&conn, reads::Kind::Statement, hash, message).map_err(db_error)?;
+    }
+    let from = from.map(|r| reads::Record {
+        last_error: error,
+        ..r
+    });
+    reads::apply(
+        &conn,
+        reads::Kind::Statement,
+        hash,
+        from,
+        reads::Event::Finished { current },
+        crate::db::server_time_ms(),
+    )
+    .map_err(db_error)?;
+    Ok(())
+}
+
+/// Takes one step's answer: it becomes current when the file has no reading,
+/// otherwise only when it adds up better. Returns whether the current reading
+/// adds up now, `None` when there is none.
 pub fn answer(
     state: &AppState,
     prepared: &Prepared,
     result: Result<(PdfExtract, Vec<String>), SourceError>,
-) -> Result<Vec<reads::Effect>, SourceError> {
+) -> Result<Option<bool>, SourceError> {
     let conn = state.db.get().map_err(db_error)?;
-    let tx = conn.unchecked_transaction().map_err(db_error)?;
-    let hash = &prepared.source_hash;
-    let from = record(state, &tx, hash).map_err(db_error)?;
+    let from = record(state, &conn, &prepared.source_hash).map_err(db_error)?;
     let current = from.as_ref().and_then(current_of);
     let current_problems = current.as_ref().map(reconcile);
-    let (event, kept) = match result {
-        Ok((reading, problems)) => {
-            let better = current_problems
-                .as_ref()
-                .is_none_or(|now| adds_up_better(&problems, now));
-            let kept = reads::machine::keeps(
-                from.as_ref().map_or(reads::State::Reading, |r| r.state),
-                better,
-            );
-            let passes = if kept {
-                problems.is_empty()
-            } else {
-                current_problems.as_ref().is_some_and(Vec::is_empty)
-            };
-            let better_models = state
-                .chain(maia_read::config::Task::StatementExtractionBetter)
-                .is_some();
-            (
-                reads::Event::Answered {
-                    passes,
-                    better: better_models,
-                },
-                kept.then_some(reading),
-            )
-        }
-        Err(error) => {
-            reads::set_error(&tx, reads::Kind::Statement, hash, &error.to_string())
-                .map_err(db_error)?;
-            if current.is_none() {
-                let from = from.map(|r| reads::Record {
-                    last_error: Some(error.to_string()),
-                    ..r
-                });
-                reads::apply(
-                    &tx,
-                    reads::Kind::Statement,
-                    hash,
-                    from,
-                    reads::Event::AllFailed { current: None },
-                    crate::db::server_time_ms(),
-                )
-                .map_err(db_error)?;
-                tx.commit().map_err(db_error)?;
-                return Err(error);
-            }
-            (
-                reads::Event::AllFailed {
-                    current: current_problems.map(|p| p.is_empty()),
-                },
-                None,
-            )
-        }
+    let Ok((reading, problems)) = result else {
+        return Ok(current_problems.map(|p| p.is_empty()));
     };
-    if let Some(reading) = &kept {
-        set_current(&tx, prepared, reading).map_err(db_error)?;
+    let better = current_problems
+        .as_ref()
+        .is_none_or(|now| adds_up_better(&problems, now));
+    if reads::machine::keeps(current.is_some(), better) {
+        set_current(&conn, prepared, &reading).map_err(db_error)?;
+        return Ok(Some(problems.is_empty()));
     }
-    let from = record(state, &tx, hash).map_err(db_error)?;
-    let (_, effects) = reads::apply(
-        &tx,
-        reads::Kind::Statement,
-        hash,
-        from,
-        event,
-        crate::db::server_time_ms(),
-    )
-    .map_err(db_error)?;
-    tx.commit().map_err(db_error)?;
-    Ok(effects)
+    Ok(current_problems.map(|p| p.is_empty()))
 }
 
 /// Asks [models] for the activity of [prepared], records every call, and
@@ -436,25 +441,6 @@ pub async fn read(
 pub fn adds_up_better(these: &[String], those: &[String]) -> bool {
     let cash = |problems: &[String]| problems.iter().any(|p| p.starts_with(CASH_OFF));
     (cash(these), these.len()) < (cash(those), those.len())
-}
-
-/// Gives up the reads a restart cut short: each file keeps the reading it
-/// had, or forgets its row when it had none (its import never finished; the
-/// next scan of the dump folder imports it again). Called once at startup.
-pub fn abandon_unfinished(state: &AppState) {
-    let Ok(conn) = state.db.get() else { return };
-    for (hash, row) in reads::busy(&conn, reads::Kind::Statement).unwrap_or_default() {
-        let result = match current_of(&row) {
-            Some(current) => {
-                let current = Some(reconcile(&current).is_empty());
-                move_statement(state, &conn, &hash, reads::Event::Abandon { current }).map(|_| ())
-            }
-            None => reads::forget(&conn, reads::Kind::Statement, &hash).map_err(Into::into),
-        };
-        if let Err(e) = result {
-            tracing::warn!(hash = %hash, error = %e, "firstrade pdf: could not give up an unfinished read");
-        }
-    }
 }
 
 /// A short fingerprint of everything the model is given for one PDF.

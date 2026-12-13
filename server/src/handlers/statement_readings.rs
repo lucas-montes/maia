@@ -3,7 +3,6 @@
 //! Firstrade PDFs only; a CSV has no reading.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use axum::{
     Json,
@@ -102,24 +101,20 @@ async fn prepared(
     Ok((prepared, bytes))
 }
 
-/// The models that can read a statement, for the page's "Read with …".
-fn models(state: &AppState) -> Vec<Value> {
-    let chains = [
-        (
-            &state.chain(maia_read::config::Task::StatementExtraction),
-            false,
-        ),
-        (
-            &state.chain(maia_read::config::Task::StatementExtractionBetter),
-            true,
-        ),
-    ];
-    let mut seen = std::collections::HashSet::new();
-    chains
-        .into_iter()
-        .flat_map(|(chain, better)| chain.as_deref().map(|c| c.models().to_vec()).unwrap_or_default().into_iter().map(move |m| (m, better)))
-        .filter(|(m, _)| seen.insert(m.id().to_string()))
-        .map(|(m, better)| json!({ "id": m.id(), "model": m.name(), "available": m.status().available, "better": better }))
+/// The strategies that can read a statement, for the page's Read menu.
+fn strategies(state: &AppState) -> Vec<Value> {
+    let ai = state.ai();
+    let automatic = ai.setup.automatic.statement.clone();
+    ai.setup
+        .strategies
+        .iter()
+        .filter(|s| s.kind == maia_read::ai_setup::ReadKind::Statement)
+        .map(|s| {
+            json!({
+                "id": s.id, "name": s.name, "logic": s.logic,
+                "available": ai.can_run(s), "automatic": automatic.as_deref() == Some(s.id.as_str()),
+            })
+        })
         .collect()
 }
 
@@ -154,43 +149,60 @@ pub async fn list(
             "openingCash": r.opening_cash, "closingCash": r.closing_cash,
         })),
         "reading": row.as_ref().is_some_and(|r| r.state.busy()),
-        "models": models(&state),
+        "strategies": strategies(&state),
     })))
 }
 
 #[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct ReadAgain {
+    /// An `ai_strategies` id; the one that reads new statements when absent.
     #[serde(default)]
-    pub model: Option<String>,
+    pub strategy: Option<String>,
 }
 
-/// `POST /statements/:id/read {model?}`: reads the PDF again with that model,
-/// else the better list, else the usual one. `202`: the reading lands in the
-/// list, and the statement is staged from it when it adds up better than the
-/// one it has. `409` while a model is reading it.
+/// `POST /statements/:id/read {strategy?}`: reads the PDF again with that
+/// strategy, else the one that reads new statements. `202`: each reading
+/// lands in the list, and the statement is staged from the current one when
+/// a reading that adds up better took its place. `404` for an unknown
+/// strategy; `409` while a model is reading it; `503` when no step can run.
 pub async fn read_again(
     State(state): State<AppState>,
     Path(id): Path<String>,
     body: Option<Json<ReadAgain>>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let file = file_of(&state, &id)?;
-    let wanted = body.and_then(|Json(b)| b.model);
-    let chain = match &wanted {
-        Some(model) => {
-            let m = state
-                .ai()
-                .models
-                .get(model)
-                .cloned()
-                .ok_or_else(|| error(StatusCode::NOT_FOUND, format!("no model {model}")))?;
-            Arc::new(ai::ModelChain::new(vec![m.clone()]))
+    let strategy = body
+        .and_then(|Json(b)| b.strategy)
+        .or_else(|| firstrade_pdf::automatic(&state))
+        .ok_or_else(|| {
+            error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "no strategy reads statements",
+            )
+        })?;
+    {
+        let ai = state.ai();
+        let found = ai
+            .setup
+            .strategy(&strategy)
+            .filter(|s| s.kind == maia_read::ai_setup::ReadKind::Statement)
+            .ok_or_else(|| {
+                error(
+                    StatusCode::NOT_FOUND,
+                    format!("no statement strategy {strategy}"),
+                )
+            })?;
+        if !ai.can_run(found) {
+            return Err(error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!(
+                    "no step of {} can run: its models are off or missing",
+                    found.name
+                ),
+            ));
         }
-        None => state
-            .chain(maia_read::config::Task::StatementExtractionBetter)
-            .clone()
-            .or_else(|| state.chain(maia_read::config::Task::StatementExtraction))
-            .ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "no model reads statements"))?,
-    };
+    }
     let (prepared, bytes) = prepared(&state, &file).await?;
     {
         let conn = state.db.get().map_err(internal)?;
@@ -198,39 +210,98 @@ pub async fn read_again(
             &state,
             &conn,
             &file.source_hash,
-            reads::Event::Reread { model: wanted },
+            reads::Event::Read { strategy },
         )
         .map_err(moved)?;
     }
-    let worker = state.clone();
-    tokio::spawn(async move {
-        let result = firstrade_pdf::read(&worker, &prepared, &chain, Cause::Reread).await;
-        let before = current_id(&worker, &prepared.source_hash);
-        if let Err(e) = firstrade_pdf::answer(&worker, &prepared, result) {
-            return tracing::warn!(error = %e, "statement could not be read again");
-        }
-        // Staged again only when the answer became the current reading.
-        let after = current_id(&worker, &prepared.source_hash);
-        if after != before {
-            if let Some(reading) = current_reading(&worker, &prepared.source_hash) {
-                if let Err(e) = statements::restage_firstrade_pdf(
-                    &worker,
-                    file.path,
-                    bytes,
-                    file.stored,
-                    reading,
-                )
-                .await
-                {
-                    tracing::warn!(error = %e, "statement read again, but staging it failed");
-                }
-            }
-        }
-    });
+    tokio::spawn(read_and_restage(
+        state,
+        file,
+        prepared,
+        bytes,
+        Cause::Reread,
+    ));
     Ok((
         StatusCode::ACCEPTED,
         Json(json!({ "statementId": id, "reading": true })),
     ))
+}
+
+/// Runs a queued file's strategy, then stages the statement again when its
+/// current reading changed.
+async fn read_and_restage(
+    state: AppState,
+    file: File,
+    prepared: firstrade_pdf::Prepared,
+    bytes: Vec<u8>,
+    cause: Cause,
+) {
+    let before = current_id(&state, &prepared.source_hash);
+    if let Err(e) = firstrade_pdf::run(&state, &prepared, cause).await {
+        return tracing::warn!(error = %e, "statement could not be read again");
+    }
+    let after = current_id(&state, &prepared.source_hash);
+    if after == before {
+        return;
+    }
+    if let Some(reading) = current_reading(&state, &prepared.source_hash) {
+        if let Err(e) =
+            statements::restage_firstrade_pdf(&state, file.path, bytes, file.stored, reading).await
+        {
+            tracing::warn!(error = %e, "statement read again, but staging it failed");
+        }
+    }
+}
+
+/// Carries on with the files a restart cut short while being read again
+/// from their page: the same strategy, from the steps not done. A file whose
+/// statement or PDF is gone gives that read up and keeps its reading. A file
+/// with no reading yet is an import that never finished: the next scan of
+/// the dump folder carries on with it (`firstrade_pdf::extract`). Called once
+/// at startup.
+pub fn resume_unfinished(state: &AppState) {
+    let Ok(conn) = state.db.get() else { return };
+    for (hash, row) in reads::busy(&conn, reads::Kind::Statement).unwrap_or_default() {
+        let Some(current) = firstrade_pdf::current_of(&row) else {
+            continue;
+        };
+        let statement: Option<String> = conn
+            .query_row(
+                "SELECT id FROM bank_statements WHERE source_hash = ?1 LIMIT 1",
+                [&hash],
+                |r| r.get(0),
+            )
+            .ok();
+        let file = statement.and_then(|id| file_of(state, &id).ok());
+        let restarted = match &file {
+            Some(_) => firstrade_pdf::move_statement(state, &conn, &hash, reads::Event::Restart),
+            None => {
+                let current = Some(firstrade_pdf::reconcile(&current).is_empty());
+                firstrade_pdf::move_statement(
+                    state,
+                    &conn,
+                    &hash,
+                    reads::Event::Abandon { current },
+                )
+            }
+        };
+        if let Err(e) = restarted {
+            tracing::warn!(hash = %hash, error = %e, "firstrade pdf: could not resume a read");
+            continue;
+        }
+        let Some(file) = file else { continue };
+        let state = state.clone();
+        tokio::spawn(async move {
+            let (prepared, bytes) = match prepared(&state, &file).await {
+                Ok(found) => found,
+                Err((_, body)) => {
+                    tracing::warn!(hash = %file.source_hash, error = ?body.0, "firstrade pdf: cannot read the file again");
+                    return;
+                }
+            };
+            read_and_restage(state, file, prepared, bytes, Cause::Resume).await;
+        });
+    }
 }
 
 fn current_id(state: &AppState, source_hash: &str) -> Option<String> {

@@ -24,10 +24,6 @@ pub enum Cause {
     Reread,
     /// A read a server restart cut short.
     Resume,
-    /// A better model, after a reading that missed too much, or on request.
-    Escalate,
-    /// One of several models asked in turn, each answer kept.
-    Each,
 }
 
 impl Cause {
@@ -36,8 +32,6 @@ impl Cause {
             Cause::Upload => "upload",
             Cause::Reread => "reread",
             Cause::Resume => "resume",
-            Cause::Escalate => "escalate",
-            Cause::Each => "each",
         }
     }
 }
@@ -316,10 +310,7 @@ pub fn record_parts(
             },
         }
     }
-    let task = match run.cause {
-        Cause::Escalate => maia_read::config::Task::ReceiptOcrBetter.key(),
-        _ => maia_read::config::Task::ReceiptOcr.key(),
-    };
+    let task = maia_read::config::Task::ReceiptOcr.key();
     let source = format!("receipt:{}", run.receipt_id);
     let origin = crate::model_errors::Origin {
         task,

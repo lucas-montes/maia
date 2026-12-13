@@ -396,16 +396,8 @@ pub fn create_router(state: AppState) -> Router {
             get(crate::handlers::receipt_ocr::get_receipt_readings),
         )
         .route(
-            "/receipt-pictures/:id/read",
-            post(crate::handlers::receipt_ocr::read_with_better_model),
-        )
-        .route(
-            "/receipt-pictures/:id/read-each",
-            post(crate::handlers::receipt_ocr::read_with_each_model),
-        )
-        .route(
-            "/receipt-pictures/read-each",
-            post(crate::handlers::receipt_ocr::read_many_with_each_model),
+            "/receipt-pictures/read",
+            post(crate::handlers::receipt_ocr::read_receipts),
         )
         .route(
             "/receipt-pictures/:id/reading",
@@ -704,7 +696,7 @@ where
     crate::model_errors::spawn(state.clone());
     // Before the listener serves, so a new upload cannot be taken for an old one.
     crate::handlers::receipt_ocr::resume_unfinished(&state);
-    crate::statements::firstrade_pdf::abandon_unfinished(&state);
+    crate::handlers::statement_readings::resume_unfinished(&state);
     let router = create_router(state);
     let handle = tokio::spawn(async move {
         // Logged rather than unwrapped: a bind failure surfaces here after the

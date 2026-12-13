@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { choices, documentOf, failedShare, figureWords, kindWords, moved, routeWords, seconds, taskLabel, type AiModel } from "./aiSetup";
+import { choices, documentOf, failedShare, figureWords, kindWords, moved, routeWords, seconds, strategyChoices, strategyMenu, taskLabel, type AiModel, type Strategies } from "./aiSetup";
 
 const model = (id: string, over: Partial<AiModel> = {}): AiModel => ({
   id,
@@ -52,7 +52,7 @@ describe("figures", () => {
 
 describe("the error log", () => {
   it("names tasks by pipeline key or API name", () => {
-    expect(taskLabel("receipt_ocr_better")).toBe("Read receipts again");
+    expect(taskLabel("receipt_matching")).toBe("Match receipts");
     expect(taskLabel("statementExtraction")).toBe("Read statements");
     expect(taskLabel("other")).toBe("other");
   });
@@ -65,5 +65,34 @@ describe("the error log", () => {
     expect(documentOf("receipt:01J")).toEqual({ receipt: "01J" });
     expect(documentOf("statement:/data/statements/firstrade-2026-11.pdf")).toEqual({ text: "firstrade-2026-11.pdf" });
     expect(documentOf(null)).toBeNull();
+  });
+});
+
+describe("reading strategies", () => {
+  const route = (modelId: string) => ({ modelId, ocrModelId: null, withPicture: true });
+  const all: Strategies = {
+    strategies: [
+      { id: "a", kind: "receipt", name: "Small models", logic: "every", steps: [route("gemma"), route("qwen")], available: true },
+      { id: "b", kind: "receipt", name: "Gemini", logic: "first", steps: [route("flash")], available: false },
+      { id: "c", kind: "statement", name: "Usual models", logic: "first", steps: [route("qwen")], available: true },
+    ],
+    automatic: { receipt: "a", statement: null },
+  };
+
+  it("offers a kind's strategies, the usual one marked", () => {
+    expect(strategyChoices(all, "receipt")).toEqual([
+      { id: "a", name: "Small models", logic: "every", available: true, automatic: true },
+      { id: "b", name: "Gemini", logic: "first", available: false, automatic: false },
+    ]);
+    expect(strategyChoices(all, "statement").map((c) => c.automatic)).toEqual([false]);
+  });
+
+  it("says in Read ▾ how each runs, which models rest, and why one cannot run", () => {
+    const choices = strategyChoices(all, "receipt");
+    choices[0].resting = "qwen: timing out, back in 2 min";
+    expect(strategyMenu(choices, "reads new receipts")).toEqual([
+      { id: "a", label: "Small models", detail: "Every step · reads new receipts · resting: qwen: timing out, back in 2 min", disabled: false, current: true },
+      { id: "b", label: "Gemini", detail: "Cannot run: its models are off or have no key", disabled: true, current: false },
+    ]);
   });
 });

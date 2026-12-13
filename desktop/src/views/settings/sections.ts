@@ -161,7 +161,7 @@ export const storage = (appearanceFile: () => string): Section => ({
 /** Drawn by `models.ts`, which loads what it shows. */
 const models: Section = {
   title: "Models & pipelines",
-  lead: "Which models do each job, in what order. Changes apply at once",
+  lead: "The strategies that read receipts and statements, and the models they use. Changes apply at once",
   status: (d) => modelsStatus(d.ai, d.health),
   html: () => "",
 };

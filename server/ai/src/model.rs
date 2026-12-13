@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -292,6 +293,121 @@ struct Shared {
     requests_per_minute: Option<u32>,
     rate: Option<RateWindow>,
     store: Option<Arc<dyn HealthStore>>,
+    /// Set for a model on a local server: it is let go from that server's
+    /// memory once nobody waits for it or asks it.
+    unload: Option<Unload>,
+}
+
+/// How long a local model sits idle, no call waiting or running, before it is
+/// unloaded: long enough for one receipt's next step to ask it again.
+const UNLOAD_AFTER: Duration = Duration::from_secs(5);
+/// [Unload::after_ms] that never unloads.
+const NEVER: u64 = u64::MAX;
+
+/// Unloading a local model once a batch of calls to it is over, as Ollama
+/// does on `POST /api/generate {"model": …, "keep_alive": 0}`. A server
+/// without that endpoint answers 404, which is only logged.
+struct Unload {
+    /// `scheme://host:port/api/generate`.
+    url: String,
+    /// The provider's model id.
+    name: String,
+    /// Calls waiting for a slot or running.
+    wanted: AtomicUsize,
+    /// Bumped by every call, so an idle timer that a new call overtook does
+    /// nothing.
+    calls: AtomicU64,
+    /// The idle pause; [NEVER] keeps the model loaded.
+    after_ms: AtomicU64,
+    client: reqwest::Client,
+}
+
+impl Unload {
+    fn for_spec(spec: &ModelSpec) -> Option<Self> {
+        let base_url = spec.effective_base_url();
+        (spec.provider == Provider::OpenAi && health::is_local(&base_url)).then(|| Self {
+            url: format!("{}/api/generate", origin(&base_url)),
+            name: spec.model.clone(),
+            wanted: AtomicUsize::new(0),
+            calls: AtomicU64::new(0),
+            after_ms: AtomicU64::new(UNLOAD_AFTER.as_millis() as u64),
+            client: reqwest::Client::builder()
+                .timeout(Duration::from_secs(30))
+                .build()
+                .unwrap_or_default(),
+        })
+    }
+}
+
+/// One call that waits for a model or asks it; when the last one ends, the
+/// model's idle timer starts.
+struct Wanting {
+    shared: Arc<Shared>,
+}
+
+impl Wanting {
+    fn new(shared: &Arc<Shared>) -> Option<Self> {
+        let unload = shared.unload.as_ref()?;
+        unload.calls.fetch_add(1, Ordering::SeqCst);
+        unload.wanted.fetch_add(1, Ordering::SeqCst);
+        Some(Self {
+            shared: shared.clone(),
+        })
+    }
+}
+
+impl Drop for Wanting {
+    fn drop(&mut self) {
+        let Some(unload) = &self.shared.unload else {
+            return;
+        };
+        if unload.wanted.fetch_sub(1, Ordering::SeqCst) != 1 {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let call = unload.calls.load(Ordering::SeqCst);
+        let shared = self.shared.clone();
+        runtime.spawn(async move { unload_when_idle(shared, call).await });
+    }
+}
+
+/// Unloads the model unless a call came after [call]. It holds one of the
+/// model's slots while it asks, so a new call waits for it instead of racing
+/// it and losing its freshly loaded model.
+async fn unload_when_idle(shared: Arc<Shared>, call: u64) {
+    let Some(unload) = &shared.unload else {
+        return;
+    };
+    let after_ms = unload.after_ms.load(Ordering::SeqCst);
+    if after_ms == NEVER {
+        return;
+    }
+    tokio::time::sleep(Duration::from_millis(after_ms)).await;
+    let idle =
+        || unload.wanted.load(Ordering::SeqCst) == 0 && unload.calls.load(Ordering::SeqCst) == call;
+    if !idle() {
+        return;
+    }
+    let Ok(_slot) = shared.permits.acquire().await else {
+        return;
+    };
+    if !idle() {
+        return;
+    }
+    let body = serde_json::json!({ "model": unload.name, "keep_alive": 0 });
+    match unload.client.post(&unload.url).json(&body).send().await {
+        Ok(response) if response.status().is_success() => {
+            tracing::info!(model = %unload.name, "unloaded the idle local model");
+        }
+        Ok(response) => {
+            tracing::debug!(model = %unload.name, status = %response.status(), "the local server did not unload the model");
+        }
+        Err(error) => {
+            tracing::debug!(model = %unload.name, %error, "could not ask the local server to unload the model");
+        }
+    }
 }
 
 impl std::fmt::Debug for Shared {
@@ -319,6 +435,7 @@ impl Shared {
             requests_per_minute,
             rate: requests_per_minute.map(RateWindow::new),
             store: None,
+            unload: None,
         }
     }
 }
@@ -340,6 +457,8 @@ pub struct ModelStatus {
 struct Turn<'a> {
     _permit: tokio::sync::SemaphorePermit<'a>,
     _host: Option<tokio::sync::SemaphorePermit<'a>>,
+    /// Dropped last, so the idle timer starts once the slots are free.
+    _wanting: Option<Wanting>,
 }
 
 /// Default MIME for [`Vllm::extract_image`], which takes only a path.
@@ -424,6 +543,7 @@ impl Model {
                 health::restored(record, &shared.key_hash, health::now_ms());
         }
         shared.store = store;
+        shared.unload = Unload::for_spec(spec);
         let backend = match spec.provider {
             Provider::Gemini => Backend::Gemini(google::Model::with_base_url(
                 spec.api_key.clone(),
@@ -530,6 +650,7 @@ impl Model {
 
     /// Waits for a free call slot, and for the per-minute limit.
     async fn turn(&self) -> Turn<'_> {
+        let wanting = Wanting::new(&self.shared);
         // Only a closed semaphore fails, and nothing closes this one.
         let permit = self
             .shared
@@ -548,6 +669,7 @@ impl Model {
         Turn {
             _permit: permit,
             _host: host,
+            _wanting: wanting,
         }
     }
 
@@ -1088,6 +1210,17 @@ impl ModelSet {
             .collect();
         Self {
             models: share_hosts(models, specs),
+        }
+    }
+
+    /// How long a local model sits idle before it is unloaded (5 s unless
+    /// set); `None` keeps it loaded. Applies to the timers that start next.
+    pub fn unload_idle_after(&self, after: Option<Duration>) {
+        let ms = after.map_or(NEVER, |d| d.as_millis().min(u128::from(NEVER - 1)) as u64);
+        for model in &self.models {
+            if let Some(unload) = &model.shared.unload {
+                unload.after_ms.store(ms, Ordering::SeqCst);
+            }
         }
     }
 
