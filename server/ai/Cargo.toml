@@ -9,7 +9,9 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 tracing-appender.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# preserve_order: a schema is sent to OpenAI-style servers with its properties
+# in reading order, which their grammar-constrained decoding follows (schema.rs).
+serde_json = { workspace = true, features = ["preserve_order"] }
 reqwest = { version = "0.12", features = ["json"] }
 tokio = { workspace = true, features = ["time", "sync"] }
 

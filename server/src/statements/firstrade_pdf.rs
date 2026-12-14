@@ -735,12 +735,17 @@ A row starts with a TRANSACTION word (BOUGHT, SOLD, DIVIDEND, INTEREST, WIRE, JO
 The indented lines under it continue its description: join them, with single spaces, into `description`, but put the CUSIP into `cusip` instead. \
 Skip the 'Total …' rows, section titles and column headers. \
 Copy every number exactly as printed, as a positive number without $ or commas. \
-Put an amount in `debit` or `credit` according to the column it is aligned under. An amount marked WH is tax withheld: put it in `withheld`, not in debit. \
-Leave out amounts that are not printed; never compute or guess one. \
+The amount columns are, left to right, QUANTITY, PRICE, DEBIT, CREDIT: put each number in the field of the column it is aligned under. \
+A BOUGHT row has a debit; a SOLD, DIVIDEND or INTEREST row has a credit. \
+The amount furthest right on a row is its debit or credit, never its price; a DIVIDEND's per-share rate (e.g. 0.125) is its `price`, not its quantity. \
+An amount marked WH is tax withheld: put it in `withheld`, not in debit. \
+A field whose column is empty on that row is null; never write 0 for it, never compute or guess one. \
+Check before you answer: each section's rows add up to its 'Total …' row (debits and credits apart); when they do not, look again for a missed row or a misplaced amount. \
 `date` is the row's date as YYYY-MM-DD (the years are 20YY). \
 `symbol` is the ticker: take it from the holdings table when the same security is listed there, otherwise give the US ticker only if you are certain of it, otherwise null. \
 `section` is the table the row is under. \
-In `holdings`, `name` is the DESCRIPTION column; the SYMBOL/CUSIP column holds a ticker (put it in `symbol`) or, when there is none, a 9-character CUSIP (put it in `cusip`); `quantity`, `price` and `value` (MARKET VALUE) are copied as printed. Skip the Total rows and the cash lines.";
+In `holdings`, `name` is the DESCRIPTION column; the SYMBOL/CUSIP column holds a ticker (put it in `symbol`) or, when there is none, a 9-character CUSIP (put it in `cusip`); `quantity`, `price` and `value` (MARKET VALUE) are copied as printed. Skip the Total rows and the cash lines. \
+Write both lists even when one is empty.";
 
 /// Gemini `responseSchema` dialect, hand-written for `nullable` and `enum` as
 /// in `receipt_ocr`.

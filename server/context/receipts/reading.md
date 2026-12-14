@@ -379,7 +379,25 @@ as printed; a field not printed is null; never put one field's text in another
 (the street is not a website, `A 5,50%` is not a VAT number); the **date as
 printed**, not converted; the VAT letter of each rate in `vat[].code` and
 `items[].vat_code`. Asking for ISO made small models copy the printed digits
-into the ISO slots (18.09.2026 became `1809-09-20`).
+into the ISO slots (18.09.2026 became `1809-09-20`). The instruction also names
+the local labels (OIB/SIRET, Br.rač./N° ticket, Kartica/CB, PDV/TVA, Osnovica/HT),
+says a line's weight or count detail (`0,522 kg x 7,39 EUR/kg`) and its discount
+(POPUST, Remise) belong to the product beside them, that lines with no amount are
+not items, and asks the model to check that lines and VAT rows add up to the total.
+Ollama does not show the schema's descriptions to the model, only its grammar,
+so whatever a local model must know is in the instruction.
+
+**The schema each provider gets.** Gemini takes the hand-written dialect
+(`nullable`, `format: enum`, `propertyOrdering`) as is. OpenAI-style servers get
+it through `ai::schema::to_json_schema`: `nullable` becomes `"type": [T, "null"]`,
+`format: enum` and `propertyOrdering` are dropped, properties are sent in
+`propertyOrdering` order (`serde_json` `preserve_order`, enabled in `ai`), and every
+property is required. Grammar-constrained servers (Ollama, llama.cpp, Nvidia on
+OpenRouter) read it literally: before this, a field could not be null (models
+wrote `"[null]"`, `"(Not found)"`, a VAT rate as `vat_number`), optional keys
+were skipped (on Ollama, VAT rows in 1% of readings, address 2%, receipt number
+2%, against 98% address with Gemini on the same receipts), keys came
+alphabetically (lines before the shop), and Nvidia refused `format: enum`.
 
 Every usable answer is cleaned (`src/receipt_normalize.rs`, called in
 `read_once`) before completeness, the record or the current reading see it:
@@ -435,6 +453,10 @@ failed attempts (`outcome != 'ok'`) of `receipt_readings` and
 - **A merge uses each model's latest reading, however old**, read with
   whatever prompt it had then; a deleted model's reading can still be the
   base (its trust is gone with it).
+- **The OpenAI-dialect schema and the 2026-12-15 instruction are untested on
+  real local models** (Ollama was not running). Every key is now written, so a
+  long receipt makes a longer answer: watch for `incomplete` (`length`) readings
+  and raise Ollama's context length if they appear.
 - **Built on assumptions to confirm**: a two-step route sends the picture to
   its second step by default; field trust offers every vision model; a model
   that needs a key and has none is marked, not kept out of strategies.

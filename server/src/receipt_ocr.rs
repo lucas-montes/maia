@@ -162,17 +162,40 @@ You read a photo of a shop receipt and fill in the JSON schema.
 
 Rules:
 1. Copy names, numbers and codes exactly as printed. Do not translate, guess or complete anything.
-2. A field the receipt does not print is null (a list is empty). Never put one field's text in another field: \
+2. A field the receipt does not print is null (a list is empty). Write null itself, never text such as \
+\"null\", \"[null]\", \"N/A\" or \"not found\". Never put one field's text in another field: \
 the street address is not a website, a VAT rate line such as \"A 5,50%\" is not a VAT number, \
 a payment line such as \"CB SANS CONTACT\" is not a tax number, a total is not a tax number.
 3. date: copy the date and time exactly as printed, in the printed order, e.g. \"18.09.2026 14:03\" or \"09/08/26 10:55:09\". \
-Do not reorder or convert it.
+Do not reorder or convert it. The time may be printed on another line than the date: join them.
 4. Amounts are numbers with a dot for decimals: 12,50 is 12.5. Discounts are positive amounts.
-5. Receipts print a letter or number for each VAT rate (A, B, C or 1, 2) beside the lines and in the VAT summary: \
+5. Read the whole receipt, top to bottom, before you answer: the shop's details are usually at the top and the bottom, \
+the lines in the middle, then the total, the payment and the VAT summary.
+6. merchant is the legal name of the company (it often ends in d.o.o., k.d., SAS, SA, GmbH); brand is the shop's name on the sign. \
+When a receipt prints the company's head office and the shop's own address, address, postcode and city are the shop's.
+7. Tax numbers by their label: OIB (Croatia, 11 digits) and SIRET (14 digits) or SIREN (9 digits) go in tax_id with tax_id_kind; \
+vat_number only when printed with its two-letter country prefix, e.g. HR66089976432 or FR12345678901. \
+A SIRET is never a VAT number.
+8. receipt_number by its label, e.g. Br.rač., Račun br., N° ticket, Ticket, Beleg-Nr., Bon. \
+payment_method: card for a card payment (Kartica, CB, Carte, Visa, Mastercard, Maestro, EC); \
+cash for cash (Gotovina, Espèces, Bar); a payment line with 0,00 does not count.
+9. items: every line bought, in printed order, with the amount printed on its own line as price. \
+A line with no amount of its own (a promotion, a coupon notice, a count of articles) is not an item. \
+The total, subtotal, payment, change, VAT summary and loyalty lines are not items.
+10. A line's detail may be printed on the next line, or the line before, with no VAT letter: \
+\"0,522 kg x 7,39 EUR/kg\" is quantity 0.522, unit kg, unit_price 7.39 of the product beside it, whose price stays \
+the amount printed on its line (3,86); \"3 x 0,19\" or \"0,19x 3\" is quantity 3, unit pcs, unit_price 0.19. \
+Never put the unit price in price.
+11. A discount printed under a line (POPUST, Remise, Rabatt, Akcija, a negative amount) belongs to that line: \
+put it in that line's discount and the amount paid after it in price; it is not an item of its own. \
+A discount on the whole receipt goes in discounts.
+12. Receipts print a letter or number for each VAT rate (A, B, C or 1, 2) beside the lines and in the VAT summary: \
 put it in vat_code on each line and in code on each VAT row.
-6. items: every line bought, in printed order, with its own price. A weighed line has the weight in quantity, \
-unit kg and the price per kg in unit_price.
-7. merchant is the legal name of the company (it often ends in d.o.o., SAS, SA, GmbH); brand is the shop's name on the sign.";
+13. vat: one row per rate of the VAT summary (PDV, TVA, MwSt, USt, IVA), e.g. \"A 5,0 % 12,19 0,61 12,80\" is \
+code A, rate 5, base 12.19 (Osnovica, HT, Netto), amount 0.61 (the tax itself, not the gross 12.80). \
+Skip the summary's total row.
+14. Check before you answer: the items' prices, less the discounts, add up to the total, and the VAT rows' base plus \
+amount add up to the total too. When they do not, look again for a missed or misread line or digit.";
 
 impl ai::StructuredOutput for ParsedReceipt {
     fn instruction() -> &'static str {
@@ -250,10 +273,13 @@ impl ai::StructuredOutput for ParsedReceipt {
                     "rate",
                     json!({"type": "number", "description": "VAT rate in percent, e.g. 25 or 5.5"}),
                 ),
-                ("base", opt_number("Amount before VAT the rate applies to")),
+                (
+                    "base",
+                    opt_number("Amount before VAT the rate applies to (Osnovica, HT, Netto)"),
+                ),
                 (
                     "amount",
-                    json!({"type": "number", "description": "VAT amount"}),
+                    json!({"type": "number", "description": "The VAT itself at this rate (PDV, TVA, MwSt), not the amount with VAT"}),
                 ),
             ],
             &["rate", "amount"],
@@ -326,10 +352,16 @@ impl ai::StructuredOutput for ParsedReceipt {
                     "date",
                     json!({"type": "string", "description": "Date and time of the purchase exactly as printed, in the printed order, e.g. 18.09.2026 14:03 or 09/08/26 10:55:09. Do not convert it"}),
                 ),
-                ("receipt_number", opt_text("Receipt or invoice number")),
+                (
+                    "receipt_number",
+                    opt_text("Receipt or invoice number by its label (Br.rač., N° ticket, Bon)"),
+                ),
                 (
                     "payment_method",
-                    opt_enum(&PAYMENT_METHODS, "How it was paid"),
+                    opt_enum(
+                        &PAYMENT_METHODS,
+                        "How it was paid: card (Kartica, CB, Visa…), cash (Gotovina, Espèces…), other",
+                    ),
                 ),
                 (
                     "card_last4",

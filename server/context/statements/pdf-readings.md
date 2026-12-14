@@ -29,6 +29,14 @@ Pending trades are cut because they have moved no cash yet: the statement's
 cash leaves them out, and the next statement lists each one under Buy / Sell,
 dated the day it settled.
 
+**The instruction** (`firstrade_pdf::SYSTEM`) names the amount columns in
+order (QUANTITY, PRICE, DEBIT, CREDIT), says which actions are debits and which
+credits, that a DIVIDEND's per-share rate is its price, that an empty column is
+null (never 0), and asks the model to check each section against its `Total`
+row. Written after gemma4:e2b put credits in `price`, left the BOUGHT debit out
+and skipped `holdings`. The schema reaches OpenAI-style servers as described in
+[../receipts/reading.md](../receipts/reading.md#what-the-model-is-asked-and-the-cleaning).
+
 `<reader>` fingerprints the page text, the instructions and the schema sent.
 Every step is a move of the reading state machine ([../reading-state-machine.md](../reading-state-machine.md)), keyed by the file's `source_hash`. The same bytes read the same way reuse the current reading; a change to any of
 the three reads the PDF again on the next drop.

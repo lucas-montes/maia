@@ -3351,8 +3351,36 @@ mod tests {
         assert_eq!(request["response_format"]["type"], "json_schema");
         let schema = request["response_format"]["json_schema"]["schema"].to_string();
         assert!(
-            !schema.contains("propertyOrdering"),
-            "Gemini's keyword is stripped: {schema}"
+            !schema.contains("propertyOrdering") && !schema.contains("nullable"),
+            "Gemini's keywords are stripped: {schema}"
+        );
+        assert!(
+            !schema.contains(r#""format":"enum""#),
+            "Nvidia refuses the enum format: {schema}"
+        );
+        let sent = &request["response_format"]["json_schema"]["schema"];
+        let keys: Vec<&String> = sent["properties"].as_object().unwrap().keys().collect();
+        assert_eq!(keys[..3], ["merchant", "brand", "tax_id"], "reading order");
+        assert_eq!(sent["required"].as_array().unwrap().len(), keys.len());
+        assert_eq!(
+            sent["properties"]["tax_id"]["type"],
+            serde_json::json!(["string", "null"])
+        );
+        assert_eq!(
+            sent["properties"]["items"]["items"]["required"],
+            serde_json::json!([
+                "name",
+                "quantity",
+                "unit",
+                "unit_price",
+                "price",
+                "discount",
+                "vat_rate",
+                "vat_code",
+                "code",
+                "kind",
+                "currency"
+            ])
         );
         let image = request["messages"][0]["content"][1]["image_url"]["url"]
             .as_str()
