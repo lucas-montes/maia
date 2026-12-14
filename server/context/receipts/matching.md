@@ -299,12 +299,14 @@ is applied; accepting one uses the same endpoint as a manual choice with
     (`dateDoubt`). Change fixes the day. Fixes are corrections (`PUT …/reading`).
   - **Lines:** printed name, product link, what it is (ingredient and who
     decided; "X? Yes / Choose…" for a likely one; "Choose…" when nothing was
-    found; "Not food" for a product of another category; the kind for deposits,
+    found; the category for a product that has one ("Food, no ingredient yet",
+    "Household, not food"); the kind for deposits,
     bags and fees), price, Edit. Edit opens the line in place: as read (name,
-    quantity, unit, prices, "This line is") and what it is (Choose…, New
-    ingredient, Not food, No ingredient), with Remove line, Cancel, Done.
+    quantity, unit, prices, "This line is") and what it is (Choose…, It is ▾, No
+    ingredient), with Remove line, Cancel, Done.
     "Settle N open lines" walks through only the open ones in the ingredient
-    picker, which also offers New ingredient, Not food and Skip (Alt+N/F/S).
+    picker, which also offers Food, Drink, Household, Hygiene, Other (Alt+F/D/H/Y/O),
+    each setting the product's category, and Skip (Alt+S).
   - **Total:** printed, the sum of the lines less receipt-wide discounts, and
     the difference, red when they disagree (`totals`); "Use <sum>" when no total
     was read.
@@ -371,7 +373,7 @@ What each desktop button does and when to use it. The hover hints say the same.
 
 **Date** — Change (a correction), Use <day> (the likely fix).
 
-**Lines** — Yes (the likely ingredient), Choose… (ingredient picker: search, New ingredient, Not food), Edit (the line in place), Settle N open lines. In the line: Choose…, New ingredient (create, then match), Not food (the product's category), No ingredient (unmatch, drop price, forget the name), Remove line, Cancel, Done (price recorded again).
+**Lines** — Yes (the likely ingredient), Choose… (ingredient picker: search, or Food / Drink / Household / Hygiene / Other), Edit (the line in place), Settle N open lines. In the line: Choose…, It is ▾ (the product's category; settles the line), No ingredient (unmatch, drop price, forget the name), Remove line, Cancel, Done (price recorded again).
 
 **Total** — Change, Use <sum>.
 

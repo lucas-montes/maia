@@ -86,8 +86,10 @@ handlers: `src/handlers/products.rs`.
 
 ## Open after confirming
 
-A product is **open** when it is not ignored and has no category, or is food or
-drink without an ingredient (`catalog::OPEN_SQL`). Non-food needs no ingredient.
+A product is **open** when it is not ignored and has no category
+(`catalog::OPEN_SQL`). Food and drink without an ingredient are settled: the
+ingredient is nice to know (nutrition is rarely known while going through a
+receipt) and is linked or created later on the product page.
 
 Confirming locks the reading, the store and the lines on the receipt, but not
 its products: they are changed on `/products`, and linking one prices its lines
@@ -102,17 +104,19 @@ stored: it is derived on read.
   you"; filters by state (needs you, could know more, complete, linked,
   ignored), shop, category and what is missing. A **Missing** column
   (`productMissing` in `lib/products.ts`) says what it lacks: needed first (a
-  category; an ingredient for food and drink), then nice to know (brand,
-  barcode, package size for food and drink). Products hold no nutrition; an
+  category), then nice to know (an ingredient, brand, barcode and package size
+  for food and drink; brand and barcode for the rest). Products hold no nutrition; an
   ingredient is only ever made by hand.
 - **Product page** (`views/product.ts`): state and buttons on top (see
   [matching.md](matching.md#buttons)), the product's values, "Printed as", the
   lines it was seen on (linking to their receipts) and "Where each value came
   from". Wording in `lib/products.ts`.
 - **Receipt page:** each line names its product after the printed name ("needs
-  a category", "needs an ingredient", or "product") and links to it. A line
-  whose product is not food reads "Not food" and is settled; "Not food" on a
-  line sets the product's category (`PUT /products/:id`).
+  a category" or "product") and links to it. A line whose product has a
+  category is settled: "Food, no ingredient yet" or "Household, not food"
+  (a likely ingredient is still offered for food). "It is…" on a line (Food,
+  Drink, Household, Hygiene, Other) sets the product's category in one click
+  (`PUT /products/:id`). A new ingredient is made only on the product page.
 - **Receipt list:** confirmed receipts with something open read "Confirmed, 2
   products to identify" or "Confirmed, 2 open" and are under the stage "Still
   open".

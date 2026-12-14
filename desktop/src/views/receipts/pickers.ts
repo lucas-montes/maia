@@ -136,8 +136,8 @@ const WEIGHED = ["kg", "g", "l", "ml"];
 /** What the ingredient picker answers: an ingredient, or another way to settle the line. */
 export type LineChoice = { id: string; packageGrams?: number } | { other: string };
 
-/** Picks the ingredient a line is. `more` adds other answers, such as a new
- *  ingredient or not food; `step` says where a walk through the lines is. */
+/** Picks the ingredient a line is. `more` adds other answers, such as what kind
+ *  of thing it is; `step` says where a walk through the lines is. */
 export async function pickIngredient(line: MatchingLine, more: PickMore[] = [], step = ""): Promise<LineChoice | null> {
   const all = await loadIngredients();
   const likely = new Set(line.candidates.map((c) => c.id));
@@ -208,54 +208,18 @@ export async function askNewShop(proposed: string, r: Reading | null): Promise<N
   return made;
 }
 
-/** The categories a product that is not food can have. */
-export const NOT_FOOD: [string, string][] = [
-  ["household", "Household"],
-  ["hygiene", "Hygiene"],
-  ["other", "Other"],
+/** What a product can be, with the Alt key that picks it in the line picker.
+ *  Food and drink need no ingredient to settle a line: it can be linked later. */
+export const IT_IS: { category: string; key: string; label: string }[] = [
+  { category: "food", key: "f", label: "Food" },
+  { category: "drink", key: "d", label: "Drink" },
+  { category: "household", key: "h", label: "Household" },
+  { category: "hygiene", key: "y", label: "Hygiene" },
+  { category: "other", key: "o", label: "Other" },
 ];
 
-/** Asks what kind of thing a product that is not food is; null when closed. */
-export async function askNotFood(name: string): Promise<string | null> {
-  let category: string | null = null;
-  await askFields(
-    "Not food",
-    `“${name}” needs no ingredient. Every line of this product, on every receipt, counts as settled.`,
-    [{ name: "category", label: "It is", type: "select", value: "household", options: NOT_FOOD, required: true }],
-    "Save",
-    async (v) => {
-      category = String(v.category);
-    },
-  );
-  return category;
-}
+/** The "It is…" answers of the line picker: each sets the product's category. */
+export const itIsChoices = (): PickMore[] => IT_IS.map((c) => ({ key: c.key, label: c.label, hint: `It is ${c.label.toLowerCase()}: the line is settled${c.category === "food" || c.category === "drink" ? ", and an ingredient can be linked later on the product page" : ""}.` }));
 
-/** Creates an ingredient from the few values it cannot do without, and returns its id. */
-export async function newIngredient(name: string): Promise<string | null> {
-  let id: string | null = null;
-  const value = (key: string, label: string) => ({ name: key, label, unit: key === "kcal" ? "kcal per 100 g" : "g per 100 g", type: "number" as const, min: 0, required: true });
-  await askFields(
-    "New ingredient",
-    "The line is matched to it once it is created.",
-    [{ name: "name", label: "Name", value: name, required: true }, value("kcal", "Calories"), value("protein", "Protein"), value("carbs", "Carbs"), value("fat", "Fat")],
-    "Create and match",
-    async (v) => {
-      const res = (await api.createIngredient({
-        name: String(v.name),
-        caloriesPer100g: Number(v.kcal),
-        proteinPer100g: Number(v.protein),
-        carbsPer100g: Number(v.carbs),
-        fatPer100g: Number(v.fat),
-        fiberPer100g: null,
-        sugarPer100g: null,
-        sodiumPer100g: null,
-        brand: null,
-        barcode: null,
-      })) as { success?: boolean; data?: { id?: string }; error?: string };
-      if (res?.success === false || !res?.data?.id) throw new Error(res?.error ?? "The ingredient was not created");
-      id = res.data.id;
-    },
-  );
-  if (id) await loadIngredients(true);
-  return id;
-}
+/** The category an "It is…" answer of the picker stands for, if it is one. */
+export const itIsCategory = (key: string): string | null => IT_IS.find((c) => c.key === key)?.category ?? null;

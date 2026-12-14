@@ -316,9 +316,10 @@ pub fn of_lines(
 
 // ---- What the Products page reads and does ----
 
-/// A product that still needs the user: its category is not known, or it is
-/// food or drink without an ingredient. An ignored product never is.
-pub const OPEN_SQL: &str = "p.ignored_at IS NULL AND (p.category IS NULL OR (p.category IN ('food', 'drink') AND p.ingredient_id IS NULL))";
+/// A product that still needs the user: its category is not known. Food or
+/// drink without an ingredient is settled; the ingredient is nice to know. An
+/// ignored product never is.
+pub const OPEN_SQL: &str = "p.ignored_at IS NULL AND p.category IS NULL";
 
 /// One row of the Products list.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -1086,8 +1087,8 @@ mod tests {
             0
         );
         assert!(
-            get(&conn, &milk).unwrap().unwrap().open,
-            "food without an ingredient is open again"
+            !get(&conn, &milk).unwrap().unwrap().open,
+            "food without an ingredient is settled: it keeps its category"
         );
     }
 
@@ -1226,7 +1227,17 @@ mod tests {
                 }
             )]
         );
-        link(&conn, &milk, "milk", "manual", 10).unwrap();
+        // Food without an ingredient is settled.
+        let food = Fields {
+            category: Some(Some("food".into())),
+            ..Default::default()
+        };
+        set_fields(&conn, &milk, &food, FROM_USER, None, 10).unwrap();
+        assert_eq!(
+            still_open(&conn).unwrap()[0].1.products,
+            1,
+            "only the cleaner"
+        );
         let cleaner: String = conn
             .query_row("SELECT id FROM products WHERE name = 'DOMESTOS'", [], |r| {
                 r.get(0)

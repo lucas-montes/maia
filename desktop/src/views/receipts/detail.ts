@@ -12,6 +12,7 @@ import { addressLine, readReading, type Reading } from "../../lib/receiptReading
 import { changesMade, decidedBy } from "../../lib/receiptSteps";
 import { listState } from "../../ui/listState";
 import { button, emptyList, errorText, notice, path, problem, type ButtonSpec } from "../../ui/parts";
+import { openMenu } from "../../ui/menu";
 import { askFields } from "../../ui/picker";
 import { afterThis, jsonHtml, placeIn } from "../../ui/review";
 import { mountZoom } from "../../ui/zoomPan";
@@ -19,7 +20,7 @@ import { chooseReading, compareChanged, compareHtml, startCompare, type CompareS
 import { KIND_WORDS, lineFields, startCorrection, sumHtml, type Corrector } from "./correct";
 import { confirmReceipt, deleteReceipt, loadReceipts, pickStrategy, readWithStrategy, reopenReceipt, waitingIds } from "./data";
 import { money, receiptDay, receiptName } from "./list";
-import { askNewShop, askNotFood, findPayment, loadIngredients, newIngredient, pickIngredient, pickStore, type LineChoice } from "./pickers";
+import { askNewShop, findPayment, IT_IS, itIsCategory, itIsChoices, loadIngredients, pickIngredient, pickStore, type LineChoice } from "./pickers";
 
 const READING_MS = 3000;
 
@@ -228,10 +229,17 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
 
   // -- Lines --
 
-  /** Lines the user still has to settle: sold, without an ingredient, and not a
-   *  product that needs none. */
-  const openLines = (): MatchingLine[] =>
-    (page?.lines ?? []).filter((l) => l.kind === "product" && !l.matched && !l.product?.ignored && !(l.product?.category && !["food", "drink"].includes(l.product.category)));
+  /** Lines the user still has to settle: sold, without an ingredient, and a
+   *  product whose kind is not known yet. Food without an ingredient is settled. */
+  const openLines = (): MatchingLine[] => (page?.lines ?? []).filter((l) => l.kind === "product" && !l.matched && !l.product?.ignored && !l.product?.category);
+
+  /** What a line without an ingredient is, from its product's category: "Food", no ingredient yet. */
+  const kindOf = (l: MatchingLine, strong: boolean): string | null => {
+    const c = l.product?.category;
+    if (!c) return null;
+    const what = escapeHtml(categoryWords(c));
+    return `${strong ? `<b>${what}</b>` : what} <small>${c === "food" || c === "drink" ? "no ingredient yet" : "not food"}</small>`;
+  };
 
   const quantity = (l: Pick<MatchingLine, "quantity" | "unit">): string => (l.quantity === null || l.quantity === 1 ? "" : `${l.quantity}${l.unit ? ` ${l.unit}` : ""}`);
 
@@ -248,13 +256,15 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     if (l.kind !== "product") return `<span class="rv-quiet">${escapeHtml(KIND_WORDS[l.kind] ?? l.kind)}</span>`;
     if (l.matched) return `<b>${escapeHtml(l.matched.ingredientName)}</b> <small>${escapeHtml(decidedBy(l.matched.source, true).toLowerCase())}</small>`;
     if (l.product?.ignored) return `<span class="rv-quiet">Ignored</span>`;
-    if (l.product?.category && !["food", "drink"].includes(l.product.category)) return `<b>Not food</b> <small>${escapeHtml(categoryWords(l.product.category).toLowerCase())}</small>`;
-    if (locked()) return `<span class="rv-quiet">None</span>`;
     const best = l.candidates[0];
+    const kind = kindOf(l, true);
+    // Food without an ingredient is settled, but a likely ingredient is still offered.
+    if (kind && (locked() || !best || !["food", "drink"].includes(l.product?.category ?? ""))) return kind;
+    if (locked()) return `<span class="rv-quiet">None</span>`;
     const line = String(l.line);
     if (best)
       return `<span class="rv-offer"><span class="ui-state-waiting">${escapeHtml(best.name)}?</span>${button({ label: "Yes", kind: "main", action: "match", data: { line, ingredient: best.id }, hint: best.learned ? "This shop printed it like this before." : "A likely ingredient by name or code. Match the line to it and record its price." })}${button({ label: "Choose…", action: "pick-ingredient", data: { line } })}</span>`;
-    return button({ label: "Choose…", action: "pick-ingredient", data: { line }, hint: "Find the ingredient, make a new one, or say it is not food." });
+    return button({ label: "Choose…", action: "pick-ingredient", data: { line }, hint: "Find the ingredient, or say what kind of thing it is: food, drink, household…" });
   };
 
   const lineHtml = (l: MatchingLine): string => {
@@ -276,7 +286,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     const line = String(l.line);
     const product = l.kind === "product";
     const what = product
-      ? `<p>${whatNow(l)}</p><div class="ui-actions">${button({ label: "Choose…", action: "pick-ingredient", data: { line } })}${button({ label: "New ingredient", action: "new-ingredient", data: { line, name: l.name }, hint: "Create it, then match the line to it." })}${l.product ? button({ label: "Not food", action: "not-food", data: { line }, hint: "Household, hygiene or other: no ingredient needed." }) : ""}${l.matched ? button({ label: "No ingredient", action: "unmatch", data: { line }, hint: "Take the ingredient off, drop its price and forget the learned name. For a wrong match." }) : ""}</div>`
+      ? `<p>${whatNow(l)}</p><div class="ui-actions">${button({ label: "Choose…", action: "pick-ingredient", data: { line } })}${l.product ? button({ label: "It is ▾", action: "it-is", data: { line }, hint: "Food, drink, household, hygiene or other. Settles the line; an ingredient can be linked later on the product page." }) : ""}${l.matched ? button({ label: "No ingredient", action: "unmatch", data: { line }, hint: "Take the ingredient off, drop its price and forget the learned name. For a wrong match." }) : ""}</div>`
       : `<p class="rv-quiet">Not something sold: nothing to match.</p>`;
     return `<tr class="rv-line-open"><td colspan="4">
         <div class="rv-line-halves">
@@ -289,8 +299,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
 
   const whatNow = (l: MatchingLine): string => {
     if (l.matched) return `${escapeHtml(l.matched.ingredientName)} <small>${escapeHtml(decidedBy(l.matched.source, true).toLowerCase())}</small>`;
-    if (l.product?.category && !["food", "drink"].includes(l.product.category)) return `Not food <small>${escapeHtml(categoryWords(l.product.category).toLowerCase())}</small>`;
-    return `<span class="ui-state-waiting">No ingredient yet</span>`;
+    return kindOf(l, false) ?? `<span class="ui-state-waiting">Not known yet</span>`;
   };
 
   const linesHtml = (reading: Reading): string => {
@@ -646,15 +655,14 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     });
   };
 
-  /** Sets what a line's product is when it is not food; the receipt follows. */
-  const notFood = async (line: number): Promise<boolean> => {
+  /** Sets what kind of thing a line's product is; the receipt follows. */
+  const setKind = async (line: number, category: string): Promise<boolean> => {
     const l = page?.lines.find((x) => x.line === line);
     if (!l?.product) {
       toast("The line has no product yet: choose the shop first.", "err");
       return false;
     }
-    const category = await askNotFood(l.product.name);
-    if (!category || !(await saveForm())) return false;
+    if (!(await saveForm())) return false;
     return during("Saving what it is", async () => {
       const res = await api.matchingRequest("PUT", `/products/${encodeURIComponent(l.product!.id)}`, { category });
       if (!res.success) throw new Error(res.error ?? "the server refused");
@@ -663,24 +671,16 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     });
   };
 
-  const createIngredient = async (line: number, name: string): Promise<boolean> => {
-    const made = await newIngredient(name);
-    return !!made && (await saveForm()) && (await matchLine(line, made));
-  };
-
   /** Acts on what the ingredient picker answered; false when nothing was done. */
   const settleWith = async (l: MatchingLine, choice: LineChoice | null): Promise<boolean> => {
     if (!choice) return false;
     if ("id" in choice) return (await saveForm()) && matchLine(l.line, choice.id, choice.packageGrams ? { packageGrams: choice.packageGrams } : {});
-    if (choice.other === "n") return createIngredient(l.line, l.name);
-    if (choice.other === "f") return notFood(l.line);
-    return false;
+    const category = itIsCategory(choice.other);
+    return category ? setKind(l.line, category) : false;
   };
 
-  const lineChoices = (l: MatchingLine) => [
-    { key: "n", label: "New ingredient", hint: "Create it, then match the line to it." },
-    ...(l.product ? [{ key: "f", label: "Not food", hint: "Household, hygiene or other: no ingredient needed." }] : []),
-  ];
+  /** Without a product (no shop yet) there is no category to set. */
+  const lineChoices = (l: MatchingLine) => (l.product ? itIsChoices() : []);
 
   const chooseIngredient = async (line: number): Promise<void> => {
     const l = page?.lines.find((x) => x.line === line);
@@ -901,8 +901,12 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     "pick-ingredient": (d) => chooseIngredient(Number(d.line)),
     match: async (d) => (await saveForm()) && matchLine(Number(d.line), d.ingredient!),
     unmatch: async (d) => (await saveForm()) && send("Taking the ingredient off", "DELETE", at(`/lines/${d.line}`)),
-    "new-ingredient": (d) => createIngredient(Number(d.line), d.name ?? ""),
-    "not-food": (d) => notFood(Number(d.line)),
+    "it-is": async (d, anchor) => {
+      if (!anchor) return;
+      const l = page?.lines.find((x) => x.line === Number(d.line));
+      const chosen = await openMenu(anchor, IT_IS.map((c) => ({ id: c.category, label: c.label, current: c.category === l?.product?.category })), "It is");
+      if (chosen) await setKind(Number(d.line), chosen);
+    },
     settle,
     "edit-effect": (d) => {
       const e = page?.effects.find((x) => x.id === d.effect);

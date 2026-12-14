@@ -29,7 +29,7 @@ function missingCell(p: ProductRow): string {
 }
 
 /** Products: what shops sell, as their receipts print it, a page at a time.
- *  Opens on the ones that still need a category or an ingredient. */
+ *  Opens on the ones that still need a category. */
 export function mount(root: HTMLElement, item: string | null): () => void {
   if (item !== null) return mountProduct(root, item);
   return mountListPage<ProductRow>(root, {

@@ -24,9 +24,9 @@ const row = (over: Partial<ProductRow> = {}): ProductRow => ({
 });
 
 describe("products", () => {
-  test("say what is left: a category, then an ingredient for food and drink only", () => {
+  test("say what is left: only a category; food without an ingredient is settled", () => {
     expect(productState(row()).words).toBe("Needs a category");
-    expect(productState(row({ category: "food" }))).toEqual({ state: "waiting", words: "Needs an ingredient" });
+    expect(productState(row({ category: "food" }))).toEqual({ state: "done", words: "Food" });
     expect(productState(row({ category: "household" }))).toEqual({ state: "done", words: "Household" });
     expect(productState(row({ category: "food", ingredientId: "milk", ingredientName: "Milk" })).words).toBe("Milk");
     expect(productState(row({ ignored: true })).words).toBe("Ignored");
@@ -48,8 +48,8 @@ describe("products", () => {
 
 describe("what a product lacks", () => {
   const p = { ignored: false, category: "food", ingredientId: null, brand: null, barcode: null, packageGrams: null };
-  test("food without an ingredient needs one; the rest is nice to know", () => {
-    expect(productMissing(p).map((m) => [m.key, m.needed])).toEqual([["ingredient", true], ["brand", false], ["barcode", false], ["package", false]]);
+  test("food without an ingredient: nice to know, like the rest", () => {
+    expect(productMissing(p).map((m) => [m.key, m.needed])).toEqual([["ingredient", false], ["brand", false], ["barcode", false], ["package", false]]);
   });
   test("no category is needed; package size only matters for food and drink", () => {
     expect(productMissing({ ...p, category: null }).map((m) => m.key)).toEqual(["category", "brand", "barcode"]);

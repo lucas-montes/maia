@@ -42,7 +42,6 @@ export function factValue(f: ProductFact): string {
 export function productState(p: Pick<ProductRow, "ignored" | "category" | "ingredientId" | "ingredientName">): { state: "done" | "waiting"; words: string } {
   if (p.ignored) return { state: "done", words: "Ignored" };
   if (!p.category) return { state: "waiting", words: "Needs a category" };
-  if ((p.category === "food" || p.category === "drink") && !p.ingredientId) return { state: "waiting", words: "Needs an ingredient" };
   if (p.ingredientId) return { state: "done", words: p.ingredientName ?? "Linked" };
   return { state: "done", words: categoryWords(p.category) };
 }
@@ -65,8 +64,8 @@ export function changedFields(row: ProductRow, values: Record<string, string | n
   return out;
 }
 
-/** Something a product lacks: `needed` before its lines are settled (a
- *  category; an ingredient for food and drink), otherwise nice to know. */
+/** Something a product lacks: `needed` before its lines are settled (only a
+ *  category), otherwise nice to know (an ingredient for food and drink, too). */
 export interface Missing {
   key: "category" | "ingredient" | "brand" | "barcode" | "package";
   words: string;
@@ -92,5 +91,5 @@ export function productMissing(p: Pick<ProductRow, "ignored" | "category" | "ing
     barcode: !p.barcode,
     package: food && p.packageGrams === null,
   };
-  return MISSING_WORDS.filter(([key]) => lacks[key]).map(([key, words]) => ({ key, words, needed: key === "category" || key === "ingredient" }));
+  return MISSING_WORDS.filter(([key]) => lacks[key]).map(([key, words]) => ({ key, words, needed: key === "category" }));
 }
