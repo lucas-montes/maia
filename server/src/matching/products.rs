@@ -58,6 +58,8 @@ pub struct LineView {
     pub candidates: Vec<IngredientCandidate>,
     /// The product the line is, once the receipt has a store.
     pub product: Option<LineProduct>,
+    /// For a sold line without a product, the store's products it may be.
+    pub product_candidates: Vec<catalog::ProductCandidate>,
 }
 
 /// The key a printed name is learned under.
@@ -177,6 +179,7 @@ pub fn lines(
         catalog::of_lines(conn, receipt_id)?.into_iter().collect();
     let mut out = Vec::with_capacity(reading.items.len());
     for (i, item) in reading.items.iter().enumerate() {
+        let product = products.remove(&i);
         let matched = current_match(conn, receipt_id, i, item)?;
         let mut candidates = Vec::new();
         if matched.is_none() && item.kind() == "product" {
@@ -237,26 +240,14 @@ pub fn lines(
             },
             matched,
             candidates,
-            product: products.remove(&i),
+            product_candidates: match (&product, &store) {
+                (None, Some(s)) if item.kind() == "product" => catalog::candidates(conn, s, item)?,
+                _ => Vec::new(),
+            },
+            product,
         });
     }
     Ok(out)
-}
-
-/// How many product lines have no ingredient yet: [`lines`] without the search
-/// for candidates, cheap enough to run over every receipt to review.
-pub fn unmatched(
-    conn: &Connection,
-    receipt_id: &str,
-    reading: &ParsedReceipt,
-) -> rusqlite::Result<usize> {
-    let mut count = 0;
-    for (i, item) in reading.items.iter().enumerate() {
-        if item.kind() == "product" && current_match(conn, receipt_id, i, item)?.is_none() {
-            count += 1;
-        }
-    }
-    Ok(count)
 }
 
 /// What a match records beyond the line.

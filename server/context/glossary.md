@@ -7,7 +7,7 @@
 | **MET** | Metabolic Equivalent of Task — measures energy cost of physical activities |
 | **WatchedDir** | A directory the daemon monitors via inotify for new files (receipt images, bank statements, etc.) |
 | **Receipt** | AI-extracted structured data from a receipt image (store, date, total, products) |
-| **Product** | What a shop sells, as its receipts print it, food or not (`products`, per store). Optionally linked to an ingredient; open while it has no category (food without an ingredient is settled). See `receipts/products.md` |
+| **Product** | What a shop sells, as its receipts print it, food or not (`products`, per store). Optionally linked to an ingredient. A receipt line is a product, never an ingredient: the one the store knows, or one the user links or creates; a line without one is open. A product is open while it has no category. See `receipts/products.md` |
 | **Sighting** | One receipt line seen as a product (`product_sightings`), with its price that day |
 | **Fact (product)** | One value given to a product field, with where it came from: receipt, manual, openfoodfacts or ai (`product_facts`) |
 | **Instrument** | One security (`instruments`, v36, server-only): ticker, ISIN, CUSIP, name, currency, kind. Trades, opening positions and income are tied to one; positions are held by instrument. Spellings a source prints are its aliases. See `statements/trades.md#instruments` |

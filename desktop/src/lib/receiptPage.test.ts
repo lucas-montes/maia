@@ -73,7 +73,7 @@ describe("open items", () => {
   };
 
   test("lists what still needs a decision, ignoring deposits", () => {
-    expect(openItems(page)).toEqual(["no store", "no transaction", "1 line unmatched"]);
+    expect(openItems(page)).toEqual(["no store", "no transaction", "1 line without a product"]);
     expect(openItems({ ...page, read: false })).toEqual(["not read yet"]);
   });
 

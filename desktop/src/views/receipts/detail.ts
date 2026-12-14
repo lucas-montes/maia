@@ -1,9 +1,9 @@
 import { formatAddress, goTo } from "../../lib/address";
-import { api, type MatchingLine, type MatchingPage, type Receipt, type ReceiptEffect, type StoreRecommendation } from "../../lib/api";
+import { api, type MatchingLine, type MatchingPage, type ProductRow, type Receipt, type ReceiptEffect, type StoreRecommendation } from "../../lib/api";
 import { el, escapeHtml, formatEpoch } from "../../lib/dom";
 import { guardForm, mayLeave } from "../../lib/leave";
 import { confirmDialog, toast } from "../../lib/overlay";
-import { categoryWords, productState } from "../../lib/products";
+import { categoryWords } from "../../lib/products";
 import { merged, mergeSources, withTyped, fromJsonText, type Column, type Group } from "../../lib/receiptCompare";
 import { dateDoubt, paidWith, storeEnrichment, totals } from "../../lib/receiptFacts";
 import type { Draft } from "../../lib/receiptEdit";
@@ -12,7 +12,6 @@ import { addressLine, readReading, type Reading } from "../../lib/receiptReading
 import { changesMade, decidedBy } from "../../lib/receiptSteps";
 import { listState } from "../../ui/listState";
 import { button, emptyList, errorText, notice, path, problem, type ButtonSpec } from "../../ui/parts";
-import { openMenu } from "../../ui/menu";
 import { askFields } from "../../ui/picker";
 import { afterThis, jsonHtml, placeIn } from "../../ui/review";
 import { mountZoom } from "../../ui/zoomPan";
@@ -20,7 +19,10 @@ import { chooseReading, compareChanged, compareHtml, startCompare, type CompareS
 import { KIND_WORDS, lineFields, startCorrection, sumHtml, type Corrector } from "./correct";
 import { confirmReceipt, deleteReceipt, loadReceipts, pickStrategy, readWithStrategy, reopenReceipt, waitingIds } from "./data";
 import { money, receiptDay, receiptName } from "./list";
-import { askNewShop, findPayment, IT_IS, itIsCategory, itIsChoices, loadIngredients, pickIngredient, pickStore, type LineChoice } from "./pickers";
+import { askNewProduct, askNewShop, findPayment, pickLineProduct, pickStore } from "./pickers";
+import { CREATE, lineProductItems } from "../../lib/lineProducts";
+import { attachCombobox, comboboxHtml } from "../../ui/combobox";
+import { loadProducts } from "../products";
 
 const READING_MS = 3000;
 
@@ -41,6 +43,11 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
   let pane: Pane = { kind: "receipt" };
   let showUndone = false;
   let busy = "";
+  /** Lines whose product is being changed: their field shows instead of the product. */
+  const choosing = new Set<number>();
+  /** The shop's products, and the undo of each line's field. */
+  let shopProducts: ProductRow[] = [];
+  const fields: (() => void)[] = [];
   let failure = "";
   let closed = false;
   let release: (() => void) | null = null;
@@ -72,6 +79,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     const top = doc.scrollTop;
     doc.innerHTML = pane.kind === "history" ? historyHtml() : pane.kind === "compare" ? compareHtml(pane.s) : receiptHtml(receipt);
     doc.scrollTop = top;
+    attachFields();
   };
 
   const renderNotes = (): void => {
@@ -229,53 +237,41 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
 
   // -- Lines --
 
-  /** Lines the user still has to settle: sold, without an ingredient, and a
-   *  product whose kind is not known yet. Food without an ingredient is settled. */
-  const openLines = (): MatchingLine[] => (page?.lines ?? []).filter((l) => l.kind === "product" && !l.matched && !l.product?.ignored && !l.product?.category);
-
-  /** What a line without an ingredient is, from its product's category: "Food", no ingredient yet. */
-  const kindOf = (l: MatchingLine, strong: boolean): string | null => {
-    const c = l.product?.category;
-    if (!c) return null;
-    const what = escapeHtml(categoryWords(c));
-    return `${strong ? `<b>${what}</b>` : what} <small>${c === "food" || c === "drink" ? "no ingredient yet" : "not food"}</small>`;
-  };
+  /** Lines the user still has to settle: sold, and without a product. */
+  const openLines = (): MatchingLine[] => (page?.lines ?? []).filter((l) => l.kind === "product" && !l.product);
 
   const quantity = (l: Pick<MatchingLine, "quantity" | "unit">): string => (l.quantity === null || l.quantity === 1 ? "" : `${l.quantity}${l.unit ? ` ${l.unit}` : ""}`);
 
-  /** The product the line is, linked, with what it still needs. */
-  const productLink = (l: MatchingLine): string => {
-    if (!l.product) return "";
-    const s = productState({ ...l.product, ingredientName: l.matched?.ingredientName ?? null });
-    const words = s.state === "waiting" ? s.words.toLowerCase() : "product";
-    return ` <a class="ui-link rv-quiet" href="${escapeHtml(formatAddress({ view: "products", item: l.product.id }))}" title="The product: what this line is at this shop, every receipt it is on">${escapeHtml(words)}</a>`;
+  /** The line's product, linked to its page, and its category. */
+  const productHtml = (l: MatchingLine): string => {
+    const p = l.product!;
+    const href = escapeHtml(formatAddress({ view: "products", item: p.id }));
+    const note = p.ignored ? "ignored" : p.category ? categoryWords(p.category).toLowerCase() : "";
+    return `<a class="ui-link" href="${href}" title="The product: every receipt it is on, its category and ingredient"><b>${escapeHtml(p.name)}</b></a>${note ? ` <small>${escapeHtml(note)}</small>` : ""}`;
   };
 
-  /** What the line is: its ingredient and who said so, or the one step that settles it. */
+  /** What the line is: its product, a likely one to accept, or the field that finds or creates one. */
   const whatItIs = (l: MatchingLine): string => {
     if (l.kind !== "product") return `<span class="rv-quiet">${escapeHtml(KIND_WORDS[l.kind] ?? l.kind)}</span>`;
-    if (l.matched) return `<b>${escapeHtml(l.matched.ingredientName)}</b> <small>${escapeHtml(decidedBy(l.matched.source, true).toLowerCase())}</small>`;
-    if (l.product?.ignored) return `<span class="rv-quiet">Ignored</span>`;
-    const best = l.candidates[0];
-    const kind = kindOf(l, true);
-    // Food without an ingredient is settled, but a likely ingredient is still offered.
-    if (kind && (locked() || !best || !["food", "drink"].includes(l.product?.category ?? ""))) return kind;
-    if (locked()) return `<span class="rv-quiet">None</span>`;
     const line = String(l.line);
-    if (best)
-      return `<span class="rv-offer"><span class="ui-state-waiting">${escapeHtml(best.name)}?</span>${button({ label: "Yes", kind: "main", action: "match", data: { line, ingredient: best.id }, hint: best.learned ? "This shop printed it like this before." : "A likely ingredient by name or code. Match the line to it and record its price." })}${button({ label: "Choose…", action: "pick-ingredient", data: { line } })}</span>`;
-    return button({ label: "Choose…", action: "pick-ingredient", data: { line }, hint: "Find the ingredient, or say what kind of thing it is: food, drink, household…" });
+    if (!page?.store) return button({ label: "Choose the shop first", action: "pick-store", hint: "A line's product is one of the shop's: say which shop this is." });
+    if (l.product && !choosing.has(l.line))
+      return `<span class="rv-offer">${productHtml(l)}<span class="rv-space"></span>${button({ label: "Change", action: "change-product", data: { line }, hint: "It is another product, or a new one." })}</span>`;
+    const best = l.productCandidates?.[0];
+    if (best && !choosing.has(l.line))
+      return `<span class="rv-offer"><span class="ui-state-waiting">${escapeHtml(best.name)}?</span>${button({ label: "Use", kind: "main", action: "use-product", data: { line, product: best.id }, hint: "A product of this shop with a name like this one. The shop learns how it is printed." })}<span class="rv-space"></span>${button({ label: "Something else…", action: "change-product", data: { line } })}</span>`;
+    return comboboxHtml(`line-${line}`, `What is ${l.name}?`, "Find a product, or type a name to create one");
   };
 
   const lineHtml = (l: MatchingLine): string => {
     if (pane.kind === "line" && pane.line === l.line) return lineEditor(l, pane.form);
     const product = l.kind === "product";
-    const open = openLines().includes(l) && !receipt?.confirmedAt;
+    const open = openLines().includes(l);
     return `<tr class="${open ? "rv-left" : ""}${product ? "" : " rv-quiet"}">
-        <td><span class="rv-printed">${escapeHtml(l.name)}</span> <span class="rv-quiet">${escapeHtml(quantity(l))}</span>${productLink(l)}</td>
+        <td><span class="rv-printed">${escapeHtml(l.name)}</span> <span class="rv-quiet">${escapeHtml(quantity(l))}</span></td>
         <td class="rv-what">${whatItIs(l)}</td>
         <td class="ui-number">${escapeHtml(money(l.price, l.currency === readReading(receipt?.parsedJson ?? null)?.currency ? "" : l.currency))}</td>
-        <td class="ui-number">${locked() ? "" : button({ label: "Edit", action: "edit-line", data: { line: String(l.line) }, hint: "Fix how this line was read, choose what it is, or remove it." })}</td>
+        <td class="ui-number">${locked() ? "" : button({ label: "Edit", action: "edit-line", data: { line: String(l.line) }, hint: "Fix how this line was read, or remove it." })}</td>
       </tr>`;
   };
 
@@ -283,23 +279,17 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
   const lineEditor = (l: MatchingLine, form: Corrector): string => {
     const i = form.draft.lines.findIndex((x) => x.from === l.line);
     if (i < 0) return "";
-    const line = String(l.line);
-    const product = l.kind === "product";
-    const what = product
-      ? `<p>${whatNow(l)}</p><div class="ui-actions">${button({ label: "Choose…", action: "pick-ingredient", data: { line } })}${l.product ? button({ label: "It is ▾", action: "it-is", data: { line }, hint: "Food, drink, household, hygiene or other. Settles the line; an ingredient can be linked later on the product page." }) : ""}${l.matched ? button({ label: "No ingredient", action: "unmatch", data: { line }, hint: "Take the ingredient off, drop its price and forget the learned name. For a wrong match." }) : ""}</div>`
-      : `<p class="rv-quiet">Not something sold: nothing to match.</p>`;
+    const what =
+      l.kind === "product"
+        ? `${whatItIs(l)}${l.product ? `<div class="ui-actions">${button({ label: "Not this product", action: "unlink-product", data: { line: String(l.line) }, hint: "The shop forgets this printing; every line printed so is without a product again." })}</div>` : ""}`
+        : `<p class="rv-quiet">Not something sold: it has no product.</p>`;
     return `<tr class="rv-line-open"><td colspan="4">
         <div class="rv-line-halves">
           <div><small>As read</small><div class="rv-edit">${lineFields(form.draft, i)}</div></div>
           <div><small>What it is</small>${what}</div>
         </div>
-        <div class="rv-line-foot">${button({ label: "Remove line", kind: "danger", action: "drop-line", hint: "Take the line out of the reading, for something the model made up or read twice. Its price goes too." })}<span class="rv-sum" data-slot="sum" aria-live="polite">${sumHtml(form.draft)}</span><span class="rv-space"></span>${button({ label: "Cancel", action: "cancel" })}${button({ label: "Done", kind: "main", action: "save", hint: "Save how it was read. A matched line keeps its ingredient and its price is recorded again." })}</div>
+        <div class="rv-line-foot">${button({ label: "Remove line", kind: "danger", action: "drop-line", hint: "Take the line out of the reading, for something the model made up or read twice." })}<span class="rv-sum" data-slot="sum" aria-live="polite">${sumHtml(form.draft)}</span><span class="rv-space"></span>${button({ label: "Cancel", action: "cancel" })}${button({ label: "Done", kind: "main", action: "save", hint: "Save how it was read." })}</div>
       </td></tr>`;
-  };
-
-  const whatNow = (l: MatchingLine): string => {
-    if (l.matched) return `${escapeHtml(l.matched.ingredientName)} <small>${escapeHtml(decidedBy(l.matched.source, true).toLowerCase())}</small>`;
-    return kindOf(l, false) ?? `<span class="ui-state-waiting">Not known yet</span>`;
   };
 
   const linesHtml = (reading: Reading): string => {
@@ -309,7 +299,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     if (!lines.length) return block("Lines", value("No lines were read"), [], "", "open");
     const sold = lines.filter((l) => l.kind === "product");
     const open = page ? openLines() : [];
-    const settle = open.length && !locked() ? button({ label: `Settle ${open.length} open line${open.length === 1 ? "" : "s"}`, action: "settle", hint: "Go through only the lines that need you, one at a time." }) : "";
+    const settle = open.length ? button({ label: `Settle ${open.length} open line${open.length === 1 ? "" : "s"}`, action: "settle", hint: "Go through only the lines without a product, one at a time." }) : "";
     return `<section class="rv-block rv-block-lines"><div class="rv-block-top"><h2>Lines</h2><small>${sold.length - open.length} of ${sold.length} settled</small><span class="rv-space"></span>${settle}</div>
       <table class="rv-lines"><thead><tr><th>Printed</th><th>What it is</th><th class="ui-number">Price</th><th><span class="sr-only">Edit</span></th></tr></thead><tbody>${lines.map(lineHtml).join("")}</tbody></table></section>`;
   };
@@ -524,6 +514,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
       }
       receipt = row.data;
       page = matching.success && matching.data ? whole(matching.data) : null;
+      if (page?.store && !shopProducts.some((p) => p.storeId === page?.store?.id)) await loadShop();
       offline = page ? "" : (matching.error ?? "the server does not answer");
     } catch (e) {
       failure = `Could not load the receipt: ${errorText(e)}`;
@@ -586,7 +577,6 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
 
   const linkTo = (transactionId: string) => send("Linking the payment", "PUT", at("/transaction"), { transactionId, source: "manual" });
   const chooseStore = (storeId: string) => send("Setting the shop", "PUT", at("/store"), { storeId, source: "manual" });
-  const matchLine = (line: number, ingredientId: string, extra: object = {}) => send("Matching the line", "PUT", at(`/lines/${line}`), { ingredientId, source: "manual", ...extra });
 
   const closeForm = (): void => {
     release?.();
@@ -655,36 +645,52 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     });
   };
 
-  /** Sets what kind of thing a line's product is; the receipt follows. */
-  const setKind = async (line: number, category: string): Promise<boolean> => {
-    const l = page?.lines.find((x) => x.line === line);
-    if (!l?.product) {
-      toast("The line has no product yet: choose the shop first.", "err");
-      return false;
-    }
+  // -- A line's product --
+
+  const shopName = (): string => page?.store?.name ?? "the shop";
+
+  /** The line is that product of the shop; the shop learns the printing. */
+  const linkProduct = async (line: number, productId: string): Promise<boolean> => {
     if (!(await saveForm())) return false;
-    return during("Saving what it is", async () => {
-      const res = await api.matchingRequest("PUT", `/products/${encodeURIComponent(l.product!.id)}`, { category });
-      if (!res.success) throw new Error(res.error ?? "the server refused");
-      await load();
-      return true;
-    });
+    choosing.delete(line);
+    return send("Setting the product", "PUT", at(`/lines/${line}/product`), { productId });
   };
 
-  /** Acts on what the ingredient picker answered; false when nothing was done. */
-  const settleWith = async (l: MatchingLine, choice: LineChoice | null): Promise<boolean> => {
-    if (!choice) return false;
-    if ("id" in choice) return (await saveForm()) && matchLine(l.line, choice.id, choice.packageGrams ? { packageGrams: choice.packageGrams } : {});
-    const category = itIsCategory(choice.other);
-    return category ? setKind(l.line, category) : false;
+  /** A new product of the shop for the line, named as typed or printed. */
+  const createProduct = async (line: number, name: string): Promise<boolean> => {
+    const made = await askNewProduct(name, shopName());
+    if (!made || !(await saveForm())) return false;
+    choosing.delete(line);
+    const done = await send("Creating the product", "POST", at(`/lines/${line}/product`), made);
+    if (done) void loadShop();
+    return done;
   };
 
-  /** Without a product (no shop yet) there is no category to set. */
-  const lineChoices = (l: MatchingLine) => (l.product ? itIsChoices() : []);
+  /** The shop's products, for the lines' fields. */
+  const loadShop = async (): Promise<void> => {
+    const storeId = page?.store?.id;
+    if (!storeId) return;
+    try {
+      shopProducts = (await loadProducts()).products.filter((p) => p.storeId === storeId);
+    } catch {
+      shopProducts = [];
+    }
+  };
 
-  const chooseIngredient = async (line: number): Promise<void> => {
-    const l = page?.lines.find((x) => x.line === line);
-    if (l) await settleWith(l, await pickIngredient(l, lineChoices(l)));
+  /** Makes each line's field find the shop's products; after every drawing. */
+  const attachFields = (): void => {
+    for (const undo of fields.splice(0)) undo();
+    const doc = slot("doc");
+    for (const l of page?.lines ?? []) {
+      if (!doc.querySelector(`input[data-combo="line-${l.line}"]`)) continue;
+      fields.push(
+        attachCombobox(doc, `line-${l.line}`, {
+          label: `Products of ${shopName()}`,
+          items: (query) => lineProductItems(l, shopProducts, query, shopName()),
+          pick: (item, query) => void (item.id === CREATE ? createProduct(l.line, query || l.name) : linkProduct(l.line, item.id)),
+        }),
+      );
+    }
   };
 
   /** Goes through the open lines one at a time, until none is left or the user stops. */
@@ -692,28 +698,29 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     if (!(await mayLeave())) return;
     closeForm();
     render();
+    if (!page?.store) return void act["pick-store"]({});
     const skipped = new Set<number>();
     const count = openLines().length;
+    const more = [
+      { key: "n", label: "Create product", hint: "A product this shop did not have yet." },
+      { key: "s", label: "Skip", hint: "Leave this one for later." },
+    ];
     for (;;) {
       const open = openLines().filter((l) => !skipped.has(l.line));
       if (!open.length || closed) break;
       const l = open[0];
       // Settled ones left the open list; skipped ones are still in it.
-      const at = count - open.length + 1;
-      const choice = await pickIngredient(l, [...lineChoices(l), { key: "s", label: "Skip", hint: "Leave this one for later." }], `Open line ${at} of ${count}`);
+      const choice = await pickLineProduct(l, shopProducts, shopName(), more, `Open line ${count - open.length + 1} of ${count}`);
       if (!choice) break;
-      if ("other" in choice && choice.other === "s") {
-        skipped.add(l.line);
-        continue;
-      }
-      if (!(await settleWith(l, choice))) skipped.add(l.line);
+      const done = "id" in choice ? await linkProduct(l.line, choice.id) : choice.other === "n" ? await createProduct(l.line, l.name) : false;
+      if (!done) skipped.add(l.line);
     }
-    if (!openLines().length) toast("Every line is settled", "ok");
+    if (!openLines().length) toast("Every line has its product", "ok");
   };
 
   const editEffect = async (e: ReceiptEffect): Promise<unknown> => {
     if (e.kind === "transaction_linked") return act["pick-transaction"]({});
-    if ((e.kind === "price_recorded" || e.kind === "product_alias_learned") && e.line !== null) return chooseIngredient(e.line);
+    if ((e.kind === "price_recorded" || e.kind === "product_alias_learned") && e.line !== null) return openLine(e.line);
     if (e.kind === "store_renamed") return rename(e.targetId, String(e.after.name ?? ""));
     return act["pick-store"]({});
   };
@@ -898,15 +905,13 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     },
     link: (d) => linkTo(d.transaction!),
     unlink: () => send("Unlinking the payment", "DELETE", at("/transaction")),
-    "pick-ingredient": (d) => chooseIngredient(Number(d.line)),
-    match: async (d) => (await saveForm()) && matchLine(Number(d.line), d.ingredient!),
-    unmatch: async (d) => (await saveForm()) && send("Taking the ingredient off", "DELETE", at(`/lines/${d.line}`)),
-    "it-is": async (d, anchor) => {
-      if (!anchor) return;
-      const l = page?.lines.find((x) => x.line === Number(d.line));
-      const chosen = await openMenu(anchor, IT_IS.map((c) => ({ id: c.category, label: c.label, current: c.category === l?.product?.category })), "It is");
-      if (chosen) await setKind(Number(d.line), chosen);
+    "use-product": (d) => linkProduct(Number(d.line), d.product!),
+    "change-product": (d) => {
+      choosing.add(Number(d.line));
+      render();
+      slot("doc").querySelector<HTMLInputElement>(`input[data-combo="line-${d.line}"]`)?.focus();
     },
+    "unlink-product": async (d) => (await saveForm()) && send("Taking the product off", "DELETE", at(`/lines/${d.line}/product`)),
     settle,
     "edit-effect": (d) => {
       const e = page?.effects.find((x) => x.id === d.effect);
@@ -954,7 +959,6 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
 
   void load();
   void loadPicture();
-  void loadIngredients();
   if (!waitingIds().length) void loadReceipts().then(() => !closed && pane.kind === "receipt" && render()).catch(() => {});
   const clock = window.setInterval(() => {
     if (receipt?.uploadStatus === 4 && !busy) void load();
@@ -962,6 +966,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
   return () => {
     closed = true;
     window.clearInterval(clock);
+    for (const undo of fields.splice(0)) undo();
     release?.();
     unzoom?.();
   };

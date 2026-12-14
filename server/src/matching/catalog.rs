@@ -235,12 +235,17 @@ pub fn sight(
                 |r| r.get(0),
             )
             .optional()?;
-        let product = match kept {
-            Some(p) => p,
-            None => match find(conn, &store_id, item)? {
-                Some(p) => p,
-                None => create(conn, &store_id, item, Some(receipt_id), now)?,
-            },
+        // Nothing the store knows: the line stays without a product until the
+        // user links or creates one.
+        let Some(product) = (match kept {
+            Some(p) => Some(p),
+            None => find(conn, &store_id, item)?,
+        }) else {
+            conn.execute(
+                "DELETE FROM product_sightings WHERE receipt_id = ?1 AND line = ?2",
+                params![receipt_id, i as i64],
+            )?;
+            continue;
         };
         // A product found by its code learns how this line prints its name, and
         // the other way round.
@@ -836,34 +841,263 @@ pub fn merge(conn: &Connection, from: &str, into: &str, now: i64) -> Result<usiz
     price_sightings(conn, into, super::MANUAL, now).map_err(|e| Refused::Invalid(e.to_string()))
 }
 
+// ---- A receipt line's product, chosen by the user ----
+
+/// A product of the shop a line may be, for the receipt page.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProductCandidate {
+    pub id: String,
+    pub name: String,
+    pub brand: Option<String>,
+    pub score: f64,
+    /// How many lines it was seen on.
+    pub seen: i64,
+}
+
+/// The store's products a line may be, best first: words of the name and
+/// brand in common with the printed name, and a barcode equal to its code.
+pub fn candidates(
+    conn: &Connection,
+    store_id: &str,
+    item: &ParsedItem,
+) -> rusqlite::Result<Vec<ProductCandidate>> {
+    let printed = text::tokens(&item.name);
+    let code = barcode_of(item);
+    let mut stmt = conn.prepare_cached(
+        "SELECT p.id, p.name, p.brand, p.barcode, (SELECT count(*) FROM product_sightings s WHERE s.product_id = p.id)
+           FROM products p WHERE p.store_id = ?1 AND p.deleted_at IS NULL AND p.ignored_at IS NULL",
+    )?;
+    let rows = stmt.query_map(params![store_id], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, Option<String>>(2)?,
+            r.get::<_, Option<String>>(3)?,
+            r.get::<_, i64>(4)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, name, brand, barcode, seen) = row?;
+        let mut words = text::tokens(&name);
+        words.extend(brand.as_deref().map(text::tokens).unwrap_or_default());
+        let mut score = text::overlap(&printed, &words);
+        if code.is_some() && barcode == code {
+            score += 2.0;
+        }
+        if score > 0.0 {
+            out.push(ProductCandidate {
+                id,
+                name,
+                brand,
+                score,
+                seen,
+            });
+        }
+    }
+    out.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(b.seen.cmp(&a.seen))
+    });
+    out.truncate(5);
+    Ok(out)
+}
+
+/// The product line `line` of the reading, and the receipt's store.
+fn line_and_store<'a>(
+    conn: &Connection,
+    receipt_id: &str,
+    reading: &'a ParsedReceipt,
+    line: usize,
+) -> Result<(&'a ParsedItem, String), Refused> {
+    let item = reading
+        .items
+        .get(line)
+        .ok_or_else(|| Refused::Invalid(format!("the receipt has no line {line}")))?;
+    if item.kind() != "product" {
+        return Err(Refused::Invalid("only a sold product has a product".into()));
+    }
+    let store = store_of(conn, receipt_id)?
+        .ok_or_else(|| Refused::Invalid("choose the receipt's shop first".into()))?;
+    Ok((item, store))
+}
+
+/// This line is that product of the shop: the line's printed name and code are
+/// filed under it, so every line printed so, here and on later receipts, is
+/// it too. A product the line was on before keeps its other lines.
+pub fn link_line(
+    conn: &Connection,
+    receipt_id: &str,
+    reading: &ParsedReceipt,
+    line: usize,
+    product_id: &str,
+    now: i64,
+) -> Result<(), Refused> {
+    let (item, store_id) = line_and_store(conn, receipt_id, reading, line)?;
+    let of_store: Option<String> = conn
+        .query_row(
+            "SELECT store_id FROM products WHERE id = ?1 AND deleted_at IS NULL",
+            params![product_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match of_store {
+        None => return Err(Refused::NotFound),
+        Some(s) if s != store_id => {
+            return Err(Refused::Invalid("that product is another shop's".into()));
+        }
+        Some(_) => {}
+    }
+    for key in keys_of(item) {
+        conn.execute(
+            "INSERT INTO product_keys (store_id, key, product_id, receipt_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(store_id, key) DO UPDATE SET product_id = excluded.product_id, receipt_id = excluded.receipt_id, created_at = excluded.created_at",
+            params![store_id, key, product_id, receipt_id, now],
+        )?;
+    }
+    // Every line printed so at this shop follows, not only this one.
+    conn.execute(
+        "UPDATE product_sightings SET product_id = ?1
+          WHERE printed = ?2 AND product_id IN (SELECT id FROM products WHERE store_id = ?3)",
+        params![product_id, item.name, store_id],
+    )?;
+    conn.execute(
+        "DELETE FROM product_sightings WHERE receipt_id = ?1 AND line = ?2",
+        params![receipt_id, line as i64],
+    )?;
+    sight(conn, receipt_id, reading, now)?;
+    Ok(())
+}
+
+/// A new product of the shop for this line, named and of the category the user
+/// gave; its barcode is the line's code when that is one.
+pub fn create_for_line(
+    conn: &Connection,
+    receipt_id: &str,
+    reading: &ParsedReceipt,
+    line: usize,
+    name: &str,
+    category: &str,
+    now: i64,
+) -> Result<String, Refused> {
+    let (item, store_id) = line_and_store(conn, receipt_id, reading, line)?;
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(Refused::Invalid("a product needs a name".into()));
+    }
+    if !CATEGORIES.contains(&category) {
+        return Err(Refused::Invalid(format!("no category {category}")));
+    }
+    let id = uuid::Uuid::now_v7().to_string();
+    let barcode = barcode_of(item);
+    conn.execute(
+        "INSERT INTO products (id, store_id, name, barcode, category, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+        params![id, store_id, name, barcode, category, now],
+    )?;
+    add_fact(conn, &id, "name", Some(name), FROM_USER, None, now)?;
+    add_fact(conn, &id, "category", Some(category), FROM_USER, None, now)?;
+    if let Some(code) = &barcode {
+        add_fact(
+            conn,
+            &id,
+            "barcode",
+            Some(code),
+            FROM_RECEIPT,
+            Some(receipt_id),
+            now,
+        )?;
+    }
+    link_line(conn, receipt_id, reading, line, &id, now)?;
+    Ok(id)
+}
+
+/// The line is not that product: its printed name and code leave the product,
+/// and every line printed so at the shop is without a product again.
+pub fn unlink_line(
+    conn: &Connection,
+    receipt_id: &str,
+    reading: &ParsedReceipt,
+    line: usize,
+    now: i64,
+) -> Result<(), Refused> {
+    let (item, store_id) = line_and_store(conn, receipt_id, reading, line)?;
+    let product: Option<String> = conn
+        .query_row(
+            "SELECT product_id FROM product_sightings WHERE receipt_id = ?1 AND line = ?2",
+            params![receipt_id, line as i64],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(product) = product else {
+        return Err(Refused::Invalid("the line has no product".into()));
+    };
+    for key in keys_of(item) {
+        conn.execute(
+            "DELETE FROM product_keys WHERE store_id = ?1 AND key = ?2 AND product_id = ?3",
+            params![store_id, key, product],
+        )?;
+    }
+    conn.execute(
+        "DELETE FROM product_sightings WHERE product_id = ?1 AND printed = ?2",
+        params![product, item.name],
+    )?;
+    sight(conn, receipt_id, reading, now)?;
+    Ok(())
+}
+
+/// How many sold lines of the reading have no product.
+pub fn lines_without_product(
+    conn: &Connection,
+    receipt_id: &str,
+    reading: &ParsedReceipt,
+) -> rusqlite::Result<usize> {
+    let seen: i64 = conn.query_row(
+        "SELECT count(*) FROM product_sightings s JOIN products p ON p.id = s.product_id
+          WHERE s.receipt_id = ?1 AND p.deleted_at IS NULL",
+        params![receipt_id],
+        |r| r.get(0),
+    )?;
+    let sold = reading
+        .items
+        .iter()
+        .filter(|i| i.kind() == "product")
+        .count();
+    Ok(sold.saturating_sub(seen as usize))
+}
+
 /// What a confirmed receipt still leaves open: no transaction (unless the
-/// reading says it was paid in cash), and how many of its products are open.
+/// reading says it was paid in cash), and how many of its sold lines have no
+/// product.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct StillOpen {
     pub transaction: bool,
-    pub products: i64,
+    pub lines: i64,
 }
 
 /// [`StillOpen`] for every confirmed receipt that leaves something open.
 pub fn still_open(conn: &Connection) -> rusqlite::Result<Vec<(String, StillOpen)>> {
-    let sql = format!(
+    let mut stmt = conn.prepare(
         "SELECT * FROM (
             SELECT r.id,
                    r.transaction_id IS NULL AND coalesce(json_extract(r.parsed_json, '$.payment_method'), '') <> 'cash' AS no_transaction,
-                   (SELECT count(DISTINCT x.product_id) FROM product_sightings x JOIN products p ON p.id = x.product_id
-                     WHERE x.receipt_id = r.id AND p.deleted_at IS NULL AND {OPEN_SQL}) AS products
+                   (SELECT count(*) FROM json_each(r.parsed_json, '$.items') j
+                     WHERE coalesce(json_extract(j.value, '$.kind'), 'product') NOT IN ('deposit', 'bag', 'fee', 'other')
+                       AND NOT EXISTS (SELECT 1 FROM product_sightings x JOIN products p ON p.id = x.product_id
+                                        WHERE x.receipt_id = r.id AND x.line = j.key AND p.deleted_at IS NULL)) AS lines
               FROM receipts r
              WHERE r.deleted_at IS NULL AND r.confirmed_at IS NOT NULL AND r.parsed = 1 AND r.parsed_json IS NOT NULL)
-         WHERE no_transaction OR products > 0"
-    );
-    let mut stmt = conn.prepare(&sql)?;
+         WHERE no_transaction OR lines > 0",
+    )?;
     stmt.query_map([], |r| {
         Ok((
             r.get(0)?,
             StillOpen {
                 transaction: r.get(1)?,
-                products: r.get(2)?,
+                lines: r.get(2)?,
             },
         ))
     })?
@@ -911,7 +1145,7 @@ mod tests {
     }
 
     #[test]
-    fn every_product_line_food_or_not_is_a_sighting_and_others_are_not() {
+    fn a_line_the_store_does_not_know_has_no_product_until_one_is_made() {
         let conn = conn();
         let r = reading(vec![
             item("MLIJEKO 1L", Some("3850108020151"), None),
@@ -919,29 +1153,41 @@ mod tests {
             item("POVRATNA NAKNADA", None, Some("deposit")),
         ]);
         sight(&conn, "r1", &r, 5).unwrap();
-        assert_eq!(count(&conn, "SELECT count(*) FROM product_sightings"), 2);
-        assert_eq!(count(&conn, "SELECT count(*) FROM products"), 2);
-        let barcode: Option<String> = conn
-            .query_row(
-                "SELECT barcode FROM products WHERE name = 'MLIJEKO 1L'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(barcode.as_deref(), Some("3850108020151"));
-        let (source, reference): (String, String) =
-            conn.query_row("SELECT source, reference FROM product_facts WHERE field = 'name' AND value = 'DOMESTOS 750ML'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
-        assert_eq!((source.as_str(), reference.as_str()), ("receipt", "r1"));
-        // Again: nothing new.
-        sight(&conn, "r1", &r, 6).unwrap();
-        assert_eq!(count(&conn, "SELECT count(*) FROM products"), 2);
+        assert_eq!(count(&conn, "SELECT count(*) FROM product_sightings"), 0);
+        assert_eq!(count(&conn, "SELECT count(*) FROM products"), 0);
+        assert_eq!(lines_without_product(&conn, "r1", &r).unwrap(), 2);
+
+        let milk = create_for_line(&conn, "r1", &r, 0, "Milk 1L", "food", 6).unwrap();
+        assert_eq!(count(&conn, "SELECT count(*) FROM product_sightings"), 1);
+        assert_eq!(lines_without_product(&conn, "r1", &r).unwrap(), 1);
+        let row = get(&conn, &milk).unwrap().unwrap();
+        assert_eq!(
+            (
+                row.name.as_str(),
+                row.category.as_deref(),
+                row.barcode.as_deref()
+            ),
+            ("Milk 1L", Some("food"), Some("3850108020151"))
+        );
+        let said: Vec<(String, String)> = facts(&conn, &milk)
+            .unwrap()
+            .into_iter()
+            .map(|f| (f.field, f.source))
+            .collect();
+        assert!(said.contains(&("name".into(), "manual".into())));
+        assert!(said.contains(&("barcode".into(), "receipt".into())));
+        // Again: nothing new; a deposit has no product.
+        sight(&conn, "r1", &r, 7).unwrap();
+        assert_eq!(count(&conn, "SELECT count(*) FROM products"), 1);
+        assert!(create_for_line(&conn, "r1", &r, 2, "Deposit", "other", 8).is_err());
+        assert!(create_for_line(&conn, "r1", &r, 1, "Domestos", "cheese", 8).is_err());
     }
 
     #[test]
-    fn the_same_printing_at_the_same_store_is_one_product_and_another_store_another() {
+    fn the_same_printing_at_the_same_store_is_one_product_and_another_store_none() {
         let conn = conn();
         let r = reading(vec![item("MLIJEKO 1L", None, None)]);
-        sight(&conn, "r1", &r, 5).unwrap();
+        create_for_line(&conn, "r1", &r, 0, "Milk", "food", 5).unwrap();
         sight(&conn, "r2", &r, 5).unwrap();
         sight(&conn, "r3", &r, 5).unwrap();
         assert_eq!(
@@ -951,19 +1197,21 @@ mod tests {
             ),
             1
         );
-        assert_eq!(count(&conn, "SELECT count(*) FROM products"), 2);
+        assert_eq!(
+            count(
+                &conn,
+                "SELECT count(*) FROM product_sightings WHERE receipt_id = 'r3'"
+            ),
+            0
+        );
+        assert_eq!(count(&conn, "SELECT count(*) FROM products"), 1);
     }
 
     #[test]
     fn a_code_finds_the_product_printed_another_way_and_learns_that_name() {
         let conn = conn();
-        sight(
-            &conn,
-            "r1",
-            &reading(vec![item("MLIJEKO 1L", Some("12345"), None)]),
-            5,
-        )
-        .unwrap();
+        let first = reading(vec![item("MLIJEKO 1L", Some("12345"), None)]);
+        create_for_line(&conn, "r1", &first, 0, "Milk", "food", 5).unwrap();
         sight(
             &conn,
             "r2",
@@ -976,36 +1224,73 @@ mod tests {
     }
 
     #[test]
-    fn a_renamed_line_moves_and_the_product_left_alone_goes() {
+    fn linking_a_line_teaches_the_shop_and_unlinking_forgets_it() {
         let conn = conn();
-        sight(&conn, "r1", &reading(vec![item("MLIEKO", None, None)]), 5).unwrap();
-        sight(&conn, "r1", &reading(vec![item("MLIJEKO", None, None)]), 6).unwrap();
-        assert_eq!(count(&conn, "SELECT count(*) FROM products"), 1);
+        let first = reading(vec![item("MLIJEKO 1L", None, None)]);
+        let milk = create_for_line(&conn, "r1", &first, 0, "Milk 1L", "food", 5).unwrap();
+        // Printed another way on another receipt: suggested, then linked.
+        let other = reading(vec![item("MLIJEKO SVJEZE 1L", None, None)]);
+        sight(&conn, "r2", &other, 6).unwrap();
+        let likely = candidates(&conn, "lidl", &other.items[0]).unwrap();
+        assert_eq!(likely.first().map(|c| c.id.as_str()), Some(milk.as_str()));
+        link_line(&conn, "r2", &other, 0, &milk, 7).unwrap();
+        assert_eq!(lines_without_product(&conn, "r2", &other).unwrap(), 0);
+        // A later receipt printed so is that product by itself.
+        conn.execute("INSERT INTO receipts (id, local_path, parsed, store_id, created_at, updated_at) VALUES ('r4', '', 1, 'lidl', 1, 1)", []).unwrap();
+        sight(&conn, "r4", &other, 8).unwrap();
+        assert_eq!(lines_without_product(&conn, "r4", &other).unwrap(), 0);
+        // Another shop's product is refused.
+        let konzum = create_for_line(&conn, "r3", &first, 0, "Milk", "food", 9).unwrap();
+        assert!(link_line(&conn, "r2", &other, 0, &konzum, 10).is_err());
+
+        unlink_line(&conn, "r2", &other, 0, 11).unwrap();
+        assert_eq!(lines_without_product(&conn, "r2", &other).unwrap(), 1);
         assert_eq!(
-            count(
-                &conn,
-                "SELECT count(*) FROM products WHERE name = 'MLIJEKO'"
-            ),
-            1
+            lines_without_product(&conn, "r4", &other).unwrap(),
+            1,
+            "every line printed so"
         );
-        // A product the user said something about stays without sightings.
-        let id: String = conn
-            .query_row("SELECT id FROM products", [], |r| r.get(0))
-            .unwrap();
-        add_fact(&conn, &id, "category", Some("food"), FROM_USER, None, 7).unwrap();
-        forget_receipt(&conn, "r1").unwrap();
-        assert_eq!(count(&conn, "SELECT count(*) FROM products"), 1);
+        assert_eq!(
+            lines_without_product(&conn, "r1", &first).unwrap(),
+            0,
+            "the first printing stays"
+        );
+        sight(&conn, "r4", &other, 12).unwrap();
+        assert_eq!(
+            lines_without_product(&conn, "r4", &other).unwrap(),
+            1,
+            "the shop forgot it"
+        );
+    }
+
+    #[test]
+    fn a_renamed_line_loses_its_product_and_the_product_stays() {
+        let conn = conn();
+        let r = reading(vec![item("MLIEKO", None, None)]);
+        create_for_line(&conn, "r1", &r, 0, "Milk", "food", 5).unwrap();
+        let renamed = reading(vec![item("MLIJEKO", None, None)]);
+        sight(&conn, "r1", &renamed, 6).unwrap();
+        assert_eq!(count(&conn, "SELECT count(*) FROM product_sightings"), 0);
+        assert_eq!(
+            count(&conn, "SELECT count(*) FROM products"),
+            1,
+            "the user made it"
+        );
     }
 
     #[test]
     fn a_receipt_without_a_store_has_no_sightings() {
         let conn = conn();
-        sight(&conn, "r1", &reading(vec![item("MLIJEKO", None, None)]), 5).unwrap();
+        let r = reading(vec![item("MLIJEKO", None, None)]);
+        create_for_line(&conn, "r1", &r, 0, "Milk", "food", 5).unwrap();
         conn.execute("UPDATE receipts SET store_id = NULL WHERE id = 'r1'", [])
             .unwrap();
-        sight(&conn, "r1", &reading(vec![item("MLIJEKO", None, None)]), 6).unwrap();
+        sight(&conn, "r1", &r, 6).unwrap();
         assert_eq!(count(&conn, "SELECT count(*) FROM product_sightings"), 0);
-        assert_eq!(count(&conn, "SELECT count(*) FROM products"), 0);
+        assert!(
+            create_for_line(&conn, "r1", &r, 0, "Milk", "food", 7).is_err(),
+            "no shop"
+        );
     }
 
     /// Saves the reading on the receipt and sees its lines, as a parse does.
@@ -1029,6 +1314,10 @@ mod tests {
             item("MLIJEKO 1L", None, None),
             item("DOMESTOS", None, None),
         ]);
+        // Products the shop knows, still without a category.
+        for i in &r.items {
+            create(conn, "lidl", i, Some("r1"), 4).unwrap();
+        }
         read(conn, "r1", &r);
         // The same day at the same store, at another price: one price row for both.
         let mut dearer = r.clone();
@@ -1159,6 +1448,7 @@ mod tests {
         let conn = conn();
         let milk = with_milk(&conn);
         link(&conn, &milk, "milk", "manual", 10).unwrap();
+        create(&conn, "lidl", &item("MLIJ. 1L", None, None), Some("r1"), 10).unwrap();
         read(
             &conn,
             "r1",
@@ -1215,45 +1505,33 @@ mod tests {
     #[test]
     fn a_confirmed_receipt_lists_what_it_leaves_open_until_it_is_filled_in() {
         let conn = conn();
-        let milk = with_milk(&conn);
-        // r2 is confirmed, without a transaction, its milk and cleaner unknown.
-        assert_eq!(
-            still_open(&conn).unwrap(),
-            [(
-                "r2".to_string(),
-                StillOpen {
-                    transaction: true,
-                    products: 2
-                }
-            )]
-        );
-        // Food without an ingredient is settled.
-        let food = Fields {
-            category: Some(Some("food".into())),
-            ..Default::default()
-        };
-        set_fields(&conn, &milk, &food, FROM_USER, None, 10).unwrap();
-        assert_eq!(
-            still_open(&conn).unwrap()[0].1.products,
-            1,
-            "only the cleaner"
-        );
-        let cleaner: String = conn
-            .query_row("SELECT id FROM products WHERE name = 'DOMESTOS'", [], |r| {
-                r.get(0)
-            })
+        with_milk(&conn);
+        // r2 is confirmed, without a transaction; a third line the shop does not know.
+        let mut r: ParsedReceipt = conn
+            .query_row(
+                "SELECT parsed_json FROM receipts WHERE id = 'r2'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .map(|t| serde_json::from_str(&t).unwrap())
             .unwrap();
-        ignore(&conn, &cleaner, true, 11).unwrap();
-        assert_eq!(
-            still_open(&conn).unwrap(),
+        r.items.push(item("KRUH", None, None));
+        r.items
+            .push(item("POVRATNA NAKNADA", None, Some("deposit")));
+        read(&conn, "r2", &r);
+        let open = |lines| {
             [(
                 "r2".to_string(),
                 StillOpen {
                     transaction: true,
-                    products: 0
-                }
+                    lines,
+                },
             )]
-        );
+        };
+        assert_eq!(still_open(&conn).unwrap(), open(1));
+        // A product without a category or an ingredient settles the line.
+        create_for_line(&conn, "r2", &r, 2, "Bread", "food", 10).unwrap();
+        assert_eq!(still_open(&conn).unwrap(), open(0));
         // Paid in cash: no transaction to wait for.
         conn.execute("UPDATE receipts SET parsed_json = json_set(parsed_json, '$.payment_method', 'cash') WHERE id = 'r2'", []).unwrap();
         assert!(still_open(&conn).unwrap().is_empty());

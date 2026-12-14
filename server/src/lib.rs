@@ -234,6 +234,79 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_line_gets_its_product_through_the_receipt_routes() {
+        let pool = crate::db::init_memory().unwrap();
+        {
+            let conn = pool.get().unwrap();
+            conn.execute_batch(
+                r#"INSERT INTO stores (id, name, created_at, updated_at) VALUES ('lidl', 'Lidl', 1, 1);
+                INSERT INTO receipts (id, local_path, parsed, store_id, confirmed_at, created_at, updated_at, parsed_json)
+                VALUES ('r1', '', 1, 'lidl', 5, 1, 1, '{"merchant":"Lidl","date":"2026-12-10","total":3,"currency":"EUR","items":[
+                  {"name":"JOGURT 150G","price":1,"currency":"EUR"},{"name":"KRUH","price":2,"currency":"EUR"}]}');"#,
+            )
+            .unwrap();
+        }
+        let (port, handle) = crate::server::start_test_server_with_db(pool).await;
+        let client = reqwest::Client::new();
+        let url = format!("http://127.0.0.1:{port}/receipt-pictures/r1/lines");
+        let auth = ("Authorization", "Bearer test-key");
+        let line = |page: &serde_json::Value, i: usize| page["lines"][i].clone();
+
+        // Created on a confirmed receipt: products are not locked by confirming.
+        let resp = client
+            .post(format!("{url}/0/product"))
+            .header(auth.0, auth.1)
+            .json(&serde_json::json!({ "name": "Yogurt 150g", "category": "food" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 200);
+        let page: serde_json::Value = resp.json().await.unwrap();
+        let yogurt = line(&page, 0)["product"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(line(&page, 0)["product"]["name"], "Yogurt 150g");
+        assert!(line(&page, 1)["product"].is_null());
+
+        let resp = client
+            .put(format!("{url}/1/product"))
+            .header(auth.0, auth.1)
+            .json(&serde_json::json!({ "productId": yogurt }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 200);
+        let page: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(line(&page, 1)["product"]["id"], yogurt.as_str());
+
+        let resp = client
+            .delete(format!("{url}/1/product"))
+            .header(auth.0, auth.1)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 200);
+        let page: serde_json::Value = resp.json().await.unwrap();
+        assert!(line(&page, 1)["product"].is_null());
+        assert_eq!(
+            line(&page, 1)["productCandidates"].as_array().map(Vec::len),
+            Some(0),
+            "no word in common"
+        );
+
+        let resp = client
+            .post(format!("{url}/1/product"))
+            .header(auth.0, auth.1)
+            .json(&serde_json::json!({ "name": " ", "category": "food" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 400);
+        handle.abort();
+    }
+
+    #[tokio::test]
     async fn catalog_and_item_routes() {
         let pool = crate::db::init_memory().unwrap();
         {

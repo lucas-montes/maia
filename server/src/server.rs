@@ -456,6 +456,12 @@ pub fn create_router(state: AppState) -> Router {
                 .delete(crate::handlers::matching::delete_line),
         )
         .route(
+            "/receipt-pictures/:id/lines/:line/product",
+            axum::routing::put(crate::handlers::matching::put_line_product)
+                .post(crate::handlers::matching::post_line_product)
+                .delete(crate::handlers::matching::delete_line_product),
+        )
+        .route(
             "/receipt-pictures/:id/effects/:effect/undo",
             post(crate::handlers::matching::undo_effect),
         )

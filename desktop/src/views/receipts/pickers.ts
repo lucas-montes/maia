@@ -1,4 +1,5 @@
-import { api, isEnvelopeFailure, unwrapList, type FinanceAccount, type FinanceTransaction, type MatchingLine, type MatchingPage, type StoreDetails } from "../../lib/api";
+import { api, isEnvelopeFailure, unwrapList, type FinanceAccount, type FinanceTransaction, type MatchingLine, type MatchingPage, type ProductRow, type StoreDetails } from "../../lib/api";
+import { lineProductItems } from "../../lib/lineProducts";
 import { escapeHtml } from "../../lib/dom";
 import { searchPayments, shopWords, type PaymentFilters } from "../../lib/receiptCandidates";
 import type { Reading } from "../../lib/receiptReading";
@@ -10,7 +11,7 @@ import { button } from "../../ui/parts";
 import { askFields, openDialog, pickOne, type PickMore } from "../../ui/picker";
 import { money } from "./list";
 
-/* Choosing the shop, the payment and the ingredients of a receipt. */
+/* Choosing the shop, the payment and the products of a receipt. */
 
 interface IngredientRow {
   id: string;
@@ -131,42 +132,52 @@ export async function findPayment(page: MatchingPage, reading: Reading | null, r
   });
 }
 
-const WEIGHED = ["kg", "g", "l", "ml"];
+/** What the settle walk answers for a line: a product, or another way on. */
+export type LineChoice = { id: string } | { other: string };
 
-/** What the ingredient picker answers: an ingredient, or another way to settle the line. */
-export type LineChoice = { id: string; packageGrams?: number } | { other: string };
-
-/** Picks the ingredient a line is. `more` adds other answers, such as what kind
- *  of thing it is; `step` says where a walk through the lines is. */
-export async function pickIngredient(line: MatchingLine, more: PickMore[] = [], step = ""): Promise<LineChoice | null> {
-  const all = await loadIngredients();
-  const likely = new Set(line.candidates.map((c) => c.id));
-  const weighed = WEIGHED.includes(line.unit ?? "");
-  const picked = await pickOne<number | undefined>(
+/** Picks the shop's product a line is, in a dialog, for the walk through the
+ *  open lines; `more` adds other answers (create, skip). */
+export async function pickLineProduct(line: MatchingLine, shop: ProductRow[], shopName: string, more: PickMore[], step: string): Promise<LineChoice | null> {
+  const picked = await pickOne(
     `What is “${line.name}”?`,
-    `${step ? `${step}. ` : ""}${money(line.price, line.currency)}. Its price is kept for the ingredient, and the shop learns the name.`,
+    `${step}. ${money(line.price, line.currency)}. The shop learns how it is printed, so the next receipt finds it.`,
     (search) =>
-      all
-        .filter((i) => !i.is_archived && (!search || matches(`${i.name} ${i.brand ?? ""}`, search)))
-        .sort((a, b) => Number(likely.has(b.id)) - Number(likely.has(a.id)))
-        .slice(0, 60)
-        .map((i) => ({ id: i.id, title: i.name, detail: i.brand ?? "", side: likely.has(i.id) ? "Likely" : "", current: i.id === line.matched?.ingredientId })),
-    "No ingredient has that name.",
-    weighed
-      ? undefined
-      : {
-          html: `<label class="ui-labelled">Package size, g, if you know it<input class="ui-field" inputmode="decimal" data-grams style="width: 8rem" /></label>`,
-          read: (dialog) => {
-            const grams = Number(dialog.querySelector<HTMLInputElement>("[data-grams]")?.value.trim().replace(",", "."));
-            return grams > 0 ? grams : undefined;
-          },
-        },
+      lineProductItems(line, shop, search, shopName)
+        .filter((i) => !i.action)
+        .map((i) => ({ id: i.id, title: i.title, detail: i.detail ?? "" })),
+    `No product of ${shopName} has that name.`,
+    undefined,
     more,
   );
   if (!picked) return null;
-  if (picked.id.startsWith("@")) return { other: picked.id.slice(1) };
-  return { id: picked.id, ...(picked.extra ? { packageGrams: picked.extra } : {}) };
+  return picked.id.startsWith("@") ? { other: picked.id.slice(1) } : { id: picked.id };
 }
+
+/** The new product's name and category; null when closed. */
+export async function askNewProduct(name: string, shopName: string): Promise<{ name: string; category: string } | null> {
+  let made: { name: string; category: string } | null = null;
+  await askFields(
+    "New product",
+    `A product of ${shopName}. Its ingredient, brand and package can be added on its page later.`,
+    [
+      { name: "name", label: "Name", value: name, required: true },
+      { name: "category", label: "Category", type: "select", value: "food", required: true, options: CATEGORIES },
+    ],
+    "Create",
+    async (v) => {
+      made = { name: String(v.name).trim(), category: String(v.category) };
+    },
+  );
+  return made;
+}
+
+const CATEGORIES: [string, string][] = [
+  ["food", "Food"],
+  ["drink", "Drink"],
+  ["household", "Household"],
+  ["hygiene", "Hygiene"],
+  ["other", "Other"],
+];
 
 /** What a new shop is made with: its name, and every identifier it gets, as
  *  the `details` of `POST /receipt-pictures/:id/store`. */
@@ -208,18 +219,3 @@ export async function askNewShop(proposed: string, r: Reading | null): Promise<N
   return made;
 }
 
-/** What a product can be, with the Alt key that picks it in the line picker.
- *  Food and drink need no ingredient to settle a line: it can be linked later. */
-export const IT_IS: { category: string; key: string; label: string }[] = [
-  { category: "food", key: "f", label: "Food" },
-  { category: "drink", key: "d", label: "Drink" },
-  { category: "household", key: "h", label: "Household" },
-  { category: "hygiene", key: "y", label: "Hygiene" },
-  { category: "other", key: "o", label: "Other" },
-];
-
-/** The "It is…" answers of the line picker: each sets the product's category. */
-export const itIsChoices = (): PickMore[] => IT_IS.map((c) => ({ key: c.key, label: c.label, hint: `It is ${c.label.toLowerCase()}: the line is settled${c.category === "food" || c.category === "drink" ? ", and an ingredient can be linked later on the product page" : ""}.` }));
-
-/** The category an "It is…" answer of the picker stands for, if it is one. */
-export const itIsCategory = (key: string): string | null => IT_IS.find((c) => c.key === key)?.category ?? null;

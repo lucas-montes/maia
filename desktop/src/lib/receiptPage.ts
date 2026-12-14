@@ -167,8 +167,8 @@ export function openItems(page: MatchingPage, cash = false): string[] {
   if (!page.store) out.push("no store");
   if (page.recommendations.some((r) => r.kind === "rename")) out.push("store could be renamed");
   if (!page.transactionId && !cash) out.push("no transaction");
-  const unmatched = page.lines.filter((l) => l.kind === "product" && !l.matched).length;
-  if (unmatched) out.push(`${unmatched} line${unmatched === 1 ? "" : "s"} unmatched`);
+  const without = page.lines.filter((l) => l.kind === "product" && !l.product).length;
+  if (without) out.push(`${without} line${without === 1 ? "" : "s"} without a product`);
   return out;
 }
 

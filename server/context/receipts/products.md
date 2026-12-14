@@ -1,8 +1,9 @@
 # Receipts: products
 
 A **product** is what a shop sells, as its receipts print it: food or not.
-Every product line of a read receipt whose store is known is a **sighting** of
-one. A product may be linked to an **ingredient** (food you eat, with
+A product line of a read receipt whose store is known is a **sighting** of
+one, once the store knows it or the user chose it. On the receipt page a line
+is a product, never an ingredient. A product may be linked to an **ingredient** (food you eat, with
 nutrition); a line whose product has one is priced as it
 ([matching.md](matching.md#lines)). Products are server-only and never synced
 to the phone.
@@ -48,13 +49,28 @@ after a read, a correction, a store choice, `match`), and before a line is
 matched. It is idempotent and derived, so sightings are not receipt effects:
 - each `kind = product` line gets one sighting; deposits, bags and fees none;
 - the same printing on the same line stays on its product (even after a merge);
-  otherwise the store's keys find it, code first, then name; else a new product
-  is made, named and coded as printed (a code of 8, 12, 13 or 14 digits is its
-  barcode), with `receipt` facts;
+  otherwise the store's keys find it, code first, then name; **else the line
+  has no product** (it is open) until the user links or creates one (below);
 - every key of the line is filed under its product, unless the store files that
   key elsewhere;
 - a receipt without a store has no sightings; one whose store changed moves
   to the new store's products.
+
+A line's product is chosen on the receipt page (any receipt, confirmed too:
+products are not locked by confirming), through `catalog::link_line`,
+`create_for_line` and `unlink_line`:
+
+| Route | Does |
+|---|---|
+| `PUT /receipt-pictures/:id/lines/:line/product {productId}` | the line is that product of the store: its keys move to it, and every line printed so at the store follows |
+| `POST /receipt-pictures/:id/lines/:line/product {name, category}` | a new product of the store (`manual` name and category facts; the line's code as barcode when it is one), then as PUT |
+| `DELETE /receipt-pictures/:id/lines/:line/product` | the store forgets the line's keys for that product; every line printed so is without a product again |
+
+Each answers the receipt's page. A line without a product carries
+`productCandidates`: the store's products whose name or brand shares words with
+the printed name, a barcode equal to its code first (`catalog::candidates`,
+best 5). Matching a line to an ingredient (the older `PUT …/lines/:line`, used
+by Improve with AI) still makes the line's product when there is none.
 
 A product left with no sighting, no ingredient, not ignored and with no fact
 other than `receipt` is removed (`catalog::prune`). Deleting a receipt or
@@ -86,16 +102,18 @@ handlers: `src/handlers/products.rs`.
 
 ## Open after confirming
 
-A product is **open** when it is not ignored and has no category
-(`catalog::OPEN_SQL`). Food and drink without an ingredient are settled: the
-ingredient is nice to know (nutrition is rarely known while going through a
-receipt) and is linked or created later on the product page.
+A **line** is open while it has no product. A product is **open** (on the
+Products page) when it is not ignored and has no category
+(`catalog::OPEN_SQL`); one made from a receipt line always has one. Food and
+drink need no ingredient: it is nice to know (nutrition is rarely known while
+going through a receipt) and is linked or created later on the product page.
 
 Confirming locks the reading, the store and the lines on the receipt, but not
 its products: they are changed on `/products`, and linking one prices its lines
 on confirmed receipts. `catalog::still_open` (in `GET /receipt-pictures/progress`
 as `stillOpen`) lists each confirmed receipt that has no transaction (unless the
-reading says `payment_method = cash`) or has open products. Nothing about it is
+reading says `payment_method = cash`) or has sold lines without a product
+(`lines`). Nothing about it is
 stored: it is derived on read.
 
 ## The desktop
@@ -111,20 +129,26 @@ stored: it is derived on read.
   [matching.md](matching.md#buttons)), the product's values, "Printed as", the
   lines it was seen on (linking to their receipts) and "Where each value came
   from". Wording in `lib/products.ts`.
-- **Receipt page:** each line names its product after the printed name ("needs
-  a category" or "product") and links to it. A line whose product has a
-  category is settled: "Food, no ingredient yet" or "Household, not food"
-  (a likely ingredient is still offered for food). "It is…" on a line (Food,
-  Drink, Household, Hygiene, Other) sets the product's category in one click
-  (`PUT /products/:id`). A new ingredient is made only on the product page.
+- **Receipt page:** "What it is" is the line's product, linked to its page,
+  with Change. A line without one shows the likely product as "X? Use", or a
+  field (`ui/combobox.ts`) that searches the store's products (the likely ones
+  before anything is typed) and ends with "Create product '<typed>'", which
+  asks the name and category (`askNewProduct`). The rows come from
+  `lib/lineProducts.ts`. Without a store the line says "Choose the shop first".
+  "Settle N open lines" walks the lines without a product in a picker (Alt+N
+  create, Alt+S skip). The opened line adds "Not this product" (unlink).
+  Ingredients are not on the receipt page.
 - **Receipt list:** confirmed receipts with something open read "Confirmed, 2
-  products to identify" or "Confirmed, 2 open" and are under the stage "Still
+  lines without a product" or "Confirmed, 2 open" and are under the stage "Still
   open".
 
 ## Known gaps
 
 - Read receipts without a store have no products. On the live database at
   migration (2026-12-11), 202 of 243 read receipts had no store.
+- The 142 products made automatically before 2026-12-14 (one per printing)
+  still match their lines; they have no category until set.
+- Improve with AI proposes ingredients for lines, not products.
 - A misread date puts a sighting far in the future (12 Spar products were "last
   seen" in 2607 and 2706), and the list's newest-first order shows them first.
 - Open Food Facts is only asked by barcode; receipts rarely print one.

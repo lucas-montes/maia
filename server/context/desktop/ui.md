@@ -34,7 +34,7 @@ Every page follows these rules; the parts that implement them are in `src/ui/`.
 | Item page | Title is a path, "Ingredients / Chicken breast"; its first part returns to the list as it was. Previous/Next walk the list. A page's own buttons (`actions`, such as "Merge into…") sit before Edit, top right | `ui/itemPage.ts` |
 | In place | New adds an editable row on top; Edit turns the row into fields; Save/Cancel at its end; Enter saves, Escape cancels; one row at a time; errors under it | `ui/listPage.ts` (`inPlace`) |
 | Form | Edit turns the page into the form; New is the same form empty. Label above, unit beside it, errors under the field. Save/Cancel top right; Delete or Archive last, saying what else goes | `ui/form.ts` |
-| Buttons | Main, normal, danger; one size. Pop-ups only to confirm a delete or pick something. A button ending in ▾ drops a short menu under it to choose how (Read ▾: a strategy) | `ui/parts.ts`, `ui/picker.ts`, `ui/menu.ts`, `lib/overlay.ts` |
+| Buttons | Main, normal, danger; one size. Pop-ups only to confirm a delete or pick something. A button ending in ▾ drops a short menu under it to choose how (Read ▾: a strategy). A field that finds one thing as you type drops its results under it, ↑ ↓ Enter Esc, an action such as Create last (a receipt line's product) | `ui/parts.ts`, `ui/picker.ts`, `ui/menu.ts`, `ui/combobox.ts`, `lib/overlay.ts` |
 | States | Done, waiting for you, failed, in progress: one color each, always with a word | `stateLabel` in `ui/parts.ts` |
 | Empty | Empty lists say how to fill them; pages the phone manages say "Edit on the phone" | `emptyList`, `phoneNote` |
 | Switch | A few choices side by side (Month/Week/Day) | `.ui-switch` in `styles/parts.css` |

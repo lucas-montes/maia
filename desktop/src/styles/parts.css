@@ -579,6 +579,64 @@
     color: var(--p-muted);
     font-size: 0.75rem;
   }
+  .ui-combo {
+    position: relative;
+    display: block;
+  }
+  .ui-combo-field {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0.4375rem 0.625rem;
+    border: 1px solid var(--p-line);
+    border-radius: var(--radius-maia-control);
+    background: var(--p-surface);
+    color: inherit;
+    font: inherit;
+    font-size: 0.875rem;
+  }
+  .ui-combo-field:focus {
+    border-color: var(--p-accent);
+    outline: none;
+  }
+  .ui-combo-list {
+    position: absolute;
+    z-index: 40;
+    top: calc(100% + 0.25rem);
+    left: 0;
+    right: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 0.375rem;
+    border: 1px solid var(--p-line);
+    border-radius: var(--radius-maia-card);
+    background: var(--p-surface);
+    box-shadow: var(--shadow-maia-popover);
+  }
+  .ui-combo-list [role="option"] {
+    display: flex;
+    align-items: baseline;
+    gap: 0.625rem;
+    padding: 0.4375rem 0.625rem;
+    border-radius: var(--radius-maia-control);
+    font-size: 0.875rem;
+    cursor: pointer;
+  }
+  .ui-combo-list [role="option"]:hover,
+  .ui-combo-list [aria-selected="true"] {
+    background: var(--p-surface2);
+  }
+  .ui-combo-list small {
+    color: var(--p-muted);
+    font-size: 0.75rem;
+  }
+  .ui-combo-list .is-action span {
+    color: var(--p-accent);
+  }
+  .ui-combo-list hr {
+    margin: 0.25rem 0;
+    border: 0;
+    border-top: 1px solid var(--p-line);
+  }
 }
 
 /* ---- Overview: the day on the left, the rest in rows beside it ---- */

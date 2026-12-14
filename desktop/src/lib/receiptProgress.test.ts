@@ -27,7 +27,7 @@ describe("a receipt's row", () => {
       progress({ review: { r1: { failedChecks: [{ name: "lines_total", status: "failed", detail: "lines make 2" }], unmatchedLines: 1 } } }),
     );
     expect(row).toMatchObject({ now: "Total is off, +2 more", action: "check", steps: ["done", "you", "you", "todo"] });
-    expect(row.detail).toBe("Total: lines make 2 · No transaction · 1 line unmatched");
+    expect(row.detail).toBe("Total: lines make 2 · No transaction · 1 line without a product");
   });
 
   test("tells being read from waiting", () => {
@@ -60,9 +60,9 @@ describe("a receipt's row", () => {
   test("confirmed keeps saying what is still open, and a cash payment waits for no transaction", () => {
     const cash = JSON.stringify({ merchant: "Lidl", date: "2026-12-01", total: 1, currency: "EUR", payment_method: "cash", items: [] });
     expect(receiptRow(receipt({ confirmedAt: 5, transactionId: null, parsedJson: cash }), null)).toMatchObject({ now: "Confirmed", leftOpen: 0 });
-    const open = progress({ stillOpen: { r1: { transaction: false, products: 2 } } });
-    expect(receiptRow(receipt({ confirmedAt: 5 }), open)).toMatchObject({ now: "Confirmed, 2 products to identify", action: "check", leftOpen: 1 });
-    const both = progress({ stillOpen: { r1: { transaction: true, products: 1 } } });
+    const open = progress({ stillOpen: { r1: { transaction: false, lines: 2 } } });
+    expect(receiptRow(receipt({ confirmedAt: 5 }), open)).toMatchObject({ now: "Confirmed, 2 lines without a product", action: "check", leftOpen: 1 });
+    const both = progress({ stillOpen: { r1: { transaction: true, lines: 1 } } });
     expect(receiptRow(receipt({ confirmedAt: 5, transactionId: null }), both)).toMatchObject({ now: "Confirmed, 2 open", leftOpen: 2 });
     expect(receiptRow(receipt({ transactionId: null, parsedJson: cash }), progress()).now).toBe("Ready to confirm");
   });
@@ -104,6 +104,6 @@ describe("a row's issues", () => {
   test("a receipt that could not be read, and a confirmed one left open", () => {
     expect(receiptRow(receipt({ ...unread, uploadStatus: 3, parseError: "timeout" }), progress()).issues).toEqual(["unread"]);
     const confirmed = receipt({ confirmedAt: 5, transactionId: null });
-    expect(receiptRow(confirmed, progress({ stillOpen: { r1: { transaction: true, products: 2 } } })).issues).toEqual(["transaction", "products"]);
+    expect(receiptRow(confirmed, progress({ stillOpen: { r1: { transaction: true, lines: 2 } } })).issues).toEqual(["transaction", "lines"]);
   });
 });

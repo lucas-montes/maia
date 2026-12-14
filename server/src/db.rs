@@ -2340,8 +2340,8 @@ mod tests {
         };
         assert_eq!(
             one("SELECT count(*) FROM products"),
-            "Integer(2)",
-            "milk, and the cleaner"
+            "Integer(1)",
+            "milk; the cleaner, which nobody named, has none (since the products of lines are chosen)"
         );
         assert_eq!(
             one("SELECT name FROM products WHERE ingredient_id = 'milk'"),
@@ -2355,7 +2355,7 @@ mod tests {
         );
         assert_eq!(
             one("SELECT count(*) FROM product_sightings WHERE receipt_id = 'r1'"),
-            "Integer(2)"
+            "Integer(1)"
         );
         assert_eq!(
             one(

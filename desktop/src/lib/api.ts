@@ -1588,6 +1588,17 @@ export interface MatchingLine {
   candidates: { id: string; name: string; brand: string | null; score: number; learned: boolean }[];
   /** The product the line is, once the receipt has a shop. */
   product?: LineProduct | null;
+  /** For a sold line without a product, the shop's products it may be, best first. */
+  productCandidates?: ProductCandidate[];
+}
+
+export interface ProductCandidate {
+  id: string;
+  name: string;
+  brand: string | null;
+  score: number;
+  /** How many lines it was seen on. */
+  seen: number;
 }
 
 /** The product a receipt line is (`maia::matching::catalog`). */
@@ -1709,7 +1720,7 @@ export interface ReceiptProgress {
   review: Record<string, { failedChecks: ReceiptCheck[]; unmatchedLines: number }>;
   /** By receipt id, each confirmed receipt that still leaves something open:
    *  no transaction (never for a cash reading), and how many products are open. */
-  stillOpen?: Record<string, { transaction: boolean; products: number }>;
+  stillOpen?: Record<string, { transaction: boolean; lines: number }>;
 }
 
 /** One model call made to read a receipt (`maia::receipt_readings`). */

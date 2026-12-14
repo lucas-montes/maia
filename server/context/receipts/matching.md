@@ -119,8 +119,13 @@ draft moves to the real transaction, and the draft is deleted.
 
 ## Lines
 
-Every product line of a receipt with a store is a sighting of a **product** of
-that store, food or not ([products.md](products.md)). What is trusted is what
+On a receipt with a store, a sold line is a **product** of that store, food or
+not ([products.md](products.md)): the one the store knows by its code or
+printed name, else one the user links or creates on the receipt page. A line
+without one is open. Ingredients are linked to products, not to lines, on the
+product page; a line whose product has one is priced as it. The older
+per-line ingredient match below is what Improve with AI and products linked
+to an ingredient use. What is trusted is what
 the user already matched at the same store: every manual or AI match links the
 line's product (found under the normalised printed name, or `code:<code>`) to
 the ingredient, with its package. Later receipts from the store price lines
@@ -227,11 +232,12 @@ is applied; accepting one uses the same endpoint as a manual choice with
 | Route | Does |
 |---|---|
 | `GET /receipt-pictures/:id/matching` | the page: reading, `readBy`, checks, `completeness`, `readWith` (the receipt strategies), `readState`, reading attempts, store, `storeSource`, recommendations, `transactionId`, `linkSource`, candidates, lines, effects with target labels |
-| `GET /receipt-pictures/progress` | for the desktop's list: who is being read (`reading`, with `elapsedMs` and `model`), who waits, in order (`waiting`), the model each waits for (`waitingFor`), and for each receipt to review its failed checks and unmatched product lines (`review`); for each confirmed receipt that leaves something open, whether it lacks a transaction (never for a cash reading) and how many products are open (`stillOpen`) |
+| `GET /receipt-pictures/progress` | for the desktop's list: who is being read (`reading`, with `elapsedMs` and `model`), who waits, in order (`waiting`), the model each waits for (`waitingFor`), and for each receipt to review its failed checks and sold lines without a product (`review.unmatchedLines`); for each confirmed receipt that leaves something open, whether it lacks a transaction (never for a cash reading) and how many sold lines have no product (`stillOpen`, `lines`) |
 | `POST /receipt-pictures/:id/match`, `POST /receipt-pictures/match` | run the rules on one receipt, or on all |
 | `PUT /receipt-pictures/:id/store {storeId, source?}` / `POST … {name?, details?, source?}` | choose a store, or create one from the reading; `details` (camelCase columns, as `PUT /stores/:id/details`) replace the read identifiers, null or "" leaves one empty; the printed name is learned either way |
 | `PUT`/`DELETE /receipt-pictures/:id/transaction` | link (`{transactionId, source?}`) or unlink |
-| `PUT`/`DELETE /receipt-pictures/:id/lines/:line` | match a line (`{ingredientId, packageGrams?, sourceUrl?, source?}`), or unmatch it and forget the name |
+| `PUT`/`DELETE /receipt-pictures/:id/lines/:line` | match a line (`{ingredientId, packageGrams?, sourceUrl?, source?}`), or unmatch it and forget the name (Improve with AI) |
+| `PUT`/`POST`/`DELETE /receipt-pictures/:id/lines/:line/product` | the line's product: link one of the store's (`{productId}`), create one (`{name, category}`), or unlink it; confirmed receipts too ([products.md](products.md)) |
 | `POST /receipt-pictures/:id/effects/:effect/undo` | undo one effect; `409` when its target changed since |
 | `POST /receipt-pictures/:id/assist` | AI proposals |
 | `PUT /receipt-pictures/:id/reading` | correct what was read; also how Compare saves the final |
@@ -256,8 +262,8 @@ is applied; accepting one uses the same endpoint as a manual choice with
   matched, confirmed), its **Status** (what is happening or missing), and a
   button for the next step. The **Issue** filter (tick boxes with counts, any
   of them) narrows to receipts with a failed check (total, line prices, VAT,
-  date, tax number, another), an unknown store, no transaction, unmatched lines,
-  products to identify, or a picture that could not be read (`ISSUES`; each row
+  date, tax number, another), an unknown store, no transaction, lines without
+  a product, or a picture that could not be read (`ISSUES`; each row
   carries its keys).
   **Reading many again:** a row whose picture is stored, not being read and not
   confirmed (`canReadAgain` in `views/receipts/data.ts`) has a tick box. Shift
@@ -297,16 +303,15 @@ is applied; accepting one uses the same endpoint as a manual choice with
   - **Date:** red with why when it is after the picture came in, long before it,
     or its check failed, and a "Use <day>" fix for a misread year
     (`dateDoubt`). Change fixes the day. Fixes are corrections (`PUT …/reading`).
-  - **Lines:** printed name, product link, what it is (ingredient and who
-    decided; "X? Yes / Choose…" for a likely one; "Choose…" when nothing was
-    found; the category for a product that has one ("Food, no ingredient yet",
-    "Household, not food"); the kind for deposits,
-    bags and fees), price, Edit. Edit opens the line in place: as read (name,
-    quantity, unit, prices, "This line is") and what it is (Choose…, It is ▾, No
-    ingredient), with Remove line, Cancel, Done.
-    "Settle N open lines" walks through only the open ones in the ingredient
-    picker, which also offers Food, Drink, Household, Hygiene, Other (Alt+F/D/H/Y/O),
-    each setting the product's category, and Skip (Alt+S).
+  - **Lines:** printed name, what it is (the product, linked, with Change; a
+    likely product as "X? Use / Something else…"; else a field that finds the
+    store's products or creates one; "Choose the shop first" without a store;
+    the kind for deposits, bags and fees), price, Edit. Edit opens the line in
+    place: as read (name, quantity, unit, prices, "This line is") and what it
+    is (the same, plus Not this product), with Remove line, Cancel, Done.
+    "Settle N open lines" walks the lines without a product in a product
+    picker, with Create product (Alt+N) and Skip (Alt+S). See
+    [products.md](products.md#the-desktop).
   - **Total:** printed, the sum of the lines less receipt-wide discounts, and
     the difference, red when they disagree (`totals`); "Use <sum>" when no total
     was read.
@@ -373,7 +378,7 @@ What each desktop button does and when to use it. The hover hints say the same.
 
 **Date** — Change (a correction), Use <day> (the likely fix).
 
-**Lines** — Yes (the likely ingredient), Choose… (ingredient picker: search, or Food / Drink / Household / Hygiene / Other), Edit (the line in place), Settle N open lines. In the line: Choose…, It is ▾ (the product's category; settles the line), No ingredient (unmatch, drop price, forget the name), Remove line, Cancel, Done (price recorded again).
+**Lines** — Use (the likely product), Something else… / Change (the line's field: find one of the store's products, or Create product with a name and category), Choose the shop first, Edit (the line in place), Settle N open lines. In the line: the same, Not this product (the store forgets the printing), Remove line, Cancel, Done.
 
 **Total** — Change, Use <sum>.
 
@@ -381,7 +386,7 @@ What each desktop button does and when to use it. The hover hints say the same.
 
 **Details** — History · N (effects: Open, Edit, Undo, Show/Hide undone; each reading attempt), Delete receipt.
 
-**Products page** (`views/product.ts`) — Edit (name, brand, barcode, category, package; each a `manual` fact), Look up barcode (Open Food Facts; asks for one when the product has none; name, brand and barcode become `openfoodfacts` facts), Choose / Change ingredient (prices every line it was seen on, confirmed receipts too), New ingredient (filled from the lookup when there was one, then linked), Unlink (its prices go, except edited ones), Merge into… (same shop; this one goes), Ignore / Stop ignoring. On a receipt line, the small link after the name opens its product and says what it still needs.
+**Products page** (`views/product.ts`) — Edit (name, brand, barcode, category, package; each a `manual` fact), Look up barcode (Open Food Facts; asks for one when the product has none; name, brand and barcode become `openfoodfacts` facts), Choose / Change ingredient (prices every line it was seen on, confirmed receipts too), New ingredient (filled from the lookup when there was one, then linked), Unlink (its prices go, except edited ones), Merge into… (same shop; this one goes), Ignore / Stop ignoring. On a receipt line, the product's name opens it.
 
 ## Where the code lives
 

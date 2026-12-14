@@ -243,7 +243,7 @@ pub async fn get_matching(
 
 /// `GET /receipt-pictures/progress`: what the desktop's list needs beyond the
 /// receipt rows. Who is being read and who waits, and for each receipt to review
-/// the checks that failed and how many product lines have no ingredient; for
+/// the checks that failed and how many sold lines have no product; for
 /// each confirmed receipt that leaves something open, what (`stillOpen`).
 pub async fn get_progress(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let conn = state.db.get().map_err(internal)?;
@@ -264,13 +264,14 @@ pub async fn get_progress(State(state): State<AppState>) -> Result<Json<Value>, 
             .into_iter()
             .filter(|c| c.status == receipt_checks::Status::Failed)
             .collect();
-        let unmatched = products::unmatched(&conn, &id, &reading).map_err(internal)?;
+        let unmatched =
+            matching::catalog::lines_without_product(&conn, &id, &reading).map_err(internal)?;
         review.insert(
             id,
             json!({ "failedChecks": failed, "unmatchedLines": unmatched }),
         );
     }
-    // Confirmed receipts that still wait for a transaction or for their products.
+    // Confirmed receipts that still wait for a transaction or for products of their lines.
     let still_open: serde_json::Map<String, Value> = matching::catalog::still_open(&conn)
         .map_err(internal)?
         .into_iter()
@@ -763,4 +764,91 @@ pub async fn assist(
         "model": generated.model.to_string(),
         "attempts": attempts_json(&generated.attempts),
     })))
+}
+
+// ---- A line's product ----
+
+/// Runs a change to a line's product. Products are not locked by confirming,
+/// so this works on a confirmed receipt too.
+async fn on_line_product<F>(state: AppState, id: String, action: F) -> Result<Json<Value>, ApiError>
+where
+    F: FnOnce(&rusqlite::Connection, &ParsedReceipt, i64) -> Result<(), matching::catalog::Refused>,
+{
+    {
+        let conn = state.db.get().map_err(internal)?;
+        ensure_receipt(&conn, &id)?;
+        let reading = matching::reading(&conn, &id)
+            .map_err(internal)?
+            .ok_or_else(|| bad("the receipt has not been read"))?;
+        let tx = conn.unchecked_transaction().map_err(internal)?;
+        action(&tx, &reading, db::server_time_ms()).map_err(|e| match e {
+            matching::catalog::Refused::NotFound => error(StatusCode::NOT_FOUND, "no such product"),
+            matching::catalog::Refused::Invalid(why) => bad(why),
+            matching::catalog::Refused::Db(e) => internal(e),
+        })?;
+        tx.commit().map_err(internal)?;
+    }
+    get_matching(State(state), Path(id)).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LineProductChoice {
+    pub product_id: String,
+}
+
+/// `PUT /receipt-pictures/:id/lines/:line/product` — the line is that product
+/// of the shop; the shop learns how it is printed.
+pub async fn put_line_product(
+    State(state): State<AppState>,
+    Path((id, line)): Path<(String, usize)>,
+    Json(body): Json<LineProductChoice>,
+) -> Result<Json<Value>, ApiError> {
+    let receipt = id.clone();
+    on_line_product(state, id, move |conn, reading, now| {
+        matching::catalog::link_line(conn, &receipt, reading, line, body.product_id.trim(), now)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub struct NewLineProduct {
+    pub name: String,
+    pub category: String,
+}
+
+/// `POST /receipt-pictures/:id/lines/:line/product` — the line is a product
+/// the shop did not have: made with the name and category given.
+pub async fn post_line_product(
+    State(state): State<AppState>,
+    Path((id, line)): Path<(String, usize)>,
+    Json(body): Json<NewLineProduct>,
+) -> Result<Json<Value>, ApiError> {
+    let receipt = id.clone();
+    on_line_product(state, id, move |conn, reading, now| {
+        matching::catalog::create_for_line(
+            conn,
+            &receipt,
+            reading,
+            line,
+            &body.name,
+            &body.category,
+            now,
+        )
+        .map(|_| ())
+    })
+    .await
+}
+
+/// `DELETE /receipt-pictures/:id/lines/:line/product` — the line is not that
+/// product: the shop forgets the printing, and the line is open again.
+pub async fn delete_line_product(
+    State(state): State<AppState>,
+    Path((id, line)): Path<(String, usize)>,
+) -> Result<Json<Value>, ApiError> {
+    let receipt = id.clone();
+    on_line_product(state, id, move |conn, reading, now| {
+        matching::catalog::unlink_line(conn, &receipt, reading, line, now)
+    })
+    .await
 }
