@@ -103,7 +103,7 @@ export async function receiptStrategies(): Promise<StrategyChoice[]> {
 export async function pickStrategy(anchor: HTMLElement): Promise<StrategyChoice | null> {
   const choices = await receiptStrategies();
   if (!choices.length) {
-    toast("No strategy reads receipts: add one in Settings › Models & pipelines", "err");
+    toast("No strategy reads receipts: add one in AI › Strategies", "err");
     return null;
   }
   const id = await openMenu(anchor, strategyMenu(choices, "reads new receipts"), "Read with");

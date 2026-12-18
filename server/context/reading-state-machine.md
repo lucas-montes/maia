@@ -64,6 +64,7 @@ Failed (and Locked, which only Unlock leaves).
 | current reading | `receipts.parsed_json`; `current_reading_id` names its `receipt_readings` row (a model's, or `merged`), or `corrected` | `document_reads.current_json`; id of its `statement_readings` row, or `merged` |
 | applying it | matching again (`matching::after_parse`), or the correction's effects | staging again (`statements::restage_firstrade_pdf`, `store::Staging::ReadAgain`) |
 | Lock | confirming (`confirmed_at`) | not used |
+| scheduled reading | `Read` with the scheduled strategy for `Failed`, `NeedsReview` and never read (`scheduled_reading`, cause `scheduled`; [receipts/reading.md#scheduled-reading](receipts/reading.md#scheduled-reading)) | the same, for a file whose final the user did not fix |
 | after a restart | `Restart`, then the steps left (`receipt_ocr::resume_unfinished`, cause `resume`) | with a current reading and its statement found by `source_hash`: `Restart`, then the steps left; otherwise `Abandon`. A file with no reading waits for the next dump scan, which imports it again (`statement_readings::resume_unfinished`) |
 
 Steps run batch-wide for receipts: `run_strategy` asks one step's model for

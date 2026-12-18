@@ -1,6 +1,5 @@
 import type { BackupsInfo } from "../backups";
-import type { AiModels } from "../../lib/aiSetup";
-import type { MailAccounts, MailProvider, ModelStatus, SettingsData, SyncInfo } from "../../lib/api";
+import type { MailAccounts, MailProvider, SettingsData, SyncInfo } from "../../lib/api";
 import { escapeHtml } from "../../lib/dom";
 import { button, type ButtonSpec, type State } from "../../ui/parts";
 
@@ -10,10 +9,6 @@ export interface Data {
   sync: SyncInfo | null;
   /** Null when the server did not answer. */
   mail: MailAccounts | null;
-  /** Each model's health and load; null when the server did not answer. */
-  health?: ModelStatus[] | null;
-  /** The models, for the line in the list; null when the server did not answer. */
-  ai?: AiModels | null;
   /** The phone's backups the server keeps; null when they could not be read. */
   backups?: BackupsInfo | null;
 }

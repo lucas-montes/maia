@@ -66,6 +66,9 @@ pub struct Ai {
     /// The enabled models, built once: every chain shares each model's health
     /// (cool-downs) and its call slots (`maxConcurrent`).
     pub models: ai::ModelSet,
+    /// The day's calls to cloud models and their limit, shared by every
+    /// build: a rebuild carries it over.
+    pub budget: Arc<ai::Budget>,
     specs: Vec<ai::ModelSpec>,
     chains: BTreeMap<&'static str, Arc<ai::ModelChain>>,
 }
@@ -81,9 +84,13 @@ impl Ai {
         previous: Option<&Ai>,
     ) -> Self {
         let specs = setup.specs(keys);
+        let budget = previous
+            .map(|p| p.budget.clone())
+            .unwrap_or_else(|| crate::cloud_budget::new(pool));
+        budget.set_limit(setup.schedule.cloud_calls_per_day);
         let models = match previous {
             Some(p) if p.specs == specs => p.models.clone(),
-            _ => crate::model_health::model_set(&specs, pool),
+            _ => crate::model_health::model_set(&specs, pool).with_budget(budget.clone()),
         };
         models.unload_idle_after(match setup.local.unload_after_secs {
             0 => None,
@@ -99,6 +106,7 @@ impl Ai {
         Ai {
             setup,
             models,
+            budget,
             specs,
             chains,
         }
@@ -590,6 +598,13 @@ pub fn delete_strategy(conn: &Connection, id: &str) -> Result<(), Refusal> {
             strategy.kind.as_str()
         )));
     }
+    if setup.schedule.strategy(strategy.kind) == Some(id) {
+        return Err(Refusal::Conflict(format!(
+            "{} reads {}s in the scheduled window: choose another for that first",
+            strategy.name,
+            strategy.kind.as_str()
+        )));
+    }
     conn.execute("DELETE FROM ai_strategies WHERE id = ?1", [id])?;
     Ok(())
 }
@@ -740,6 +755,71 @@ pub fn set_receipt_reading(
          ON CONFLICT (key) DO UPDATE SET value = excluded.value",
         params![ai_setup::MIN_MISSING_KEY, reading.min_missing.to_string()],
     )?;
+    Ok(())
+}
+
+/// Sets the scheduled reading and the day's cloud budget: each strategy must
+/// be of its kind, the window's times `HH:MM`, the tries 1 to
+/// [`ai_setup::MAX_TRIES`]. No budget (`None`) means no limit.
+pub fn set_schedule(conn: &Connection, schedule: &ai_setup::Schedule) -> Result<(), Refusal> {
+    let strategies = ai_setup::strategies(conn)?;
+    for kind in ai_setup::ReadKind::ALL {
+        if let Some(id) = schedule.strategy(kind)
+            && !strategies.iter().any(|s| s.id == id && s.kind == kind)
+        {
+            return Err(Refusal::Invalid(format!(
+                "no {} strategy {id}",
+                kind.as_str()
+            )));
+        }
+    }
+    for (name, time) in [("start", &schedule.start), ("end", &schedule.end)] {
+        if ai_setup::minutes(time).is_none() {
+            return Err(Refusal::Invalid(format!(
+                "the window's {name} “{time}” is not a time: HH:MM"
+            )));
+        }
+    }
+    if !(1..=ai_setup::MAX_TRIES).contains(&schedule.max_tries) {
+        return Err(Refusal::Invalid(format!(
+            "maxTries is 1 to {}",
+            ai_setup::MAX_TRIES
+        )));
+    }
+    let tx = conn.unchecked_transaction()?;
+    let set = |key: &str, value: Option<String>| -> rusqlite::Result<()> {
+        match value {
+            Some(v) => tx.execute(
+                "INSERT INTO ai_settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                params![key, v],
+            ),
+            None => tx.execute("DELETE FROM ai_settings WHERE key = ?1", [key]),
+        }
+        .map(|_| ())
+    };
+    set(ai_setup::RECEIPT_SCHEDULED_KEY, schedule.receipt.clone())?;
+    set(
+        ai_setup::STATEMENT_SCHEDULED_KEY,
+        schedule.statement.clone(),
+    )?;
+    set(
+        ai_setup::SCHEDULE_START_KEY,
+        Some(schedule.start.trim().to_string()),
+    )?;
+    set(
+        ai_setup::SCHEDULE_END_KEY,
+        Some(schedule.end.trim().to_string()),
+    )?;
+    set(
+        ai_setup::SCHEDULE_MAX_TRIES_KEY,
+        Some(schedule.max_tries.to_string()),
+    )?;
+    set(
+        ai_setup::CLOUD_CALLS_KEY,
+        schedule.cloud_calls_per_day.map(|n| n.to_string()),
+    )?;
+    tx.commit()?;
     Ok(())
 }
 

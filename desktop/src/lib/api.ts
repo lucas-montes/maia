@@ -827,6 +827,8 @@ export interface Nutrients {
 /** `maia_read::overview`: days are local, as `YYYY-MM-DD`. */
 export interface Overview {
   overdue: { id: string; title: string; day: string }[];
+  /** The scheduled reading's newest run; null before the first. */
+  lastScheduledRun: import("./aiSetup").ScheduledRun | null;
 }
 
 /** `maia_read::energy`: every day of a range, days local as `YYYY-MM-DD`. */
@@ -1134,7 +1136,7 @@ export const api = {
 
   reparseReceipt: (id: string) => invoke<Envelope<Receipt>>("reparse_receipt", { id }),
 
-  /** Reads receipts with a strategy (Settings › Models & pipelines), else the
+  /** Reads receipts with a strategy (AI › Strategies), else the
    *  one that reads new receipts. The server reads them step by step, so a
    *  local model loads once; receipts being read or confirmed are refused. */
   readReceipts: (ids: string[], strategy?: string) =>

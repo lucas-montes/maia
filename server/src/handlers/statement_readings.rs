@@ -236,6 +236,32 @@ pub async fn read_again(
     ))
 }
 
+/// Reads statement [id]'s PDF with [strategy] and waits until it is read and
+/// staged again: the scheduled reading. Why it could not start, otherwise.
+pub(crate) async fn read_scheduled(
+    state: &AppState,
+    id: &str,
+    strategy: &str,
+) -> Result<(), String> {
+    let why = |(_, body): ApiError| body.0.message;
+    let file = file_of(state, id).map_err(why)?;
+    let (prepared, bytes) = prepared(state, &file).await.map_err(why)?;
+    {
+        let conn = state.db.get().map_err(|e| e.to_string())?;
+        firstrade_pdf::move_statement(
+            state,
+            &conn,
+            &file.source_hash,
+            reads::Event::Read {
+                strategy: strategy.to_string(),
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    read_and_restage(state.clone(), file, prepared, bytes, Cause::Scheduled).await;
+    Ok(())
+}
+
 /// Runs a queued file's strategy, then stages the statement again when its
 /// current reading changed.
 async fn read_and_restage(

@@ -135,7 +135,7 @@ export async function statementStrategies(): Promise<StrategyChoice[]> {
 export async function pickStatementStrategy(anchor: HTMLElement, choices?: StrategyChoice[]): Promise<StrategyChoice | null> {
   const all = choices ?? (await statementStrategies());
   if (!all.length) {
-    toast("No strategy reads statements: add one in Settings › Models & pipelines", "err");
+    toast("No strategy reads statements: add one in AI › Strategies", "err");
     return null;
   }
   const id = await openMenu(anchor, strategyMenu(all, "reads new statements"), "Read with");

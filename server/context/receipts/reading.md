@@ -61,7 +61,7 @@ a `model_id` that fills the schema, with or without the picture.
   `services.maia.models` that the database lacks is added (`origin = nix`); a
   model already there is never overwritten. Nothing else comes from Nix:
   strategies, the matching routes, field trust and the error retention are set
-  only in Settings › Models & pipelines.
+  only from the desktop's AI pages.
 - **Keys** stay in the secrets file under `models.<id>`, for any model id.
 - **What runs** is one `ai_setup::Ai`: the enabled models built once as an
   `ai::ModelSet` (`model_health::model_set`), so a model's health and call
@@ -103,16 +103,21 @@ a `model_id` that fills the schema, with or without the picture.
   - `GET /ai/errors?model&task&kind&field&page&perPage`: the error log
     (below); `GET/PUT /ai/errors/retention {days}` (1–365; a change prunes at
     once and returns what it deleted).
-- The desktop edits all of it in Settings › Models & pipelines
-  (`desktop/src/views/settings/models.ts`, `lib/aiSetup.ts`; through the
-  `matching_request` proxy, which allows `/ai/` and `PATCH`): Reading
-  (Receipts, Statements: each kind's strategies, a form to add or change one
-  with its steps in the route editor, the strategy that reads new documents,
-  and for receipts what incomplete means; Match receipts: its routes, saved at
-  once), Field trust (`receipt_ocr`'s groups, saved together), Models (each
-  model's service, key, health and figures; add, change, turn off, test, delete
-  in a form; the local models' unload pause) and Errors (filters, paged log,
-  retention).
+  - `GET/PUT /ai/schedule`, `POST /ai/schedule/run`, `GET
+    /ai/schedule/runs`: the scheduled reading and the day's cloud budget
+    ([below](#scheduled-reading)).
+- The desktop edits all of it in the sidebar's **AI** group
+  (`desktop/src/views/ai/`: `index.ts` the pages, `models.ts` the first four,
+  `schedule.ts` the last; `lib/aiSetup.ts`; through the `matching_request`
+  proxy, which allows `/ai/` and `PATCH`): **Strategies** (Receipts,
+  Statements: each kind's strategies, a form to add or change one with its
+  steps in the route editor, the strategy that reads new documents, and for
+  receipts what incomplete means; Match receipts: its routes, saved at once),
+  **Scheduled reading** (below), **Models** (each model's service, key, health
+  and figures; add, change, turn off, test, delete in a form; the local
+  models' unload pause), **Field trust** (`receipt_ocr`'s groups, saved
+  together) and **Model errors** (filters, paged log, retention). Settings has
+  no AI section.
 
 | What | Used for | With nothing usable |
 |---|---|---|
@@ -161,8 +166,8 @@ once the batch is over. A server without that endpoint (llama.cpp, vLLM)
 answers 404, logged at debug. Remote models are never unloaded.
 
 The pause is `ai_settings.local_unload_after_secs` (default 5 s, 0 to 3600; 0
-never unloads), `GET/PUT /ai/local {unloadAfterSecs}`, set under Settings ›
-Models & pipelines › Models › Local models and applied at once
+never unloads), `GET/PUT /ai/local {unloadAfterSecs}`, set under AI › Models ›
+Local models and applied at once
 (`Setup.local`, `ModelSet::unload_idle_after`). 5 s is long enough for one
 receipt's next step to ask the model again.
 
@@ -181,7 +186,7 @@ every change, so a restart remembers it.
 
 `GET /models/health` lists each model's state, last error, `coolingUntil`, calls
 in flight and limits; `POST /models/:id/health/reset` is "Try now". The desktop
-shows both under Settings › Models & pipelines.
+shows both under AI › Models.
 
 ## Strategies
 
@@ -201,8 +206,8 @@ so far. A local model is unloaded once the steps that use it are done
 (Unloading an idle local model, above).
 
 **Which strategy.** One strategy per kind reads new documents (`ai_settings`
-`receipt_strategy`, `statement_strategy`; `PUT /ai/automatic`; Settings ›
-Models & pipelines › Reading › New receipts; the first added becomes it).
+`receipt_strategy`, `statement_strategy`; `PUT /ai/automatic`; AI ›
+Strategies › New receipts; the first added becomes it).
 Uploads, `POST /receipt-pictures/:id/parse` (the list's Read on a receipt not
 read yet) and a restart without a stored strategy use it. Any other read names
 one: `POST /receipt-pictures/read {ids, strategy?}` (`read_receipts`) reads
@@ -245,9 +250,82 @@ until-complete one when both existed. `receipt_ocr_better`'s field trust was
 appended to `receipt_ocr`'s, its error log rows renamed, the routes and
 `receipt_escalate` deleted.
 
+## The day's cloud budget
+
+Every call to a model that is not on this machine or the local network
+(`health::is_local` false) counts against one budget a day
+(`ai/src/budget.rs` `ai::Budget`, `src/cloud_budget.rs`), whoever made it:
+reading on arrival, Read ▾, the scheduled reading, Improve with AI, retries
+and a model's Test (`POST /ai/models/:id/test`). One call is one `ask` of a
+model; an OpenAI-style server's `json_object` retry inside it is not counted
+again. Local models are never counted.
+
+- **Limit:** `ai_settings.cloud_calls_per_day`, 20 from migration v37; set in
+  AI › Scheduled reading (`PUT /ai/schedule`, `cloudCallsPerDay`); no row (sent
+  as `null`) means no limit; 0 asks no cloud model. Applied at once
+  (`Ai::build` sets the limit on the budget it carries over).
+- **Counted** in `ai_call_counts (day, model_id, calls)` by the server's local
+  date, so a restart carries on; the day ends at local midnight.
+- **Used up:** `Model::spend` refuses before the call: `ModelError::Budget`,
+  failure `budget_used`, text starting `daily cloud budget used up`
+  (`ai::BUDGET_USED`). Not a cool-down: health is untouched, so the chain
+  moves on to the next model at once and never comes back to it as a last
+  resort. A document whose steps all need the cloud ends `Failed` with that
+  error, and the scheduled reading picks it up later. The refusal is an
+  attempt like any failed call: a `receipt_readings`/`statement_readings` row
+  and a `model_errors` row of kind `budget_used`.
+- `GET /ai/schedule` reports `budget {day, used, limit, byModel}`.
+
+## Scheduled reading
+
+A sweep on top of reading on arrival, which is unchanged
+(`src/scheduled_reading.rs`; settings `maia_read::ai_setup::Schedule`).
+
+- **Settings** (`ai_settings`): `receipt_scheduled_strategy`,
+  `statement_scheduled_strategy` (a strategy of that kind; none: that kind is
+  not swept), `schedule_window_start`/`_end` (`HH:MM` local, default 02:00 to
+  06:00, may cross midnight, the same time twice is the whole day),
+  `schedule_max_tries` (1–20, default 3). `GET/PUT /ai/schedule` (`400` for a
+  strategy of the other kind, a time that is not `HH:MM`, tries out of range).
+  A strategy chosen here cannot be deleted (`409`).
+- **What it reads:** receipts that are live, not confirmed and have a picture;
+  Firstrade statement files (one statement id per `source_hash`) whose final
+  the user did not fix (`merged`). Of those, `Failed`, `NeedsReview` and never
+  read; never busy, `Settled` or `Locked` (`scheduled_reading::eligible`).
+- **Once per strategy:** `scheduled_attempts (kind, key, strategy_id,
+  fingerprint, tries, last_at)` counts each scheduled read. A document the
+  strategy read as it is now (`Strategy::fingerprint`: logic and steps, not
+  the name) is not read again, except a `Failed` one, up to the tries; a
+  changed strategy starts again. A try that ended `Failed` for the budget is
+  taken back.
+- **A run** reads receipts in batches of 8 through `queue_receipts` and
+  `run_strategy` (step by step, as Read ▾), then statements one at a time
+  (`statement_readings::read_scheduled`), all with cause `scheduled`. Before
+  each batch it stops when the window closed (`windowClosed`) or when the
+  budget is used up and every step of the strategy needs a cloud model
+  (`budget`); what was not started is `left`. Then `matching::run_all` when
+  anything was read. One run at a time (`AppState::scheduled`).
+- **Kept** in `scheduled_runs (id, started_at, ended_at, trigger
+  window|manual, summary)`; the summary (per kind: strategy, chosen, read,
+  settled, needsReview, failed, refused, left; `cloudCalls`, `stopped`) is
+  sent as a desktop notification (`notifier::notify`) when there was anything
+  to read. A run a restart cut short is closed at start with
+  `{"interrupted": true}`.
+- **The window:** a tick each minute starts a `window` run when a strategy is
+  chosen, the window is open, and no window run started since it last opened
+  (`opened_at`): once a night, also across restarts.
+- **Run now:** `POST /ai/schedule/run`, outside the window, same rules and
+  budget: `202 {id}`, `409` while one runs, `503` with no scheduled strategy.
+  `GET /ai/schedule` has `running {kind, done, total}` and `lastRun`; `GET
+  /ai/schedule/runs?page&perPage` lists them (page from 1).
+- **Desktop:** AI › Scheduled reading (`views/ai/schedule.ts`): the strategy
+  per kind, the window, the tries and the budget in one form; today's calls by
+  model; Run now; a paged table of runs. The Overview shows the last run in
+  one line under Waiting for you (`maia_read::overview::last_scheduled_run`).
+
 ## Merging by field trust
 
-With field trust set (Settings › Models & pipelines › Field trust;
+With field trust set (AI › Field trust;
 `ai_field_trust`, groups `shop`, `date`, `totals`, `vat`, `lines`), each answer
 is merged with the latest `ok` reading of every other model for that receipt
 (`receipt_readings::candidates`, cleaned again; transcripts and merges left
@@ -329,7 +407,7 @@ matching uses. Receipts read before v21 have no rows.
 
 | Column | Meaning |
 |---|---|
-| `run_id`, `position`, `cause` | the step it belongs to (each step of a strategy is a run of its own), its place in that run, and `upload`, `reread` or `resume` (`escalate` and `each` on rows from before v35) |
+| `run_id`, `position`, `cause` | the step it belongs to (each step of a strategy is a run of its own), its place in that run, and `upload`, `reread`, `resume` or `scheduled` (`escalate` and `each` on rows from before v35) |
 | `step` | `read` (one model), or `ocr` / `extract`: the two steps of a two-step route, one run; an `ocr` row keeps the transcript in `raw_text` and has no reading (v32) |
 | `model_id` `merged`, `cause` `merge` | a reading made by field trust (`receipt_merge`): `raw_text` holds `{base, groups: {group: {modelId, readingId}}}`, every trusted group's source; no tokens, no picture |
 | `model_id`, `provider`, `model` | the config id, the provider, the provider's model name |
@@ -427,8 +505,10 @@ What went wrong with the models, for receipts, statements and matching
 (`model_errors.rs`, v33), one row each, with its task (`receipt_ocr`,
 `statement_extraction`, `receipt_matching`), model,
 `source` (`receipt:<id>`, `statement:<source>`) and reading:
-- `kind` an `ai::Failure` (`quota`, `timeout`, `bad_json`…): a call that
-  failed (`record_parts`, `statement_readings::record`, matching's assist);
+- `kind` an `ai::Failure` (`quota`, `timeout`, `bad_json`…, and
+  `budget_used` for a call the day's cloud budget kept from being made): a
+  call that failed (`record_parts`, `statement_readings::record`, matching's
+  assist);
 - `kind` `cleaned`: a value the cleaning dropped or moved, `field`, `seen`
   (what the model wrote) and `detail` (what was done);
 - `kind` `check`: a failed check of a reading, `field` its name (a
@@ -457,6 +537,10 @@ failed attempts (`outcome != 'ok'`) of `receipt_readings` and
   real local models** (Ollama was not running). Every key is now written, so a
   long receipt makes a longer answer: watch for `incomplete` (`length`) readings
   and raise Ollama's context length if they appear.
+- **The scheduled reading has not run against real models yet**: only stub
+  servers in tests (2026-12-18).
+- **The cloud budget counts calls, not cost**: a long statement PDF and a
+  one-line Test count the same.
 - **Built on assumptions to confirm**: a two-step route sends the picture to
   its second step by default; field trust offers every vision model; a model
   that needs a key and has none is marked, not kept out of strategies.

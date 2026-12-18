@@ -1,4 +1,5 @@
-//! Settings › Models & pipelines: the models, each task's routes and field
+//! The AI pages (Strategies, Scheduled reading, Models, Field trust, Model
+//! errors): the models, each task's routes and field
 //! trust, read and changed (`crate::ai_setup`). Every change is applied at
 //! once (`AppState::reload_ai`).
 //!
@@ -71,6 +72,9 @@ pub fn routes() -> Router<AppState> {
             axum::routing::put(update_strategy).delete(delete_strategy),
         )
         .route("/ai/automatic", axum::routing::put(put_automatic))
+        .route("/ai/schedule", get(get_schedule).put(put_schedule))
+        .route("/ai/schedule/run", post(run_schedule))
+        .route("/ai/schedule/runs", get(list_runs))
         .route("/ai/errors", get(list_errors))
         .route(
             "/ai/errors/retention",
@@ -208,7 +212,11 @@ async fn test_model(
             format!("unknown provider {}", row.provider),
         ));
     };
-    let model = ai::Model::from_spec(&spec);
+    // A cloud model's test is a call like any other: it counts against the
+    // day's budget, and is not made once the budget is used up.
+    let budget = state.ai().budget.clone();
+    let model = ai::ModelSet::new(std::slice::from_ref(&spec)).with_budget(budget);
+    let model = model.get(&id).expect("built from this spec").clone();
     let started = std::time::Instant::now();
     let answer = model
         .generate_json(
@@ -407,6 +415,91 @@ async fn put_local(
         .map_err(refused)?;
     apply(&state);
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// `GET /ai/schedule`: the scheduled reading as set (`schedule`), the day's
+/// cloud calls against the budget (`budget`: `day`, `used`, `limit`,
+/// `byModel`), the run going now (`running`), and the last run (`lastRun`).
+async fn get_schedule(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let ai = state.ai();
+    let budget = ai.budget.status();
+    let conn = state.db.get().map_err(internal)?;
+    let by_model = crate::cloud_budget::calls_by_model(&conn, &budget.day).map_err(internal)?;
+    let (last, _) = crate::scheduled_reading::runs(&conn, 0, 1).map_err(internal)?;
+    Ok(Json(json!({
+        "schedule": ai.setup.schedule,
+        "budget": {
+            "day": budget.day, "used": budget.used, "limit": budget.limit,
+            "byModel": by_model.into_iter().map(|(model, calls)| json!({ "model": model, "calls": calls })).collect::<Vec<_>>(),
+        },
+        "running": state.scheduled.now(),
+        "lastRun": last.into_iter().next(),
+        "now": db::server_time_ms(),
+    })))
+}
+
+/// `PUT /ai/schedule {receipt, statement, start, end, maxTries,
+/// cloudCallsPerDay}`: a strategy of its kind or null; `HH:MM` times; 1 to
+/// 20 tries; a budget, or null for no limit. Applied at once.
+async fn put_schedule(
+    State(state): State<AppState>,
+    Json(body): Json<ai_setup::Schedule>,
+) -> Result<StatusCode, ApiError> {
+    crate::ai_setup::set_schedule(&*state.db.get().map_err(internal)?, &body).map_err(refused)?;
+    apply(&state);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /ai/schedule/run`: Run now, outside the window, under the same
+/// rules and budget. `202 {id}`; `409` while a run is going; `503` when no
+/// scheduled strategy is chosen.
+async fn run_schedule(
+    State(state): State<AppState>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let schedule = state.ai().setup.schedule.clone();
+    if schedule.receipt.is_none() && schedule.statement.is_none() {
+        return Err(error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no scheduled strategy: choose one for receipts or statements first",
+        ));
+    }
+    let options = crate::scheduled_reading::Options {
+        keep_going: Box::new(|| true),
+        notify: !cfg!(test),
+    };
+    match crate::scheduled_reading::start(
+        &state,
+        crate::scheduled_reading::Trigger::Manual,
+        options,
+    ) {
+        Some(id) => Ok((StatusCode::ACCEPTED, Json(json!({ "id": id })))),
+        None => Err(error(
+            StatusCode::CONFLICT,
+            "a scheduled reading is already going",
+        )),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RunsPage {
+    /// From 1.
+    page: Option<u32>,
+    per_page: Option<u32>,
+}
+
+/// `GET /ai/schedule/runs?page&perPage`: the runs, newest first (`page` from
+/// 1, `perPage` 1 to 100, 20 unless set), with `total`.
+async fn list_runs(
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<RunsPage>,
+) -> Result<Json<Value>, ApiError> {
+    let per_page = q.per_page.unwrap_or(20).clamp(1, 100);
+    let page = q.page.unwrap_or(1).max(1) - 1;
+    let (runs, total) =
+        crate::scheduled_reading::runs(&*state.db.get().map_err(internal)?, page, per_page)
+            .map_err(internal)?;
+    Ok(Json(json!({ "runs": runs, "total": total })))
 }
 
 /// `GET /ai/errors?model&task&kind&field&page&perPage`: the error log, newest
@@ -658,6 +751,86 @@ mod tests {
             assert!(api.send(M::PUT, "/ai/reading", Some(bad)).await.0 >= 400);
         }
         assert_eq!(api.send(M::GET, "/ai/reading", None).await.1, set);
+    }
+
+    /// The scheduled reading is set from AI › Scheduled reading: a strategy of
+    /// its kind, `HH:MM` times, 1 to 20 tries, a budget or none; Run now needs
+    /// a strategy; a scheduled strategy cannot be deleted.
+    #[tokio::test]
+    async fn the_scheduled_reading_is_set_and_run_from_the_desktop() {
+        let api = api().await;
+        let (status, got) = api.send(M::GET, "/ai/schedule", None).await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            got["schedule"],
+            json!({"receipt": null, "statement": null, "start": "02:00", "end": "06:00",
+                   "maxTries": 3, "cloudCallsPerDay": 20})
+        );
+        assert_eq!(got["budget"]["used"], 0);
+        assert_eq!(got["budget"]["limit"], 20);
+        assert_eq!(got["running"], Value::Null);
+        assert_eq!(
+            api.send(M::POST, "/ai/schedule/run", None).await.0,
+            503,
+            "nothing is chosen to read"
+        );
+
+        let local = json!({"id": "local", "provider": "openai", "model": "m",
+                           "baseUrl": "http://127.0.0.1:9/v1", "vision": true});
+        assert_eq!(api.send(M::POST, "/ai/models", Some(local)).await.0, 201);
+        let strategy = |kind: &str, name: &str| {
+            api.send(
+                M::POST,
+                "/ai/strategies",
+                Some(json!({"kind": kind, "name": name, "logic": "first", "steps": [{"modelId": "local"}]})),
+            )
+        };
+        let usual = strategy("receipt", "Usual").await.1["id"].clone();
+        let night = strategy("receipt", "Night").await.1["id"].clone();
+        let pdf = strategy("statement", "Pdf").await.1["id"].clone();
+
+        let set = json!({"receipt": night, "statement": null, "start": "23:30", "end": "01:00",
+                         "maxTries": 5, "cloudCallsPerDay": null});
+        assert_eq!(
+            api.send(M::PUT, "/ai/schedule", Some(set.clone())).await.0,
+            204
+        );
+        let (_, got) = api.send(M::GET, "/ai/schedule", None).await;
+        assert_eq!(got["schedule"], set);
+        assert_eq!(got["budget"]["limit"], Value::Null, "no limit");
+        for bad in [
+            json!({"receipt": pdf, "statement": null, "start": "02:00", "end": "06:00", "maxTries": 3, "cloudCallsPerDay": 20}),
+            json!({"receipt": null, "statement": null, "start": "2am", "end": "06:00", "maxTries": 3, "cloudCallsPerDay": 20}),
+            json!({"receipt": null, "statement": null, "start": "02:00", "end": "06:00", "maxTries": 0, "cloudCallsPerDay": 20}),
+        ] {
+            assert_eq!(api.send(M::PUT, "/ai/schedule", Some(bad)).await.0, 400);
+        }
+        assert_eq!(
+            api.send(M::GET, "/ai/schedule", None).await.1["schedule"],
+            set
+        );
+
+        let gone = format!("/ai/strategies/{}", night.as_str().unwrap());
+        assert_eq!(api.send(M::DELETE, &gone, None).await.0, 409);
+        assert_ne!(usual, night);
+
+        let (status, started) = api.send(M::POST, "/ai/schedule/run", None).await;
+        assert_eq!(status, 202, "{started}");
+        let mut runs = Value::Null;
+        for _ in 0..100 {
+            runs = api
+                .send(M::GET, "/ai/schedule/runs?page=1&perPage=5", None)
+                .await
+                .1;
+            if runs["runs"][0]["endedAt"].is_number() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(runs["total"], 1);
+        assert_eq!(runs["runs"][0]["id"], started["id"]);
+        assert_eq!(runs["runs"][0]["trigger"], "manual");
+        assert_eq!(runs["runs"][0]["summary"]["receipts"]["chosen"], 0);
     }
 
     /// How long an idle local model stays loaded: 5 s by default, 0 keeps it,

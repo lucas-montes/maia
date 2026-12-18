@@ -1,4 +1,6 @@
 import { formatAddress } from "../lib/address";
+import { runWords, type ScheduledRun } from "../lib/aiSetup";
+import { when } from "../lib/syncText";
 import { api, type DashboardCounts, type Envelope, type Overview, type SyncInfo, type Timeline } from "../lib/api";
 import { el, escapeHtml } from "../lib/dom";
 import { basisWords, dayStart, macroShares, points, restingPoint, type Point } from "../lib/energy";
@@ -88,6 +90,7 @@ export function mount(root: HTMLElement): () => void {
         <div data-slot="problem"></div>
         <section class="day-row day-sync" aria-label="Sync" data-slot="sync"></section>
         <section class="day-waiting" data-slot="waiting"></section>
+        <p class="ui-note day-scheduled" data-slot="scheduled"></p>
         <section class="day-days" aria-label="Your days">
           <div class="day-days-head"><h2>Your days</h2><div data-slot="range"></div></div>
           <div class="day-chips" role="group" aria-label="Lanes shown" data-slot="chips"></div>
@@ -114,6 +117,7 @@ export function mount(root: HTMLElement): () => void {
     if (key === drawn) return;
     drawn = key;
     slot("day").innerHTML = dayHtml(data.tasks, data.overview.overdue);
+    slot("scheduled").innerHTML = scheduledHtml(data.overview.lastScheduledRun);
   };
 
   const refresh = async (): Promise<void> => {
@@ -411,4 +415,13 @@ function yourDays(slot: (name: string) => HTMLElement, currency: () => string, c
       chart?.destroy();
     },
   };
+}
+
+// ---- The scheduled reading ----
+
+/** The scheduled reading's last run, one line; nothing before the first. */
+export function scheduledHtml(run: ScheduledRun | null | undefined): string {
+  if (!run) return "";
+  const said = run.endedAt ? `${when(run.startedAt)}: ${runWords(run)}` : `reading now, since ${when(run.startedAt)}`;
+  return `Scheduled reading, ${escapeHtml(said)}. <a href="${link("aiSchedule")}">See the runs</a>`;
 }

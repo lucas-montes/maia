@@ -6,7 +6,7 @@ import { mailSummary } from "./mailAccounts";
 import { providerLabel } from "./providers";
 import type { AiModel } from "../../lib/aiSetup";
 import type { ModelStatus } from "../../lib/api";
-import { brokenModels, healthWords, modelsStatus, needsKey } from "./models";
+import { brokenModels, healthWords, modelsStatus, needsKey } from "../ai/models";
 
 describe("changedSlots", () => {
   it("keeps only what differs from the default, and reads back the same", () => {

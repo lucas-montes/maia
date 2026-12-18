@@ -37,6 +37,8 @@ pub enum Failure {
     BadJson,
     /// JSON, but not the shape that was asked for.
     SchemaMismatch,
+    /// Not asked: the day's calls to cloud models are used up.
+    BudgetUsed,
 }
 
 impl Failure {
@@ -51,6 +53,7 @@ impl Failure {
             Failure::Incomplete => "incomplete",
             Failure::BadJson => "bad_json",
             Failure::SchemaMismatch => "schema_mismatch",
+            Failure::BudgetUsed => "budget_used",
         }
     }
 }

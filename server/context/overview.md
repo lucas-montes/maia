@@ -28,13 +28,16 @@ run against one `maia.db`.
 - **AI** (`ai` crate): Gemini, OpenRouter or any OpenAI-compatible endpoint (OpenAI, Ollama).
   Models, the strategies that read receipts and Firstrade PDFs (named steps with a logic,
   chosen from Read ▾), and receipt matching's pipeline live in the database and are edited in the desktop's
-  Settings › Models & pipelines, applied without a restart; Nix only seeds the models, and
+  AI pages, applied without a restart; Nix only seeds the models, and
   keys stay in the secrets file. A pipeline is ordered routes: one model, or two steps (an
   OCR model transcribes, another fills the schema). Chains are cut from one `ai::ModelSet`,
   so a model has one set of call slots (`maxConcurrent`, `requestsPerMinute`) and one
   cool-down record (`model_health`) across tasks. Receipt readings can be merged by
   per-field trust; what went wrong is kept in `model_errors` for a set number of days.
-  The model that answered is recorded beside each result. `receipts/reading.md`.
+  The model that answered is recorded beside each result. Every call to a cloud model counts
+  against one daily budget (20 by default); a scheduled reading in a nightly window reads
+  again what failed, needs review or was never read (`src/scheduled_reading.rs`).
+  `receipts/reading.md`.
 - **Open Food Facts**: server-side ingredient lookup by barcode (`src/openfoodfacts.rs`).
 
 ## Key Constraints

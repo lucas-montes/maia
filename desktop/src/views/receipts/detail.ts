@@ -128,7 +128,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
           : r.parsed
             ? [{ label: place ? "Confirm and next" : "Confirm", kind: "main", action: "confirm", disabled: reading, hint: `Use once the shop, lines and payment look right. Locks the receipt and files its picture${place ? ", then opens the next receipt that needs you" : ""}. Reopen undoes it.` }]
             : stored
-              ? [{ label: "Read ▾", kind: "main", action: "read", disabled: !can, hint: "Choose a strategy (Settings › Models & pipelines) to read the shop, date, lines and total." }]
+              ? [{ label: "Read ▾", kind: "main", action: "read", disabled: !can, hint: "Choose a strategy (AI › Strategies) to read the shop, date, lines and total." }]
               : [];
     const ok = (page?.readings ?? []).filter((x) => x.outcome === "ok").length;
     // Once read, Read ▾ sits with the tools; before, it is the main button.

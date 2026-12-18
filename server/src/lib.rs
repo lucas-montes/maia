@@ -1,5 +1,6 @@
 pub mod ai_setup;
 pub mod auth;
+pub mod cloud_budget;
 /// Re-exported so the desktop app builds models with the same crate version.
 pub use ai;
 pub use maia_read::config;
@@ -30,6 +31,7 @@ pub mod receipt_merge;
 pub mod receipt_normalize;
 pub mod receipt_ocr;
 pub mod receipt_readings;
+pub mod scheduled_reading;
 pub mod seed;
 pub mod server;
 pub mod statement_readings;
@@ -3282,6 +3284,174 @@ mod tests {
             0,
         )
         .unwrap()
+    }
+
+    /// A used-up budget refuses a cloud model without asking it and without
+    /// cooling it down; a local model in the same chain still answers.
+    #[tokio::test]
+    async fn a_used_up_budget_skips_cloud_models_and_local_ones_still_answer() {
+        let (url, seen, _stub) = stub_openai(vec![(
+            axum::http::StatusCode::OK,
+            chat_reply(r#"{"ok":true}"#),
+        )])
+        .await;
+        let budget = std::sync::Arc::new(ai::Budget::new(Some(0), || "d".into(), None));
+        let set = ai::ModelSet::new(&[
+            openai_spec("cloud", "https://api.example.invalid/v1".into()),
+            openai_spec("local", url),
+        ])
+        .with_budget(budget.clone());
+        let chain = set.chain(&["cloud".into(), "local".into()], false);
+        let out = chain
+            .generate_json("s", "p", &serde_json::json!({"type": "object"}))
+            .await
+            .unwrap();
+        assert_eq!(out.model.id, "local");
+        assert_eq!(out.attempts.len(), 1);
+        assert_eq!(out.attempts[0].failure, ai::Failure::BudgetUsed);
+        assert!(out.attempts[0].error.contains(ai::BUDGET_USED));
+        assert!(set.get("cloud").unwrap().ready(), "not cooled down");
+        assert_eq!(
+            seen.lock().unwrap().len(),
+            1,
+            "only the local model was asked"
+        );
+        assert_eq!(budget.status().used, 0, "a local call is not counted");
+    }
+
+    /// The day's calls are kept in the database: a new budget (a restart)
+    /// carries on from them, and the limit comes from the settings.
+    #[test]
+    fn the_days_cloud_calls_survive_a_restart() {
+        let pool = crate::db::init_memory().unwrap();
+        let ai = crate::ai_setup::Ai::load(&pool, &Default::default(), None).unwrap();
+        assert_eq!(ai.budget.limit(), Some(20), "the default");
+        assert!(ai.budget.try_take("gemini"));
+        assert!(ai.budget.try_take("gemini"));
+        let again = crate::ai_setup::Ai::load(&pool, &Default::default(), None).unwrap();
+        assert_eq!(again.budget.status().used, 2);
+        let by_model = crate::cloud_budget::calls_by_model(
+            &pool.get().unwrap(),
+            &crate::cloud_budget::today(),
+        )
+        .unwrap();
+        assert_eq!(by_model, [("gemini".to_string(), 2)]);
+    }
+
+    /// The scheduled reading reads failed, needing review and never read
+    /// receipts with its strategy; settled and confirmed ones are left; a
+    /// closed window starts nothing; a second run reads nothing again.
+    #[tokio::test]
+    async fn the_scheduled_reading_reads_what_is_left_once_per_strategy() {
+        let good = r#"{"merchant":"Lidl","date":"2026-11-01","total":1.5,"currency":"EUR","items":[{"name":"Bread","price":1.5,"currency":"EUR"}]}"#;
+        let (url, seen, _stub) =
+            stub_openai(vec![(axum::http::StatusCode::OK, chat_reply(good))]).await;
+        let dir =
+            std::env::temp_dir().join(format!("maia-test-scheduled-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("receipt_pictures")).unwrap();
+        let ids = ["new", "failed", "review", "settled", "confirmed"];
+        for id in ids {
+            std::fs::write(
+                dir.join(format!("receipt_pictures/{id}.jpg")),
+                b"\xff\xd8\xff",
+            )
+            .unwrap();
+        }
+        let mut config = crate::config::Config::new(dir.join("maia.db"), "test-key".to_string());
+        config.models = vec![openai_spec("gemma", url)];
+        let pool = crate::db::init_db(&config.db_path).unwrap();
+        crate::ai_setup::route_for_tests(&pool.get().unwrap(), &config, &[]);
+        let night = strategy_for_tests(&pool, "Night", Logic::First, &["gemma"]);
+        {
+            let conn = pool.get().unwrap();
+            for id in ids {
+                conn.execute(
+                    "INSERT INTO receipts (id, local_path, remote_path, upload_status, parsed, created_at, updated_at)
+                     VALUES (?1, '', ?2, 2, 0, 1, 1)",
+                    rusqlite::params![id, format!("receipt_pictures/{id}.jpg")],
+                )
+                .unwrap();
+            }
+            conn.execute_batch(
+                "UPDATE receipts SET confirmed_at = 1 WHERE id = 'confirmed';
+                 INSERT INTO document_reads (kind, key, state, updated_at) VALUES
+                    ('receipt', 'failed', 'failed', 1), ('receipt', 'review', 'needs_review', 1),
+                    ('receipt', 'settled', 'settled', 1), ('receipt', 'confirmed', 'locked', 1);",
+            )
+            .unwrap();
+            crate::ai_setup::set_schedule(
+                &conn,
+                &maia_read::ai_setup::Schedule {
+                    receipt: Some(night.clone()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+        let state = crate::AppState::new(config, pool.clone());
+        let run = |open: bool| {
+            let state = state.clone();
+            let pool = pool.clone();
+            async move {
+                let options = crate::scheduled_reading::Options {
+                    keep_going: Box::new(move || open),
+                    notify: false,
+                };
+                let id = crate::scheduled_reading::start(
+                    &state,
+                    crate::scheduled_reading::Trigger::Manual,
+                    options,
+                )
+                .expect("no run is going");
+                for _ in 0..300 {
+                    if state.scheduled.now().is_none() {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                let summary: String = pool
+                    .get()
+                    .unwrap()
+                    .query_row(
+                        "SELECT summary FROM scheduled_runs WHERE id = ?1",
+                        [&id],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                serde_json::from_str::<serde_json::Value>(&summary).unwrap()
+            }
+        };
+
+        let closed = run(false).await;
+        assert_eq!(closed["stopped"], "windowClosed");
+        assert_eq!(closed["receipts"]["chosen"], 3);
+        assert_eq!(closed["receipts"]["left"], 3);
+        assert_eq!(closed["receipts"]["read"], 0);
+        assert!(seen.lock().unwrap().is_empty());
+
+        let first = run(true).await;
+        assert_eq!(first["stopped"], serde_json::Value::Null);
+        let receipts = &first["receipts"];
+        assert_eq!(receipts["strategy"], "Night");
+        assert_eq!(
+            (receipts["chosen"].as_u64(), receipts["read"].as_u64()),
+            (Some(3), Some(3))
+        );
+        assert_eq!(seen.lock().unwrap().len(), 3);
+        let causes: Vec<String> = pool
+            .get()
+            .unwrap()
+            .prepare("SELECT DISTINCT cause FROM receipt_readings")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(causes, ["scheduled"]);
+
+        let second = run(true).await;
+        assert_eq!(second["receipts"]["chosen"], 0, "read once per strategy");
+        assert_eq!(seen.lock().unwrap().len(), 3);
     }
 
     fn openai_spec(id: &str, base_url: String) -> ai::ModelSpec {

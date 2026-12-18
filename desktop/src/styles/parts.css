@@ -853,6 +853,12 @@
   .day-waiting h2 {
     margin-bottom: 0.375rem;
   }
+  .day-scheduled {
+    margin: -0.5rem 0 1.25rem;
+  }
+  .day-scheduled:empty {
+    display: none;
+  }
   .day-waiting > div {
     display: flex;
     align-items: center;

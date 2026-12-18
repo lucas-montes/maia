@@ -115,17 +115,22 @@ pub(crate) fn select_and_mark_due_tasks(
 /// unreachable notification daemon should not stop the tick from marking
 /// (and thus not re-trying forever) the other due tasks in the same batch.
 fn send_notification(title: &str) {
+    notify("Task due", title);
+}
+
+/// One desktop notification, [summary] over [body]; a failure is logged.
+pub fn notify(summary: &str, body: &str) {
     match std::process::Command::new("notify-send")
-        .arg("Task due")
-        .arg(title)
+        .arg(summary)
+        .arg(body)
         .status()
     {
         Ok(status) if status.success() => {}
         Ok(status) => {
-            tracing::warn!(status = %status, task = %title, "notify-send exited non-zero")
+            tracing::warn!(status = %status, %summary, %body, "notify-send exited non-zero")
         }
         Err(error) => {
-            tracing::warn!(error = %error, task = %title, "cannot invoke notify-send")
+            tracing::warn!(error = %error, %summary, %body, "cannot invoke notify-send")
         }
     }
 }

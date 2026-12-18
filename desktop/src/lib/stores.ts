@@ -45,7 +45,12 @@ export type ViewId =
   | "fxRates"
   | "simulations"
   | "backups"
-  | "instruments";
+  | "instruments"
+  | "aiStrategies"
+  | "aiModels"
+  | "aiTrust"
+  | "aiSchedule"
+  | "aiErrors";
 
 export const routeAtom = atom<ViewId>("dashboard");
 

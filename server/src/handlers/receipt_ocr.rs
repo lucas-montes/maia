@@ -324,7 +324,7 @@ fn automatic(state: &AppState) -> Option<String> {
         .map(|s| s.id.clone())
 }
 
-const NO_STRATEGY: &str = "no strategy reads receipts: choose one in Settings › Models & pipelines";
+const NO_STRATEGY: &str = "no strategy reads receipts: choose one in AI › Strategies";
 
 /// The stored picture of a receipt and its MIME type.
 fn stored_picture(
@@ -356,8 +356,8 @@ fn stored_picture(
 }
 
 /// One receipt a read is for.
-struct Job {
-    id: String,
+pub(crate) struct Job {
+    pub(crate) id: String,
     path: PathBuf,
     mime: String,
 }
@@ -460,7 +460,7 @@ pub fn resume_unfinished(state: &AppState) {
 /// its current reading at once ([answered]); the steps done are kept, so a
 /// restart carries on. One job slot for the batch; pictures are read from
 /// disk as their turn comes. Every receipt ends resting ([finish]).
-async fn run_strategy(state: AppState, jobs: Vec<Job>, cause: Cause) {
+pub(crate) async fn run_strategy(state: AppState, jobs: Vec<Job>, cause: Cause) {
     let places: Vec<_> = jobs.iter().map(|j| state.ocr_queue.join(&j.id)).collect();
     // Only a closed semaphore fails, and nothing closes this one.
     let _slot = state.ocr_slots.acquire().await;
@@ -935,39 +935,60 @@ pub async fn read_receipts(
         )
         .into_response();
     }
-    let mut jobs = Vec::new();
-    let mut refused = Vec::new();
-    for id in body.ids {
-        if !is_safe_id(&id) {
-            refused.push(json!({ "id": id, "error": "invalid id" }));
-            continue;
-        }
-        let Ok((path, mime)) = stored_picture(&state, &id) else {
-            refused.push(json!({ "id": id, "error": "the receipt has no stored picture" }));
-            continue;
-        };
-        let moved = {
-            let conn = state.db.get().unwrap();
-            move_receipt(
-                &state,
-                &conn,
-                &id,
-                reads::Event::Read {
-                    strategy: strategy.clone(),
-                },
-            )
-        };
-        match moved {
-            Ok(_) => jobs.push(Job { id, path, mime }),
-            Err(e) => refused.push(json!({ "id": id, "error": e.to_string() })),
-        }
-    }
+    let (jobs, refused) = queue_receipts(&state, body.ids, &strategy);
+    let refused: Vec<serde_json::Value> = refused
+        .into_iter()
+        .map(|(id, error)| json!({ "id": id, "error": error }))
+        .collect();
     let accepted: Vec<&String> = jobs.iter().map(|j| &j.id).collect();
     let answer = json!({ "accepted": accepted, "refused": refused, "strategy": found.name, "server_time": db::server_time_ms() });
     if !jobs.is_empty() {
         tokio::spawn(run_strategy(state.clone(), jobs, Cause::Reread));
     }
     (StatusCode::ACCEPTED, Json(answer)).into_response()
+}
+
+/// Queues each of [ids] to be read with [strategy]: the jobs to hand to
+/// [run_strategy], and those refused with why (no picture, being read,
+/// confirmed).
+pub(crate) fn queue_receipts(
+    state: &AppState,
+    ids: Vec<String>,
+    strategy: &str,
+) -> (Vec<Job>, Vec<(String, String)>) {
+    let mut jobs = Vec::new();
+    let mut refused = Vec::new();
+    for id in ids {
+        if !is_safe_id(&id) {
+            refused.push((id, "invalid id".to_string()));
+            continue;
+        }
+        let Ok((path, mime)) = stored_picture(state, &id) else {
+            refused.push((id, "the receipt has no stored picture".to_string()));
+            continue;
+        };
+        let moved = {
+            let conn = state.db.get().unwrap();
+            move_receipt(
+                state,
+                &conn,
+                &id,
+                reads::Event::Read {
+                    strategy: strategy.to_string(),
+                },
+            )
+        };
+        match moved {
+            Ok(_) => jobs.push(Job { id, path, mime }),
+            Err(e) => refused.push((id, e.to_string())),
+        }
+    }
+    (jobs, refused)
+}
+
+/// Whether a stored picture of receipt [id] is where it was.
+pub(crate) fn has_picture(state: &AppState, id: &str) -> bool {
+    stored_picture(state, id).is_ok()
 }
 
 /// `GET /receipt-pictures/:id/parse`

@@ -50,6 +50,16 @@ export const NAV: NavGroup[] = [
     ],
   },
   { name: "Library", pages: [page("notes", "Notes", "book-open"), page("urls", "Links", "link-2"), page("tags", "Tags", "tag"), page("backups", "Backups", "archive")] },
+  {
+    name: "AI",
+    pages: [
+      page("aiStrategies", "Strategies", "route"),
+      page("aiSchedule", "Scheduled reading", "clock"),
+      page("aiModels", "Models", "cpu"),
+      page("aiTrust", "Field trust", "list-ordered"),
+      page("aiErrors", "Model errors", "triangle-alert"),
+    ],
+  },
 ];
 
 /** At the bottom, apart from the groups. */

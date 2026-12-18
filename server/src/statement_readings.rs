@@ -27,6 +27,8 @@ pub enum Cause {
     Reread,
     /// A read a server restart cut short.
     Resume,
+    /// The scheduled reading, in its window or from Run now.
+    Scheduled,
 }
 
 impl Cause {
@@ -35,6 +37,7 @@ impl Cause {
             Cause::Import => "import",
             Cause::Reread => "reread",
             Cause::Resume => "resume",
+            Cause::Scheduled => "scheduled",
         }
     }
 }

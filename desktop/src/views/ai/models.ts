@@ -37,25 +37,19 @@ import { fieldsHtml, rawValues, readValues, showErrors, type Field } from "../..
 import { PAGE_SIZE, PAGE_SIZES } from "../../ui/listState";
 import { pagerHtml, wirePager } from "../../ui/pager";
 import { button, emptyList, errorText, problem, stateLabel, type State } from "../../ui/parts";
-import { providerLabel } from "./providers";
-import { strip } from "./rows";
+import { providerLabel } from "../settings/providers";
+import { strip } from "../settings/rows";
 
-/* Settings › Models & pipelines: four tabs over the server's `/ai/*` routes.
-   Reading: the strategies that read receipts and statements (named steps and
+/* The AI pages over the server's `/ai/*` routes, one part each (`Tab`).
+   Strategies: the strategies that read receipts and statements (named steps and
    how to run them, offered by Read ▾; one per kind reads new documents) and
    the routes that match receipts. Field trust: which model's answer
    wins per group of fields. Models: add, change, test, turn off, delete.
    Errors: the log, filtered and paged, and how long it is kept. Every change
    is sent at once and the server applies it without a restart. */
 
-type Tab = "reading" | "trust" | "models" | "errors";
-
-const TABS: [Tab, string][] = [
-  ["reading", "Reading"],
-  ["trust", "Field trust"],
-  ["models", "Models"],
-  ["errors", "Errors"],
-];
+/** Which AI page it draws. */
+export type Tab = "reading" | "trust" | "models" | "errors";
 
 /** What the Reading tab shows: a kind's strategies, or the matching routes. */
 type Section = ReadKind | "matching";
@@ -75,7 +69,6 @@ const FIELDS = ["date", "website", "vat_number", "tax_id", "vat", "lines_total",
 const HEALTH_MS = 10_000;
 
 // Kept between visits, so the page opens where it was left.
-let tab: Tab = "reading";
 let section: Section = "receipt";
 let filter: ErrorFilter = { page: 0, perPage: PAGE_SIZE };
 
@@ -135,7 +128,7 @@ export interface Hooks {
   changed: (ai: AiModels | null, health: ModelStatus[] | null) => void;
 }
 
-export function mountModels(body: HTMLElement, hooks: Hooks): { draw: () => void; close: () => void } {
+export function mountModels(body: HTMLElement, hooks: Hooks, tab: Tab): { draw: () => void; close: () => void } {
   let closed = false;
   let ai: AiModels | null = null;
   let health: ModelStatus[] | null = null;
@@ -222,9 +215,6 @@ export function mountModels(body: HTMLElement, hooks: Hooks): { draw: () => void
     return health ? stateLabel("done", "Ready") : "";
   };
 
-  const tabs = (): string =>
-    `<div class="ui-switch set-tabs" role="group" aria-label="Part">${TABS.map(([key, words]) => `<button type="button" data-action="tab" data-value="${key}" aria-pressed="${tab === key}">${words}</button>`).join("")}</div>`;
-
   /** A route as its editor shows it; `two` with no first step chosen yet. */
   interface Draft {
     two: boolean;
@@ -310,7 +300,7 @@ export function mountModels(body: HTMLElement, hooks: Hooks): { draw: () => void
           strip(
             "When several readings exist",
             "",
-            `<div class="set-row"><span>Field trust</span><span>Each time a receipt is read, the current reading takes each group of fields from the model you trust most for it, among every model's latest reading, if its value passes the checks. The same for every strategy.</span><span class="ui-actions">${button({ label: "Set field trust", action: "tab", data: { value: "trust" } })}</span></div>`,
+            `<div class="set-row"><span>Field trust</span><span>Each time a receipt is read, the current reading takes each group of fields from the model you trust most for it, among every model's latest reading, if its value passes the checks. The same for every strategy.</span><span class="ui-actions"><a class="ui-button" href="${formatAddress({ view: "aiTrust", item: null })}">Set field trust</a></span></div>`,
           )
         : "";
     return `${strategyFormHtml(kind)}<div class="set-block"><div class="set-block-head"><div><h3>Strategies</h3><p>Named steps and how to run them. Read ▾ on ${noun} offers each.</p></div>${button({ label: "Add strategy", kind: "main", action: "strategy-add", disabled: form !== null })}</div>${table}</div>${usual}${receipts}`;
@@ -423,7 +413,7 @@ export function mountModels(body: HTMLElement, hooks: Hooks): { draw: () => void
       return d || (name ? `[name='${CSS.escape(name)}']` : null);
     })();
     const part = ai ? { reading: readingHtml, trust: trustHtml, models: modelsHtml, errors: errorsHtml }[tab]() : "";
-    const html = `${tabs()}<div class="set-models">${part}</div>`;
+    const html = `<div class="set-models">${part}</div>`;
     if (html === drawn) return;
     drawn = html;
     body.innerHTML = html;
@@ -534,15 +524,6 @@ export function mountModels(body: HTMLElement, hooks: Hooks): { draw: () => void
     const routes = shownRoutes();
     const i = Number(index);
     switch (action) {
-      case "tab":
-        tab = value as Tab;
-        editing = null;
-        modelForm = null;
-        form = null;
-        draw();
-        if (tab === "trust" && !trust) await loadTrust();
-        if (tab === "errors") await loadErrors();
-        break;
       case "section":
         section = value as Section;
         editing = null;

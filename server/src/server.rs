@@ -56,6 +56,8 @@ pub struct AppState {
     pub notes_signatures: crate::notes_mirror::SignatureMap,
     /// Signing in to mail accounts, and their tokens.
     pub accounts: Arc<crate::mail_accounts::Accounts>,
+    /// The scheduled reading's run going now, at most one.
+    pub scheduled: crate::scheduled_reading::Running,
 }
 
 impl AppState {
@@ -80,6 +82,7 @@ impl AppState {
             http,
             notes_signatures: crate::notes_mirror::new_signature_map(),
             accounts,
+            scheduled: Default::default(),
         }
     }
 
@@ -714,6 +717,7 @@ where
     crate::notifier::spawn(state.clone());
     crate::fx::spawn(state.clone());
     crate::model_errors::spawn(state.clone());
+    crate::scheduled_reading::spawn(state.clone());
     // Before the listener serves, so a new upload cannot be taken for an old one.
     crate::handlers::receipt_ocr::resume_unfinished(&state);
     crate::handlers::statement_readings::resume_unfinished(&state);

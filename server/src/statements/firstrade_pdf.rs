@@ -245,8 +245,7 @@ pub fn automatic(state: &AppState) -> Option<String> {
         .map(|s| s.id.clone())
 }
 
-const NO_STRATEGY: &str =
-    "no strategy reads statements: choose one in Settings › Models & pipelines";
+const NO_STRATEGY: &str = "no strategy reads statements: choose one in AI › Strategies";
 
 /// Reads the PDF in `docs` as an import does. The same bytes read the same
 /// way keep the reading they have. An import a restart cut short carries on

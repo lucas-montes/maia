@@ -76,7 +76,7 @@ export function mountStatementList(root: HTMLElement): () => void {
     // Tick PDFs (shift for a run of them, or every one shown) and read them again.
     bulk: {
       can: canRead,
-      actions: [{ label: "Read ▾", kind: "main", action: "read", hint: "Choose a strategy (Settings › Models & pipelines) to read every ticked PDF with. Every answer is kept to compare. A CSV is read by code and has nothing to read again." }],
+      actions: [{ label: "Read ▾", kind: "main", action: "read", hint: "Choose a strategy (AI › Strategies) to read every ticked PDF with. Every answer is kept to compare. A CSV is read by code and has nothing to read again." }],
       run: async (_, rows, pressed) => {
         const strategy = await pickStatementStrategy(pressed);
         return !!strategy && readFilesWith(rows, strategy);

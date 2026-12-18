@@ -49,7 +49,7 @@ before its statement row exists).
 
 | Column | Meaning |
 |---|---|
-| `run_id`, `position`, `cause` | the step it belongs to, its place in it, and `import`, `reread` or `resume` (`escalate` on rows from before v35) |
+| `run_id`, `position`, `cause` | the step it belongs to, its place in it, and `import`, `reread`, `resume` or `scheduled` (`escalate` on rows from before v35) |
 | `model_id`, `provider`, `model` | the config id, the provider, the provider's model name |
 | `outcome`, `error` | `ok`, or an `ai::Failure` and its message |
 | `raw_text` | the model's own text |

@@ -78,6 +78,8 @@ pub struct Setup {
     pub strategies: Vec<Strategy>,
     /// Which strategy reads each new document.
     pub automatic: Automatic,
+    /// Scheduled reading and the day's cloud budget.
+    pub schedule: Schedule,
 }
 
 impl Setup {
@@ -206,6 +208,7 @@ pub fn load(conn: &Connection) -> rusqlite::Result<Setup> {
         statement: setting(conn, STATEMENT_STRATEGY_KEY)?
             .filter(|id| strategies.iter().any(|s| &s.id == id)),
     };
+    let schedule = schedule(conn, &strategies)?;
     Ok(Setup {
         models,
         routes,
@@ -213,6 +216,7 @@ pub fn load(conn: &Connection) -> rusqlite::Result<Setup> {
         local,
         strategies,
         automatic,
+        schedule,
     })
 }
 
@@ -277,7 +281,7 @@ impl Logic {
 }
 
 /// A named, ordered list of steps (routes) with the logic that runs them,
-/// chosen when a document is read (Settings › Models & pipelines ›
+/// chosen when a document is read (AI ›
 /// Strategies).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -287,6 +291,28 @@ pub struct Strategy {
     pub name: String,
     pub logic: Logic,
     pub steps: Vec<Route>,
+}
+
+impl Strategy {
+    /// A fingerprint of what it does (logic and steps, not its name): a
+    /// document the scheduled reading read with it is read with it again
+    /// only once this changes. FNV-1a, so it is stable across builds.
+    pub fn fingerprint(&self) -> String {
+        let mut text = String::from(self.logic.as_str());
+        for step in &self.steps {
+            text.push('|');
+            text.push_str(step.ocr_model_id.as_deref().unwrap_or(""));
+            text.push('>');
+            text.push_str(&step.model_id);
+            text.push(if step.with_picture { '+' } else { '-' });
+        }
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in text.bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        format!("{hash:016x}")
+    }
 }
 
 /// The strategy that reads each new document of a kind, by id.
@@ -368,7 +394,7 @@ pub const MIN_MISSING_KEY: &str = "receipt_min_missing";
 pub const MAX_MIN_MISSING: u32 = 50;
 
 /// How much a receipt reading may miss before it needs the user, and before
-/// an until-complete strategy reads on. Set in Settings › Models & pipelines.
+/// an until-complete strategy reads on. Set in AI › Strategies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReceiptReading {
@@ -399,8 +425,8 @@ pub const UNLOAD_AFTER_KEY: &str = "local_unload_after_secs";
 /// The longest [LocalModels::unload_after_secs] can be: an hour.
 pub const MAX_UNLOAD_AFTER_SECS: u32 = 3600;
 
-/// How the server treats models on a local server (Ollama). Set in Settings ›
-/// Models & pipelines.
+/// How the server treats models on a local server (Ollama). Set in AI ›
+/// Models.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LocalModels {
@@ -429,6 +455,109 @@ pub fn local_models(conn: &Connection) -> rusqlite::Result<LocalModels> {
     })
 }
 
+/// `ai_settings` keys of [Schedule].
+pub const RECEIPT_SCHEDULED_KEY: &str = "receipt_scheduled_strategy";
+pub const STATEMENT_SCHEDULED_KEY: &str = "statement_scheduled_strategy";
+pub const SCHEDULE_START_KEY: &str = "schedule_window_start";
+pub const SCHEDULE_END_KEY: &str = "schedule_window_end";
+pub const SCHEDULE_MAX_TRIES_KEY: &str = "schedule_max_tries";
+/// Absent: no limit. Migration v37 sets it to 20.
+pub const CLOUD_CALLS_KEY: &str = "cloud_calls_per_day";
+/// The most [Schedule::max_tries] can be.
+pub const MAX_TRIES: u32 = 20;
+
+/// Scheduled reading: in a daily window, documents that failed, need review
+/// or were never read are read again with a strategy chosen per kind; and the
+/// day's budget of calls to cloud models, which every call counts against.
+/// Set in AI › Scheduled reading. context/receipts/reading.md#scheduled-reading.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Schedule {
+    /// The strategy that reads receipts in the window; `None` reads none.
+    pub receipt: Option<String>,
+    /// The strategy that reads statement PDFs in the window; `None` reads none.
+    pub statement: Option<String>,
+    /// When the window opens and closes, `HH:MM` local time. It may cross
+    /// midnight; the same time for both is the whole day.
+    pub start: String,
+    pub end: String,
+    /// Scheduled reads of a document that keeps failing, per strategy, until
+    /// the strategy's steps change (1 to [MAX_TRIES]).
+    pub max_tries: u32,
+    /// Calls to cloud models a day, everything together; `None`: no limit.
+    pub cloud_calls_per_day: Option<u32>,
+}
+
+impl Default for Schedule {
+    fn default() -> Self {
+        Self {
+            receipt: None,
+            statement: None,
+            start: "02:00".into(),
+            end: "06:00".into(),
+            max_tries: 3,
+            cloud_calls_per_day: None,
+        }
+    }
+}
+
+impl Schedule {
+    pub fn strategy(&self, kind: ReadKind) -> Option<&str> {
+        match kind {
+            ReadKind::Receipt => self.receipt.as_deref(),
+            ReadKind::Statement => self.statement.as_deref(),
+        }
+    }
+
+    /// Whether [minute] of the day (0 to 1439) is inside the window.
+    pub fn open_at(&self, minute: u32) -> bool {
+        let (Some(start), Some(end)) = (minutes(&self.start), minutes(&self.end)) else {
+            return false;
+        };
+        match start.cmp(&end) {
+            std::cmp::Ordering::Equal => true,
+            std::cmp::Ordering::Less => (start..end).contains(&minute),
+            std::cmp::Ordering::Greater => minute >= start || minute < end,
+        }
+    }
+}
+
+/// `HH:MM` as minutes of the day; `None` when it is not a time.
+pub fn minutes(time: &str) -> Option<u32> {
+    let (h, m) = time.trim().split_once(':')?;
+    if h.is_empty() || h.len() > 2 || m.len() != 2 {
+        return None;
+    }
+    let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+/// The schedule as stored, the defaults for any not set; a strategy that is
+/// gone, or of the other kind, reads as none.
+pub fn schedule(conn: &Connection, strategies: &[Strategy]) -> rusqlite::Result<Schedule> {
+    let d = Schedule::default();
+    let strategy = |key: &str, kind: ReadKind| -> rusqlite::Result<Option<String>> {
+        Ok(setting(conn, key)?
+            .filter(|id| strategies.iter().any(|s| &s.id == id && s.kind == kind)))
+    };
+    let time = |key: &str, default: String| -> rusqlite::Result<String> {
+        Ok(setting(conn, key)?
+            .filter(|t| minutes(t).is_some())
+            .unwrap_or(default))
+    };
+    Ok(Schedule {
+        receipt: strategy(RECEIPT_SCHEDULED_KEY, ReadKind::Receipt)?,
+        statement: strategy(STATEMENT_SCHEDULED_KEY, ReadKind::Statement)?,
+        start: time(SCHEDULE_START_KEY, d.start)?,
+        end: time(SCHEDULE_END_KEY, d.end)?,
+        max_tries: setting(conn, SCHEDULE_MAX_TRIES_KEY)?
+            .and_then(|v| v.parse().ok())
+            .filter(|n| (1..=MAX_TRIES).contains(n))
+            .unwrap_or(d.max_tries),
+        cloud_calls_per_day: setting(conn, CLOUD_CALLS_KEY)?.and_then(|v| v.parse().ok()),
+    })
+}
+
 /// The groups of fields a merge takes from one model each (field trust).
 pub const FIELD_GROUPS: [&str; 5] = ["shop", "date", "totals", "vat", "lines"];
 
@@ -445,4 +574,77 @@ pub fn trust(conn: &Connection, task: Task) -> rusqlite::Result<BTreeMap<String,
         out.entry(group).or_default().push(model);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn window(start: &str, end: &str) -> Schedule {
+        Schedule {
+            start: start.into(),
+            end: end.into(),
+            ..Schedule::default()
+        }
+    }
+
+    #[test]
+    fn a_time_is_hours_and_minutes() {
+        assert_eq!(minutes("02:00"), Some(120));
+        assert_eq!(minutes("2:05"), Some(125));
+        assert_eq!(minutes("23:59"), Some(1439));
+        for bad in ["24:00", "12:60", "12", "1:5", "", "ab:cd", "123:00"] {
+            assert_eq!(minutes(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_window_may_cross_midnight_and_the_same_times_are_the_whole_day() {
+        let night = window("02:00", "06:00");
+        assert!(!night.open_at(119));
+        assert!(night.open_at(120));
+        assert!(night.open_at(359));
+        assert!(!night.open_at(360));
+
+        let late = window("23:00", "01:30");
+        assert!(late.open_at(23 * 60));
+        assert!(late.open_at(0));
+        assert!(late.open_at(89));
+        assert!(!late.open_at(90));
+        assert!(!late.open_at(12 * 60));
+
+        assert!(window("04:00", "04:00").open_at(0));
+        assert!(!window("x", "04:00").open_at(0));
+    }
+
+    #[test]
+    fn a_fingerprint_changes_with_the_steps_not_the_name() {
+        let step = |m: &str| Route {
+            model_id: m.into(),
+            ocr_model_id: None,
+            with_picture: true,
+        };
+        let a = Strategy {
+            id: "1".into(),
+            kind: ReadKind::Receipt,
+            name: "A".into(),
+            logic: Logic::First,
+            steps: vec![step("x"), step("y")],
+        };
+        let renamed = Strategy {
+            name: "B".into(),
+            ..a.clone()
+        };
+        let reordered = Strategy {
+            steps: vec![step("y"), step("x")],
+            ..a.clone()
+        };
+        let other_logic = Strategy {
+            logic: Logic::Every,
+            ..a.clone()
+        };
+        assert_eq!(a.fingerprint(), renamed.fingerprint());
+        assert_ne!(a.fingerprint(), reordered.fingerprint());
+        assert_ne!(a.fingerprint(), other_logic.fingerprint());
+    }
 }

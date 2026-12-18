@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use base64::{Engine as _, engine::general_purpose};
 use serde::de::DeserializeOwned;
 
+use crate::budget::Budget;
 use crate::health::{self, Availability, HealthRecord, HealthStore, RateWindow, Verdict};
 use crate::http::Limit;
 use crate::reply::{Failure, Reply, Usage};
@@ -34,7 +35,16 @@ pub enum ModelError {
         message: String,
         limit: Option<Limit>,
     },
+    /// The day's calls to cloud models are used up ([`Budget`]): the call
+    /// was not made.
+    Budget {
+        limit: u32,
+    },
 }
+
+/// How a refusal for the day's cloud budget starts, so a reading that failed
+/// for it can be told apart.
+pub const BUDGET_USED: &str = "daily cloud budget used up";
 
 impl std::fmt::Display for ModelError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -45,6 +55,10 @@ impl std::fmt::Display for ModelError {
             ModelError::Api {
                 status, message, ..
             } => write!(f, "{status}: {message}"),
+            ModelError::Budget { limit } => write!(
+                f,
+                "{BUDGET_USED} ({limit} calls a day): cloud models are asked again tomorrow"
+            ),
         }
     }
 }
@@ -63,6 +77,7 @@ impl ModelError {
                 ..
             } => Failure::QuotaExhausted,
             ModelError::Api { .. } => Failure::Api,
+            ModelError::Budget { .. } => Failure::BudgetUsed,
             ModelError::ReqwestError(e) if e.is_timeout() => Failure::Timeout,
             _ => Failure::Network,
         }
@@ -83,9 +98,13 @@ impl ModelError {
         }
     }
 
-    /// An error that happened here, not at the provider.
+    /// An error that happened here, not at the provider: it says nothing
+    /// about the model's health.
     fn is_local(&self) -> bool {
-        matches!(self, ModelError::Io(_) | ModelError::SerdeError(_))
+        matches!(
+            self,
+            ModelError::Io(_) | ModelError::SerdeError(_) | ModelError::Budget { .. }
+        )
     }
 }
 
@@ -282,6 +301,11 @@ pub struct Model {
     /// network), so two models are never asked at once and loaded side by
     /// side in its memory. `None` for a remote provider.
     host: Option<Arc<tokio::sync::Semaphore>>,
+    /// On this machine or the local network: never counted against a budget.
+    local: bool,
+    /// The day's cloud calls, for a model that is not local; `None` counts
+    /// nothing.
+    budget: Option<Arc<Budget>>,
 }
 
 /// What every clone of a model shares.
@@ -513,6 +537,8 @@ impl Model {
             vision: true,
             shared,
             host: None,
+            local: false,
+            budget: None,
         }
     }
 
@@ -563,6 +589,8 @@ impl Model {
             vision: spec.vision,
             shared: Arc::new(shared),
             host: None,
+            local: health::is_local(&spec.effective_base_url()),
+            budget: None,
         }
     }
 
@@ -579,6 +607,21 @@ impl Model {
         match &self.backend {
             Backend::Gemini(model) => model.name(),
             Backend::OpenAi(model) => model.name(),
+        }
+    }
+
+    /// On this machine or the local network, where calls cost nothing.
+    pub fn local(&self) -> bool {
+        self.local
+    }
+
+    /// Counts one call against the day's cloud budget, or refuses it.
+    fn spend(&self) -> Result<(), ModelError> {
+        match &self.budget {
+            Some(budget) if !budget.try_take(&self.id) => Err(ModelError::Budget {
+                limit: budget.limit().unwrap_or_default(),
+            }),
+            _ => Ok(()),
         }
     }
 
@@ -699,6 +742,7 @@ impl Model {
         prompt: String,
         schema: serde_json::Value,
     ) -> Result<Reply, ModelError> {
+        self.spend()?;
         Ok(match &self.backend {
             Backend::Gemini(model) => {
                 model
@@ -728,6 +772,7 @@ impl Model {
         instruction: &str,
         schema: serde_json::Value,
     ) -> Result<Reply, ModelError> {
+        self.spend()?;
         tracing::info!(model = %self.reference(), mime, bytes = bytes.len(), "Extracting image content");
         let base64 = general_purpose::STANDARD.encode(bytes);
         let instruction = instruction.to_string();
@@ -765,6 +810,7 @@ impl Model {
         mime: &str,
         instruction: &str,
     ) -> Result<Reply, ModelError> {
+        self.spend()?;
         tracing::info!(model = %self.reference(), mime, bytes = bytes.len(), "Transcribing an image");
         let base64 = general_purpose::STANDARD.encode(bytes);
         Ok(match &self.backend {
@@ -1211,6 +1257,14 @@ impl ModelSet {
         Self {
             models: share_hosts(models, specs),
         }
+    }
+
+    /// Counts every call of the models that are not local against [budget].
+    pub fn with_budget(mut self, budget: Arc<Budget>) -> Self {
+        for model in self.models.iter_mut().filter(|m| !m.local) {
+            model.budget = Some(budget.clone());
+        }
+        self
     }
 
     /// How long a local model sits idle before it is unloaded (5 s unless

@@ -1,6 +1,5 @@
 import { formatAddress } from "../../lib/address";
-import { aiApi, type AiModels } from "../../lib/aiSetup";
-import { api, type MailAccounts, type ModelStatus, type SettingsData } from "../../lib/api";
+import { api, type MailAccounts, type SettingsData } from "../../lib/api";
 import { appearanceAtom, chosenPalette } from "../../lib/appearance";
 import { el, escapeHtml } from "../../lib/dom";
 import { confirmDialog } from "../../lib/overlay";
@@ -11,9 +10,8 @@ import { loadBackupsInfo, setBackupsKept, type BackupsInfo } from "../backups";
 import { emptyList, errorText, problem } from "../../ui/parts";
 import { mountAppearance } from "./appearance";
 import { loadMailAccounts, signIn, unwrap } from "./mailAccounts";
-import { mountModels } from "./models";
 import type { Data, Section, Status, Ui } from "./rows";
-import { mail, models, money, storage, sync } from "./sections";
+import { mail, money, storage, sync } from "./sections";
 
 const CHECK_MS = 10_000;
 
@@ -23,7 +21,6 @@ const SECTIONS: Record<string, Section | null> = {
   // Drawn by a module of its own: it works without the server's settings.
   appearance: null,
   mail,
-  models,
   money,
   storage: storage(() => appearanceAtom.get().path),
 };
@@ -31,10 +28,6 @@ const SECTIONS: Record<string, Section | null> = {
 // Kept between visits and sections, so a page is there at once.
 let settings: SettingsData | null = null;
 let accounts: MailAccounts | null = null;
-/** Each model's health; undefined until asked, null when the server did not answer. */
-let health: ModelStatus[] | null | undefined;
-/** The models; undefined until asked, null when the server did not answer. */
-let ai: AiModels | null | undefined;
 /** A section was chosen in the list, which is drawn anew: keep the focus there. */
 let fromList = false;
 
@@ -76,7 +69,7 @@ export function mount(root: HTMLElement, item: string | null): () => void {
   let listed = "";
 
   let backups: BackupsInfo | null = null;
-  const data = (): Data | null => settings && { settings, sync: syncAtom.get().info, mail: accounts, health, ai, backups };
+  const data = (): Data | null => settings && { settings, sync: syncAtom.get().info, mail: accounts, backups };
   const say = (failure: string): void => {
     slot("problem").innerHTML = problem(failure);
   };
@@ -104,8 +97,7 @@ export function mount(root: HTMLElement, item: string | null): () => void {
     if (closed) return;
     drawList();
     const d = data();
-    // Models & pipelines draws itself.
-    if (!section || !d || section === models) return;
+    if (!section || !d) return;
     if (section === sync && d.sync && !pairingProblem(d.sync)) ui.code = pairingCode(d.sync, draw);
     const html = section.html(d, ui);
     if (html === drawn && !force) return;
@@ -133,21 +125,10 @@ export function mount(root: HTMLElement, item: string | null): () => void {
   const load = async (): Promise<void> => {
     try {
       settings = await unwrap(api.readSettings());
-      modelsPart?.draw();
       draw();
     } catch (e) {
       if (!closed && section) say(`Could not read the settings: ${errorText(e)}`);
     }
-  };
-
-  /** The models, for the line in the list; the section loads its own. */
-  const loadAi = async (): Promise<void> => {
-    try {
-      ai = await aiApi.models();
-    } catch {
-      ai = null;
-    }
-    draw();
   };
 
   const loadBackups = async (): Promise<void> => {
@@ -243,21 +224,9 @@ export function mount(root: HTMLElement, item: string | null): () => void {
 
   if (!known) body.innerHTML = emptyList("There is no such section", "Choose one from the list.");
   const unmountAppearance = id === "appearance" ? mountAppearance(body) : null;
-  const modelsPart =
-    section === models
-      ? mountModels(body, {
-          say,
-          changed: (models, status) => {
-            ai = models;
-            health = status;
-            drawList();
-          },
-        })
-      : null;
   draw();
   void load();
   void loadMail();
-  if (section !== models) void loadAi();
   // Back from the browser, whatever happened there.
   const onFocus = (): void => void (section === mail && loadMail());
   window.addEventListener("focus", onFocus);
@@ -273,7 +242,6 @@ export function mount(root: HTMLElement, item: string | null): () => void {
     window.clearInterval(timer);
     window.removeEventListener("focus", onFocus);
     unmountAppearance?.();
-    modelsPart?.close();
     unsubs.forEach((unsub) => unsub());
   };
 }

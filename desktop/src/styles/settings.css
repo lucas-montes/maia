@@ -290,13 +290,9 @@
   }
 
   /* Beside the drawer: what a strip is, above its rows. */
-  /* Models & pipelines: tabs over wide tables, so the section takes the width. */
+  /* The AI pages: wide tables, so the page takes the width. */
   .set-main:has(.set-models) {
     max-width: 90rem;
-  }
-  .set-tabs {
-    width: fit-content;
-    margin-bottom: 1.25rem;
   }
   .set-models > .ui-switch {
     flex-wrap: wrap;

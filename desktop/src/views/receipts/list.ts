@@ -86,7 +86,7 @@ export function mountReceiptList(root: HTMLElement): () => void {
     // Tick receipts (shift for a run of them, or every one shown) and read them again.
     bulk: {
       can: canReadAgain,
-      actions: [{ label: "Read ▾", kind: "main", action: "read", hint: "Choose a strategy (Settings › Models & pipelines) to read every ticked receipt with. Every answer is kept to compare." }],
+      actions: [{ label: "Read ▾", kind: "main", action: "read", hint: "Choose a strategy (AI › Strategies) to read every ticked receipt with. Every answer is kept to compare." }],
       run: async (_, rows, pressed) => {
         const strategy = await pickStrategy(pressed);
         return !!strategy && readWithStrategy(

@@ -4,7 +4,6 @@ import { escapeHtml } from "../../lib/dom";
 import { pairingProblem, serverUrl } from "../../lib/pairing";
 import { when } from "../../lib/syncText";
 import { mail } from "./mailAccounts";
-import { modelsStatus } from "./models";
 import { nixNote, nixRow, row, secretRow, secretsNote, strip, type Data, type Secret, type Section, type Ui } from "./rows";
 
 // ---- Sync ----
@@ -156,14 +155,4 @@ export const storage = (appearanceFile: () => string): Section => ({
     nixNote,
 });
 
-// ---- Models & pipelines ----
-
-/** Drawn by `models.ts`, which loads what it shows. */
-const models: Section = {
-  title: "Models & pipelines",
-  lead: "The strategies that read receipts and statements, and the models they use. Changes apply at once",
-  status: (d) => modelsStatus(d.ai, d.health),
-  html: () => "",
-};
-
-export { sync, mail, models, money };
+export { sync, mail, money };

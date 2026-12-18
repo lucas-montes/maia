@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveDate, TimeZone};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use crate::rows::column_exists;
@@ -18,6 +18,21 @@ use crate::rows::column_exists;
 pub struct Overview {
     /// Oldest first.
     pub overdue: Vec<OverdueTask>,
+    /// The scheduled reading's last run, ended or going; `None` before the
+    /// first, or on a database from before it (v37).
+    pub last_scheduled_run: Option<ScheduledRun>,
+}
+
+/// One run of the scheduled reading (`scheduled_runs`). `summary` is the
+/// server's `scheduled_reading::Summary` as JSON, `None` while it runs.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledRun {
+    pub started_at: i64,
+    pub ended_at: Option<i64>,
+    /// `window` or `manual`.
+    pub trigger: String,
+    pub summary: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -38,7 +53,31 @@ pub struct OverdueTask {
 pub fn overview<Tz: TimeZone>(conn: &Connection, now: &DateTime<Tz>) -> rusqlite::Result<Overview> {
     Ok(Overview {
         overdue: overdue(conn, now)?,
+        last_scheduled_run: last_scheduled_run(conn)?,
     })
+}
+
+/// The newest run of the scheduled reading.
+pub fn last_scheduled_run(conn: &Connection) -> rusqlite::Result<Option<ScheduledRun>> {
+    if !column_exists(conn, "scheduled_runs", "summary") {
+        return Ok(None);
+    }
+    conn.query_row(
+        "SELECT started_at, ended_at, trigger, summary FROM scheduled_runs
+          ORDER BY started_at DESC, id DESC LIMIT 1",
+        [],
+        |r| {
+            Ok(ScheduledRun {
+                started_at: r.get(0)?,
+                ended_at: r.get(1)?,
+                trigger: r.get(2)?,
+                summary: r
+                    .get::<_, Option<String>>(3)?
+                    .and_then(|s| serde_json::from_str(&s).ok()),
+            })
+        },
+    )
+    .optional()
 }
 
 pub(crate) fn day_of<Tz: TimeZone>(tz: &Tz, epoch_ms: i64) -> NaiveDate {
@@ -234,6 +273,26 @@ mod tests {
     fn an_empty_database_has_nothing_overdue() {
         seeded("", |conn| {
             assert!(overview(conn, &now()).unwrap().overdue.is_empty())
+        });
+    }
+
+    #[test]
+    fn the_overview_carries_the_last_scheduled_run() {
+        seeded("", |conn| {
+            assert_eq!(overview(conn, &now()).unwrap().last_scheduled_run, None)
+        });
+        seeded(
+            r#"INSERT INTO scheduled_runs (id, started_at, ended_at, trigger, summary) VALUES
+                 ('a', 1, 2, 'window', '{"cloudCalls":3}'),
+                 ('b', 5, NULL, 'manual', NULL);"#,
+            |conn| {
+                let run = overview(conn, &now()).unwrap().last_scheduled_run.unwrap();
+                assert_eq!((run.started_at, run.ended_at), (5, None));
+                assert_eq!(run.trigger, "manual");
+            },
+        );
+        seeded("DROP TABLE scheduled_runs;", |conn| {
+            assert_eq!(last_scheduled_run(conn).unwrap(), None)
         });
     }
 

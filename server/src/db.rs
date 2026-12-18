@@ -481,7 +481,43 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
     // opening position point at one; income is tied to one. Server-only.
     // context/statements/trades.md#instruments.
     (36, Step::Guarded(add_instruments)),
+    // Scheduled reading and the day's cloud budget: the calls each day per
+    // model, what the scheduled reading tried per document and strategy, and
+    // its runs. Server-only. context/receipts/reading.md#scheduled-reading.
+    (37, Step::Sql(V37_SCHEDULED_READING)),
 ];
+
+/// v37: `ai_call_counts` (calls to cloud models per local day and model),
+/// `scheduled_attempts` (a document's scheduled reads with a strategy, as it
+/// was: `fingerprint`), `scheduled_runs` (`summary` is JSON), and the
+/// defaults: 20 cloud calls a day, 3 tries.
+const V37_SCHEDULED_READING: &str = "
+CREATE TABLE IF NOT EXISTS ai_call_counts (
+    day TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    calls INTEGER NOT NULL,
+    PRIMARY KEY (day, model_id)
+);
+CREATE TABLE IF NOT EXISTS scheduled_attempts (
+    kind TEXT NOT NULL CHECK (kind IN ('receipt', 'statement')),
+    key TEXT NOT NULL,
+    strategy_id TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    tries INTEGER NOT NULL,
+    last_at INTEGER NOT NULL,
+    PRIMARY KEY (kind, key, strategy_id)
+);
+CREATE TABLE IF NOT EXISTS scheduled_runs (
+    id TEXT PRIMARY KEY,
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER,
+    trigger TEXT NOT NULL CHECK (trigger IN ('window', 'manual')),
+    summary TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_scheduled_runs_started ON scheduled_runs(started_at);
+INSERT OR IGNORE INTO ai_settings (key, value) VALUES ('cloud_calls_per_day', '20');
+INSERT OR IGNORE INTO ai_settings (key, value) VALUES ('schedule_max_tries', '3');
+";
 
 /// v36: `instruments` (ticker, ISIN and CUSIP, the last two unique when set),
 /// `instrument_aliases` (a ticker as one source prints it),
@@ -1138,7 +1174,7 @@ fn add_receipt_matching(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 36;
+pub const LATEST_VERSION: i64 = 37;
 
 /// The v1 schema, exactly as it shipped.
 ///
@@ -2602,6 +2638,39 @@ mod tests {
             )
             .unwrap();
         assert_eq!((task.as_str(), state.as_str()), ("receipt_ocr", "queued"));
+    }
+
+    /// v37 adds the scheduled reading's tables and a cloud budget of 20 calls
+    /// a day, keeping a budget already set.
+    #[test]
+    fn migration_v37_adds_scheduled_reading_and_a_budget_of_20() {
+        let pool = init_memory().unwrap();
+        let conn = pool.get().unwrap();
+        super::migrate(&conn).unwrap();
+        let setting = |key: &str| -> Option<String> {
+            conn.query_row("SELECT value FROM ai_settings WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()
+            .unwrap()
+        };
+        assert_eq!(setting("cloud_calls_per_day").as_deref(), Some("20"));
+        assert_eq!(setting("schedule_max_tries").as_deref(), Some("3"));
+
+        conn.execute_batch(
+            "DROP TABLE ai_call_counts; DROP TABLE scheduled_attempts; DROP TABLE scheduled_runs;
+             UPDATE ai_settings SET value = '5' WHERE key = 'cloud_calls_per_day';",
+        )
+        .unwrap();
+        super::set_user_version(&conn, 36).unwrap();
+        super::migrate(&conn).unwrap();
+        assert_eq!(setting("cloud_calls_per_day").as_deref(), Some("5"));
+        for table in ["ai_call_counts", "scheduled_attempts", "scheduled_runs"] {
+            let n: i64 = conn
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n, 0, "{table}");
+        }
     }
 
     /// v36 adds instruments beside the trades: a trade and an opening position
