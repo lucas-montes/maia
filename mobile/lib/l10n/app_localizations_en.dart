@@ -3117,6 +3117,17 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String receiptSentToServer(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count receipts sent to the server',
+      one: 'Receipt sent to the server',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String receiptSentCount(int count) {
     return '$count sent';
   }

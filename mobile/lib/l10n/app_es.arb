@@ -1768,6 +1768,13 @@
       "total": { "type": "int" }
     }
   },
+  "receiptSentToServer": "{count, plural, =1{Recibo enviado al servidor} other{{count} recibos enviados al servidor}}",
+  "@receiptSentToServer": {
+    "description": "Banner after a clean send; the receipts leave the phone",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
   "receiptSentCount": "{count} enviado(s)",
   "@receiptSentCount": {
     "description": "receiptSentCount",

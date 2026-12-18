@@ -344,14 +344,21 @@ final class _ReceiptListScreenState extends ConsumerState<ReceiptListScreen> {
       if (outcome.noPicture > 0) l10n.receiptNoPictureCount(outcome.noPicture),
       if (saveFailures > 0) l10n.receiptSaveFailedCount(saveFailures),
     ];
-    // A clean send needs no banner: the list already shows the new status.
+    // A sent receipt leaves the list at once, so a clean send must say so, or
+    // the picture just seems to vanish.
     final clean =
         outcome.sent > 0 &&
         outcome.failed == 0 &&
         outcome.noPicture == 0 &&
         saveFailures == 0 &&
         outcome.firstError == null;
-    if (clean) return;
+    if (clean) {
+      showTopBannerOverlay(
+        overlay,
+        message: l10n.receiptSentToServer(outcome.sent),
+      );
+      return;
+    }
     var message = parts.isEmpty ? l10n.receiptUploadError : parts.join(', ');
     if (outcome.firstError != null) {
       message = '$message — ${outcome.firstError}';

@@ -5573,6 +5573,12 @@ abstract class AppLocalizations {
   /// **'Sending {done} of {total}'**
   String receiptSendingProgress(int done, int total);
 
+  /// Banner after a clean send; the receipts leave the phone
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Receipt sent to the server} other{{count} receipts sent to the server}}'**
+  String receiptSentToServer(int count);
+
   /// receiptSentCount
   ///
   /// In en, this message translates to:

@@ -1923,6 +1923,13 @@
       "total": { "type": "int" }
     }
   },
+  "receiptSentToServer": "{count, plural, =1{Receipt sent to the server} other{{count} receipts sent to the server}}",
+  "@receiptSentToServer": {
+    "description": "Banner after a clean send; the receipts leave the phone",
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
   "receiptSentCount": "{count} sent",
   "@receiptSentCount": {
     "description": "receiptSentCount",
