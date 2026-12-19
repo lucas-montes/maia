@@ -485,7 +485,34 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
     // model, what the scheduled reading tried per document and strategy, and
     // its runs. Server-only. context/receipts/reading.md#scheduled-reading.
     (37, Step::Sql(V37_SCHEDULED_READING)),
+    // Daily cloud limits per service and per model instead of one for all:
+    // each call's service is counted, a model may have its own limit.
+    // Server-only. context/receipts/reading.md#the-days-cloud-budget.
+    (38, Step::Guarded(limit_per_service_and_model)),
 ];
+
+/// v38: `ai_call_counts.service` (the host a call went to; rows from before
+/// have `''`), `ai_models.calls_per_day` (a model's own limit, `NULL` none),
+/// `ai_service_limits` (a service's limit; no row: 20, a `NULL` limit: none),
+/// and the one global limit `cloud_calls_per_day` gone.
+fn limit_per_service_and_model(conn: &Connection) -> anyhow::Result<()> {
+    if !column_exists(conn, "ai_call_counts", "service")? {
+        conn.execute_batch(
+            "ALTER TABLE ai_call_counts ADD COLUMN service TEXT NOT NULL DEFAULT ''",
+        )?;
+    }
+    if !column_exists(conn, "ai_models", "calls_per_day")? {
+        conn.execute_batch("ALTER TABLE ai_models ADD COLUMN calls_per_day INTEGER")?;
+    }
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS ai_service_limits (
+            service TEXT PRIMARY KEY,
+            calls_per_day INTEGER
+        );
+        DELETE FROM ai_settings WHERE key = 'cloud_calls_per_day';",
+    )?;
+    Ok(())
+}
 
 /// v37: `ai_call_counts` (calls to cloud models per local day and model),
 /// `scheduled_attempts` (a document's scheduled reads with a strategy, as it
@@ -1174,7 +1201,7 @@ fn add_receipt_matching(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 37;
+pub const LATEST_VERSION: i64 = 38;
 
 /// The v1 schema, exactly as it shipped.
 ///
@@ -2640,10 +2667,10 @@ mod tests {
         assert_eq!((task.as_str(), state.as_str()), ("receipt_ocr", "queued"));
     }
 
-    /// v37 adds the scheduled reading's tables and a cloud budget of 20 calls
-    /// a day, keeping a budget already set.
+    /// v37 adds the scheduled reading's tables and 3 tries, keeping tries
+    /// already set.
     #[test]
-    fn migration_v37_adds_scheduled_reading_and_a_budget_of_20() {
+    fn migration_v37_adds_scheduled_reading() {
         let pool = init_memory().unwrap();
         let conn = pool.get().unwrap();
         super::migrate(&conn).unwrap();
@@ -2654,23 +2681,55 @@ mod tests {
             .optional()
             .unwrap()
         };
-        assert_eq!(setting("cloud_calls_per_day").as_deref(), Some("20"));
         assert_eq!(setting("schedule_max_tries").as_deref(), Some("3"));
 
         conn.execute_batch(
             "DROP TABLE ai_call_counts; DROP TABLE scheduled_attempts; DROP TABLE scheduled_runs;
-             UPDATE ai_settings SET value = '5' WHERE key = 'cloud_calls_per_day';",
+             UPDATE ai_settings SET value = '5' WHERE key = 'schedule_max_tries';",
         )
         .unwrap();
         super::set_user_version(&conn, 36).unwrap();
         super::migrate(&conn).unwrap();
-        assert_eq!(setting("cloud_calls_per_day").as_deref(), Some("5"));
+        assert_eq!(setting("schedule_max_tries").as_deref(), Some("5"));
         for table in ["ai_call_counts", "scheduled_attempts", "scheduled_runs"] {
             let n: i64 = conn
                 .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
                 .unwrap();
             assert_eq!(n, 0, "{table}");
         }
+    }
+
+    /// v38 counts calls by service and lets a service and a model have their
+    /// own daily limits; the one global limit is gone.
+    #[test]
+    fn migration_v38_limits_cloud_calls_per_service_and_model() {
+        let pool = init_memory().unwrap();
+        let conn = pool.get().unwrap();
+        super::migrate(&conn).unwrap();
+        for (table, column) in [
+            ("ai_call_counts", "service"),
+            ("ai_models", "calls_per_day"),
+            ("ai_service_limits", "calls_per_day"),
+        ] {
+            assert!(
+                super::column_exists(&conn, table, column).unwrap(),
+                "{table}.{column}"
+            );
+        }
+        conn.execute_batch(
+            "INSERT INTO ai_settings (key, value) VALUES ('cloud_calls_per_day', '20');",
+        )
+        .unwrap();
+        super::set_user_version(&conn, 37).unwrap();
+        super::migrate(&conn).unwrap();
+        let left: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM ai_settings WHERE key = 'cloud_calls_per_day'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0, "run twice, and the global limit is gone");
     }
 
     /// v36 adds instruments beside the trades: a trade and an opening position

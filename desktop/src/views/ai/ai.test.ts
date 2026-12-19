@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { runWords, type ScheduledRun } from "../../lib/aiSetup";
-import { minutesOf, readSchedule, windowWords } from "./schedule";
+import { minutesOf, modelsWords, readLimit, readSchedule, usedWords, windowWords } from "./schedule";
 
 describe("the schedule's window", () => {
   it("reads HH:MM and nothing else", () => {
@@ -17,17 +17,29 @@ describe("the schedule's window", () => {
 });
 
 describe("readSchedule", () => {
-  const form = { receipt: "r1", statement: "", start: "02:00", end: "06:00", maxTries: "3", cloudCallsPerDay: "20" };
-  it("reads the form, an empty budget being no limit", () => {
-    expect(readSchedule(form)).toEqual({ receipt: "r1", statement: null, start: "02:00", end: "06:00", maxTries: 3, cloudCallsPerDay: 20 });
-    expect(readSchedule({ ...form, cloudCallsPerDay: " " })).toMatchObject({ cloudCallsPerDay: null });
-    expect(readSchedule({ ...form, cloudCallsPerDay: "0" })).toMatchObject({ cloudCallsPerDay: 0 });
+  const form = { receipt: "r1", statement: "", start: "02:00", end: "06:00", maxTries: "3" };
+  it("reads the form", () => {
+    expect(readSchedule(form)).toEqual({ receipt: "r1", statement: null, start: "02:00", end: "06:00", maxTries: 3 });
   });
   it("says what is wrong", () => {
     expect(readSchedule({ ...form, start: "2am" })).toBe("The window opens at a time like 02:00");
     expect(readSchedule({ ...form, maxTries: "0" })).toBe("Tries are 1 to 20");
     expect(readSchedule({ ...form, maxTries: "2.5" })).toBe("Tries are 1 to 20");
-    expect(readSchedule({ ...form, cloudCallsPerDay: "-1" })).toMatch(/whole number/);
+  });
+});
+
+describe("cloud limits", () => {
+  it("reads calls a day, empty being no limit", () => {
+    expect(readLimit(" 20 ")).toBe(20);
+    expect(readLimit("0")).toBe(0);
+    expect(readLimit("")).toBeNull();
+    for (const bad of ["-1", "2.5", "lots"]) expect(readLimit(bad)).toEqual({ error: "Calls a day are a whole number, or empty for no limit" });
+  });
+  it("says what was used against each limit", () => {
+    expect(usedWords(3, 20)).toBe("3 of 20");
+    expect(usedWords(3, null)).toBe("3, no limit");
+    const service = { service: "openrouter.ai", used: 4, limit: 20, set: false, models: [{ id: "free", used: 3, limit: 5 }, { id: "big", used: 1, limit: null }] };
+    expect(modelsWords(service)).toBe("free 3 of 5, big 1");
   });
 });
 
@@ -36,7 +48,7 @@ describe("runWords", () => {
   const kind = { strategy: "Night", chosen: 4, read: 3, settled: 1, needsReview: 1, failed: 1, refused: 0, left: 1 };
   it("says what each kind did, the calls, and why it stopped", () => {
     expect(runWords(run({ receipts: kind, statements: null, cloudCalls: 7, stopped: "budget" }))).toBe(
-      "3 receipts read: 1 settled, 1 to review, 1 failed; 1 left. 7 cloud calls. stopped: the day's cloud budget is used up",
+      "3 receipts read: 1 settled, 1 to review, 1 failed; 1 left. 7 cloud calls. stopped: the day's cloud limits are reached",
     );
   });
   it("has words for a run with nothing to read, one going and one cut short", () => {

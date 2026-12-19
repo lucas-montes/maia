@@ -4,7 +4,7 @@ import type { MenuItem } from "../ui/menu";
 
 /* The AI pages: the server's `/ai/*` routes (models,
    reading strategies, the matching pipeline, field trust, the error log, the
-   scheduled reading and the day's cloud budget), and
+   scheduled reading and the day's cloud limits per service and model), and
    what the page works out from them. The server writes all of it and applies
    a change at once; context/receipts/reading.md. */
 
@@ -48,7 +48,12 @@ export interface AiModel {
   vision: boolean;
   maxConcurrent: number | null;
   requestsPerMinute: number | null;
+  /** Its own calls a day, on top of its service's; null: only the service's. */
+  callsPerDay?: number | null;
   enabled: boolean;
+  /** The host its calls are counted by, and whether it is local (never counted). */
+  service?: string;
+  local?: boolean;
   /** `nix`: seeded from Nix; `user`: added here. */
   origin: string;
   keySet: boolean;
@@ -78,6 +83,7 @@ export interface ModelInput {
   vision?: boolean;
   maxConcurrent?: number | null;
   requestsPerMinute?: number | null;
+  callsPerDay?: number | null;
   enabled?: boolean;
 }
 
@@ -175,8 +181,6 @@ export interface Schedule {
   end: string;
   /** Scheduled reads of a document that keeps failing, per strategy, 1 to 20. */
   maxTries: number;
-  /** Calls to cloud models a day, everything together; null: no limit. */
-  cloudCallsPerDay: number | null;
 }
 
 /** What a run did with one kind (`scheduled_reading::KindSummary`). */
@@ -217,10 +221,26 @@ export interface RunProgress {
   total: number;
 }
 
+/** A cloud service's calls today and a day (`limit` null: none; `set`
+ *  false: the default of 20), with its models' own. */
+export interface ServiceBudget {
+  service: string;
+  used: number;
+  limit: number | null;
+  set: boolean;
+  models: { id: string; used: number; limit: number | null }[];
+}
+
+export interface CloudBudget {
+  day: string;
+  total: number;
+  services: ServiceBudget[];
+}
+
 /** `GET /ai/schedule`. */
 export interface ScheduleState {
   schedule: Schedule;
-  budget: { day: string; used: number; limit: number | null; byModel: { model: string; calls: number }[] };
+  budget: CloudBudget;
   running: RunProgress | null;
   lastRun: ScheduledRun | null;
   now: number;
@@ -242,7 +262,7 @@ export function runWords(run: ScheduledRun): string {
   }
   if (!parts.length) parts.push("Nothing to read");
   if (s.cloudCalls) parts.push(`${s.cloudCalls} cloud call${s.cloudCalls === 1 ? "" : "s"}`);
-  if (s.stopped === "budget") parts.push("stopped: the day's cloud budget is used up");
+  if (s.stopped === "budget") parts.push("stopped: the day's cloud limits are reached");
   if (s.stopped === "windowClosed") parts.push("stopped: the window closed");
   return parts.join(". ");
 }
@@ -320,6 +340,7 @@ export const aiApi = {
   setLocal: (l: LocalModels) => send<null>("PUT", "/ai/local", l),
   schedule: () => send<ScheduleState>("GET", "/ai/schedule"),
   setSchedule: (s: Schedule) => send<null>("PUT", "/ai/schedule", s),
+  setService: (service: string, callsPerDay: number | null) => send<null>("PUT", `/ai/services/${encodeURIComponent(service)}`, { callsPerDay }),
   runNow: () => send<{ id: string }>("POST", "/ai/schedule/run", {}),
   runs: (page: number, perPage: number) => send<{ runs: ScheduledRun[]; total: number }>("GET", `/ai/schedule/runs?page=${page + 1}&perPage=${perPage}`),
   setRetention: (days: number) => send<{ errors: number; receiptAttempts: number; statementAttempts: number }>("PUT", "/ai/errors/retention", { days }),
@@ -383,7 +404,7 @@ export const FIELD_GROUPS: { id: string; label: string; fields: string }[] = [
 export function kindWords(kind: string): { words: string; state: "waiting" | "failed" | "busy" } {
   if (kind === "check") return { words: "Check failed", state: "waiting" };
   if (kind === "cleaned") return { words: "Value fixed", state: "busy" };
-  if (kind === "budget_used") return { words: "Not asked: cloud budget used up", state: "waiting" };
+  if (kind === "budget_used") return { words: "Not asked: daily cloud limit reached", state: "waiting" };
   return { words: `Call failed: ${kind.replace(/_/g, " ")}`, state: "failed" };
 }
 
@@ -401,7 +422,7 @@ export const KINDS: [value: string, words: string][] = [
   ["incomplete", "Call failed: incomplete"],
   ["bad_json", "Call failed: bad json"],
   ["schema_mismatch", "Call failed: schema mismatch"],
-  ["budget_used", "Not asked: cloud budget used up"],
+  ["budget_used", "Not asked: daily cloud limit reached"],
 ];
 
 /** Where an error's document is: a receipt's page, or a statement's name. */

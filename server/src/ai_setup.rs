@@ -87,7 +87,7 @@ impl Ai {
         let budget = previous
             .map(|p| p.budget.clone())
             .unwrap_or_else(|| crate::cloud_budget::new(pool));
-        budget.set_limit(setup.schedule.cloud_calls_per_day);
+        budget.set_limits(setup.limits());
         let models = match previous {
             Some(p) if p.specs == specs => p.models.clone(),
             _ => crate::model_health::model_set(&specs, pool).with_budget(budget.clone()),
@@ -227,6 +227,8 @@ pub struct ModelInput {
     pub max_concurrent: Option<Option<u32>>,
     #[serde(default, deserialize_with = "present")]
     pub requests_per_minute: Option<Option<u32>>,
+    #[serde(default, deserialize_with = "present")]
+    pub calls_per_day: Option<Option<u32>>,
     pub enabled: Option<bool>,
 }
 
@@ -331,6 +333,7 @@ pub fn add_model(conn: &Connection, input: ModelInput, now: i64) -> Result<Strin
         vision: input.vision.unwrap_or(false),
         max_concurrent: input.max_concurrent.flatten().map(|n| n.max(1) as usize),
         requests_per_minute: input.requests_per_minute.flatten().map(|n| n.max(1)),
+        calls_per_day: input.calls_per_day.flatten(),
         enabled: input.enabled.unwrap_or(true),
         origin: "user".into(),
     };
@@ -372,6 +375,9 @@ pub fn update_model(
     if let Some(v) = input.requests_per_minute {
         row.requests_per_minute = v.map(|n| n.max(1));
     }
+    if let Some(v) = input.calls_per_day {
+        row.calls_per_day = v;
+    }
     if let Some(v) = input.enabled {
         row.enabled = v;
     }
@@ -398,11 +404,12 @@ fn write_model(
     let sql = if new {
         "INSERT INTO ai_models
             (id, provider, model, base_url, vision, max_concurrent, requests_per_minute, enabled,
-             origin, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)"
+             origin, created_at, updated_at, calls_per_day)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11)"
     } else {
         "UPDATE ai_models SET provider = ?2, model = ?3, base_url = ?4, vision = ?5,
-                max_concurrent = ?6, requests_per_minute = ?7, enabled = ?8, updated_at = ?10
+                max_concurrent = ?6, requests_per_minute = ?7, enabled = ?8, updated_at = ?10,
+                calls_per_day = ?11
           WHERE id = ?1 AND ?9 = ?9"
     };
     conn.execute(
@@ -417,7 +424,8 @@ fn write_model(
             m.requests_per_minute.map(i64::from),
             m.enabled,
             m.origin,
-            now
+            now,
+            m.calls_per_day.map(i64::from)
         ],
     )?;
     Ok(())
@@ -758,9 +766,8 @@ pub fn set_receipt_reading(
     Ok(())
 }
 
-/// Sets the scheduled reading and the day's cloud budget: each strategy must
-/// be of its kind, the window's times `HH:MM`, the tries 1 to
-/// [`ai_setup::MAX_TRIES`]. No budget (`None`) means no limit.
+/// Sets the scheduled reading: each strategy must be of its kind, the
+/// window's times `HH:MM`, the tries 1 to [`ai_setup::MAX_TRIES`].
 pub fn set_schedule(conn: &Connection, schedule: &ai_setup::Schedule) -> Result<(), Refusal> {
     let strategies = ai_setup::strategies(conn)?;
     for kind in ai_setup::ReadKind::ALL {
@@ -815,11 +822,26 @@ pub fn set_schedule(conn: &Connection, schedule: &ai_setup::Schedule) -> Result<
         ai_setup::SCHEDULE_MAX_TRIES_KEY,
         Some(schedule.max_tries.to_string()),
     )?;
-    set(
-        ai_setup::CLOUD_CALLS_KEY,
-        schedule.cloud_calls_per_day.map(|n| n.to_string()),
-    )?;
     tx.commit()?;
+    Ok(())
+}
+
+/// Sets a cloud service's calls a day (`None`: no limit). [service] is a
+/// host, as `ai::health::host` writes it.
+pub fn set_service_limit(
+    conn: &Connection,
+    service: &str,
+    calls_per_day: Option<u32>,
+) -> Result<(), Refusal> {
+    let service = service.trim().to_ascii_lowercase();
+    if service.is_empty() || service.contains(['/', ' ']) {
+        return Err(Refusal::Invalid(format!("“{service}” is not a host")));
+    }
+    conn.execute(
+        "INSERT INTO ai_service_limits (service, calls_per_day) VALUES (?1, ?2)
+         ON CONFLICT (service) DO UPDATE SET calls_per_day = excluded.calls_per_day",
+        params![service, calls_per_day.map(i64::from)],
+    )?;
     Ok(())
 }
 

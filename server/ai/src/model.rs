@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use base64::{Engine as _, engine::general_purpose};
 use serde::de::DeserializeOwned;
 
-use crate::budget::Budget;
+use crate::budget::{Budget, Spent};
 use crate::health::{self, Availability, HealthRecord, HealthStore, RateWindow, Verdict};
 use crate::http::Limit;
 use crate::reply::{Failure, Reply, Usage};
@@ -35,11 +35,9 @@ pub enum ModelError {
         message: String,
         limit: Option<Limit>,
     },
-    /// The day's calls to cloud models are used up ([`Budget`]): the call
-    /// was not made.
-    Budget {
-        limit: u32,
-    },
+    /// The day's calls to its cloud service, or to the model itself, are used
+    /// up ([`Budget`]): the call was not made.
+    Budget(Spent),
 }
 
 /// How a refusal for the day's cloud budget starts, so a reading that failed
@@ -55,10 +53,9 @@ impl std::fmt::Display for ModelError {
             ModelError::Api {
                 status, message, ..
             } => write!(f, "{status}: {message}"),
-            ModelError::Budget { limit } => write!(
-                f,
-                "{BUDGET_USED} ({limit} calls a day): cloud models are asked again tomorrow"
-            ),
+            ModelError::Budget(spent) => {
+                write!(f, "{BUDGET_USED} ({spent}): asked again tomorrow")
+            }
         }
     }
 }
@@ -77,7 +74,7 @@ impl ModelError {
                 ..
             } => Failure::QuotaExhausted,
             ModelError::Api { .. } => Failure::Api,
-            ModelError::Budget { .. } => Failure::BudgetUsed,
+            ModelError::Budget(_) => Failure::BudgetUsed,
             ModelError::ReqwestError(e) if e.is_timeout() => Failure::Timeout,
             _ => Failure::Network,
         }
@@ -103,7 +100,7 @@ impl ModelError {
     fn is_local(&self) -> bool {
         matches!(
             self,
-            ModelError::Io(_) | ModelError::SerdeError(_) | ModelError::Budget { .. }
+            ModelError::Io(_) | ModelError::SerdeError(_) | ModelError::Budget(_)
         )
     }
 }
@@ -303,6 +300,8 @@ pub struct Model {
     host: Option<Arc<tokio::sync::Semaphore>>,
     /// On this machine or the local network: never counted against a budget.
     local: bool,
+    /// The host it is called at, which its day's calls are counted by.
+    service: String,
     /// The day's cloud calls, for a model that is not local; `None` counts
     /// nothing.
     budget: Option<Arc<Budget>>,
@@ -530,6 +529,7 @@ impl Model {
     /// at a local mock.
     pub fn with_base_url(api_key: String, name: String, base_url: String) -> Self {
         let shared = Arc::new(Shared::new(&name, &api_key, 4, None));
+        let service = health::host(&base_url);
         Self {
             id: name.clone(),
             provider: Provider::Gemini,
@@ -538,6 +538,7 @@ impl Model {
             shared,
             host: None,
             local: false,
+            service,
             budget: None,
         }
     }
@@ -590,6 +591,7 @@ impl Model {
             shared: Arc::new(shared),
             host: None,
             local: health::is_local(&spec.effective_base_url()),
+            service: health::host(&spec.effective_base_url()),
             budget: None,
         }
     }
@@ -615,13 +617,25 @@ impl Model {
         self.local
     }
 
+    /// The host it is called at: what its service's daily limit counts by.
+    pub fn service(&self) -> &str {
+        &self.service
+    }
+
+    /// Whether the day's budget still lets it be asked (always, when local).
+    pub fn affordable(&self) -> bool {
+        self.budget
+            .as_ref()
+            .is_none_or(|b| b.can_take(&self.id, &self.service))
+    }
+
     /// Counts one call against the day's cloud budget, or refuses it.
     fn spend(&self) -> Result<(), ModelError> {
         match &self.budget {
-            Some(budget) if !budget.try_take(&self.id) => Err(ModelError::Budget {
-                limit: budget.limit().unwrap_or_default(),
-            }),
-            _ => Ok(()),
+            Some(budget) => budget
+                .try_take(&self.id, &self.service)
+                .map_err(ModelError::Budget),
+            None => Ok(()),
         }
     }
 

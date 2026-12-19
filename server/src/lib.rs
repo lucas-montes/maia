@@ -3286,8 +3286,9 @@ mod tests {
         .unwrap()
     }
 
-    /// A used-up budget refuses a cloud model without asking it and without
-    /// cooling it down; a local model in the same chain still answers.
+    /// A service whose day's calls are used up refuses its model without
+    /// asking it and without cooling it down; a local model in the same chain
+    /// still answers.
     #[tokio::test]
     async fn a_used_up_budget_skips_cloud_models_and_local_ones_still_answer() {
         let (url, seen, _stub) = stub_openai(vec![(
@@ -3295,7 +3296,11 @@ mod tests {
             chat_reply(r#"{"ok":true}"#),
         )])
         .await;
-        let budget = std::sync::Arc::new(ai::Budget::new(Some(0), || "d".into(), None));
+        let limits = ai::Limits {
+            services: [("api.example.invalid".to_string(), Some(0))].into(),
+            ..ai::Limits::default()
+        };
+        let budget = std::sync::Arc::new(ai::Budget::new(limits, || "d".into(), None));
         let set = ai::ModelSet::new(&[
             openai_spec("cloud", "https://api.example.invalid/v1".into()),
             openai_spec("local", url),
@@ -3316,26 +3321,65 @@ mod tests {
             1,
             "only the local model was asked"
         );
-        assert_eq!(budget.status().used, 0, "a local call is not counted");
+        assert!(
+            out.attempts[0]
+                .error
+                .contains("api.example.invalid: 0 calls a day"),
+            "{}",
+            out.attempts[0].error
+        );
+        assert_eq!(budget.counts().total(), 0, "a local call is not counted");
     }
 
-    /// The day's calls are kept in the database: a new budget (a restart)
-    /// carries on from them, and the limit comes from the settings.
+    /// The day's calls are kept in the database by model and service: a new
+    /// budget (a restart) carries on from them. The limits come from the
+    /// settings: 20 a service unless set, a model's own when set.
     #[test]
-    fn the_days_cloud_calls_survive_a_restart() {
+    fn the_days_cloud_calls_survive_a_restart_and_limits_come_from_the_settings() {
         let pool = crate::db::init_memory().unwrap();
         let ai = crate::ai_setup::Ai::load(&pool, &Default::default(), None).unwrap();
-        assert_eq!(ai.budget.limit(), Some(20), "the default");
-        assert!(ai.budget.try_take("gemini"));
-        assert!(ai.budget.try_take("gemini"));
+        assert_eq!(
+            ai.budget.limits().service("openrouter.ai"),
+            Some(20),
+            "the default"
+        );
+        assert!(
+            ai.budget
+                .try_take("gemini", "generativelanguage.googleapis.com")
+                .is_ok()
+        );
+        assert!(
+            ai.budget
+                .try_take("gemini", "generativelanguage.googleapis.com")
+                .is_ok()
+        );
         let again = crate::ai_setup::Ai::load(&pool, &Default::default(), None).unwrap();
-        assert_eq!(again.budget.status().used, 2);
-        let by_model = crate::cloud_budget::calls_by_model(
-            &pool.get().unwrap(),
-            &crate::cloud_budget::today(),
-        )
-        .unwrap();
-        assert_eq!(by_model, [("gemini".to_string(), 2)]);
+        let counts = again.budget.counts();
+        assert_eq!(counts.models["gemini"], 2);
+        assert_eq!(counts.services["generativelanguage.googleapis.com"], 2);
+
+        {
+            let conn = pool.get().unwrap();
+            crate::ai_setup::set_service_limit(&conn, "OpenRouter.ai", Some(3)).unwrap();
+            crate::ai_setup::set_service_limit(&conn, "generativelanguage.googleapis.com", None)
+                .unwrap();
+            assert!(crate::ai_setup::set_service_limit(&conn, "a/b", Some(1)).is_err());
+            conn.execute(
+                "INSERT INTO ai_models (id, provider, model, vision, enabled, origin, created_at,
+                                    updated_at, calls_per_day)
+             VALUES ('flash', 'gemini', 'gemini-2.5-flash', 1, 1, 'user', 0, 0, 5)",
+                [],
+            )
+            .unwrap();
+        }
+        let limits = crate::ai_setup::Ai::load(&pool, &Default::default(), None)
+            .unwrap()
+            .budget
+            .limits();
+        assert_eq!(limits.service("openrouter.ai"), Some(3));
+        assert_eq!(limits.service("generativelanguage.googleapis.com"), None);
+        assert_eq!(limits.service("api.openai.com"), Some(20));
+        assert_eq!(limits.model("flash"), Some(5));
     }
 
     /// The scheduled reading reads failed, needing review and never read

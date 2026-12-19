@@ -16,7 +16,7 @@
 | **Strategy** | Named steps and a logic that read receipts or statement PDFs (`ai_strategies`, v35). One per kind reads new documents; any other is chosen from Read ▾. See `receipts/reading.md#strategies` |
 | **Route (step)** | One model, or two: one transcribes the picture, the other fills the schema. A strategy's steps and the matching pipeline are routes |
 | **Scheduled reading** | A nightly sweep (or Run now) that reads failed, needing review and never read receipts and statement PDFs again with a strategy chosen per kind, once per strategy as it is. See `receipts/reading.md#scheduled-reading` |
-| **Cloud budget** | The most calls to cloud (not local) models a day, every caller together (`cloud_calls_per_day`, 20 by default). Past it, cloud models are not asked until midnight. See `receipts/reading.md#the-days-cloud-budget` |
+| **Cloud budget** | The most calls a day to cloud (not local) models, every caller together: per service (the host, one account; 20 unless set) and per model (none unless set). Past one, that model is not asked until midnight. See `receipts/reading.md#the-days-cloud-budget` |
 | **Logic** | How a strategy runs its steps: `first` (stops at the first usable answer), `untilComplete` (stops once the current reading is not incomplete), `every` (every step, every answer kept) |
 | **BMR/TDEE** | Basal Metabolic Rate / Total Daily Energy Expenditure. The server works both out from the phone's profile exactly as the phone does: TDEE = BMR × the activity factor. See `energy.md` |
 | **PAL (activity factor)** | The phone's `ActivityLevel` multiplier (1.2 to 1.9, unset = 1.55) turning BMR into TDEE; it already covers exercise, so workout burn is never added on top |

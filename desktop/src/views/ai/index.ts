@@ -41,4 +41,4 @@ export const aiStrategies = part("reading", "Strategies", "The steps that read r
 export const aiModels = part("models", "Models", "Every model the server can call. Changes apply at once");
 export const aiTrust = part("trust", "Field trust", "Which model's answer each group of a receipt's fields comes from");
 export const aiErrors = part("errors", "Model errors", "Failed calls, values the cleaning fixed and failed checks");
-export const aiSchedule = page("Scheduled reading", "Reads again, each night, what failed, needs review or was never read; and the day's cloud budget", mountSchedule);
+export const aiSchedule = page("Scheduled reading", "Reads again, each night, what failed, needs review or was never read; and each cloud service's calls a day", mountSchedule);

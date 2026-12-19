@@ -225,9 +225,10 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Whether a base URL points at this machine or the local network, where a
-/// model shares one GPU and takes one call at a time.
-pub fn is_local(base_url: &str) -> bool {
+/// A base URL's host, lowercase, without user, port or brackets: the
+/// service a cloud model's daily limit is counted by
+/// ([`crate::Budget`]).
+pub fn host(base_url: &str) -> String {
     let rest = base_url
         .split_once("://")
         .map_or(base_url, |(_, rest)| rest);
@@ -235,12 +236,18 @@ pub fn is_local(base_url: &str) -> bool {
     let authority = authority
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host);
-    let host = if let Some(bracketed) = authority.strip_prefix('[') {
+    if let Some(bracketed) = authority.strip_prefix('[') {
         bracketed.split(']').next().unwrap_or_default()
     } else {
         authority.split(':').next().unwrap_or_default()
     }
-    .to_ascii_lowercase();
+    .to_ascii_lowercase()
+}
+
+/// Whether a base URL points at this machine or the local network, where a
+/// model shares one GPU and takes one call at a time.
+pub fn is_local(base_url: &str) -> bool {
+    let host = host(base_url);
     if host == "localhost"
         || [".local", ".lan", ".internal", ".home.arpa"]
             .iter()

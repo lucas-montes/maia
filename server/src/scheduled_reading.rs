@@ -6,11 +6,11 @@
 //!
 //! A document is not read again by a strategy that already read it here,
 //! until the strategy's steps change (its fingerprint); one that keeps
-//! failing gets `max_tries`. A try that failed only because the day's cloud
-//! budget was used up is not counted. A run reads receipts in small batches
+//! failing gets `max_tries`. A try that failed only because a daily cloud
+//! limit was reached is not counted. A run reads receipts in small batches
 //! (step by step, as Read ▾ does) and statements one at a time; it starts no
-//! more once the window closes or once the budget is used up and the strategy
-//! needs a cloud model. Then receipt matching runs, the summary is kept in
+//! more once the window closes or once the daily cloud limits leave no step
+//! of the strategy that can run. Then receipt matching runs, the summary is kept in
 //! `scheduled_runs` and sent as a desktop notification.
 //! context/receipts/reading.md#scheduled-reading.
 
@@ -110,7 +110,7 @@ impl Summary {
         }
         parts.push(format!("{} cloud calls", self.cloud_calls));
         match self.stopped {
-            Some(Stop::Budget) => parts.push("stopped: the day's cloud budget is used up".into()),
+            Some(Stop::Budget) => parts.push("stopped: the day's cloud limits are reached".into()),
             Some(Stop::WindowClosed) => parts.push("stopped: the window closed".into()),
             None => {}
         }
@@ -327,13 +327,13 @@ pub fn statements(
     Ok(out)
 }
 
-/// Whether every step of [strategy] that can run needs a cloud model, so
-/// none can run once the budget is used up.
-fn needs_cloud(ai: &crate::ai_setup::Ai, strategy: &Strategy) -> bool {
+/// Whether the day's cloud limits leave no step of [strategy] that can run:
+/// every step has a cloud model whose service or own limit is reached.
+fn out_of_budget(ai: &crate::ai_setup::Ai, strategy: &Strategy) -> bool {
     ai.steps(strategy, &[]).iter().all(|(_, route)| {
         std::iter::once(&route.model_id)
             .chain(&route.ocr_model_id)
-            .any(|id| ai.models.get(id).is_some_and(|m| !m.local()))
+            .any(|id| ai.models.get(id).is_some_and(|m| !m.affordable()))
     })
 }
 
@@ -435,7 +435,7 @@ fn finish(state: &AppState, id: &str, summary: &Summary) {
 async fn run(state: &AppState, options: &Options) -> Summary {
     let ai = state.ai();
     let schedule = ai.setup.schedule.clone();
-    let calls_before = ai.budget.status();
+    let calls_before = ai.budget.counts();
     let mut summary = Summary::default();
     for kind in ReadKind::ALL {
         let Some(strategy) = schedule
@@ -489,11 +489,11 @@ async fn run(state: &AppState, options: &Options) -> Summary {
             tracing::warn!(error = %e, "scheduled reading: matching failed");
         }
     }
-    let after = state.ai().budget.status();
+    let after = state.ai().budget.counts();
     summary.cloud_calls = if after.day == calls_before.day {
-        after.used.saturating_sub(calls_before.used)
+        after.total().saturating_sub(calls_before.total())
     } else {
-        after.used
+        after.total()
     };
     summary
 }
@@ -516,7 +516,7 @@ async fn read_kind(
             Some(Stop::WindowClosed)
         } else {
             let ai = state.ai();
-            (ai.budget.exhausted() && needs_cloud(&ai, strategy)).then_some(Stop::Budget)
+            out_of_budget(&ai, strategy).then_some(Stop::Budget)
         };
         if let Some(stop) = stop {
             done.left = (chosen.len() - i * batch) as u32;
@@ -775,7 +775,7 @@ mod tests {
         assert_eq!(
             summary.words().unwrap(),
             "3 receipts read: 1 settled, 1 to review, 1 failed; 1 left. 7 cloud calls. \
-             stopped: the day's cloud budget is used up"
+             stopped: the day's cloud limits are reached"
         );
         assert_eq!(Summary::default().words(), None);
     }

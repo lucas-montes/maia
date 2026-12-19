@@ -23,12 +23,33 @@ pub struct ModelRow {
     pub vision: bool,
     pub max_concurrent: Option<usize>,
     pub requests_per_minute: Option<u32>,
+    /// Calls a day to this model, on top of its service's limit; `None`: only
+    /// the service's. Counts only for a cloud model.
+    pub calls_per_day: Option<u32>,
     pub enabled: bool,
     /// `nix` when seeded from the config, `user` when added from Settings.
     pub origin: String,
 }
 
 impl ModelRow {
+    /// The URL it is called at; `None` for an unknown provider.
+    pub fn base_url(&self) -> Option<String> {
+        let provider = ai::Provider::parse(&self.provider)?;
+        Some(
+            self.base_url
+                .clone()
+                .filter(|u| !u.trim().is_empty())
+                .unwrap_or_else(|| provider.default_base_url().to_string()),
+        )
+    }
+
+    /// The host its daily calls are counted by, and whether it is local
+    /// (never counted). `None` for an unknown provider.
+    pub fn service(&self) -> Option<(String, bool)> {
+        let url = self.base_url()?;
+        Some((ai::health::host(&url), ai::health::is_local(&url)))
+    }
+
     /// The spec the `ai` crate builds a model from, with its key. `None` for
     /// an unknown provider.
     pub fn spec(&self, api_key: &str) -> Option<ai::ModelSpec> {
@@ -78,11 +99,39 @@ pub struct Setup {
     pub strategies: Vec<Strategy>,
     /// Which strategy reads each new document.
     pub automatic: Automatic,
-    /// Scheduled reading and the day's cloud budget.
+    /// Scheduled reading.
     pub schedule: Schedule,
+    /// Each cloud service's calls a day where set (`ai_service_limits`):
+    /// `None` is no limit; a service not listed has
+    /// [`ai::DEFAULT_SERVICE_CALLS`].
+    pub services: BTreeMap<String, Option<u32>>,
 }
 
 impl Setup {
+    /// The day's cloud limits: each service's, and the models' own.
+    pub fn limits(&self) -> ai::Limits {
+        ai::Limits {
+            services: self.services.clone(),
+            models: self
+                .models
+                .iter()
+                .filter_map(|m| Some((m.id.clone(), m.calls_per_day?)))
+                .collect(),
+            ..ai::Limits::default()
+        }
+    }
+
+    /// The cloud services of the models, each with its models' ids, by host.
+    pub fn cloud_services(&self) -> BTreeMap<String, Vec<String>> {
+        let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for m in &self.models {
+            if let Some((service, false)) = m.service() {
+                out.entry(service).or_default().push(m.id.clone());
+            }
+        }
+        out
+    }
+
     /// The ids of the one-model routes of [task], in order. Two-step routes
     /// are not run yet and are left out.
     pub fn single_model_ids(&self, task: Task) -> Vec<String> {
@@ -160,7 +209,7 @@ impl Setup {
 pub fn load(conn: &Connection) -> rusqlite::Result<Setup> {
     let mut stmt = conn.prepare(
         "SELECT id, provider, model, base_url, vision, max_concurrent, requests_per_minute,
-                enabled, origin
+                enabled, origin, calls_per_day
            FROM ai_models ORDER BY id",
     )?;
     let models = stmt
@@ -175,6 +224,7 @@ pub fn load(conn: &Connection) -> rusqlite::Result<Setup> {
                 requests_per_minute: r.get::<_, Option<i64>>(6)?.map(|n| n.max(1) as u32),
                 enabled: r.get(7)?,
                 origin: r.get(8)?,
+                calls_per_day: r.get::<_, Option<i64>>(9)?.map(|n| n.max(0) as u32),
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -209,7 +259,9 @@ pub fn load(conn: &Connection) -> rusqlite::Result<Setup> {
             .filter(|id| strategies.iter().any(|s| &s.id == id)),
     };
     let schedule = schedule(conn, &strategies)?;
+    let services = service_limits(conn)?;
     Ok(Setup {
+        services,
         models,
         routes,
         reading,
@@ -461,14 +513,11 @@ pub const STATEMENT_SCHEDULED_KEY: &str = "statement_scheduled_strategy";
 pub const SCHEDULE_START_KEY: &str = "schedule_window_start";
 pub const SCHEDULE_END_KEY: &str = "schedule_window_end";
 pub const SCHEDULE_MAX_TRIES_KEY: &str = "schedule_max_tries";
-/// Absent: no limit. Migration v37 sets it to 20.
-pub const CLOUD_CALLS_KEY: &str = "cloud_calls_per_day";
 /// The most [Schedule::max_tries] can be.
 pub const MAX_TRIES: u32 = 20;
 
 /// Scheduled reading: in a daily window, documents that failed, need review
-/// or were never read are read again with a strategy chosen per kind; and the
-/// day's budget of calls to cloud models, which every call counts against.
+/// or were never read are read again with a strategy chosen per kind.
 /// Set in AI › Scheduled reading. context/receipts/reading.md#scheduled-reading.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -484,8 +533,6 @@ pub struct Schedule {
     /// Scheduled reads of a document that keeps failing, per strategy, until
     /// the strategy's steps change (1 to [MAX_TRIES]).
     pub max_tries: u32,
-    /// Calls to cloud models a day, everything together; `None`: no limit.
-    pub cloud_calls_per_day: Option<u32>,
 }
 
 impl Default for Schedule {
@@ -496,7 +543,6 @@ impl Default for Schedule {
             start: "02:00".into(),
             end: "06:00".into(),
             max_tries: 3,
-            cloud_calls_per_day: None,
         }
     }
 }
@@ -554,8 +600,19 @@ pub fn schedule(conn: &Connection, strategies: &[Strategy]) -> rusqlite::Result<
             .and_then(|v| v.parse().ok())
             .filter(|n| (1..=MAX_TRIES).contains(n))
             .unwrap_or(d.max_tries),
-        cloud_calls_per_day: setting(conn, CLOUD_CALLS_KEY)?.and_then(|v| v.parse().ok()),
     })
+}
+
+/// Each cloud service's limit as set (`ai_service_limits`, v38).
+pub fn service_limits(conn: &Connection) -> rusqlite::Result<BTreeMap<String, Option<u32>>> {
+    let mut stmt = conn.prepare("SELECT service, calls_per_day FROM ai_service_limits")?;
+    stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, Option<i64>>(1)?.map(|n| n.max(0) as u32),
+        ))
+    })?
+    .collect()
 }
 
 /// The groups of fields a merge takes from one model each (field trust).

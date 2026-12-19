@@ -104,7 +104,8 @@ a `model_id` that fills the schema, with or without the picture.
     (below); `GET/PUT /ai/errors/retention {days}` (1–365; a change prunes at
     once and returns what it deleted).
   - `GET/PUT /ai/schedule`, `POST /ai/schedule/run`, `GET
-    /ai/schedule/runs`: the scheduled reading and the day's cloud budget
+    /ai/schedule/runs`, `PUT /ai/services/:service`: the scheduled reading
+    and the day's cloud limits
     ([below](#scheduled-reading)).
 - The desktop edits all of it in the sidebar's **AI** group
   (`desktop/src/views/ai/`: `index.ts` the pages, `models.ts` the first four,
@@ -253,28 +254,41 @@ appended to `receipt_ocr`'s, its error log rows renamed, the routes and
 ## The day's cloud budget
 
 Every call to a model that is not on this machine or the local network
-(`health::is_local` false) counts against one budget a day
+(`health::is_local` false) counts against two daily limits
 (`ai/src/budget.rs` `ai::Budget`, `src/cloud_budget.rs`), whoever made it:
 reading on arrival, Read ▾, the scheduled reading, Improve with AI, retries
 and a model's Test (`POST /ai/models/:id/test`). One call is one `ask` of a
 model; an OpenAI-style server's `json_object` retry inside it is not counted
 again. Local models are never counted.
 
-- **Limit:** `ai_settings.cloud_calls_per_day`, 20 from migration v37; set in
-  AI › Scheduled reading (`PUT /ai/schedule`, `cloudCallsPerDay`); no row (sent
-  as `null`) means no limit; 0 asks no cloud model. Applied at once
-  (`Ai::build` sets the limit on the budget it carries over).
-- **Counted** in `ai_call_counts (day, model_id, calls)` by the server's local
-  date, so a restart carries on; the day ends at local midnight.
-- **Used up:** `Model::spend` refuses before the call: `ModelError::Budget`,
-  failure `budget_used`, text starting `daily cloud budget used up`
-  (`ai::BUDGET_USED`). Not a cool-down: health is untouched, so the chain
+- **Its service's:** a service is the host of the model's base URL
+  (`health::host`: `openrouter.ai`, `generativelanguage.googleapis.com`, each
+  OpenAI-style server), one account whose models share the limit.
+  `ai_service_limits (service, calls_per_day)` (v38): no row is
+  `ai::DEFAULT_SERVICE_CALLS` (20), a `NULL` limit is none, 0 asks none. Set
+  in AI › Scheduled reading, `PUT /ai/services/:service {callsPerDay}`.
+- **Its model's own:** `ai_models.calls_per_day` (v38), `NULL` (the default)
+  none; `callsPerDay` in `POST`/`PATCH /ai/models`, the model form in AI ›
+  Models. A call needs room in both.
+- Applied at once: `Setup::limits` → `Ai::build` sets them on the budget it
+  carries over.
+- **Counted** in `ai_call_counts (day, model_id, service, calls)` by the
+  server's local date, so a restart carries on; the day ends at local
+  midnight. Rows from before v38 have service `''`.
+- **Reached:** `Model::spend` refuses before the call: `ModelError::Budget`
+  naming the limit (`ai::Spent`), failure `budget_used`, text starting `daily
+  cloud budget used up` (`ai::BUDGET_USED`), e.g. `(openrouter.ai: 20 calls a
+  day)`. Not a cool-down: health is untouched, so the chain
   moves on to the next model at once and never comes back to it as a last
-  resort. A document whose steps all need the cloud ends `Failed` with that
+  resort; another model of another service is still asked. A document whose
+  steps all need a used-up model ends `Failed` with that
   error, and the scheduled reading picks it up later. The refusal is an
   attempt like any failed call: a `receipt_readings`/`statement_readings` row
   and a `model_errors` row of kind `budget_used`.
-- `GET /ai/schedule` reports `budget {day, used, limit, byModel}`.
+- `GET /ai/schedule` reports `budget {day, total, services: [{service, used,
+  limit, set, models: [{id, used, limit}]}]}`: every host a cloud model is
+  called at, or was called at today; `set` false is the default 20.
+- `GET /ai/models` gives each model its `service` and `local`.
 
 ## Scheduled reading
 
@@ -296,14 +310,14 @@ A sweep on top of reading on arrival, which is unchanged
   fingerprint, tries, last_at)` counts each scheduled read. A document the
   strategy read as it is now (`Strategy::fingerprint`: logic and steps, not
   the name) is not read again, except a `Failed` one, up to the tries; a
-  changed strategy starts again. A try that ended `Failed` for the budget is
-  taken back.
+  changed strategy starts again. A try that ended `Failed` for a daily cloud
+  limit is taken back.
 - **A run** reads receipts in batches of 8 through `queue_receipts` and
   `run_strategy` (step by step, as Read ▾), then statements one at a time
   (`statement_readings::read_scheduled`), all with cause `scheduled`. Before
-  each batch it stops when the window closed (`windowClosed`) or when the
-  budget is used up and every step of the strategy needs a cloud model
-  (`budget`); what was not started is `left`. Then `matching::run_all` when
+  each batch it stops when the window closed (`windowClosed`) or when every
+  step of the strategy has a model whose service or own limit is reached
+  (`Model::affordable`; `budget`); what was not started is `left`. Then `matching::run_all` when
   anything was read. One run at a time (`AppState::scheduled`).
 - **Kept** in `scheduled_runs (id, started_at, ended_at, trigger
   window|manual, summary)`; the summary (per kind: strategy, chosen, read,
@@ -315,12 +329,13 @@ A sweep on top of reading on arrival, which is unchanged
   chosen, the window is open, and no window run started since it last opened
   (`opened_at`): once a night, also across restarts.
 - **Run now:** `POST /ai/schedule/run`, outside the window, same rules and
-  budget: `202 {id}`, `409` while one runs, `503` with no scheduled strategy.
+  limits: `202 {id}`, `409` while one runs, `503` with no scheduled strategy.
   `GET /ai/schedule` has `running {kind, done, total}` and `lastRun`; `GET
   /ai/schedule/runs?page&perPage` lists them (page from 1).
 - **Desktop:** AI › Scheduled reading (`views/ai/schedule.ts`): the strategy
-  per kind, the window, the tries and the budget in one form; today's calls by
-  model; Run now; a paged table of runs. The Overview shows the last run in
+  per kind, the window and the tries in one form; Cloud calls a day, a row per
+  service (today's calls, its models' calls and own limits, its limit saved in
+  place); Run now; a paged table of runs. The Overview shows the last run in
   one line under Waiting for you (`maia_read::overview::last_scheduled_run`).
 
 ## Merging by field trust
@@ -506,7 +521,7 @@ What went wrong with the models, for receipts, statements and matching
 `statement_extraction`, `receipt_matching`), model,
 `source` (`receipt:<id>`, `statement:<source>`) and reading:
 - `kind` an `ai::Failure` (`quota`, `timeout`, `bad_json`…, and
-  `budget_used` for a call the day's cloud budget kept from being made): a
+  `budget_used` for a call a daily cloud limit kept from being made): a
   call that failed (`record_parts`, `statement_readings::record`, matching's
   assist);
 - `kind` `cleaned`: a value the cleaning dropped or moved, `field`, `seen`

@@ -8,7 +8,7 @@ mod reply;
 pub mod schema;
 
 pub use ai_derive::StructuredOutput;
-pub use budget::{Budget, BudgetStatus, CallLedger};
+pub use budget::{Budget, CallLedger, Counts, DEFAULT_SERVICE_CALLS, Limits, Spent};
 pub use google::DEFAULT_MODEL as DEFAULT_GEMINI_MODEL;
 pub use health::{HealthRecord, HealthStore};
 pub use http::Limit;

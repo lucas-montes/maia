@@ -15,8 +15,10 @@ is in `receipts/reading.md#the-days-cloud-budget`, `#scheduled-reading`,
 4. Once per strategy until its steps change; a failing one up to N tries (3);
    a try lost to the budget is not counted.
 5. A daily window, local time (02:00–06:00 by default); Run now outside it.
-6. One global budget of cloud calls a day, 20 by default, every caller.
-   Past it cloud models are refused until midnight (not a cool-down).
+6. Daily cloud limits, every caller counted (changed 2026-12-19 from one
+   global budget): per service (the host, 20 unless set) and per model (none
+   unless set); no total. Past one, that model is refused until midnight (not
+   a cool-down).
 7. After a run: matching, a desktop notification and the Overview line.
 8. Models, strategies and the schedule moved to an AI sidebar group.
 
@@ -29,11 +31,15 @@ is in `receipts/reading.md#the-days-cloud-budget`, `#scheduled-reading`,
 
 ## Tasks
 - **T01 Schema (v37).** Done: `ai_call_counts`, `scheduled_attempts`,
-  `scheduled_runs`, defaults. Check: `db::tests::migration_v37_adds_scheduled_reading_and_a_budget_of_20`.
-- **T02 Global cloud budget.** Done: `ai::Budget`, `Model::spend`,
-  `ModelSet::with_budget`, `cloud_budget::Ledger`, the Test button counted.
-  Check: `ai` `budget::tests`, `tests::a_used_up_budget_skips_cloud_models_and_local_ones_still_answer`,
-  `tests::the_days_cloud_calls_survive_a_restart`.
+  `scheduled_runs`, defaults. Check: `db::tests::migration_v37_adds_scheduled_reading`;
+  v38 `migration_v38_limits_cloud_calls_per_service_and_model`.
+- **T02 Cloud limits per service and model.** Done: `ai::Budget` with
+  `ai::Limits`, `Model::spend`/`affordable`, `ModelSet::with_budget`,
+  `cloud_budget::Ledger`, `PUT /ai/services/:service`, `callsPerDay` on
+  models, the Test button counted. Check: `ai` `budget::tests`,
+  `tests::a_used_up_budget_skips_cloud_models_and_local_ones_still_answer`,
+  `tests::the_days_cloud_calls_survive_a_restart_and_limits_come_from_the_settings`,
+  `the_scheduled_reading_is_set_and_run_from_the_desktop`, `views/ai/ai.test.ts`.
 - **T03 Selection.** Done: `scheduled_reading::eligible`, `receipts`,
   `statements`. Check: `scheduled_reading::tests`.
 - **T04 Runner.** Done: `start`, `run`, the window tick, notification,
