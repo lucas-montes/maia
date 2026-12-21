@@ -61,6 +61,8 @@ export interface Totals {
   /** Every line's price, less the receipt-wide discounts. */
   lines: number;
   discounts: number;
+  /** The lines' prices already have the discounts taken off, so they are not again. */
+  included: boolean;
   /** printed − lines; null without a printed total. */
   difference: number | null;
   agree: boolean;
@@ -69,11 +71,14 @@ export interface Totals {
 export function totals(r: Reading): Totals {
   const round = (n: number): number => Math.round(n * 100) / 100;
   const discounts = round(r.discounts.reduce((s, d) => s + d.amount, 0));
-  const lines = round(r.items.reduce((s, l) => s + l.price, 0) - discounts);
-  const difference = r.total === null ? null : round(r.total - lines);
+  const sum = round(r.items.reduce((s, l) => s + l.price, 0));
   // As the server's check: cash may be rounded to five cents.
   const slack = r.paymentMethod === "cash" ? 0.051 : 0.011;
-  return { printed: r.total, lines, discounts, difference, agree: difference !== null && Math.abs(difference) <= slack };
+  const makes = (n: number): boolean => r.total !== null && Math.abs(round(r.total - n)) <= slack;
+  const included = discounts !== 0 && !makes(sum - discounts) && makes(sum);
+  const lines = included ? sum : round(sum - discounts);
+  const difference = r.total === null ? null : round(r.total - lines);
+  return { printed: r.total, lines, discounts, included, difference, agree: makes(lines) };
 }
 
 /** How the receipt was paid, in words; "" when it does not say. */

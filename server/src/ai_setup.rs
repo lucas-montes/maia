@@ -183,6 +183,68 @@ impl Ai {
     }
 }
 
+/// A model that keeps a step from being asked now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resting {
+    pub model_id: String,
+    pub model: String,
+    /// When it is asked again (epoch ms); `None` when its key was refused.
+    pub until: Option<i64>,
+}
+
+/// A rest this short is waited out, so one lost connection does not make a
+/// whole batch go by unread.
+const SHORT_REST_MS: i64 = if cfg!(test) { 0 } else { 60_000 };
+
+impl Ai {
+    /// The model [route] has to wait for, the one that rests longest; `None`
+    /// when the step can be asked now.
+    pub fn resting(&self, route: &ai_setup::Route) -> Option<Resting> {
+        let now = ai::health::now_ms();
+        std::iter::once(&route.model_id)
+            .chain(&route.ocr_model_id)
+            .filter_map(|id| self.models.get(id))
+            .filter_map(|m| {
+                let until = match m.availability(now) {
+                    ai::health::Availability::Ready => return None,
+                    ai::health::Availability::Cooling(until) => Some(until),
+                    ai::health::Availability::Disabled => None,
+                };
+                Some(Resting {
+                    model_id: m.id().to_string(),
+                    model: m.name().to_string(),
+                    until,
+                })
+            })
+            .max_by_key(|r| r.until.unwrap_or(i64::MAX))
+    }
+
+    /// [Ai::resting], after waiting out a short rest.
+    pub async fn rested(&self, route: &ai_setup::Route) -> Option<Resting> {
+        let resting = self.resting(route)?;
+        let Some(until) = resting.until else {
+            return Some(resting);
+        };
+        let wait = until - ai::health::now_ms();
+        if wait > SHORT_REST_MS {
+            return Some(resting);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(wait.max(0) as u64)).await;
+        self.resting(route)
+    }
+
+    /// Whether every step of [strategy] has to wait longer than is waited out.
+    pub fn all_resting(&self, strategy: &ai_setup::Strategy) -> bool {
+        let steps = self.steps(strategy, &[]);
+        let soon = ai::health::now_ms() + SHORT_REST_MS;
+        !steps.is_empty()
+            && steps.iter().all(|(_, route)| {
+                self.resting(route)
+                    .is_some_and(|r| r.until.is_none_or(|until| until > soon))
+            })
+    }
+}
+
 /// Whether a strategy stops after a step: `first` once a step answered,
 /// `untilComplete` once the current reading passes, `every` never.
 pub fn stops(logic: ai_setup::Logic, answered: bool, passes: bool) -> bool {

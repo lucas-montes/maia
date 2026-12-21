@@ -1727,9 +1727,11 @@ export interface ReceiptIssue {
 
 /** Why the last read of a document gave nothing (`reads::ReadFailure`). */
 export interface ReadFailure {
-  reason: "models" | "no_strategy" | "no_picture" | "no_step" | "other";
+  reason: "models" | "no_strategy" | "no_picture" | "no_step" | "resting" | "not_saved" | "other";
   /** One short line, each model with why. */
   summary: string;
+  /** With `resting`: when the first of its models is asked again. */
+  until?: number;
   attempts: { modelId: string; model: string; failure: string; error: string }[];
 }
 

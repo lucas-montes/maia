@@ -329,7 +329,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
         "bad",
       );
     const cell = (label: string, amount: string, cls = ""): string => `<div><small>${escapeHtml(label)}</small><p class="${cls}">${escapeHtml(amount)}</p></div>`;
-    const linesLabel = t.discounts ? `${n} lines − discounts ${money(t.discounts)}` : `Sum of the ${n} lines`;
+    const linesLabel = t.included ? `${n} lines, discounts of ${money(t.discounts)} included` : t.discounts ? `${n} lines − discounts ${money(t.discounts)}` : `Sum of the ${n} lines`;
     const diff = t.difference ?? 0;
     const body = `<div class="rv-totals">${cell("Printed", money(t.printed, reading.currency))}${cell(linesLabel, money(t.lines, reading.currency))}${cell(t.agree ? "They match" : "Difference", t.agree ? "✓" : `${diff > 0 ? "+" : "−"}${money(Math.abs(diff))}`, t.agree ? "ui-state-done" : wrong ? "is-bad" : "")}</div>`;
     const why = !wrong ? "" : diff > 0 ? "The lines make less than the total: a line is probably missing or misread." : "The lines make more than the total: a line may be read twice, or a discount is missing.";

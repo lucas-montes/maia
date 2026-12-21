@@ -69,15 +69,20 @@ Failed (and Locked, which only Unlock leaves).
 
 Steps run batch-wide for receipts: `run_strategy` asks one step's model for
 every receipt of the batch before the next step, so a local model loads once;
-a receipt whose strategy stopped leaves the batch.
+a receipt whose strategy stopped leaves the batch. A step whose model is resting
+is skipped, except when asked by hand (`reread`) and for a PDF being imported,
+which nothing would try again.
 
 ## Why a read failed
 
 `document_reads.last_failure` (v39, `src/reads/failure.rs` `ReadFailure`, JSON):
-`reason` (`models`, `no_strategy`, `no_picture`, `no_step`, `other` for old
-text not understood), `attempts` (each model, its `ai::Failure`, the provider's
+`reason` (`models`, `no_strategy`, `no_picture`, `no_step`, `resting`: no model was
+asked, `until` says when the first is back; `not_saved`: the answer, or a
+statement staged from it, could not be stored; `other` for old text not
+understood), `attempts` (each model, its `ai::Failure`, the provider's
 words) and `summary`, the one line shown everywhere ("gemini-flash: daily limit
-reached; gemma: rate limited"). Set only when no step answered; a new read or a
+reached; gemma: rate limited"). Set only when no step gave an answer that was
+saved (or a statement could not be staged again, `reads::note_failure`); a new read or a
 choice clears it. It says nothing about the reading the document already has:
 `needs_review` with a failure is a poor reading that a later read did not
 improve. `needs_review` itself means another strategy may read more, not that

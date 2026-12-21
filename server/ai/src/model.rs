@@ -646,7 +646,8 @@ impl Model {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn availability(&self, now: i64) -> Availability {
+    /// Whether it may be asked at [now], and until when it rests otherwise.
+    pub fn availability(&self, now: i64) -> Availability {
         health::availability(&self.health(), now)
     }
 

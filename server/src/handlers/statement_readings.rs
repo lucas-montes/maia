@@ -283,7 +283,23 @@ async fn read_and_restage(
         if let Err(e) =
             statements::restage_firstrade_pdf(&state, file.path, bytes, file.stored, reading).await
         {
-            tracing::warn!(error = %e, "statement read again, but staging it failed");
+            tracing::error!(error = %e, "statement read again, but staging it failed");
+            let noted = state
+                .db
+                .get()
+                .map_err(anyhow::Error::from)
+                .and_then(|conn| {
+                    Ok(reads::note_failure(
+                        &conn,
+                        reads::Kind::Statement,
+                        &prepared.source_hash,
+                        reads::ReadFailure::not_saved(&e),
+                        crate::db::server_time_ms(),
+                    )?)
+                });
+            if let Err(e) = noted {
+                tracing::error!(error = %e, "the staging failure could not be kept");
+            }
         }
     }
 }

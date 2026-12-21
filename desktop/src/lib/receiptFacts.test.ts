@@ -43,7 +43,7 @@ describe("a date that looks wrong", () => {
 
 describe("the total beside the lines", () => {
   test("agree", () => {
-    expect(totals(reading())).toEqual({ printed: 3, lines: 3, discounts: 0, difference: 0, agree: true });
+    expect(totals(reading())).toEqual({ printed: 3, lines: 3, discounts: 0, included: false, difference: 0, agree: true });
   });
 
   test("a line short", () => {
@@ -52,6 +52,10 @@ describe("the total beside the lines", () => {
 
   test("receipt-wide discounts come off the lines", () => {
     expect(totals(reading({ total: 2.5, discounts: [{ description: "Lidl Plus", amount: 0.5 }] }))).toMatchObject({ lines: 2.5, discounts: 0.5, agree: true });
+  });
+
+  test("discounts already in the lines are not taken off twice", () => {
+    expect(totals(reading({ discounts: [{ description: "Lidl Plus", amount: 0.5 }] }))).toMatchObject({ lines: 3, included: true, difference: 0, agree: true });
   });
 
   test("no total read", () => {

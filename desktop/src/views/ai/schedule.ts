@@ -154,7 +154,7 @@ export function mountSchedule(body: HTMLElement, say: (message: string) => void)
     const list = runs?.runs ?? [];
     const rows = list.map((run) => {
       const took = run.endedAt ? Math.max(0, Math.round((run.endedAt - run.startedAt) / 60_000)) : null;
-      const status = !run.endedAt ? stateLabel("busy", "Going") : run.summary?.stopped === "budget" ? stateLabel("waiting", "Cloud limits reached") : run.summary?.interrupted ? stateLabel("failed", "Cut short") : stateLabel("done", "Done");
+      const status = !run.endedAt ? stateLabel("busy", "Going") : run.summary?.stopped === "budget" ? stateLabel("waiting", "Cloud limits reached") : run.summary?.stopped === "resting" ? stateLabel("waiting", "Models resting") : run.summary?.interrupted ? stateLabel("failed", "Cut short") : stateLabel("done", "Done");
       return `<tr><td class="set-when">${escapeHtml(when(run.startedAt))}</td><td>${run.trigger === "window" ? "Window" : "Run now"}</td><td class="ui-number">${took === null ? "–" : `${took} min`}</td><td>${status}</td><td>${escapeHtml(runWords(run))}</td></tr>`;
     });
     const pages = Math.max(1, Math.ceil((runs?.total ?? 0) / perPage));

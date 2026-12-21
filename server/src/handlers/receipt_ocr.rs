@@ -168,32 +168,42 @@ pub async fn upload_receipt_picture(
             .into_response();
     }
 
-    // A receipt a model is reading now is not sent again: the phone resent it
-    // while waiting. Accept, as for a confirmed one, so it stops sending.
-    let enqueued = {
+    // The phone deletes its copy once this answers 202, so it is said only
+    // when the picture is stored here.
+    let (busy, corrected, stored_here) = {
         let conn = state.db.get().unwrap();
-        move_receipt(&state, &conn, &id, reads::Event::Read { strategy }).and_then(|_| {
-            Ok(reads::set_current(
-                &conn,
-                reads::Kind::Receipt,
-                &id,
-                None,
-                None,
-                None,
-            )?)
-        })
-    };
-    match enqueued {
-        Ok(()) => {}
-        Err(reads::MoveError::Refused(_)) => {
-            let now = db::server_time_ms();
-            return (
-                StatusCode::ACCEPTED,
-                Json(json!({ "id": id, "status": "parsing", "server_time": now })),
+        let live: bool = conn
+            .query_row(
+                "SELECT deleted_at IS NULL FROM receipts WHERE id = ?1",
+                [&id],
+                |r| r.get(0),
             )
-                .into_response();
-        }
-        Err(e) => return refused(e),
+            .optional()
+            .unwrap_or(None)
+            .unwrap_or(false);
+        let row = match record(&state, &conn, &id) {
+            Ok(row) => row,
+            Err(e) => return refused(e.into()),
+        };
+        (
+            row.as_ref().is_some_and(|r| r.state.busy()),
+            live && row.is_some_and(|r| r.current_reading_id.as_deref() == Some("corrected")),
+            has_picture(&state, &id),
+        )
+    };
+    // Sent again while a model reads it, or after the user corrected it: kept
+    // as it is.
+    let kept = |status: &str| {
+        let now = db::server_time_ms();
+        (
+            StatusCode::ACCEPTED,
+            Json(json!({ "id": id, "status": status, "server_time": now })),
+        )
+            .into_response()
+    };
+    let status = if busy { "parsing" } else { "parsed" };
+    if (busy || corrected) && stored_here {
+        return kept(status);
     }
 
     let dir = picture_dir(&state);
@@ -218,9 +228,25 @@ pub async fn upload_receipt_picture(
     // and must not leak the server's filesystem layout.
     let relative = format!("{PICTURE_SUBDIR}/{file_name}");
     let now = db::server_time_ms();
-    let result = {
+    if busy || corrected {
+        // Its picture was lost; now it is back.
         let conn = state.db.get().unwrap();
-        conn.execute(
+        return match conn.execute(
+            "UPDATE receipts SET remote_path = ?2, updated_at = ?3 WHERE id = ?1",
+            rusqlite::params![id, relative, now],
+        ) {
+            Ok(_) => kept(status),
+            Err(e) => error_response(StatusCode::INTERNAL_SERVER_ERROR, format!("db: {e}"))
+                .into_response(),
+        };
+    }
+    // The state and the row together: neither stands without the other.
+    let queued = (|| {
+        let conn = state.db.get().map_err(|e| reads::MoveError::Db(e.into()))?;
+        let tx = conn.unchecked_transaction()?;
+        move_receipt(&state, &tx, &id, reads::Event::Read { strategy })?;
+        reads::set_current(&tx, reads::Kind::Receipt, &id, None, None, None)?;
+        tx.execute(
             "INSERT INTO receipts (id, local_path, remote_path, upload_status, parsed, parsed_json, parse_error, transaction_id, created_at, updated_at, deleted_at)
              VALUES (?1, '', ?2, ?3, 0, NULL, NULL, NULL, ?4, ?5, NULL)
              ON CONFLICT(id) DO UPDATE SET remote_path = excluded.remote_path,
@@ -231,18 +257,16 @@ pub async fn upload_receipt_picture(
                                            parse_error = NULL,
                                            updated_at = excluded.updated_at,
                                            deleted_at = NULL",
-            rusqlite::params![
-                id,
-                relative,
-                UPLOAD_STATUS_PARSING,
-                now,
-                now
-            ],
-        )
-    };
-    if let Err(e) = result {
-        return error_response(StatusCode::INTERNAL_SERVER_ERROR, format!("db: {e}"))
-            .into_response();
+            rusqlite::params![id, relative, UPLOAD_STATUS_PARSING, now, now],
+        )?;
+        tx.commit()?;
+        Ok::<_, reads::MoveError>(())
+    })();
+    match queued {
+        Ok(()) => {}
+        // Another request queued it meanwhile; its picture is this one.
+        Err(reads::MoveError::Refused(_)) => return kept("parsing"),
+        Err(e) => return refused(e),
     }
 
     // Detached: the model call outlives this request.
@@ -503,6 +527,8 @@ pub(crate) async fn run_strategy(state: AppState, jobs: Vec<Job>, cause: Cause) 
         let mut open: Vec<bool> = vec![true; members.len()];
         let mut answered_any = vec![false; members.len()];
         let mut failed: Vec<Vec<reads::failure::Attempt>> = vec![Vec::new(); members.len()];
+        let mut resting: Vec<Vec<crate::ai_setup::Resting>> = vec![Vec::new(); members.len()];
+        let mut not_saved: Vec<Option<String>> = vec![None; members.len()];
         let mut no_picture: Vec<Option<String>> = vec![None; members.len()];
         for (position, route) in ai.steps(strategy, &[]) {
             tracing::info!(strategy = %strategy.name, step = position, model = %route.model_id, "reading receipts with one step");
@@ -511,6 +537,14 @@ pub(crate) async fn run_strategy(state: AppState, jobs: Vec<Job>, cause: Cause) 
                     continue;
                 }
                 let job = &jobs[*i];
+                // Asked by hand, a resting model is tried all the same.
+                if cause != Cause::Reread
+                    && let Some(rest) = ai.rested(&route).await
+                {
+                    tracing::info!(id = %job.id, model = %rest.model_id, until = ?rest.until, "step skipped: its model is resting");
+                    resting[m].push(rest);
+                    continue;
+                }
                 let bytes = match tokio::fs::read(&job.path).await {
                     Ok(bytes) => bytes,
                     Err(e) => {
@@ -530,16 +564,29 @@ pub(crate) async fn run_strategy(state: AppState, jobs: Vec<Job>, cause: Cause) 
                         false
                     }
                 };
-                answered_any[m] |= ok;
-                let passes = match answered(&state, &job.id, result, row) {
-                    Ok(passes) => passes.unwrap_or(false),
+                let (ok, passes) = match answered(&state, &job.id, result, row) {
+                    Ok(passes) => (ok, passes.unwrap_or(false)),
                     Err(e) => {
-                        tracing::warn!(id = %job.id, error = %e, "receipt reading not recorded");
-                        false
+                        tracing::error!(id = %job.id, error = %e, "receipt reading not saved");
+                        not_saved[m] = Some(e.to_string());
+                        (false, false)
                     }
                 };
-                if let Ok(conn) = state.db.get() {
-                    let _ = reads::step_done(&conn, reads::Kind::Receipt, &job.id, position);
+                answered_any[m] |= ok;
+                let marked = state
+                    .db
+                    .get()
+                    .map_err(anyhow::Error::from)
+                    .and_then(|conn| {
+                        Ok(reads::step_done(
+                            &conn,
+                            reads::Kind::Receipt,
+                            &job.id,
+                            position,
+                        )?)
+                    });
+                if let Err(e) = marked {
+                    tracing::warn!(id = %job.id, error = %e, "step not marked as done");
                 }
                 if crate::ai_setup::stops(strategy.logic, ok, passes) {
                     open[m] = false;
@@ -549,7 +596,13 @@ pub(crate) async fn run_strategy(state: AppState, jobs: Vec<Job>, cause: Cause) 
         for (m, (i, _)) in members.iter().enumerate() {
             let failure = (!answered_any[m]).then(|| match no_picture[m].take() {
                 Some(why) => ReadFailure::no_picture(why),
-                None => ReadFailure::models(std::mem::take(&mut failed[m])),
+                None => match not_saved[m].take() {
+                    Some(why) => ReadFailure::not_saved(why),
+                    None => ReadFailure::unread(
+                        std::mem::take(&mut failed[m]),
+                        std::mem::take(&mut resting[m]),
+                    ),
+                },
             });
             finish(&state, &jobs[*i].id, failure);
         }
@@ -989,7 +1042,7 @@ pub(crate) fn queue_receipts(
 
 /// Whether a stored picture of receipt [id] is where it was.
 pub(crate) fn has_picture(state: &AppState, id: &str) -> bool {
-    stored_picture(state, id).is_ok()
+    stored_picture(state, id).is_ok_and(|(path, _)| path.is_file())
 }
 
 /// `GET /receipt-pictures/:id/parse`
@@ -1124,6 +1177,7 @@ async fn write_file_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Res
         let mut f = tokio::fs::File::create(&tmp).await?;
         f.write_all(bytes).await?;
         f.flush().await?;
+        f.sync_all().await?;
     }
     tokio::fs::rename(&tmp, path).await
 }

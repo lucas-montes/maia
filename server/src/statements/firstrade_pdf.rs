@@ -340,10 +340,19 @@ pub async fn run(state: &AppState, prepared: &Prepared, cause: Cause) -> Result<
     };
     let mut answered_any = false;
     let mut failed = Vec::new();
+    let mut resting = Vec::new();
     for (position, route) in ai.steps(strategy, &record.steps_done) {
         let Some(model) = ai.models.get(&route.model_id) else {
             continue;
         };
+        // An import asks a resting model all the same: a file that fails to
+        // import is not tried again by itself.
+        if cause == Cause::Scheduled
+            && let Some(rest) = ai.rested(&route).await
+        {
+            resting.push(rest);
+            continue;
+        }
         tracing::info!(hash = %hash, strategy = %strategy.name, model = %route.model_id, "firstrade pdf: reading with one step");
         let chain = ai::ModelChain::new(vec![model.clone()]);
         let result = read(state, prepared, &chain, cause).await;
@@ -352,15 +361,33 @@ pub async fn run(state: &AppState, prepared: &Prepared, cause: Cause) -> Result<
             failed.extend(attempts.iter().cloned());
         }
         answered_any |= ok;
-        let passes = answer(state, prepared, result)?.unwrap_or(false);
-        if let Ok(conn) = state.db.get() {
-            let _ = reads::step_done(&conn, reads::Kind::Statement, hash, position);
+        let passes = match answer(state, prepared, result) {
+            Ok(passes) => passes.unwrap_or(false),
+            Err(e) => {
+                tracing::error!(hash = %hash, error = %e, "firstrade pdf: reading not saved");
+                return finish(state, hash, Some(ReadFailure::not_saved(e)));
+            }
+        };
+        let marked = state
+            .db
+            .get()
+            .map_err(anyhow::Error::from)
+            .and_then(|conn| {
+                Ok(reads::step_done(
+                    &conn,
+                    reads::Kind::Statement,
+                    hash,
+                    position,
+                )?)
+            });
+        if let Err(e) = marked {
+            tracing::warn!(hash = %hash, error = %e, "firstrade pdf: step not marked as done");
         }
         if crate::ai_setup::stops(strategy.logic, ok, passes) {
             break;
         }
     }
-    let failure = (!answered_any).then(|| ReadFailure::models(failed));
+    let failure = (!answered_any).then(|| ReadFailure::unread(failed, resting));
     finish(state, hash, failure)
 }
 

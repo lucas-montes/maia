@@ -15,6 +15,11 @@ pub enum Reason {
     NoPicture,
     /// No step of the strategy could run.
     NoStep,
+    /// No model was asked: each is resting after failing, or its key was
+    /// refused. `until` says when the first is asked again.
+    Resting,
+    /// A model answered, but the answer could not be saved.
+    NotSaved,
     /// From before failures were structured, and not understood.
     Other,
 }
@@ -25,7 +30,7 @@ pub enum Reason {
 pub struct Attempt {
     pub model_id: String,
     pub model: String,
-    /// `ai::Failure::as_str`.
+    /// `ai::Failure::as_str`, or [RESTING] / [KEY_REFUSED] when not asked.
     pub failure: String,
     /// The provider's own words.
     pub error: String,
@@ -40,6 +45,40 @@ impl From<&ai::Attempt> for Attempt {
             error: a.error.clone(),
         }
     }
+}
+
+/// Not asked: it is cooling down after failing.
+pub const RESTING: &str = "resting";
+/// Not asked: its key was refused.
+pub const KEY_REFUSED: &str = "key_refused";
+
+impl From<crate::ai_setup::Resting> for Attempt {
+    fn from(r: crate::ai_setup::Resting) -> Self {
+        let (failure, error) = match r.until {
+            Some(until) => (
+                RESTING,
+                format!("not asked: resting until {}", clock(until)),
+            ),
+            None => (KEY_REFUSED, "not asked: its key was refused".into()),
+        };
+        Attempt {
+            model_id: r.model_id,
+            model: r.model,
+            failure: failure.into(),
+            error,
+        }
+    }
+}
+
+/// A time as people read it, on the server's clock.
+fn clock(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms)
+        .map(|t| {
+            t.with_timezone(&chrono::Local)
+                .format("%-d %b %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
 }
 
 /// The failed calls of a chain; none when it had no model to ask.
@@ -57,6 +96,9 @@ pub struct ReadFailure {
     /// One short line: each model once, with why.
     pub summary: String,
     pub attempts: Vec<Attempt>,
+    /// With `resting`: when the first of the models is asked again (epoch ms).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
 }
 
 fn words(failure: &str) -> &str {
@@ -67,6 +109,8 @@ fn words(failure: &str) -> &str {
         "api_error" => "provider failing",
         "network_error" => "unreachable",
         "timeout" => "timed out",
+        RESTING => "resting",
+        KEY_REFUSED => "key refused",
         "empty" => "gave no answer",
         "incomplete" => "answer cut short",
         "bad_json" | "schema_mismatch" => "unusable answer",
@@ -80,6 +124,7 @@ impl ReadFailure {
             reason,
             summary: summary.into(),
             attempts: Vec::new(),
+            until: None,
         }
     }
 
@@ -89,6 +134,51 @@ impl ReadFailure {
 
     pub fn no_picture(summary: impl Into<String>) -> Self {
         Self::because(Reason::NoPicture, summary)
+    }
+
+    pub fn not_saved(why: impl std::fmt::Display) -> Self {
+        Self::because(
+            Reason::NotSaved,
+            format!("the answer could not be saved: {why}"),
+        )
+    }
+
+    /// Nothing was asked; [until]: when the first model is back, if any is.
+    pub fn resting(attempts: Vec<Attempt>, until: Option<i64>) -> Self {
+        let mut failure = Self::models(attempts);
+        failure.reason = Reason::Resting;
+        failure.until = until;
+        if let Some(until) = until {
+            let (waiting, refused): (Vec<_>, Vec<_>) =
+                failure.attempts.iter().partition(|a| a.failure == RESTING);
+            let ids = |all: Vec<&Attempt>| {
+                let mut ids: Vec<&str> = Vec::new();
+                for a in all {
+                    if !ids.contains(&a.model_id.as_str()) {
+                        ids.push(&a.model_id);
+                    }
+                }
+                ids.join(", ")
+            };
+            failure.summary = format!("models resting until {}: {}", clock(until), ids(waiting));
+            if !refused.is_empty() {
+                failure
+                    .summary
+                    .push_str(&format!("; key refused: {}", ids(refused)));
+            }
+        }
+        failure
+    }
+
+    /// How a read that got no answer failed: [resting] are the steps not
+    /// asked, [failed] the calls made.
+    pub fn unread(failed: Vec<Attempt>, resting: Vec<crate::ai_setup::Resting>) -> Self {
+        let until = resting.iter().filter_map(|r| r.until).min();
+        let waiting: Vec<Attempt> = resting.into_iter().map(Attempt::from).collect();
+        if failed.is_empty() && !waiting.is_empty() {
+            return Self::resting(waiting, until);
+        }
+        Self::models(failed.into_iter().chain(waiting).collect())
     }
 
     /// Every step failed with [attempts]; without any, no step could run.
@@ -113,6 +203,7 @@ impl ReadFailure {
             reason: Reason::Models,
             summary,
             attempts,
+            until: None,
         }
     }
 
@@ -122,6 +213,12 @@ impl ReadFailure {
         self.attempts
             .iter()
             .any(|a| a.failure == ai::Failure::BudgetUsed.as_str())
+    }
+
+    /// Whether the read says nothing about the document, so the try is not
+    /// counted: lost to the day's limits, or no model was asked.
+    pub fn not_tried(&self) -> bool {
+        self.reason == Reason::Resting || self.lost_to_budget()
     }
 
     /// The text errors were kept as before v39: `every model failed: <id>
@@ -185,6 +282,40 @@ mod tests {
         assert_eq!(f.summary, "gemma: rate limited; flash: daily limit reached");
         assert!(f.lost_to_budget());
         assert_eq!(ReadFailure::models(vec![]).reason, Reason::NoStep);
+    }
+
+    #[test]
+    fn a_read_that_asked_nobody_says_until_when() {
+        let resting = |id: &str, until| crate::ai_setup::Resting {
+            model_id: id.into(),
+            model: "m".into(),
+            until,
+        };
+        let f = ReadFailure::unread(
+            vec![],
+            vec![
+                resting("a", Some(90_000)),
+                resting("b", Some(60_000)),
+                resting("c", None),
+            ],
+        );
+        assert_eq!((f.reason, f.until), (Reason::Resting, Some(60_000)));
+        assert!(
+            f.summary.starts_with("models resting until "),
+            "{}",
+            f.summary
+        );
+        assert!(
+            f.summary.ends_with(": a, b; key refused: c"),
+            "{}",
+            f.summary
+        );
+        assert!(f.not_tried());
+
+        let mixed = ReadFailure::unread(vec![attempt("d", "timeout")], vec![resting("a", Some(1))]);
+        assert_eq!(mixed.reason, Reason::Models);
+        assert_eq!(mixed.summary, "d: timed out; a: resting");
+        assert!(!mixed.not_tried());
     }
 
     #[test]

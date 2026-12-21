@@ -20,7 +20,10 @@ full, with stores, lines and endpoints, are in [matching.md](matching.md).
 Automatic matching never calls a model. A model only reads the picture, or
 makes proposals the user has to accept.
 
-**The queue.** Uploads are accepted at once. Up to 16 receipts are worked on at
+**The queue.** Uploads are accepted once the picture is on disk and the row and
+its state are stored together: the phone deletes its copy on `202`. One sent
+again while it is read, corrected or confirmed is accepted and kept as it is; a
+lost picture is put back. Up to 16 receipts are worked on at
 a time (`AppState::ocr_slots`), which only bounds the pictures held in memory;
 how many calls go to each model is that model's own limit (below). The picture
 is read from disk when its turn comes. Every step is a move of the reading state
@@ -128,8 +131,11 @@ a `model_id` that fills the schema, with or without the picture.
 
 **Selection is list order.** `ModelChain::run` asks the models that are
 available in list order and stops at the first usable answer. A model that is
-cooling down is skipped and asked only after every other model in the run
-failed (the one back soonest first, a refused key last). It moves on to the
+cooling down is asked only after every other model in the run failed (the one
+back soonest first, a refused key last). A strategy's step is a run of one
+model, so the strategy itself skips a step whose model is resting (`Ai::rested`;
+not for Read ▾, which asks all the same): a rest of a minute or less is waited
+out, a longer one skips the step. It moves on to the
 next model after:
 - an API or network error (key, quota, 5xx), or a timeout (90 s for Gemini,
   120 s for OpenAI-compatible servers);
@@ -312,13 +318,15 @@ A sweep on top of reading on arrival, which is unchanged
   the name) is not read again, except one whose last read failed (`Failed`, or
   with a `last_failure` beside an earlier reading), up to the tries; a
   changed strategy starts again. A failed try that met a daily cloud limit
-  is taken back (`ReadFailure::lost_to_budget`).
+  or found every model resting is taken back (`ReadFailure::not_tried`).
 - **A run** reads receipts in batches of 8 through `queue_receipts` and
   `run_strategy` (step by step, as Read ▾), then statements one at a time
   (`statement_readings::read_scheduled`), all with cause `scheduled`. Before
   each batch it stops when the window closed (`windowClosed`) or when every
   step of the strategy has a model whose service or own limit is reached
-  (`Model::affordable`; `budget`); what was not started is `left`. Then `matching::run_all` when
+  (`Model::affordable`; `budget`), or when every step waits for a resting model
+  (`Ai::all_resting`; `resting`); what was not read is `left`. A read that
+  failed counts as `failed`, whatever reading the document keeps. Then `matching::run_all` when
   anything was read. One run at a time (`AppState::scheduled`).
 - **Kept** in `scheduled_runs (id, started_at, ended_at, trigger
   window|manual, summary)`; the summary (per kind: strategy, chosen, read,
@@ -452,7 +460,7 @@ SELECT model_id, outcome, count(*), avg(duration_ms), avg(output_tokens),
 
 | Check | Passes when |
 |---|---|
-| `lines_total` | the lines less the receipt-wide discounts make `total`, to the cent (5 cents for cash) |
+| `lines_total` | the lines make `total`, less the receipt-wide discounts or with them already taken off, to the cent (5 cents for cash) |
 | `line_prices` | `quantity × unit_price − discount` is each line's `price`; a `g` or `ml` line may be priced per kg or l |
 | `vat` | each `base × rate` is its `amount`, within 3 cents |
 | `date` | it can be read, is at most a day ahead and is not before 2000 (old receipts are imported, so age alone is no fault) |

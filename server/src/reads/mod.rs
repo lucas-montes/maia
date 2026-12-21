@@ -196,6 +196,22 @@ pub fn step_done(
     Ok(())
 }
 
+/// Keeps [failure] on a document at rest: something after its read failed.
+pub fn note_failure(
+    conn: &Connection,
+    kind: Kind,
+    key: &str,
+    failure: ReadFailure,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let Some(mut record) = load(conn, kind, key)? else {
+        return Ok(());
+    };
+    record.last_failure = Some(failure);
+    record.updated_at = now;
+    save(conn, kind, key, &record)
+}
+
 /// Records which reading is current. For a statement, [json] is the reading
 /// and [reader] what the model was given.
 pub fn set_current(

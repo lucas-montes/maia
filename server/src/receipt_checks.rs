@@ -67,7 +67,8 @@ fn check(name: &str, outcome: Outcome) -> Check {
     }
 }
 
-/// The lines, less the receipt-wide discounts, come to the total.
+/// The lines come to the total, less the receipt-wide discounts or as they
+/// are: some shops print the lines with the discount already taken off.
 fn lines_total(r: &ParsedReceipt) -> Outcome {
     let foreign =
         |c: &str| !c.trim().is_empty() && !c.trim().eq_ignore_ascii_case(r.currency.trim());
@@ -82,7 +83,8 @@ fn lines_total(r: &ParsedReceipt) -> Outcome {
     } else {
         CENT
     };
-    Some(if (sum - r.total).abs() <= tolerance {
+    let makes_total = |v: f64| (v - r.total).abs() <= tolerance;
+    Some(if makes_total(sum) || makes_total(lines) {
         Ok(())
     } else if discounts != 0.0 {
         Err(format!(
@@ -296,6 +298,11 @@ mod tests {
             amount: 0.5,
         }];
         assert_eq!(status(&r, "lines_total").0, Status::Ok);
+        // The discount is already in the lines.
+        r.total = 3.0;
+        assert_eq!(status(&r, "lines_total").0, Status::Ok);
+        r.total = 2.0;
+        assert_eq!(status(&r, "lines_total").0, Status::Failed);
         assert_eq!(
             status(&receipt(2.5, vec![]), "lines_total").0,
             Status::Skipped

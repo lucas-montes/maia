@@ -22,7 +22,8 @@ use maia_read::ai_setup::{ReadKind, Schedule, Strategy};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
-use crate::reads::State;
+use crate::reads::failure::Reason;
+use crate::reads::{ReadFailure, State};
 use crate::{db, server::AppState};
 
 /// Receipts read together, step by step: big enough that a local model is
@@ -54,6 +55,8 @@ impl Trigger {
 pub enum Stop {
     WindowClosed,
     Budget,
+    /// Every model of the strategy is resting after failing.
+    Resting,
 }
 
 /// What a run did with one kind.
@@ -71,7 +74,8 @@ pub struct KindSummary {
     pub failed: u32,
     /// Could not be started (no picture or PDF, being read), with why.
     pub refused: u32,
-    /// Chosen but not started: the window closed or the budget ran out.
+    /// Chosen but not read: the window closed, the budget ran out or the
+    /// models are resting.
     pub left: u32,
 }
 
@@ -112,6 +116,9 @@ impl Summary {
         match self.stopped {
             Some(Stop::Budget) => parts.push("stopped: the day's cloud limits are reached".into()),
             Some(Stop::WindowClosed) => parts.push("stopped: the window closed".into()),
+            Some(Stop::Resting) => {
+                parts.push("stopped: every model is resting after failing".into())
+            }
             None => {}
         }
         Some(parts.join(". "))
@@ -230,7 +237,8 @@ fn count_try(
     Ok(())
 }
 
-/// Takes back a try that failed only for the day's cloud budget.
+/// Takes back a try that says nothing about the document
+/// ([ReadFailure::not_tried]).
 fn uncount_try(
     conn: &Connection,
     kind: ReadKind,
@@ -348,8 +356,13 @@ fn out_of_budget(ai: &crate::ai_setup::Ai, strategy: &Strategy) -> bool {
     })
 }
 
-/// How a document ended, and whether it failed only for the budget.
-fn ended(state: &AppState, conn: &Connection, kind: ReadKind, key: &str) -> (Option<State>, bool) {
+/// How a document ended, and why its read failed, if it did.
+fn ended(
+    state: &AppState,
+    conn: &Connection,
+    kind: ReadKind,
+    key: &str,
+) -> (Option<State>, Option<ReadFailure>) {
     let record = match kind {
         ReadKind::Receipt => crate::handlers::receipt_ocr::record(state, conn, key),
         ReadKind::Statement => crate::statements::firstrade_pdf::record(state, conn, key),
@@ -357,15 +370,19 @@ fn ended(state: &AppState, conn: &Connection, kind: ReadKind, key: &str) -> (Opt
     .ok()
     .flatten();
     let state = record.as_ref().map(|r| r.state);
-    let budget = record
-        .and_then(|r| r.last_failure)
-        .is_some_and(|f| f.lost_to_budget());
-    (state, budget)
+    (state, record.and_then(|r| r.last_failure))
 }
 
-fn tally(summary: &mut KindSummary, state: Option<State>) {
+/// Counts a document as the read went, not as it rests: one that keeps an
+/// earlier reading after a failed read has failed.
+fn tally(summary: &mut KindSummary, state: Option<State>, failure: Option<&ReadFailure>) {
+    if failure.is_some_and(|f| f.reason == Reason::Resting) {
+        summary.left += 1;
+        return;
+    }
     summary.read += 1;
     match state {
+        _ if failure.is_some() => summary.failed += 1,
         Some(State::Settled | State::Locked) => summary.settled += 1,
         Some(State::NeedsReview) => summary.needs_review += 1,
         _ => summary.failed += 1,
@@ -526,10 +543,14 @@ async fn read_kind(
             Some(Stop::WindowClosed)
         } else {
             let ai = state.ai();
-            out_of_budget(&ai, strategy).then_some(Stop::Budget)
+            if out_of_budget(&ai, strategy) {
+                Some(Stop::Budget)
+            } else {
+                ai.all_resting(strategy).then_some(Stop::Resting)
+            }
         };
         if let Some(stop) = stop {
-            done.left = (chosen.len() - i * batch) as u32;
+            done.left += (chosen.len() - i * batch) as u32;
             return Some(stop);
         }
         {
@@ -580,9 +601,11 @@ async fn read_kind(
         };
         if let Ok(conn) = state.db.get() {
             for key in &started {
-                let (end, budget) = ended(state, &conn, kind, key);
-                tally(done, end);
-                if budget && let Err(e) = uncount_try(&conn, kind, key, &strategy.id) {
+                let (end, failure) = ended(state, &conn, kind, key);
+                tally(done, end, failure.as_ref());
+                if failure.is_some_and(|f| f.not_tried())
+                    && let Err(e) = uncount_try(&conn, kind, key, &strategy.id)
+                {
                     tracing::warn!(error = %e, "scheduled reading: could not take a try back");
                 }
             }

@@ -200,7 +200,7 @@ export interface RunSummary {
   receipts?: KindSummary | null;
   statements?: KindSummary | null;
   cloudCalls?: number;
-  stopped?: "windowClosed" | "budget" | null;
+  stopped?: "windowClosed" | "budget" | "resting" | null;
   interrupted?: boolean;
 }
 
@@ -263,6 +263,7 @@ export function runWords(run: ScheduledRun): string {
   if (!parts.length) parts.push("Nothing to read");
   if (s.cloudCalls) parts.push(`${s.cloudCalls} cloud call${s.cloudCalls === 1 ? "" : "s"}`);
   if (s.stopped === "budget") parts.push("stopped: the day's cloud limits are reached");
+  if (s.stopped === "resting") parts.push("stopped: every model is resting after failing");
   if (s.stopped === "windowClosed") parts.push("stopped: the window closed");
   return parts.join(". ");
 }

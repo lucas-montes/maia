@@ -3383,6 +3383,263 @@ mod tests {
         assert_eq!(limits.model("flash"), Some(5));
     }
 
+    async fn rested_receipt(pool: &crate::db::DbPool, id: &str) -> (String, serde_json::Value) {
+        for _ in 0..300 {
+            let row: Option<(String, Option<String>)> = rusqlite::OptionalExtension::optional(
+                pool.get().unwrap().query_row(
+                    "SELECT state, last_failure FROM document_reads WHERE kind = 'receipt' AND key = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                ),
+            )
+            .unwrap();
+            if let Some((state, failure)) = row
+                && state != "queued"
+                && state != "reading"
+            {
+                let failure = failure.map(|f| serde_json::from_str(&f).unwrap());
+                return (state, failure.unwrap_or_default());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("{id} is still being read");
+    }
+
+    /// A model that is resting is not asked when a receipt arrives, nor by the
+    /// scheduled reading, which stops and counts the receipts as left; read by
+    /// hand, it is.
+    #[tokio::test]
+    async fn a_resting_model_is_only_asked_by_hand() {
+        let (url, seen, _stub) = stub_openai(vec![(
+            axum::http::StatusCode::BAD_GATEWAY,
+            serde_json::json!({"error": {"message": "no upstream"}}),
+        )])
+        .await;
+        let dir = std::env::temp_dir().join(format!("maia-test-resting-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut config = crate::config::Config::new(dir.join("maia.db"), "test-key".to_string())
+            .with_bind_addr("0.0.0.0:0");
+        config.models = vec![openai_spec("gemma", url)];
+        let pool = crate::db::init_db(&config.db_path).unwrap();
+        crate::ai_setup::route_for_tests(
+            &pool.get().unwrap(),
+            &config,
+            &[("receipt_ocr", &["gemma"])],
+        );
+        let night = strategy_for_tests(&pool, "Night", Logic::First, &["gemma"]);
+        crate::ai_setup::set_schedule(
+            &pool.get().unwrap(),
+            &maia_read::ai_setup::Schedule {
+                receipt: Some(night.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let state = crate::AppState::new(config.clone(), pool.clone());
+        let (port, handle) =
+            crate::server::start_test_server_with_config(config, pool.clone()).await;
+        let client = reqwest::Client::new();
+        let base = format!("http://127.0.0.1:{port}/receipt-pictures");
+        let upload = async |id: &str| {
+            let sent = client
+                .post(format!("{base}/upload"))
+                .header("Authorization", "Bearer test-key")
+                .multipart(ocr_form(id, b"\xff\xd8\xff", "image/jpeg"))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(sent.status(), 202);
+        };
+
+        upload("r1").await;
+        let (first, failure) = rested_receipt(&pool, "r1").await;
+        assert_eq!(
+            (first.as_str(), failure["reason"].as_str()),
+            ("failed", Some("models"))
+        );
+        assert_eq!(seen.lock().unwrap().len(), 1);
+
+        upload("r2").await;
+        let (second, failure) = rested_receipt(&pool, "r2").await;
+        assert_eq!(
+            (second.as_str(), failure["reason"].as_str()),
+            ("failed", Some("resting"))
+        );
+        assert!(failure["until"].as_i64().unwrap() > crate::db::server_time_ms());
+        assert_eq!(seen.lock().unwrap().len(), 1, "not asked while it rests");
+
+        // A server started now knows it from the database.
+        let (jobs, _) =
+            crate::handlers::receipt_ocr::queue_receipts(&state, vec!["r2".into()], &night);
+        crate::handlers::receipt_ocr::run_strategy(
+            state.clone(),
+            jobs,
+            crate::receipt_readings::Cause::Reread,
+        )
+        .await;
+        assert_eq!(seen.lock().unwrap().len(), 2, "asked by hand");
+
+        let state = crate::AppState::new(state.config.as_ref().clone(), pool.clone());
+        let id = crate::scheduled_reading::start(
+            &state,
+            crate::scheduled_reading::Trigger::Manual,
+            crate::scheduled_reading::Options {
+                keep_going: Box::new(|| true),
+                notify: false,
+            },
+        )
+        .unwrap();
+        while state.scheduled.now().is_some() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let summary: String = pool
+            .get()
+            .unwrap()
+            .query_row(
+                "SELECT summary FROM scheduled_runs WHERE id = ?1",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let summary: serde_json::Value = serde_json::from_str(&summary).unwrap();
+        assert_eq!(summary["stopped"], "resting");
+        assert_eq!(summary["receipts"]["left"], 2);
+        assert_eq!(summary["receipts"]["read"], 0);
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        handle.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A read that failed is counted as failed, also when the receipt keeps an
+    /// earlier reading that needs review.
+    #[tokio::test]
+    async fn the_scheduled_reading_counts_a_failed_read_as_failed() {
+        let (url, _seen, _stub) = stub_openai(vec![(
+            axum::http::StatusCode::BAD_REQUEST,
+            serde_json::json!({"error": {"message": "no"}}),
+        )])
+        .await;
+        let dir = std::env::temp_dir().join(format!("maia-test-tally-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("receipt_pictures")).unwrap();
+        std::fs::write(dir.join("receipt_pictures/r1.jpg"), b"\xff\xd8\xff").unwrap();
+        let mut config = crate::config::Config::new(dir.join("maia.db"), "test-key".to_string());
+        config.models = vec![openai_spec("gemma", url)];
+        let pool = crate::db::init_db(&config.db_path).unwrap();
+        crate::ai_setup::route_for_tests(&pool.get().unwrap(), &config, &[]);
+        let night = strategy_for_tests(&pool, "Night", Logic::First, &["gemma"]);
+        {
+            let conn = pool.get().unwrap();
+            conn.execute_batch(
+                r#"INSERT INTO receipts (id, local_path, remote_path, upload_status, parsed, parsed_json, created_at, updated_at)
+                     VALUES ('r1', '', 'receipt_pictures/r1.jpg', 2, 1,
+                             '{"merchant":"Lidl","date":"","total":1.5,"currency":"EUR","items":[]}', 1, 1);
+                   INSERT INTO document_reads (kind, key, state, updated_at)
+                     VALUES ('receipt', 'r1', 'needs_review', 1);"#,
+            )
+            .unwrap();
+            crate::ai_setup::set_schedule(
+                &conn,
+                &maia_read::ai_setup::Schedule {
+                    receipt: Some(night),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+        let state = crate::AppState::new(config, pool.clone());
+        crate::scheduled_reading::start(
+            &state,
+            crate::scheduled_reading::Trigger::Manual,
+            crate::scheduled_reading::Options {
+                keep_going: Box::new(|| true),
+                notify: false,
+            },
+        )
+        .unwrap();
+        while state.scheduled.now().is_some() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let summary: String = pool
+            .get()
+            .unwrap()
+            .query_row("SELECT summary FROM scheduled_runs", [], |r| r.get(0))
+            .unwrap();
+        let summary: serde_json::Value = serde_json::from_str(&summary).unwrap();
+        assert_eq!(summary["receipts"]["failed"], 1, "{summary}");
+        assert_eq!(summary["receipts"]["needsReview"], 0);
+        assert_eq!(rested_receipt(&pool, "r1").await.0, "needs_review");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An upload whose picture could not be stored is refused and leaves the
+    /// receipt unknown, so sending it again stores it. One the user corrected
+    /// keeps the correction.
+    #[tokio::test]
+    async fn an_upload_is_accepted_only_with_its_picture_and_keeps_corrections() {
+        let (port, handle, dir) = start_receipt_ocr_server(Some("fake-key")).await;
+        let client = reqwest::Client::new();
+        let upload = async || {
+            client
+                .post(format!("http://127.0.0.1:{port}/receipt-pictures/upload"))
+                .header("Authorization", "Bearer test-key")
+                .multipart(ocr_form("r1", b"\xff\xd8\xff", "image/jpeg"))
+                .send()
+                .await
+                .unwrap()
+                .status()
+        };
+        let pool = crate::db::init_db(&dir.join("maia.db")).unwrap();
+        // A file where the picture folder should be: nothing can be stored.
+        let folder = dir.join("receipt_pictures");
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::write(&folder, b"").unwrap();
+        assert_eq!(upload().await, 500);
+        let known: i64 = pool
+            .get()
+            .unwrap()
+            .query_row(
+                "SELECT (SELECT count(*) FROM receipts) + (SELECT count(*) FROM document_reads)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(known, 0, "nothing is left behind");
+
+        std::fs::remove_file(&folder).unwrap();
+        assert_eq!(upload().await, 202);
+        assert!(folder.join("r1.jpg").exists());
+        rested_receipt(&pool, "r1").await;
+
+        let corrected =
+            r#"{"merchant":"Mine","date":"2026-11-01","total":1.5,"currency":"EUR","items":[]}"#;
+        {
+            let conn = pool.get().unwrap();
+            conn.execute(
+                "UPDATE receipts SET parsed = 1, parsed_json = ?1 WHERE id = 'r1'",
+                [corrected],
+            )
+            .unwrap();
+            conn.execute(
+                "UPDATE document_reads SET state = 'settled', current_reading_id = 'corrected'",
+                [],
+            )
+            .unwrap();
+        }
+        std::fs::remove_file(folder.join("r1.jpg")).unwrap();
+        for _ in 0..2 {
+            assert_eq!(upload().await, 202);
+            assert!(folder.join("r1.jpg").exists(), "a lost picture comes back");
+            let json: String = pool
+                .get()
+                .unwrap()
+                .query_row("SELECT parsed_json FROM receipts", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(json, corrected);
+        }
+        handle.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The scheduled reading reads failed, needing review and never read
     /// receipts with its strategy; settled and confirmed ones are left; a
     /// closed window starts nothing; a second run reads nothing again.

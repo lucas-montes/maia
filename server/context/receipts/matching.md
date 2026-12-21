@@ -62,7 +62,9 @@ failed parse always leaves the `parsing` status.
 
 Matching runs after a parse (`run_ocr`), after a statement import (both
 import handlers run `matching::run_all`), on `POST /receipt-pictures/:id/match`,
-and on the backfill `POST /receipt-pictures/match`. It is idempotent.
+and on the backfill `POST /receipt-pictures/match`. It is idempotent. Each receipt
+is matched under its own savepoint: one that fails keeps why in
+`receipts.match_error` and does not stop the others.
 
 ## Stores
 

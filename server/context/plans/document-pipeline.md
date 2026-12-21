@@ -1,6 +1,7 @@
 # The document pipeline: stages, events, monitoring
 
-**Status:** proposed (2026-12-21), nothing built. Builds on `receipt-issues.md`
+**Status:** phase 1 built and tested (2026-12-21), not deployed; phases 2 and 3
+not started. Builds on `receipt-issues.md`
 (built, not deployed): issues and structured read failures.
 
 Receipts first, then statement PDFs, then CSV statements. The machine that
@@ -80,16 +81,20 @@ or shares a payment.
 ## Tasks
 
 Phase 1, faults (each on its own, no new tables):
-- [ ] **T01 Cool-downs hold.** A step whose models are all cooling, disabled or
-  out of budget is skipped with that reason, not called; the read says when to
-  try again. Reads by hand still ask. Check: a cooling model gets no call.
-- [ ] **T02 Uploads are safe.** Store the file, then row and state in one
+- [x] **T01 Cool-downs hold.** A step whose model is cooling or refused is
+  skipped; the read says until when (`resting`). Rests of a minute or less are
+  waited out. Reads by hand still ask, and so do PDF imports: nothing retries a
+  file that failed to import. Test: `a_resting_model_is_only_asked_by_hand`.
+- [x] **T02 Uploads are safe.** Store the file, then row and state in one
   transaction; a retry counts as received only when the picture is there; a
-  re-sent receipt keeps its corrections. Check: a failed write, then a retry.
-- [ ] **T03 Nothing ends in the log only.** `run_all` matches each receipt
-  under its own savepoint; failing to save or finish is a failure of the
-  document; the scheduled run counts failed reads as failed; `lines_total`
-  accepts lines with or without the discount. Check: a test for each.
+  re-sent receipt keeps its corrections. Test:
+  `an_upload_is_accepted_only_with_its_picture_and_keeps_corrections`.
+- [x] **T03 Nothing ends in the log only.** `run_all` matches each receipt
+  under its own savepoint; an answer that cannot be saved or staged is a failure
+  of the document; the scheduled run counts failed reads as failed; `lines_total`
+  accepts lines with or without the discount. Left for T04 and T06: a
+  read whose end cannot be stored stays `reading`, and a resumed read does not
+  know that a step answered before the restart.
 
 Phase 2, the pipeline:
 - [ ] **T04 Stages and events.** `src/pipeline/`, the table, receipts moved

@@ -125,7 +125,8 @@ pub fn after_parse(conn: &Connection, receipt_id: &str, now: i64) -> anyhow::Res
 }
 
 /// Every live receipt with a reading, matched again: the backfill, and what a
-/// statement import calls for the transactions it booked. Idempotent.
+/// statement import calls for the transactions it booked. Idempotent. One
+/// that fails keeps why ([after_parse]) and does not stop the others.
 pub fn run_all(conn: &Connection, now: i64) -> anyhow::Result<Vec<Pass>> {
     let tx = conn.unchecked_transaction()?;
     let ids: Vec<String> = {
@@ -137,7 +138,10 @@ pub fn run_all(conn: &Connection, now: i64) -> anyhow::Result<Vec<Pass>> {
     };
     let mut out = Vec::with_capacity(ids.len());
     for id in ids {
-        out.push(run(&tx, &id, now)?);
+        match after_parse(&tx, &id, now) {
+            Ok(pass) => out.push(pass),
+            Err(e) => tracing::warn!(id = %id, error = %e, "receipt not matched"),
+        }
     }
     tx.commit()?;
     Ok(out)
@@ -146,6 +150,41 @@ pub fn run_all(conn: &Connection, now: i64) -> anyhow::Result<Vec<Pass>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One receipt that cannot be matched keeps why and does not stop the rest.
+    #[test]
+    fn one_failure_does_not_stop_the_others() {
+        let conn = crate::db::init_memory().unwrap().get().unwrap();
+        let reading =
+            r#"{"merchant":"Lidl","date":"2026-11-01","total":1.5,"currency":"EUR","items":[]}"#;
+        for id in ["bad", "good"] {
+            conn.execute(
+                "INSERT INTO receipts (id, local_path, upload_status, parsed, parsed_json, match_error, created_at, updated_at)
+                 VALUES (?1, '', 2, 1, ?2, 'from before', 1, 1)",
+                rusqlite::params![id, reading],
+            )
+            .unwrap();
+        }
+        // Clearing the old error is refused for one of them.
+        conn.execute_batch(
+            "CREATE TRIGGER stuck BEFORE UPDATE OF match_error ON receipts
+              WHEN OLD.id = 'bad' AND NEW.match_error IS NULL
+              BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+        )
+        .unwrap();
+        let passes = run_all(&conn, 2).unwrap();
+        assert_eq!(passes.len(), 1);
+        let error = |id: &str| -> Option<String> {
+            conn.query_row(
+                "SELECT match_error FROM receipts WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert!(error("bad").unwrap().contains("boom"));
+        assert_eq!(error("good"), None);
+    }
 
     /// The parse job matches inside its own transaction; matching must not
     /// try to open a second one.
