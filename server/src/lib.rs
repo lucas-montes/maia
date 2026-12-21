@@ -26,6 +26,7 @@ pub mod reading_queue;
 pub mod reads;
 pub mod receipt_checks;
 pub mod receipt_completeness;
+pub mod receipt_issues;
 pub mod receipt_links;
 pub mod receipt_merge;
 pub mod receipt_normalize;
@@ -4686,7 +4687,7 @@ mod tests {
             status, 3,
             "a missing picture ends as an error, not parsing forever"
         );
-        assert!(error.unwrap().contains("cannot read the image"));
+        assert!(error.unwrap().contains("cannot read the picture"));
         assert_eq!(
             row("failed"),
             (3, 0, None),
@@ -4803,7 +4804,7 @@ mod tests {
             (&p["reading"], &p["waiting"]),
             (&serde_json::json!([]), &serde_json::json!([]))
         );
-        assert_eq!(p["review"].as_object().unwrap().len(), 6);
+        assert_eq!(p["issues"].as_object().unwrap().len(), 6);
         assert!(MOST.load(SeqCst) <= 2, "{} at once", MOST.load(SeqCst));
         server.abort();
         stub.abort();
@@ -4884,28 +4885,27 @@ mod tests {
         assert_eq!(resp.status(), 202);
         let page = wait_for(2).await;
         assert_eq!(page["readBy"], "second (qwen2.5vl:7b)");
-        assert_eq!(page["checks"][0]["name"], "lines_total");
         assert_eq!(
-            page["checks"][0]["status"], "failed",
+            page["issues"][0]["code"], "lines_total",
             "3.50 of lines, 4.50 in total"
         );
+        assert_eq!(page["issues"][0]["severity"], "wrong");
         assert!(
             page["readings"][0].get("rawText").is_none(),
             "the page leaves the texts out"
         );
         let progress = get("/progress").await;
         assert_eq!(
-            progress["review"]["r1"]["failedChecks"][0]["name"],
-            "lines_total"
+            progress["issues"]["r1"], page["issues"],
+            "the list and the page say the same"
         );
-        assert_eq!(
-            progress["review"]["r1"]["failedChecks"]
+        assert!(
+            page["issues"]
                 .as_array()
                 .unwrap()
-                .len(),
-            1
+                .iter()
+                .any(|i| i["code"] == "lines" && i["count"] == 1)
         );
-        assert_eq!(progress["review"]["r1"]["unmatchedLines"], 1);
 
         let full = get("/r1/readings").await;
         // Each step is a run of its own, newest first.

@@ -1,7 +1,8 @@
 import { goTo } from "../../lib/address";
 import type { Receipt } from "../../lib/api";
 import { escapeHtml } from "../../lib/dom";
-import { ISSUES, readingFor, STEPS, type ReceiptRow } from "../../lib/receiptProgress";
+import { ISSUES } from "../../lib/receiptIssues";
+import { readingFor, STEPS, type ReceiptRow } from "../../lib/receiptProgress";
 import { readReading } from "../../lib/receiptReading";
 import { rowSteps } from "../../lib/receiptSteps";
 import { receiptsAtom } from "../../lib/stores";

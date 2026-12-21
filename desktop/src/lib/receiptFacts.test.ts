@@ -26,21 +26,18 @@ describe("what the receipt could add to its shop", () => {
 });
 
 describe("a date that looks wrong", () => {
-  test("a day around when it was sent is fine", () => {
+  const issue = (detail: string) => [{ code: "date", severity: "wrong" as const, detail }];
+  test("is what the server says it is, whatever its age", () => {
     expect(dateDoubt(reading(), sent, [])).toBeNull();
+    expect(dateDoubt(reading({ date: "2016-12-03" }), sent, [])).toBeNull();
   });
 
-  test("a misread year is caught, with the likely day", () => {
-    expect(dateDoubt(reading({ date: "2607-12-03" }), sent, [])).toEqual({ why: "581 years after it was sent", fix: "2026-12-03" });
-    expect(dateDoubt(reading({ date: "2016-12-03" }), sent, [])).toEqual({ why: "10 years before it was sent", fix: "2026-12-03" });
-  });
-
-  test("a failed check speaks when the day itself looks fine", () => {
-    expect(dateDoubt(reading(), sent, [{ name: "date", status: "failed", detail: "no time" }])).toEqual({ why: "no time", fix: null });
+  test("a misread year comes with the likely day", () => {
+    expect(dateDoubt(reading({ date: "2607-12-03" }), sent, issue("2607-12-03 is in the future"))).toEqual({ why: "2607-12-03 is in the future", fix: "2026-12-03" });
   });
 
   test("no date at all", () => {
-    expect(dateDoubt(reading({ date: "" }), sent, [])).toEqual({ why: "No date was read", fix: null });
+    expect(dateDoubt(reading({ date: "" }), sent, issue(""))).toEqual({ why: "No date was read", fix: null });
   });
 });
 

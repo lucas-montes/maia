@@ -22,7 +22,7 @@ use super::media::{content_type_for_ext, is_safe_id, serve_file};
 use crate::{
     db,
     error::error_response,
-    reads,
+    reads::{self, ReadFailure},
     receipt_ocr::ParsedReceipt,
     receipt_readings::{self, Cause},
     server::AppState,
@@ -445,7 +445,11 @@ pub fn resume_unfinished(state: &AppState) {
         }
         match stored_picture(state, &id) {
             Ok((path, mime)) => jobs.push(Job { id, path, mime }),
-            Err(_) => finish(state, &id, Some("the receipt has no stored image")),
+            Err(_) => finish(
+                state,
+                &id,
+                Some(ReadFailure::no_picture("the receipt has no stored picture")),
+            ),
         }
     }
     if !jobs.is_empty() {
@@ -489,7 +493,7 @@ pub(crate) async fn run_strategy(state: AppState, jobs: Vec<Job>, cause: Cause) 
                 .entry(strategy)
                 .or_default()
                 .push((i, record.steps_done)),
-            None => finish(&state, &job.id, Some(NO_STRATEGY)),
+            None => finish(&state, &job.id, Some(ReadFailure::no_strategy(NO_STRATEGY))),
         }
     }
     for (strategy_id, members) in groups {
@@ -498,7 +502,8 @@ pub(crate) async fn run_strategy(state: AppState, jobs: Vec<Job>, cause: Cause) 
         };
         let mut open: Vec<bool> = vec![true; members.len()];
         let mut answered_any = vec![false; members.len()];
-        let mut errors: Vec<Vec<String>> = vec![Vec::new(); members.len()];
+        let mut failed: Vec<Vec<reads::failure::Attempt>> = vec![Vec::new(); members.len()];
+        let mut no_picture: Vec<Option<String>> = vec![None; members.len()];
         for (position, route) in ai.steps(strategy, &[]) {
             tracing::info!(strategy = %strategy.name, step = position, model = %route.model_id, "reading receipts with one step");
             for (m, (i, done)) in members.iter().enumerate() {
@@ -509,7 +514,7 @@ pub(crate) async fn run_strategy(state: AppState, jobs: Vec<Job>, cause: Cause) 
                 let bytes = match tokio::fs::read(&job.path).await {
                     Ok(bytes) => bytes,
                     Err(e) => {
-                        errors[m].push(format!("cannot read the image: {e}"));
+                        no_picture[m] = Some(format!("cannot read the picture: {e}"));
                         open[m] = false;
                         continue;
                     }
@@ -520,9 +525,8 @@ pub(crate) async fn run_strategy(state: AppState, jobs: Vec<Job>, cause: Cause) 
                     read_route(&state, &route, &job.id, &bytes, &job.mime, cause, &observe).await;
                 let ok = match &result {
                     Ok(_) => true,
-                    Err(ai::ChainError::Empty) => false,
                     Err(e) => {
-                        errors[m].push(e.to_string());
+                        failed[m].extend(reads::failure::attempts(e));
                         false
                     }
                 };
@@ -543,11 +547,11 @@ pub(crate) async fn run_strategy(state: AppState, jobs: Vec<Job>, cause: Cause) 
             }
         }
         for (m, (i, _)) in members.iter().enumerate() {
-            let error = (!answered_any[m]).then(|| match errors[m].as_slice() {
-                [] => "no step of the strategy could read it".to_string(),
-                all => all.join("; "),
+            let failure = (!answered_any[m]).then(|| match no_picture[m].take() {
+                Some(why) => ReadFailure::no_picture(why),
+                None => ReadFailure::models(std::mem::take(&mut failed[m])),
             });
-            finish(&state, &jobs[*i].id, error.as_deref());
+            finish(&state, &jobs[*i].id, failure);
         }
     }
 }
@@ -834,11 +838,11 @@ fn answered(
     Ok(settled.as_deref().map(|json| passes(state, json)))
 }
 
-/// Ends a receipt's read: it rests by the reading it has now. [error]: why
-/// no step answered, kept as its error; `None` when one did.
-fn finish(state: &AppState, id: &str, error: Option<&str>) {
-    if let Some(message) = error {
-        tracing::warn!(id = %id, error = %message, "no step read the receipt");
+/// Ends a receipt's read: it rests by the reading it has now. [failure]: why
+/// no step answered; `None` when one did.
+fn finish(state: &AppState, id: &str, failure: Option<ReadFailure>) {
+    if let Some(failure) = &failure {
+        tracing::warn!(id = %id, error = %failure.summary, "no step read the receipt");
     }
     let conn = state.db.get().unwrap();
     let current: Option<String> = conn
@@ -868,12 +872,9 @@ fn finish(state: &AppState, id: &str, error: Option<&str>) {
         }
     }
     let from = from.map(|r| reads::Record {
-        last_error: error.map(str::to_string),
+        last_failure: failure,
         ..r
     });
-    if let Some(message) = error {
-        let _ = reads::set_error(&conn, reads::Kind::Receipt, id, message);
-    }
     let event = reads::Event::Finished {
         current: current.as_deref().map(|json| passes(state, json)),
     };

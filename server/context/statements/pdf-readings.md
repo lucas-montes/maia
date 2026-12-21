@@ -68,7 +68,7 @@ together. A `merged` reading is never replaced by a model's answer
 
 | Route | Does |
 |---|---|
-| `GET /statements/:id/readings` | every reading with its JSON, text and checks; `state` and `lastError` (the machine); `current` (the reading staged); `final` (the reading staged: `transactions`, `readingId`, `by`, `fixed` once the user fixed it); `header` (period, cash); `reading` (a model is reading it now); `strategies` (the statement strategies: `id`, `name`, `logic`, `available`, `automatic`) |
+| `GET /statements/:id/readings` | every reading with its JSON, text and checks; `state` and `lastFailure` (the machine); `current` (the reading staged); `final` (the reading staged: `transactions`, `readingId`, `by`, `fixed` once the user fixed it); `header` (period, cash); `reading` (a model is reading it now); `strategies` (the statement strategies: `id`, `name`, `logic`, `available`, `automatic`) |
 | `POST /statements/:id/read {strategy?}` | reads again with that strategy, else the one that reads new statements; `202`; `404` for an unknown strategy; `503` with none, or when none of its steps can run; `409` while one is under way. An answer is staged when it adds up better than the current one and the user has not fixed it. The desktop's Read ▾ (file page and the list's ticked PDFs) offers the strategies |
 | `PUT /statements/:id/reading {readingId \| transactions}` | stages the statement again from that reading, or from the user's rows (saved as `merged`); answers with what does not add up |
 

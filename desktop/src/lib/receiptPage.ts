@@ -1,47 +1,11 @@
-import type { MatchingPage, ReadState, ReadingAttempt, ReceiptCheck, ReceiptEffect, ReceiptFolderScan, StoreRecommendation } from "./api";
-
-const CHECK_LABELS: Record<string, string> = {
-  lines_total: "Total",
-  line_prices: "Line prices",
-  vat: "VAT",
-  date: "Date",
-  tax_id: "Tax number",
-};
+import { issueName, issueSentence, toSettle } from "./receiptIssues";
+import type { ReceiptIssue, ReadState, ReadingAttempt, ReceiptCheck, ReceiptEffect, ReceiptFolderScan, StoreRecommendation } from "./api";
 
 /** The checks that failed, as sentences: what does not add up in the reading. */
 export function failedChecks(checks: ReceiptCheck[] | null | undefined): string[] {
   return (checks ?? [])
     .filter((c) => c.status === "failed")
-    .map((c) => `${CHECK_LABELS[c.name] ?? c.name}: ${c.detail}`);
-}
-
-const FIELD_WORDS: Record<string, string> = {
-  merchant: "shop",
-  date: "date",
-  total: "total",
-  currency: "currency",
-  tax_id: "tax number",
-  payment_method: "payment",
-  card_last4: "card digits",
-  address: "address",
-  vat: "VAT",
-  receipt_number: "receipt number",
-  lines: "lines",
-};
-
-/** What the current reading misses, as one sentence; "" when nothing. The
- *  failed checks are said apart. */
-export function missingSentence(page: MatchingPage | null): string {
-  const report = page?.completeness?.report;
-  if (!report) return "";
-  const words = (keys: string[]): string => keys.map((k) => FIELD_WORDS[k] ?? k.replace(/_/g, " ")).join(", ");
-  const parts = [
-    report.missingKey.length ? `Not read: ${words(report.missingKey)}.` : "",
-    report.missing.length ? `Not on the reading: ${words(report.missing)}.` : "",
-  ].filter(Boolean);
-  if (!parts.length) return "";
-  if (page?.completeness?.incomplete && (page.readWith?.strategies.length ?? 0) > 1) parts.push("Another strategy may read more: Read ▾.");
-  return parts.join(" ");
+    .map((c) => `${issueName(c.name)}: ${c.detail}`);
 }
 
 /** What a model is doing with a document, from the server's state machine,
@@ -160,22 +124,8 @@ export function splitEffects(effects: ReceiptEffect[]): { live: ReceiptEffect[];
   };
 }
 
-/** What still needs a decision on this receipt, as short phrases. */
-export function openItems(page: MatchingPage, cash = false): string[] {
-  if (!page.read) return ["not read yet"];
-  const out: string[] = [];
-  if (!page.store) out.push("no store");
-  if (page.recommendations.some((r) => r.kind === "rename")) out.push("store could be renamed");
-  if (!page.transactionId && !cash) out.push("no transaction");
-  const without = page.lines.filter((l) => l.kind === "product" && !l.product).length;
-  if (without) out.push(`${without} line${without === 1 ? "" : "s"} without a product`);
-  return out;
-}
-
-/** What a confirmation should mention first: failed checks, then what is open. */
-export function beforeConfirming(page: MatchingPage, cash = false): string[] {
-  return [...failedChecks(page.checks), ...openItems(page, cash)];
-}
+/** What a confirmation should mention first, in the server's order. */
+export const beforeConfirming = (issues: ReceiptIssue[]): string[] => toSettle(issues).map(issueSentence);
 
 /** A recommendation as the sentence its button stands next to. */
 export function recommendationSentence(r: StoreRecommendation): string {

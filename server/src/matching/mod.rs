@@ -67,6 +67,15 @@ pub struct Pass {
 /// Runs every rule over one receipt: store, then transaction, then lines.
 /// Runs in the caller's transaction. A receipt with no reading is skipped.
 pub fn run(conn: &Connection, receipt_id: &str, now: i64) -> anyhow::Result<Pass> {
+    let pass = rules(conn, receipt_id, now)?;
+    conn.execute(
+        "UPDATE receipts SET match_error = NULL WHERE id = ?1 AND match_error IS NOT NULL",
+        [receipt_id],
+    )?;
+    Ok(pass)
+}
+
+fn rules(conn: &Connection, receipt_id: &str, now: i64) -> anyhow::Result<Pass> {
     let Some(reading) = reading(conn, receipt_id)? else {
         return Ok(Pass {
             receipt_id: receipt_id.to_string(),
@@ -93,12 +102,26 @@ pub fn run(conn: &Connection, receipt_id: &str, now: i64) -> anyhow::Result<Pass
     })
 }
 
-/// [`run`] in its own transaction; what the parse job calls once a reading lands.
+/// [`run`] under a savepoint; what the parse job calls once a reading lands.
+/// A savepoint, not a transaction: the parse job calls it inside its own
+/// transaction, and a failed match must undo only its own writes. Why it failed is kept
+/// (`receipts.match_error`, an issue of the receipt) until matching works.
 pub fn after_parse(conn: &Connection, receipt_id: &str, now: i64) -> anyhow::Result<Pass> {
-    let tx = conn.unchecked_transaction()?;
-    let pass = run(&tx, receipt_id, now)?;
-    tx.commit()?;
-    Ok(pass)
+    conn.execute_batch("SAVEPOINT after_parse")?;
+    match run(conn, receipt_id, now) {
+        Ok(pass) => {
+            conn.execute_batch("RELEASE after_parse")?;
+            Ok(pass)
+        }
+        Err(e) => {
+            conn.execute_batch("ROLLBACK TO after_parse; RELEASE after_parse")?;
+            conn.execute(
+                "UPDATE receipts SET match_error = ?2 WHERE id = ?1",
+                rusqlite::params![receipt_id, format!("{e:#}")],
+            )?;
+            Err(e)
+        }
+    }
 }
 
 /// Every live receipt with a reading, matched again: the backfill, and what a
@@ -118,4 +141,37 @@ pub fn run_all(conn: &Connection, now: i64) -> anyhow::Result<Vec<Pass>> {
     }
     tx.commit()?;
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The parse job matches inside its own transaction; matching must not
+    /// try to open a second one.
+    #[test]
+    fn after_parse_runs_inside_the_callers_transaction() {
+        let conn = crate::db::init_memory().unwrap().get().unwrap();
+        conn.execute(
+            "INSERT INTO stores (id, name, created_at, updated_at) VALUES ('lidl', 'lidl', 1, 1)",
+            [],
+        )
+        .unwrap();
+        let reading = crate::receipt_ocr::ParsedReceipt {
+            merchant: "LIDL".into(),
+            brand: Some("Lidl".into()),
+            total: 10.0,
+            currency: "EUR".into(),
+            ..Default::default()
+        };
+        conn.execute(
+            "INSERT INTO receipts (id, local_path, parsed, parsed_json, created_at, updated_at) VALUES ('r1', '', 1, ?1, 1, 1)",
+            [serde_json::to_string(&reading).unwrap()],
+        )
+        .unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        let pass = after_parse(&tx, "r1", 5).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(pass.store_id.as_deref(), Some("lidl"));
+    }
 }

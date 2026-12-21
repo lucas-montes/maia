@@ -110,8 +110,8 @@ going through a receipt) and is linked or created later on the product page.
 
 Confirming locks the reading, the store and the lines on the receipt, but not
 its products: they are changed on `/products`, and linking one prices its lines
-on confirmed receipts. `catalog::still_open` (in `GET /receipt-pictures/progress`
-as `stillOpen`) lists each confirmed receipt that has no transaction (unless the
+on confirmed receipts. `catalog::still_open` (the `transaction` and `lines`
+[issues](reading.md#issues) of a confirmed receipt) lists each confirmed receipt that has no transaction (unless the
 reading says `payment_method = cash`) or has sold lines without a product
 (`lines`). Nothing about it is
 stored: it is derived on read.

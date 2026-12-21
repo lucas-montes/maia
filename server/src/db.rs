@@ -489,7 +489,56 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
     // each call's service is counted, a model may have its own limit.
     // Server-only. context/receipts/reading.md#the-days-cloud-budget.
     (38, Step::Guarded(limit_per_service_and_model)),
+    // Why the last read failed, structured (`document_reads.last_failure`),
+    // and why matching failed (`receipts.match_error`). Server-only.
+    // context/receipts/reading.md#issues.
+    (39, Step::Guarded(structured_failures)),
 ];
+
+/// v39: `document_reads.last_failure` (`reads::ReadFailure` as JSON) in place
+/// of the text in `last_error`, which is converted: a model's failure is the
+/// one its last failed call was recorded with. `receipts.parse_error` becomes
+/// the failure's summary. `receipts.match_error`: why matching failed.
+fn structured_failures(conn: &Connection) -> anyhow::Result<()> {
+    if !column_exists(conn, "receipts", "match_error")? {
+        conn.execute_batch("ALTER TABLE receipts ADD COLUMN match_error TEXT")?;
+    }
+    if !column_exists(conn, "document_reads", "last_failure")? {
+        conn.execute_batch("ALTER TABLE document_reads ADD COLUMN last_failure TEXT")?;
+    }
+    if !column_exists(conn, "document_reads", "last_error")? {
+        return Ok(());
+    }
+    let rows: Vec<(String, String, String)> = conn
+        .prepare("SELECT kind, key, last_error FROM document_reads WHERE last_error IS NOT NULL")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (kind, key, text) in rows {
+        let (table, column) = match kind.as_str() {
+            "receipt" => ("receipt_readings", "receipt_id"),
+            _ => ("statement_readings", "source_hash"),
+        };
+        let mut last = conn.prepare_cached(&format!(
+            "SELECT outcome FROM {table} WHERE {column} = ?1 AND model_id = ?2 AND outcome <> 'ok'
+              ORDER BY created_at DESC LIMIT 1"
+        ))?;
+        let failure = crate::reads::ReadFailure::from_text(&text, |model| {
+            last.query_row(params![key, model], |r| r.get(0)).ok()
+        });
+        conn.execute(
+            "UPDATE document_reads SET last_failure = ?3 WHERE kind = ?1 AND key = ?2",
+            params![kind, key, serde_json::to_string(&failure)?],
+        )?;
+        if kind == "receipt" {
+            conn.execute(
+                "UPDATE receipts SET parse_error = ?2 WHERE id = ?1",
+                params![key, failure.summary],
+            )?;
+        }
+    }
+    conn.execute_batch("ALTER TABLE document_reads DROP COLUMN last_error")?;
+    Ok(())
+}
 
 /// v38: `ai_call_counts.service` (the host a call went to; rows from before
 /// have `''`), `ai_models.calls_per_day` (a model's own limit, `NULL` none),
@@ -1201,7 +1250,7 @@ fn add_receipt_matching(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 38;
+pub const LATEST_VERSION: i64 = 39;
 
 /// The v1 schema, exactly as it shipped.
 ///
@@ -2730,6 +2779,41 @@ mod tests {
             )
             .unwrap();
         assert_eq!(left, 0, "run twice, and the global limit is gone");
+    }
+
+    /// v39 turns the text of a failed read into a structured failure, with each
+    /// model's recorded outcome, and running it again changes nothing.
+    #[test]
+    fn migration_v39_structures_read_failures() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        super::migrate(&conn).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE document_reads ADD COLUMN last_error TEXT;
+             ALTER TABLE document_reads DROP COLUMN last_failure;
+             ALTER TABLE receipts DROP COLUMN match_error;
+             INSERT INTO receipts (id, local_path, parse_error, created_at, updated_at) VALUES ('r', '', 'long', 1, 1);
+             INSERT INTO document_reads (kind, key, state, last_error, updated_at) VALUES
+               ('receipt', 'r', 'needs_review', 'every model failed: gemma (g/m:free): 429: busy', 1);
+             INSERT INTO receipt_readings (id, receipt_id, run_id, position, cause, provider, model_id, model, outcome, duration_ms, prompt_hash, schema_hash, image_bytes, image_mime, created_at) VALUES
+               ('a', 'r', 'u', 0, 'upload', 'openai', 'gemma', 'g/m:free', 'rate_limited', 1, '', '', 1, '', 1);",
+        )
+        .unwrap();
+        for _ in 0..2 {
+            super::set_user_version(&conn, 38).unwrap();
+            super::migrate(&conn).unwrap();
+            let summary: String = conn
+                .query_row("SELECT parse_error FROM receipts", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(summary, "gemma: rate limited");
+            let failure = crate::reads::load(&conn, crate::reads::Kind::Receipt, "r")
+                .unwrap()
+                .unwrap()
+                .last_failure
+                .unwrap();
+            assert_eq!(failure.attempts[0].error, "429: busy");
+        }
+        assert!(super::column_exists(&conn, "receipts", "match_error").unwrap());
+        assert!(!super::column_exists(&conn, "document_reads", "last_error").unwrap());
     }
 
     /// v36 adds instruments beside the trades: a trade and an opening position

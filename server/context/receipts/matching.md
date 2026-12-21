@@ -181,7 +181,7 @@ done. NULL is still to review. `POST /receipt-pictures/:id/confirm` and
 `/reopen` (`src/handlers/receipt_confirm.rs`) replaced archive and restore.
 
 - **Confirming** needs a reading and no read in progress. The desktop asks
-  first when a check failed or something is open, but allows it: a cash
+  first when it has an issue that is not `info`, but allows it: a cash
   receipt never gets a transaction, and not every line is food.
 - **Locked:** the reading, the store, the lines, undo and an existing link.
   The rules skip them, "Read again" and the page's actions answer `409`, and a
@@ -231,8 +231,8 @@ is applied; accepting one uses the same endpoint as a manual choice with
 
 | Route | Does |
 |---|---|
-| `GET /receipt-pictures/:id/matching` | the page: reading, `readBy`, checks, `completeness`, `readWith` (the receipt strategies), `readState`, reading attempts, store, `storeSource`, recommendations, `transactionId`, `linkSource`, candidates, lines, effects with target labels |
-| `GET /receipt-pictures/progress` | for the desktop's list: who is being read (`reading`, with `elapsedMs` and `model`), who waits, in order (`waiting`), the model each waits for (`waitingFor`), and for each receipt to review its failed checks and sold lines without a product (`review.unmatchedLines`); for each confirmed receipt that leaves something open, whether it lacks a transaction (never for a cash reading) and how many sold lines have no product (`stillOpen`, `lines`) |
+| `GET /receipt-pictures/:id/matching` | the page: reading, `readBy`, `issues` ([reading.md](reading.md#issues)), `readWith` (the receipt strategies), `readState`, reading attempts, store, `storeSource`, recommendations, `transactionId`, `linkSource`, candidates, lines, effects with target labels |
+| `GET /receipt-pictures/progress` | for the desktop's list: who is being read (`reading`, with `elapsedMs` and `model`), who waits, in order (`waiting`), the model each waits for (`waitingFor`), and what is wrong or open on each receipt that was read (`issues`, by receipt id: [reading.md](reading.md#issues)) |
 | `POST /receipt-pictures/:id/match`, `POST /receipt-pictures/match` | run the rules on one receipt, or on all |
 | `PUT /receipt-pictures/:id/store {storeId, source?}` / `POST … {name?, details?, source?}` | choose a store, or create one from the reading; `details` (camelCase columns, as `PUT /stores/:id/details`) replace the read identifiers, null or "" leaves one empty; the printed name is learned either way |
 | `PUT`/`DELETE /receipt-pictures/:id/transaction` | link (`{transactionId, source?}`) or unlink |
@@ -261,10 +261,10 @@ is applied; accepting one uses the same endpoint as a manual choice with
   rows `ok` with JSON, no transcripts or merges; sortable, hidden when narrow), its steps (uploaded, read,
   matched, confirmed), its **Status** (what is happening or missing), and a
   button for the next step. The **Issue** filter (tick boxes with counts, any
-  of them) narrows to receipts with a failed check (total, line prices, VAT,
-  date, tax number, another), an unknown store, no transaction, lines without
-  a product, or a picture that could not be read (`ISSUES`; each row
-  carries its keys).
+  of them) narrows to receipts with an issue (`ISSUES` in
+  `lib/receiptIssues.ts`, by the server's codes), a picture that could not be
+  read, or a last read that failed beside an earlier reading. Status names the
+  worst issue and counts the others; its tooltip has them all.
   **Reading many again:** a row whose picture is stored, not being read and not
   confirmed (`canReadAgain` in `views/receipts/data.ts`) has a tick box. Shift
   ticks a run, the header box the page, "Tick all N shown" everything the stage,
@@ -286,7 +286,9 @@ is applied; accepting one uses the same endpoint as a manual choice with
   **Read ▾** (the strategy menu; it names the models of each that rest now and
   greys out one that cannot run), **Compare readings · N**, Match again, and
   Confirm and next (Reopen when confirmed; Read ▾ is the main button when never
-  read). While it is read, the page says by which strategy. On the left the
+  read). While it is read, the page says by which strategy. Under the
+  buttons: a last read that failed, matching that failed (with Match again), and
+  the issues no block shows; the others stand in their block. On the left the
   picture and the **final JSON** (the current reading, with the user's fixes),
   each on its own, with Edit and Compare with models. The picture zooms where it
   stands (`ui/zoomPan.ts`): the wheel at the pointer, a drag moves it,
@@ -300,8 +302,7 @@ is applied; accepting one uses the same endpoint as a manual choice with
     (name, legal name, brand, country, tax number and kind, VAT number, address,
     postcode, city, website), filled in from the reading, to correct or clear
     first; what it shows is what the store gets (`askNewShop`).
-  - **Date:** red with why when it is after the picture came in, long before it,
-    or its check failed, and a "Use <day>" fix for a misread year
+  - **Date:** red with why when it has the `date` issue, and a "Use <day>" fix for a misread year
     (`dateDoubt`). Change fixes the day. Fixes are corrections (`PUT …/reading`).
   - **Lines:** printed name, what it is (the product, linked, with Change; a
     likely product as "X? Use / Something else…"; else a field that finds the

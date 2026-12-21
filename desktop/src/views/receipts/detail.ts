@@ -7,7 +7,8 @@ import { categoryWords } from "../../lib/products";
 import { merged, mergeSources, withTyped, fromJsonText, type Column, type Group } from "../../lib/receiptCompare";
 import { dateDoubt, paidWith, storeEnrichment, totals } from "../../lib/receiptFacts";
 import type { Draft } from "../../lib/receiptEdit";
-import { attemptSummary, effectSentence, failedChecks, missingSentence, openTarget, readingNote, recommendationSentence, splitEffects } from "../../lib/receiptPage";
+import { issueSentence } from "../../lib/receiptIssues";
+import { attemptSummary, effectSentence, openTarget, readingNote, recommendationSentence, splitEffects } from "../../lib/receiptPage";
 import { addressLine, readReading, type Reading } from "../../lib/receiptReading";
 import { changesMade, decidedBy } from "../../lib/receiptSteps";
 import { listState } from "../../ui/listState";
@@ -29,8 +30,8 @@ const READING_MS = 3000;
 /** What the page shows right of the picture and the JSON. */
 type Pane = { kind: "receipt" } | { kind: "line"; line: number; form: Corrector } | { kind: "history" } | { kind: "compare"; s: CompareState };
 
-/** The checks a block of the page already speaks for. */
-const SHOWN_CHECKS = new Set(["date", "lines_total"]);
+/** The issues a block of the page already speaks for. */
+const IN_BLOCKS = new Set(["date", "total", "lines_total", "store", "transaction", "lines"]);
 
 /** One receipt: the picture and the final JSON on the left; the shop, date, lines,
  *  total, payment and details on the right. The server decides everything
@@ -83,16 +84,23 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
   };
 
   const renderNotes = (): void => {
-    const checks = receipt?.confirmedAt ? [] : failedChecks(page?.checks?.filter((c) => !SHOWN_CHECKS.has(c.name)));
-    const missing = receipt?.confirmedAt || receipt?.uploadStatus === 4 ? "" : missingSentence(page);
-    const strategy = page?.readWith?.strategies.find((s) => s.id === page?.readState?.strategyId)?.name ?? null;
+    const busyReading = receipt?.uploadStatus === 4;
+    const strategies = page?.readWith?.strategies ?? [];
+    const strategy = strategies.find((s) => s.id === page?.readState?.strategyId)?.name ?? null;
     const reading = readingNote(page?.readState?.state, strategy);
+    // Without a reading, the page itself says why there is none.
+    const failed = !receipt?.confirmedAt && !busyReading && receipt?.parsed ? page?.readState?.lastFailure?.summary : "";
+    const issues = busyReading ? [] : (page?.issues ?? []).filter((i) => !IN_BLOCKS.has(i.code));
+    const fault = issues.find((i) => i.severity === "fault");
+    const more = page?.readState?.state === "needs_review" && strategies.length > 1 ? ". Another strategy may read more: Read ▾" : "";
+    const said = issues.filter((i) => i !== fault).map((i) => issueSentence(i) + (i.severity === "info" ? more : ""));
     slot("notes").innerHTML = [
       failure ? problem(failure) : "",
       offline ? problem(`Only what was read is shown, and nothing can be changed: ${offline}`) : "",
       reading ? notice(`<span>${escapeHtml(reading)}</span>`) : "",
-      missing ? notice(`<span>${escapeHtml(missing)}</span>`) : "",
-      checks.length ? notice(`<span>${checks.map(escapeHtml).join("<br>")}</span>`) : "",
+      failed ? notice(`<span>Last read failed: ${escapeHtml(failed)}. The earlier reading is shown; History has each try.</span>`) : "",
+      fault ? notice(`<span>${escapeHtml(issueSentence(fault))}</span>${offline ? "" : button({ label: "Match again", action: "rematch" })}`) : "",
+      said.length ? notice(`<span>${said.map(escapeHtml).join("<br>")}</span>`) : "",
       busy ? `<small>${escapeHtml(busy)}</small>` : "",
     ].join("");
   };
@@ -229,7 +237,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
   };
 
   const dateHtml = (r: Receipt, reading: Reading): string => {
-    const doubt = r.confirmedAt ? null : dateDoubt(reading, r.createdAt, page?.checks);
+    const doubt = r.confirmedAt ? null : dateDoubt(reading, r.createdAt, page?.issues);
     const actions: ButtonSpec[] = locked() ? [] : [{ label: "Change", action: "fix-date", hint: "Correct the day the model read. Prices move to it." }];
     const fix = doubt?.fix && !locked() ? button({ label: `Use ${new Date(`${doubt.fix}T12:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`, kind: "main", action: "fix-date", data: { day: doubt.fix } }) : "";
     return block("Date", value(longDay(reading) || "Not read", doubt?.why ?? (r.corrected ? "with your fixes" : ""), doubt ? "is-bad" : ""), actions, fix, doubt ? "bad" : "");
@@ -308,8 +316,11 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
 
   const totalHtml = (reading: Reading): string => {
     const t = totals(reading);
+    const said = (code: string): boolean => !!page?.issues.some((i) => i.code === code);
+    // The server says whether it is wrong: lines in another currency, say, are not compared.
+    const wrong = page ? said("lines_total") : !t.agree;
     const n = reading.items.length;
-    if (t.printed === null)
+    if (t.printed === null || said("total"))
       return block(
         "Total",
         value("No total was read", `The ${n} lines make ${money(t.lines, reading.currency)}. Without a total no payment can be found.`, "is-bad"),
@@ -320,9 +331,9 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     const cell = (label: string, amount: string, cls = ""): string => `<div><small>${escapeHtml(label)}</small><p class="${cls}">${escapeHtml(amount)}</p></div>`;
     const linesLabel = t.discounts ? `${n} lines − discounts ${money(t.discounts)}` : `Sum of the ${n} lines`;
     const diff = t.difference ?? 0;
-    const body = `<div class="rv-totals">${cell("Printed", money(t.printed, reading.currency))}${cell(linesLabel, money(t.lines, reading.currency))}${cell(t.agree ? "They match" : "Difference", t.agree ? "✓" : `${diff > 0 ? "+" : "−"}${money(Math.abs(diff))}`, t.agree ? "ui-state-done" : "is-bad")}</div>`;
-    const why = t.agree ? "" : diff > 0 ? "The lines make less than the total: a line is probably missing or misread." : "The lines make more than the total: a line may be read twice, or a discount is missing.";
-    return block("Total", body, locked() || t.agree ? [] : [{ label: "Change", action: "fix-total", hint: "Correct the total the model read." }], why ? `<small>${escapeHtml(why)}</small>` : "", t.agree ? "" : "bad");
+    const body = `<div class="rv-totals">${cell("Printed", money(t.printed, reading.currency))}${cell(linesLabel, money(t.lines, reading.currency))}${cell(t.agree ? "They match" : "Difference", t.agree ? "✓" : `${diff > 0 ? "+" : "−"}${money(Math.abs(diff))}`, t.agree ? "ui-state-done" : wrong ? "is-bad" : "")}</div>`;
+    const why = !wrong ? "" : diff > 0 ? "The lines make less than the total: a line is probably missing or misread." : "The lines make more than the total: a line may be read twice, or a discount is missing.";
+    return block("Total", body, locked() || !wrong ? [] : [{ label: "Change", action: "fix-total", hint: "Correct the total the model read." }], why ? `<small>${escapeHtml(why)}</small>` : "", wrong ? "bad" : "");
   };
 
   // -- Payment --
@@ -540,7 +551,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
   // ---- Changing ----
 
   /** An answer missing a list is read as an empty one, so the page still draws. */
-  const whole = (p: MatchingPage): MatchingPage => ({ ...p, lines: p.lines ?? [], effects: p.effects ?? [], recommendations: p.recommendations ?? [], transactionCandidates: p.transactionCandidates ?? [], checks: p.checks ?? [] });
+  const whole = (p: MatchingPage): MatchingPage => ({ ...p, lines: p.lines ?? [], effects: p.effects ?? [], recommendations: p.recommendations ?? [], transactionCandidates: p.transactionCandidates ?? [], issues: p.issues ?? [] });
 
   const at = (suffix = ""): string => `/receipt-pictures/${encodeURIComponent(id)}${suffix}`;
 
@@ -898,7 +909,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
       const reading = readReading(receipt?.parsedJson ?? null);
       if (!reading || !receipt) return;
       // A date that looks wrong is searched around its likely fix, or when the picture came in.
-      const doubt = dateDoubt(reading, receipt.createdAt, page.checks);
+      const doubt = dateDoubt(reading, receipt.createdAt, page.issues);
       const printed = new Date(`${(doubt ? doubt.fix : reading.date)?.slice(0, 10)}T12:00:00`).getTime();
       const transaction = await findPayment(page, reading, Number.isNaN(printed) ? receipt.createdAt : printed);
       if (transaction) await linkTo(transaction);

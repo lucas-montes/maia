@@ -4,7 +4,6 @@ import { idsHealth, restingWords } from "../../lib/modelChoice";
 import { openMenu } from "../../ui/menu";
 import { checklistDialog, confirmDialog, toast } from "../../lib/overlay";
 import { beforeConfirming, deletionChoices } from "../../lib/receiptPage";
-import { paidInCash } from "../../lib/receiptReading";
 import { receiptRows, type ReceiptRow } from "../../lib/receiptProgress";
 import { receiptsAtom } from "../../lib/stores";
 
@@ -45,9 +44,9 @@ export async function confirmReceipt(id: string): Promise<boolean> {
   try {
     const page = await api.getReceiptMatching(id);
     if (!page.success || !page.data) return say(failed, page.error);
-    const open = beforeConfirming(page.data, paidInCash(receiptsAtom.get().items.find((r) => r.id === id)?.parsedJson));
+    const open = beforeConfirming(page.data.issues);
     if (open.length) {
-      const later = page.data.transactionId || open.every((o) => o !== "no transaction") ? "" : " A later statement can still add its payment.";
+      const later = page.data.issues.some((i) => i.code === "transaction") ? " A later statement can still add its payment." : "";
       if (!(await confirmDialog("Confirm anyway?", `Still open: ${open.join(", ")}. Confirming locks the receipt as it is.${later}`, "Confirm", "btn-primary"))) return false;
     }
     const res = await api.confirmReceipt(id);

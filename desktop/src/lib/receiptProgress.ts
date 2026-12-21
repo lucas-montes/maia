@@ -1,6 +1,6 @@
-import type { Receipt, ReceiptCheck, ReceiptProgress } from "./api";
-import { failedChecks } from "./receiptPage";
-import { paidInCash, readReading } from "./receiptReading";
+import type { Receipt, ReceiptProgress } from "./api";
+import { issueSentence, issueWords, toSettle } from "./receiptIssues";
+import { readReading } from "./receiptReading";
 
 /** Where a receipt is on its way from picture to confirmed. */
 export type Stage = "failed" | "waiting" | "review" | "confirmed";
@@ -26,34 +26,8 @@ export interface ReceiptRow {
   ready: boolean;
   /** Confirmed, but still without a transaction or with products to identify. */
   leftOpen: number;
-  /** What is wrong or open, as keys of `ISSUES`, for the Issue filter. */
+  /** What is wrong or open, as codes of `ISSUES`, for the Issue filter. */
   issues: string[];
-}
-
-/** Every issue a row can have, for the Issue filter: failed checks first. */
-export const ISSUES: [key: string, words: string][] = [
-  ["lines_total", "Total is off"],
-  ["line_prices", "Line prices are off"],
-  ["vat", "VAT is off"],
-  ["date", "Date looks wrong"],
-  ["tax_id", "Tax number is wrong"],
-  ["check", "Another check failed"],
-  ["store", "Unknown store"],
-  ["transaction", "No transaction"],
-  ["lines", "Lines without a product"],
-  ["unread", "Could not be read"],
-];
-
-const CHECK_SHORT: Record<string, string> = {
-  lines_total: "Total is off",
-  line_prices: "Line prices are off",
-  vat: "VAT is off",
-  date: "Date looks wrong",
-  tax_id: "Tax number is wrong",
-};
-
-function checkShort(c: ReceiptCheck): string {
-  return CHECK_SHORT[c.name] ?? "A check failed";
 }
 
 export function ordinal(n: number): string {
@@ -83,25 +57,25 @@ export function receiptRow(r: Receipt, progress: ReceiptProgress | null): Receip
     ...more,
   });
 
+  const found = progress?.issues?.[r.id];
+  const issues = toSettle(found);
+  const has = (...severities: string[]): boolean => issues.some((i) => severities.includes(i.severity));
+  const codes = issues.map((i) => i.code);
+
   if (r.confirmedAt) {
     // Still open after confirming: the transaction (a later statement can bring
-    // it; never for cash) and lines whose product is not known yet.
-    const still = progress?.stillOpen?.[r.id];
-    const noTransaction = still ? still.transaction : !r.transactionId && !paidInCash(r.parsedJson);
-    const lines = still?.lines ?? 0;
-    const open = [
-      ...(noTransaction ? ["no transaction"] : []),
-      ...(lines ? [`${lines} line${lines === 1 ? "" : "s"} without a product`] : []),
-    ];
-    if (!open.length) return row("confirmed", ["done", "done", "done", "done"], "Confirmed");
-    return row("confirmed", ["done", "done", noTransaction ? "todo" : "done", "done"], `Confirmed, ${open.length === 1 ? open[0] : `${open.length} open`}`, {
+    // it) and lines whose product is not known yet.
+    if (!issues.length) return row("confirmed", ["done", "done", "done", "done"], "Confirmed");
+    const first = issueWords(issues[0]);
+    const lines = issues.find((i) => i.code === "lines");
+    return row("confirmed", ["done", "done", codes.includes("transaction") ? "todo" : "done", "done"], `Confirmed, ${issues.length === 1 ? first[0].toLowerCase() + first.slice(1) : `${issues.length} open`}`, {
       detail: [
-        ...(noTransaction ? ["A later statement can still add its transaction"] : []),
-        ...(lines ? [`${open[open.length - 1]}: choose them on the receipt`] : []),
+        ...(codes.includes("transaction") ? ["A later statement can still add its transaction"] : []),
+        ...(lines ? [`${issueWords(lines)}: choose them on the receipt`] : []),
       ].join(" · "),
       action: lines ? "check" : null,
-      leftOpen: open.length,
-      issues: [...(noTransaction ? ["transaction"] : []), ...(lines ? ["lines"] : [])],
+      leftOpen: issues.length,
+      issues: codes,
     });
   }
   if (r.uploadStatus === 4) {
@@ -133,28 +107,19 @@ export function receiptRow(r: Receipt, progress: ReceiptProgress | null): Receip
       : row("waiting", ["todo", "todo", "todo", "todo"], "Still on the phone");
   }
 
-  const review = progress?.review[r.id];
-  const failed = review?.failedChecks ?? [];
-  const unmatched = review?.unmatchedLines ?? 0;
-  const noStore = !r.storeId;
-  const noTransaction = !r.transactionId && !paidInCash(r.parsedJson);
-  const open = [
-    ...(r.storeId ? [] : ["Unknown store"]),
-    ...(r.transactionId || paidInCash(r.parsedJson) ? [] : ["No transaction"]),
-    ...(unmatched ? [`${unmatched} line${unmatched === 1 ? "" : "s"} without a product`] : []),
-  ];
-  const issues = [...failed.map(checkShort), ...open];
-  const ready = !!review && issues.length === 0;
-  const first = issues[0] ?? (ready ? "Ready to confirm" : "To review");
+  const ready = !!found && issues.length === 0;
+  const first = issues[0] ? issueWords(issues[0]) : ready ? "Ready to confirm" : "To review";
+  // The reading it has stands; that another read failed is said beside it.
+  const reread = r.parseError ? [`Last read failed: ${r.parseError}`] : [];
   return row(
     "review",
-    ["done", failed.length ? "you" : "done", open.length ? "you" : "done", ready ? "you" : "todo"],
+    ["done", has("blocking", "wrong") ? "you" : "done", has("fault") ? "bad" : has("open") ? "you" : "done", ready ? "you" : "todo"],
     issues.length > 1 ? `${first}, +${issues.length - 1} more` : first,
     {
-      detail: [...failedChecks(failed), ...open].join(" · "),
+      detail: [...issues.map(issueSentence), ...reread].join(" · "),
       action: ready ? "confirm" : "check",
       ready,
-      issues: [...failed.map((c) => (CHECK_SHORT[c.name] ? c.name : "check")), ...(noStore ? ["store"] : []), ...(noTransaction ? ["transaction"] : []), ...(unmatched ? ["lines"] : [])],
+      issues: [...codes, ...(reread.length ? ["reread"] : [])],
     },
   );
 }

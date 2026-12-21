@@ -10,11 +10,13 @@
 //! A document read before the machine existed has no row; [`load_receipt`]
 //! and [`load_statement`] infer one from what it has.
 
+pub mod failure;
 pub mod machine;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
+pub use failure::ReadFailure;
 pub use machine::{Effect, Event, Kind, Refused, State};
 
 /// One document's row.
@@ -36,7 +38,8 @@ pub struct Record {
     /// The positions of the strategy's steps done in this read, so a
     /// restart carries on.
     pub steps_done: Vec<usize>,
-    pub last_error: Option<String>,
+    /// Why the last read gave nothing; `None` once one answered.
+    pub last_failure: Option<ReadFailure>,
     pub updated_at: i64,
 }
 
@@ -65,7 +68,7 @@ impl From<rusqlite::Error> for MoveError {
 
 pub fn load(conn: &Connection, kind: Kind, key: &str) -> rusqlite::Result<Option<Record>> {
     conn.query_row(
-        "SELECT state, current_reading_id, current_json, reader, strategy_id, steps_done, last_error, updated_at
+        "SELECT state, current_reading_id, current_json, reader, strategy_id, steps_done, last_failure, updated_at
            FROM document_reads WHERE kind = ?1 AND key = ?2",
         params![kind.as_str(), key],
         |r| {
@@ -79,7 +82,9 @@ pub fn load(conn: &Connection, kind: Kind, key: &str) -> rusqlite::Result<Option
                     .get::<_, Option<String>>(5)?
                     .and_then(|s| serde_json::from_str(&s).ok())
                     .unwrap_or_default(),
-                last_error: r.get(6)?,
+                last_failure: r
+                    .get::<_, Option<String>>(6)?
+                    .and_then(|s| serde_json::from_str(&s).ok()),
                 updated_at: r.get(7)?,
             })
         },
@@ -87,16 +92,21 @@ pub fn load(conn: &Connection, kind: Kind, key: &str) -> rusqlite::Result<Option
     .optional()
 }
 
+/// A failure as its column holds it.
+fn stored(failure: &Option<ReadFailure>) -> Option<String> {
+    failure.as_ref().and_then(|f| serde_json::to_string(f).ok())
+}
+
 fn save(conn: &Connection, kind: Kind, key: &str, record: &Record) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO document_reads
-            (kind, key, state, current_reading_id, current_json, reader, strategy_id, steps_done, last_error, updated_at)
+            (kind, key, state, current_reading_id, current_json, reader, strategy_id, steps_done, last_failure, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT(kind, key) DO UPDATE SET
             state = excluded.state, current_reading_id = excluded.current_reading_id,
             current_json = excluded.current_json, reader = excluded.reader,
             strategy_id = excluded.strategy_id, steps_done = excluded.steps_done,
-            last_error = excluded.last_error,
+            last_failure = excluded.last_failure,
             updated_at = excluded.updated_at",
         params![
             kind.as_str(),
@@ -107,14 +117,14 @@ fn save(conn: &Connection, kind: Kind, key: &str, record: &Record) -> rusqlite::
             record.reader,
             record.strategy_id,
             serde_json::to_string(&record.steps_done).unwrap_or_else(|_| "[]".into()),
-            record.last_error,
+            stored(&record.last_failure),
             record.updated_at
         ],
     )?;
     if kind == Kind::Receipt {
         conn.execute(
             "UPDATE receipts SET upload_status = ?1, parse_error = ?2, updated_at = ?3 WHERE id = ?4",
-            params![machine::upload_status(record.state), record.last_error, record.updated_at, key],
+            params![machine::upload_status(record.state), record.last_failure.as_ref().map(|f| &f.summary), record.updated_at, key],
         )?;
     }
     Ok(())
@@ -143,7 +153,7 @@ pub fn apply(
         reader: None,
         strategy_id: None,
         steps_done: Vec::new(),
-        last_error: None,
+        last_failure: None,
         updated_at: now,
     });
     record.state = state;
@@ -153,10 +163,10 @@ pub fn apply(
     if let Some(strategy) = strategy {
         record.strategy_id = Some(strategy);
         record.steps_done.clear();
-        record.last_error = None;
+        record.last_failure = None;
     }
     if effects.contains(&Effect::Apply) {
-        record.last_error = None;
+        record.last_failure = None;
     }
     save(conn, kind, key, &record)?;
     Ok((record, effects))
@@ -181,21 +191,6 @@ pub fn step_done(
                 key,
                 serde_json::to_string(&record.steps_done).unwrap_or_default()
             ],
-        )?;
-    }
-    Ok(())
-}
-
-/// Notes why the last read failed, on a row that already exists.
-pub fn set_error(conn: &Connection, kind: Kind, key: &str, error: &str) -> rusqlite::Result<()> {
-    conn.execute(
-        "UPDATE document_reads SET last_error = ?3 WHERE kind = ?1 AND key = ?2",
-        params![kind.as_str(), key, error],
-    )?;
-    if kind == Kind::Receipt {
-        conn.execute(
-            "UPDATE receipts SET parse_error = ?2 WHERE id = ?1",
-            params![key, error],
         )?;
     }
     Ok(())
@@ -291,7 +286,7 @@ pub fn load_receipt(
         reader: None,
         strategy_id: None,
         steps_done: Vec::new(),
-        last_error: error,
+        last_failure: error.map(|e| ReadFailure::from_text(&e, |_| None)),
         updated_at: 0,
     }))
 }
@@ -319,7 +314,7 @@ pub fn load_statement(
         reader: Some(reader),
         strategy_id: None,
         steps_done: Vec::new(),
-        last_error: None,
+        last_failure: None,
         updated_at: 0,
     }))
 }
@@ -383,9 +378,8 @@ mod tests {
         let (queued, _) = apply(&conn, Kind::Receipt, "r", None, read(), 2).unwrap();
         assert_eq!(status().0, 4);
         let (reading, _) = apply(&conn, Kind::Receipt, "r", Some(queued), Event::Start, 3).unwrap();
-        set_error(&conn, Kind::Receipt, "r", "every model failed").unwrap();
         let reading = Record {
-            last_error: Some("every model failed".into()),
+            last_failure: Some(ReadFailure::no_strategy("nothing reads it")),
             ..reading
         };
         let (failed, _) = apply(
@@ -398,12 +392,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(failed.state, State::Failed);
-        assert_eq!(status(), (3, Some("every model failed".into())));
+        assert_eq!(status(), (3, Some("nothing reads it".into())));
         step_done(&conn, Kind::Receipt, "r", 0).unwrap();
         let failed = load(&conn, Kind::Receipt, "r").unwrap().unwrap();
+        assert_eq!(
+            failed.last_failure.as_ref().map(|f| f.reason),
+            Some(failure::Reason::NoStrategy)
+        );
         let (again, _) = apply(&conn, Kind::Receipt, "r", Some(failed), read(), 5).unwrap();
         assert_eq!(
-            (again.last_error, again.steps_done, status()),
+            (again.last_failure, again.steps_done, status()),
             (None, vec![], (4, None))
         );
     }

@@ -309,9 +309,10 @@ A sweep on top of reading on arrival, which is unchanged
 - **Once per strategy:** `scheduled_attempts (kind, key, strategy_id,
   fingerprint, tries, last_at)` counts each scheduled read. A document the
   strategy read as it is now (`Strategy::fingerprint`: logic and steps, not
-  the name) is not read again, except a `Failed` one, up to the tries; a
-  changed strategy starts again. A try that ended `Failed` for a daily cloud
-  limit is taken back.
+  the name) is not read again, except one whose last read failed (`Failed`, or
+  with a `last_failure` beside an earlier reading), up to the tries; a
+  changed strategy starts again. A failed try that met a daily cloud limit
+  is taken back (`ReadFailure::lost_to_budget`).
 - **A run** reads receipts in batches of 8 through `queue_receipts` and
   `run_strategy` (step by step, as Read ▾), then statements one at a time
   (`statement_readings::read_scheduled`), all with cause `scheduled`. Before
@@ -394,7 +395,8 @@ line the base did not have is new. The page says how many lines it leaves out.
 | the extracted JSON | `receipts.parsed_json` |
 | what the model read, when the user corrected it | `receipts.model_json`, since migration v23 |
 | the model that read it | `receipts.parsed_model`, as `<config id> (<provider model>)`, since migration v18 |
-| the last failure, naming every model tried | `receipts.parse_error` |
+| why the last read failed | `document_reads.last_failure`, since migration v39 ([the state machine](../reading-state-machine.md#why-a-read-failed)); its summary in `receipts.parse_error` |
+| why matching failed, until it works again | `receipts.match_error`, since migration v39 |
 | every attempt, with the raw answer, timing, tokens and what it missed | `receipt_readings`, since migration v21 (`missing_json` since v27) |
 | each model's cool-down | `model_health`, since migration v27 |
 | where reading it stands, and which reading is current | `document_reads` (kind `receipt`), since migration v28; `upload_status` and `parse_error` follow it |
@@ -405,7 +407,7 @@ line the base did not have is new. The page says how many lines it leaves out.
 The model is shown as "Read by" on the desktop's receipt page. The API returns
 it as `readBy` in `GET /receipt-pictures/:id/matching` and as `model` in
 `GET /receipt-pictures/:id/parse`. The matching page also returns
-`completeness` (`report`, `incomplete`), `readWith` (`minMissing`, and the
+`issues` (below), `readWith` (`minMissing`, and the
 receipt strategies: `id`, `name`, `logic`, `available`, `automatic`) and
 `readState` (with `strategyId` and `stepsDone`).
 
@@ -459,9 +461,28 @@ SELECT model_id, outcome, count(*), avg(duration_ms), avg(output_tokens),
 | `vat_number` | it is a country prefix and digits, not a VAT rate line |
 
 A failed check counts toward completeness (step 3) and nothing else: it changes
-neither the reading nor the matching. The receipt page runs them on the current
-reading, so receipts read before v21 have them too, and lists the failed ones
-under "Check this reading".
+neither the reading nor the matching. On the current reading they are run
+again when it is shown, as issues.
+
+## Issues
+
+What is wrong with a receipt or open on it is worked out in one place,
+`src/receipt_issues.rs`, and never stored (but `match_error`). `all` answers
+`GET /receipt-pictures/progress` (`issues`, by receipt id), `of` answers
+`/matching`, so the desktop's list, page, Issue filter and confirm dialog say
+the same. Worst first:
+
+| Severity | Codes |
+|---|---|
+| `blocking` | `merchant`, `date`, `total`, `currency`: a key field missing; nothing can be matched |
+| `fault` | `match_failed`: matching raised an error (`match_error`); shop, payment and lines are then not called unknown |
+| `wrong` | a failed check, by its name; `date` also when it is over a day after the picture came in. Age alone is no fault |
+| `open` | `store`, `transaction` (never for cash), `lines` (`count`) |
+| `info` | `not_read` (`fields`): optional fields left empty. Asks nothing of the user |
+
+A confirmed receipt keeps only `transaction` and `lines`. How the last read went
+is not an issue: it is `last_failure`. The words are the desktop's
+(`lib/receiptIssues.ts`); a new code needs its words there.
 
 ## What the model is asked, and the cleaning
 

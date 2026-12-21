@@ -34,7 +34,7 @@ stateDiagram-v2
 ```
 
 - `Read { strategy }` stores the strategy on the row and clears `steps_done`
-  and `last_error`; its effect `Read` starts the driver.
+  and `last_failure`; its effect `Read` starts the driver.
 - The driver sends `Start`, runs the steps, and records each one done
   (`reads::step_done`). After each answer it decides whether the answer
   becomes current (`machine::keeps`: always when there is none, otherwise only
@@ -71,15 +71,28 @@ Steps run batch-wide for receipts: `run_strategy` asks one step's model for
 every receipt of the batch before the next step, so a local model loads once;
 a receipt whose strategy stopped leaves the batch.
 
+## Why a read failed
+
+`document_reads.last_failure` (v39, `src/reads/failure.rs` `ReadFailure`, JSON):
+`reason` (`models`, `no_strategy`, `no_picture`, `no_step`, `other` for old
+text not understood), `attempts` (each model, its `ai::Failure`, the provider's
+words) and `summary`, the one line shown everywhere ("gemini-flash: daily limit
+reached; gemma: rate limited"). Set only when no step answered; a new read or a
+choice clears it. It says nothing about the reading the document already has:
+`needs_review` with a failure is a poor reading that a later read did not
+improve. `needs_review` itself means another strategy may read more, not that
+the user must act: what asks for the user is a receipt's issues
+([receipts/reading.md](receipts/reading.md#issues)).
+
 ## Projections
 
 - `receipts.upload_status` follows the state (`machine::upload_status`): `4`
   while busy, `3` failed, `2` otherwise. The phone and the desktop list read
   it; the phone's pushes may overwrite it, which is why it is not the truth.
-- `receipts.parse_error` is the row's `last_error`.
+- `receipts.parse_error` is the `summary` of the row's `last_failure`.
 - `GET /receipt-pictures/:id/matching` returns `readState` (`state`,
-  `currentReadingId`, `strategyId`, `stepsDone`, `lastError`);
-  `GET /statements/:id/readings` returns `state`, `lastError`, and `reading`
+  `currentReadingId`, `strategyId`, `stepsDone`, `lastFailure`);
+  `GET /statements/:id/readings` returns `state`, `lastFailure`, and `reading`
   (busy).
 
 ## Documents from before the machine

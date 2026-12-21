@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
-import type { ReadingAttempt, MatchingPage, ReceiptEffect } from "./api";
-import { attemptSummary, beforeConfirming, deletionChoices, failedChecks, folderLeftovers, effectSentence, missingSentence, openItems, openTarget, readingNote, recommendationSentence, splitEffects } from "./receiptPage";
+import type { ReadingAttempt, ReceiptEffect } from "./api";
+import { attemptSummary, beforeConfirming, deletionChoices, failedChecks, folderLeftovers, effectSentence, openTarget, readingNote, recommendationSentence, splitEffects } from "./receiptPage";
 
 function effect(over: Partial<ReceiptEffect>): ReceiptEffect {
   return {
@@ -54,29 +54,7 @@ describe("effects", () => {
   });
 });
 
-describe("open items", () => {
-  const page: MatchingPage = {
-    receiptId: "r1",
-    read: true,
-    readBy: null,
-    store: null,
-    storeSource: null,
-    recommendations: [],
-    transactionId: null,
-    linkSource: null,
-    transactionCandidates: [],
-    lines: [
-      { line: 0, name: "BANANE", kind: "product", quantity: null, unit: null, price: 1, currency: "EUR", matched: null, candidates: [] },
-      { line: 1, name: "BOCA", kind: "deposit", quantity: null, unit: null, price: 1, currency: "EUR", matched: null, candidates: [] },
-    ],
-    effects: [],
-  };
-
-  test("lists what still needs a decision, ignoring deposits", () => {
-    expect(openItems(page)).toEqual(["no store", "no transaction", "1 line without a product"]);
-    expect(openItems({ ...page, read: false })).toEqual(["not read yet"]);
-  });
-
+describe("recommendations", () => {
   test("recommendations read as sentences", () => {
     expect(recommendationSentence({ kind: "rename", storeId: "lidl", current: "lidl", proposed: "Lidl Hrvatska" })).toContain(
       "“Lidl Hrvatska”",
@@ -107,7 +85,7 @@ describe("reading attempts", () => {
         { name: "vat", status: "skipped", detail: "" },
         { name: "date", status: "ok", detail: "" },
       ]),
-    ).toEqual(["Total: lines make 3.50, but the total is 4.50"]);
+    ).toEqual(["Total is off: lines make 3.50, but the total is 4.50"]);
     expect(failedChecks(undefined)).toEqual([]);
   });
 
@@ -141,30 +119,14 @@ test("deleting offers prices ticked, what it taught unticked, and leaves out its
   expect(choices.map((c) => [c.id, c.checked])).toEqual([["price", true], ["created", false]]);
 });
 
-test("confirming mentions failed checks first, then what is open", () => {
-  const page = {
-    read: true, store: null, recommendations: [], transactionId: "t1", lines: [],
-    checks: [{ name: "date", status: "failed", detail: "2027-01-01 is in the future" }],
-  } as unknown as MatchingPage;
-  expect(beforeConfirming(page)).toEqual(["Date: 2027-01-01 is in the future", "no store"]);
-});
-
-describe("a reading that misses things", () => {
-  const page = (over: Partial<MatchingPage>): MatchingPage => ({ completeness: null, readWith: undefined, readings: [], ...over }) as MatchingPage;
-  const strategies = (...names: string[]) => ({
-    minMissing: 3,
-    strategies: names.map((name, i) => ({ id: `s${i}`, name, logic: "first" as const, available: true, automatic: i === 0 })),
-  });
-  const report = { missingKey: ["total"], missing: ["tax_id", "card_last4"], failedChecks: [], count: 2 };
-
-  test("says what is missing, and that another strategy may read more", () => {
-    expect(missingSentence(page({ completeness: { report, incomplete: true }, readWith: strategies("Local", "Gemini") }))).toBe(
-      "Not read: total. Not on the reading: tax number, card digits. Another strategy may read more: Read ▾.",
-    );
-    expect(missingSentence(page({ completeness: { report, incomplete: true }, readWith: strategies("Local") }))).toBe("Not read: total. Not on the reading: tax number, card digits.");
-    expect(missingSentence(page({ completeness: { report: { ...report, missingKey: [], missing: [] }, incomplete: false } }))).toBe("");
-    expect(missingSentence(null)).toBe("");
-  });
+test("confirming mentions what is wrong or open, as the server ranks it", () => {
+  expect(
+    beforeConfirming([
+      { code: "date", severity: "wrong", detail: "2027-01-01 is in the future" },
+      { code: "store", severity: "open", detail: "" },
+      { code: "not_read", severity: "info", detail: "", fields: ["vat"] },
+    ]),
+  ).toEqual(["Date looks wrong: 2027-01-01 is in the future", "Unknown store"]);
 });
 
 describe("what a model is doing", () => {

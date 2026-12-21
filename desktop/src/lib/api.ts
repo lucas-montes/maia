@@ -294,6 +294,7 @@ export interface Receipt {
   parsed: boolean;
   /** OCR result as a JSON *string*, not a nested object. */
   parsedJson: string | null;
+  /** Why the last read failed, in short; an earlier reading may still stand. */
   parseError: string | null;
   transactionId: string | null;
   archivedPath: string | null;
@@ -1710,6 +1711,28 @@ export interface ReceiptCheck {
   detail: string;
 }
 
+/** What is wrong with a receipt or open on it (`maia::receipt_issues`); the
+ *  words are in `receiptIssues.ts`. */
+export interface ReceiptIssue {
+  code: string;
+  /** Worst first; `info` asks nothing of the user. */
+  severity: "blocking" | "fault" | "wrong" | "open" | "info";
+  /** What does not agree, or the server's error; may be empty. */
+  detail: string;
+  /** For `lines`: how many have no product. */
+  count?: number;
+  /** For `not_read`: the optional fields left empty. */
+  fields?: string[];
+}
+
+/** Why the last read of a document gave nothing (`reads::ReadFailure`). */
+export interface ReadFailure {
+  reason: "models" | "no_strategy" | "no_picture" | "no_step" | "other";
+  /** One short line, each model with why. */
+  summary: string;
+  attempts: { modelId: string; model: string; failure: string; error: string }[];
+}
+
 /** `GET /receipt-pictures/progress`. */
 export interface ReceiptProgress {
   /** Being read: since when, and by which model (absent from older servers). */
@@ -1718,11 +1741,8 @@ export interface ReceiptProgress {
   waiting: string[];
   /** The model each waiting receipt waits for, when it waits for one. */
   waitingFor?: Record<string, string>;
-  /** By receipt id, for each one that was read and is not confirmed. */
-  review: Record<string, { failedChecks: ReceiptCheck[]; unmatchedLines: number }>;
-  /** By receipt id, each confirmed receipt that still leaves something open:
-   *  no transaction (never for a cash reading), and how many products are open. */
-  stillOpen?: Record<string, { transaction: boolean; lines: number }>;
+  /** By receipt id, for each one that was read; worst first. */
+  issues: Record<string, ReceiptIssue[]>;
 }
 
 /** One model call made to read a receipt (`maia::receipt_readings`). */
@@ -1775,7 +1795,8 @@ export interface ReadRecord {
   strategyId: string | null;
   /** The positions of the strategy's steps done in this read. */
   stepsDone: number[];
-  lastError: string | null;
+  /** Null once a read answered. */
+  lastFailure: ReadFailure | null;
   updatedAt: number;
 }
 
@@ -1803,11 +1824,9 @@ export interface MatchingPage {
   readBy: string | null;
   confirmedAt?: number | null;
   corrected?: boolean;
-  /** Absent from a server older than the checks. */
-  checks?: ReceiptCheck[];
+  /** The same list `ReceiptProgress.issues` has for it. */
+  issues: ReceiptIssue[];
   readings?: ReadingAttempt[];
-  /** What the current reading misses; null before it is read. Absent from older servers. */
-  completeness?: { report: Completeness; incomplete: boolean } | null;
   /** The strategies it can be read with; absent from older servers. */
   readWith?: ReadWith;
   /** Where reading it stands (`reads::machine`); null for a receipt never sent to be read. */
@@ -1862,7 +1881,7 @@ export interface StatementReadings {
   readings: StatementReading[];
   /** Where reading it stands; null for a PDF never read. */
   state: ReadState | null;
-  lastError: string | null;
+  lastFailure: ReadFailure | null;
   /** The reading the statement is staged from: an id, `merged`, or null. */
   current: string | null;
   header: { periodStart: string | null; periodEnd: string | null; openingCash: number | null; closingCash: number | null } | null;

@@ -142,7 +142,7 @@ pub async fn list(
         "statementId": id,
         "readings": readings,
         "state": row.as_ref().map(|r| r.state),
-        "lastError": row.as_ref().and_then(|r| r.last_error.clone()),
+        "lastFailure": row.as_ref().and_then(|r| r.last_failure.clone()),
         "current": row.as_ref().and_then(|r| r.current_reading_id.clone()),
         "header": current.as_ref().map(|r| json!({
             "periodStart": r.period_start, "periodEnd": r.period_end,

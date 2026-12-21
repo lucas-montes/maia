@@ -35,7 +35,7 @@ use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
 use super::{DocumentKind, RawDocument, SourceError, SourceId};
-use crate::reads;
+use crate::reads::{self, ReadFailure, failure::Attempt};
 use crate::server::AppState;
 use crate::statement_readings::{self, Cause};
 
@@ -311,7 +311,8 @@ pub async fn extract(
     let row = record(state, &conn, &hash).map_err(db_error)?;
     row.as_ref().and_then(current_of).map(Some).ok_or_else(|| {
         SourceError::malformed(
-            row.and_then(|r| r.last_error)
+            row.and_then(|r| r.last_failure)
+                .map(|f| f.summary)
                 .unwrap_or_else(|| "no model could read it".into()),
         )
     })
@@ -335,10 +336,10 @@ pub async fn run(state: &AppState, prepared: &Prepared, cause: Cause) -> Result<
         .and_then(|id| ai.setup.strategy(id))
         .or_else(|| ai.automatic(maia_read::ai_setup::ReadKind::Statement));
     let Some(strategy) = strategy else {
-        return finish(state, hash, Some(NO_STRATEGY.into()));
+        return finish(state, hash, Some(ReadFailure::no_strategy(NO_STRATEGY)));
     };
     let mut answered_any = false;
-    let mut errors = Vec::new();
+    let mut failed = Vec::new();
     for (position, route) in ai.steps(strategy, &record.steps_done) {
         let Some(model) = ai.models.get(&route.model_id) else {
             continue;
@@ -347,8 +348,8 @@ pub async fn run(state: &AppState, prepared: &Prepared, cause: Cause) -> Result<
         let chain = ai::ModelChain::new(vec![model.clone()]);
         let result = read(state, prepared, &chain, cause).await;
         let ok = result.is_ok();
-        if let Err(e) = &result {
-            errors.push(e.to_string());
+        if let Err(attempts) = &result {
+            failed.extend(attempts.iter().cloned());
         }
         answered_any |= ok;
         let passes = answer(state, prepared, result)?.unwrap_or(false);
@@ -359,28 +360,24 @@ pub async fn run(state: &AppState, prepared: &Prepared, cause: Cause) -> Result<
             break;
         }
     }
-    let error = (!answered_any).then(|| match errors.as_slice() {
-        [] => "no step of the strategy could read it".to_string(),
-        all => all.join("; "),
-    });
-    finish(state, hash, error)
+    let failure = (!answered_any).then(|| ReadFailure::models(failed));
+    finish(state, hash, failure)
 }
 
-/// Ends a file's read: it rests by the reading it has. [error]: why no step
-/// answered, kept as its error.
-fn finish(state: &AppState, hash: &str, error: Option<String>) -> Result<(), SourceError> {
+/// Ends a file's read: it rests by the reading it has. [failure]: why no step
+/// answered.
+fn finish(state: &AppState, hash: &str, failure: Option<ReadFailure>) -> Result<(), SourceError> {
     let conn = state.db.get().map_err(db_error)?;
     let from = record(state, &conn, hash).map_err(db_error)?;
     let current = from
         .as_ref()
         .and_then(current_of)
         .map(|c| reconcile(&c).is_empty());
-    if let Some(message) = &error {
-        tracing::warn!(hash = %hash, error = %message, "firstrade pdf: no step read it");
-        reads::set_error(&conn, reads::Kind::Statement, hash, message).map_err(db_error)?;
+    if let Some(failure) = &failure {
+        tracing::warn!(hash = %hash, error = %failure.summary, "firstrade pdf: no step read it");
     }
     let from = from.map(|r| reads::Record {
-        last_error: error,
+        last_failure: failure,
         ..r
     });
     reads::apply(
@@ -401,7 +398,7 @@ fn finish(state: &AppState, hash: &str, error: Option<String>) -> Result<(), Sou
 pub fn answer(
     state: &AppState,
     prepared: &Prepared,
-    result: Result<(PdfExtract, Vec<String>), SourceError>,
+    result: Result<(PdfExtract, Vec<String>), Vec<Attempt>>,
 ) -> Result<Option<bool>, SourceError> {
     let conn = state.db.get().map_err(db_error)?;
     let from = record(state, &conn, &prepared.source_hash).map_err(db_error)?;
@@ -427,13 +424,14 @@ pub fn answer(
 }
 
 /// Asks [models] for the activity of [prepared], records every call, and
-/// returns the reading with what does not add up in it.
+/// returns the reading with what does not add up in it, or how each model
+/// failed.
 pub async fn read(
     state: &AppState,
     prepared: &Prepared,
     models: &ai::ModelChain,
     cause: Cause,
-) -> Result<(PdfExtract, Vec<String>), SourceError> {
+) -> Result<(PdfExtract, Vec<String>), Vec<Attempt>> {
     let header = &prepared.header;
     let prompt = format!(
         "Statement period: {} to {}.\n\n{}",
@@ -464,12 +462,14 @@ pub async fn read(
             None
         }
     };
-    let generated =
-        result.map_err(|error| SourceError::malformed(format!("model call failed: {error}")))?;
+    let generated = result.map_err(|error| reads::failure::attempts(&error))?;
     let rows = statement_readings::transactions(&generated.value).map_err(|error| {
-        SourceError::malformed(format!(
-            "the model's reading did not fit the schema: {error}"
-        ))
+        vec![Attempt {
+            model_id: generated.model.id.clone(),
+            model: generated.model.name.clone(),
+            failure: ai::Failure::SchemaMismatch.as_str().into(),
+            error: error.to_string(),
+        }]
     })?;
     let (mut reading, problems) = statement_readings::checked(header, rows);
     reading.holdings = statement_readings::holdings(&generated.value);

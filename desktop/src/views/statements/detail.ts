@@ -132,7 +132,7 @@ export function mountStatementDetail(root: HTMLElement, key: string): () => void
     slot("notes").innerHTML = [
       failure ? problem(failure) : "",
       note ? notice(`<span>${escapeHtml(note)}</span>`) : "",
-      pdf?.data.lastError ? problem(`The last read failed: ${pdf.data.lastError}`) : "",
+      pdf?.data.lastFailure ? problem(`The last read failed: ${pdf.data.lastFailure.summary}`) : "",
       warnings.length ? notice(`<span>${warnings.map(escapeHtml).join("<br>")}</span>`) : "",
       claimed(),
       busy ? `<small>${escapeHtml(busy)}</small>` : previewing ? "<small>Working out what the import would do</small>" : "",

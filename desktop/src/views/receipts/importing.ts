@@ -134,8 +134,8 @@ const followImport = async (uploads: UploadResult[]): Promise<void> => {
   let deadline = Date.now() + STALLED_MS;
   const unresolved = new Set(ids);
   /** Upload responses already account for every receipt; parse result is
-   *  tracked here: the final `parseError`, null when it was
-   *  read. One still in `unresolved` at the end ran out of time. */
+   *  tracked here: why it was not read, null
+   *  when it has a reading. One still in `unresolved` at the end ran out of time. */
   const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
   const parseOutcome = new Map<string, string | null>();
   while (Date.now() < deadline && unresolved.size > 0) {
@@ -147,7 +147,7 @@ const followImport = async (uploads: UploadResult[]): Promise<void> => {
       const row = rows.find((r) => r.id === id);
       if (!row) continue;
       if (row.parsed || row.parseError) {
-        parseOutcome.set(id, row.parseError);
+        parseOutcome.set(id, row.parsed ? null : row.parseError);
         unresolved.delete(id);
         deadline = Date.now() + STALLED_MS;
       }

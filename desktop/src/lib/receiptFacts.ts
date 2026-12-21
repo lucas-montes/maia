@@ -1,4 +1,4 @@
-import type { ReceiptCheck, StoreDetails } from "./api";
+import type { ReceiptIssue, StoreDetails } from "./api";
 import type { Reading } from "./receiptReading";
 
 /* What the receipt page says about the shop, the date and the total, worked out
@@ -35,32 +35,24 @@ export function storeEnrichment(store: StoreDetails, r: Reading): Enrichment[] {
 
 const DAY_MS = 86_400_000;
 
-/** Why the date looks wrong, and a likely fix (`yyyy-mm-dd`); null when it looks
- *  right. `sentAt` is when the picture came in: a receipt is never from after
- *  it, and rarely from long before. */
-export function dateDoubt(r: Reading, sentAt: number, checks: ReceiptCheck[] | undefined): { why: string; fix: string | null } | null {
+/** Why the server says the date is missing or wrong, and a likely fix
+ *  (`yyyy-mm-dd`); null when it does not. `sentAt` is when the picture came in. */
+export function dateDoubt(r: Reading, sentAt: number, issues: ReceiptIssue[] | undefined): { why: string; fix: string | null } | null {
+  const issue = issues?.find((i) => i.code === "date");
+  if (!issue) return null;
   const day = /^(\d{4})-(\d{2})-(\d{2})/.exec(r.date ?? "");
-  if (!day) return { why: r.date ? `“${r.date}” is not a date` : "No date was read", fix: null };
-  const at = Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]));
   const sent = new Date(sentAt);
   const sentDay = Date.UTC(sent.getUTCFullYear(), sent.getUTCMonth(), sent.getUTCDate());
-  const gap = Math.round((at - sentDay) / DAY_MS);
-  const failed = checks?.find((c) => c.name === "date" && c.status === "failed");
   // The year is the usual misreading: try the day and month in the year it was sent, or the one before.
   const fixFor = (): string | null => {
+    if (!day) return null;
     for (const year of [sent.getUTCFullYear(), sent.getUTCFullYear() - 1]) {
       const t = Date.UTC(year, Number(day[2]) - 1, Number(day[3]));
       if (t <= sentDay + DAY_MS && t >= sentDay - 366 * DAY_MS) return `${year}-${day[2]}-${day[3]}`;
     }
     return null;
   };
-  const span = (days: number): string => {
-    const n = Math.abs(days);
-    return n >= 730 ? `${Math.round(n / 365)} years` : n >= 60 ? `${Math.round(n / 30)} months` : `${n} day${n === 1 ? "" : "s"}`;
-  };
-  if (gap > 1) return { why: `${span(gap)} after it was sent`, fix: fixFor() };
-  if (gap < -400) return { why: `${span(gap)} before it was sent`, fix: fixFor() };
-  return failed ? { why: failed.detail, fix: null } : null;
+  return { why: issue.detail || "No date was read", fix: fixFor() };
 }
 
 /** The printed total beside what the lines make. */

@@ -170,19 +170,20 @@ pub struct Attempt {
 /// Whether a document in [state] (`None`: never read) is read by the
 /// scheduled strategy, given what it already tried with it ([attempt]) and
 /// the strategy's [fingerprint] now. Failed, needing review and never read
-/// are read; once read by the strategy as it is, only a failed one is read
-/// again, up to [max_tries].
+/// are read; once read by the strategy as it is, only one whose last read
+/// [failed] is read again, whatever reading it has from before, up to
+/// [max_tries].
 pub fn eligible(
     state: Option<State>,
+    failed: bool,
     attempt: Option<&Attempt>,
     fingerprint: &str,
     max_tries: u32,
 ) -> bool {
-    let failed = match state {
-        None | Some(State::NeedsReview) => false,
-        Some(State::Failed) => true,
+    match state {
+        None | Some(State::NeedsReview | State::Failed) => {}
         Some(State::Queued | State::Reading | State::Settled | State::Locked) => return false,
-    };
+    }
     match attempt {
         Some(a) if a.fingerprint == fingerprint => failed && a.tries < max_tries,
         _ => true,
@@ -253,6 +254,10 @@ pub struct Chosen {
     pub target: String,
 }
 
+fn last_read_failed(record: Option<&crate::reads::Record>) -> bool {
+    record.is_some_and(|r| r.state == State::Failed || r.last_failure.is_some())
+}
+
 /// The receipts to read with [strategy]: live, not confirmed, with a picture.
 pub fn receipts(
     state: &AppState,
@@ -270,10 +275,15 @@ pub fn receipts(
         .collect::<rusqlite::Result<_>>()?;
     let mut out = Vec::new();
     for id in ids {
-        let read = crate::handlers::receipt_ocr::record(state, conn, &id)?.map(|r| r.state);
+        let record = crate::handlers::receipt_ocr::record(state, conn, &id)?;
         let tried = attempt(conn, ReadKind::Receipt, &id, &strategy.id)?;
-        if eligible(read, tried.as_ref(), &fingerprint, max_tries)
-            && crate::handlers::receipt_ocr::has_picture(state, &id)
+        if eligible(
+            record.as_ref().map(|r| r.state),
+            last_read_failed(record.as_ref()),
+            tried.as_ref(),
+            &fingerprint,
+            max_tries,
+        ) && crate::handlers::receipt_ocr::has_picture(state, &id)
         {
             out.push(Chosen {
                 key: id.clone(),
@@ -313,7 +323,8 @@ pub fn statements(
         }
         let tried = attempt(conn, ReadKind::Statement, &hash, &strategy.id)?;
         if eligible(
-            record.map(|r| r.state),
+            record.as_ref().map(|r| r.state),
+            last_read_failed(record.as_ref()),
             tried.as_ref(),
             &fingerprint,
             max_tries,
@@ -346,10 +357,9 @@ fn ended(state: &AppState, conn: &Connection, kind: ReadKind, key: &str) -> (Opt
     .ok()
     .flatten();
     let state = record.as_ref().map(|r| r.state);
-    let budget = state == Some(State::Failed)
-        && record
-            .and_then(|r| r.last_error)
-            .is_some_and(|e| e.contains(ai::BUDGET_USED));
+    let budget = record
+        .and_then(|r| r.last_failure)
+        .is_some_and(|f| f.lost_to_budget());
     (state, budget)
 }
 
@@ -715,26 +725,60 @@ mod tests {
     #[test]
     fn failed_needing_review_and_unread_are_read_busy_settled_and_locked_are_not() {
         for state in [None, Some(State::Failed), Some(State::NeedsReview)] {
-            assert!(eligible(state, None, "f", 3), "{state:?}");
+            assert!(eligible(state, false, None, "f", 3), "{state:?}");
         }
         for state in [State::Queued, State::Reading, State::Settled, State::Locked] {
-            assert!(!eligible(Some(state), None, "f", 3), "{state:?}");
+            assert!(!eligible(Some(state), false, None, "f", 3), "{state:?}");
         }
     }
 
     #[test]
     fn a_strategy_reads_a_document_once_until_its_steps_change() {
         let once = tried("f", 1);
-        assert!(!eligible(Some(State::NeedsReview), Some(&once), "f", 3));
-        assert!(!eligible(None, Some(&once), "f", 3));
-        assert!(eligible(Some(State::NeedsReview), Some(&once), "g", 3));
+        assert!(!eligible(
+            Some(State::NeedsReview),
+            false,
+            Some(&once),
+            "f",
+            3
+        ));
+        assert!(!eligible(None, false, Some(&once), "f", 3));
+        assert!(eligible(
+            Some(State::NeedsReview),
+            false,
+            Some(&once),
+            "g",
+            3
+        ));
     }
 
     #[test]
     fn a_failed_document_gets_its_tries() {
-        assert!(eligible(Some(State::Failed), Some(&tried("f", 2)), "f", 3));
-        assert!(!eligible(Some(State::Failed), Some(&tried("f", 3)), "f", 3));
-        assert!(eligible(Some(State::Failed), Some(&tried("g", 3)), "f", 3));
+        assert!(eligible(
+            Some(State::Failed),
+            true,
+            Some(&tried("f", 2)),
+            "f",
+            3
+        ));
+        assert!(!eligible(
+            Some(State::Failed),
+            true,
+            Some(&tried("f", 3)),
+            "f",
+            3
+        ));
+        assert!(eligible(
+            Some(State::Failed),
+            true,
+            Some(&tried("g", 3)),
+            "f",
+            3
+        ));
+        // One with a reading from before, whose last read failed, too.
+        let review = Some(State::NeedsReview);
+        assert!(eligible(review, true, Some(&tried("f", 2)), "f", 3));
+        assert!(!eligible(review, true, Some(&tried("f", 3)), "f", 3));
     }
 
     #[test]

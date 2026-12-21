@@ -20,7 +20,7 @@ use crate::{
     error::ErrorBody,
     handlers::attempts_json,
     matching::{self, MANUAL, effects, products, stores, transactions},
-    receipt_checks,
+    receipt_issues,
     receipt_ocr::ParsedReceipt,
     receipt_readings,
     server::AppState,
@@ -217,14 +217,8 @@ pub async fn get_matching(
         "confirmedAt": confirmed_at,
         // The user changed what the model read.
         "corrected": corrected,
-        // Run on the current reading, so one older than the checks has them too.
-        "checks": reading.as_ref().map(|r| receipt_checks::run(r, chrono::Utc::now().date_naive())).unwrap_or_default(),
-        // What the current reading misses.
-        "completeness": reading.as_ref().map(|r| {
-            let c = crate::receipt_completeness::of(r, chrono::Utc::now().date_naive());
-            let incomplete = c.incomplete(state.ai().setup.reading.min_missing);
-            json!({ "report": c, "incomplete": incomplete })
-        }),
+        // What is wrong or open, the same list `progress` carries.
+        "issues": receipt_issues::of(&conn, &id, chrono::Utc::now().date_naive()).map_err(internal)?,
         "readWith": reading_strategies(&state),
         // Where reading it stands (`reads::machine::State`), and why the last read failed.
         "readState": super::receipt_ocr::record(&state, &conn, &id).map_err(internal)?,
@@ -242,41 +236,11 @@ pub async fn get_matching(
 }
 
 /// `GET /receipt-pictures/progress`: what the desktop's list needs beyond the
-/// receipt rows. Who is being read and who waits, and for each receipt to review
-/// the checks that failed and how many sold lines have no product; for
-/// each confirmed receipt that leaves something open, what (`stillOpen`).
+/// receipt rows. Who is being read and who waits, and what is wrong with or open
+/// on each receipt that was read (`receipt_issues`, by receipt id).
 pub async fn get_progress(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let conn = state.db.get().map_err(internal)?;
-    let today = chrono::Utc::now().date_naive();
-    let rows: Vec<(String, String)> = conn
-        .prepare(
-            "SELECT id, parsed_json FROM receipts
-              WHERE deleted_at IS NULL AND confirmed_at IS NULL AND parsed = 1 AND parsed_json IS NOT NULL",
-        )
-        .and_then(|mut stmt| stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
-        .map_err(internal)?;
-    let mut review = serde_json::Map::new();
-    for (id, text) in rows {
-        let Ok(reading) = serde_json::from_str::<ParsedReceipt>(&text) else {
-            continue;
-        };
-        let failed: Vec<_> = receipt_checks::run(&reading, today)
-            .into_iter()
-            .filter(|c| c.status == receipt_checks::Status::Failed)
-            .collect();
-        let unmatched =
-            matching::catalog::lines_without_product(&conn, &id, &reading).map_err(internal)?;
-        review.insert(
-            id,
-            json!({ "failedChecks": failed, "unmatchedLines": unmatched }),
-        );
-    }
-    // Confirmed receipts that still wait for a transaction or for products of their lines.
-    let still_open: serde_json::Map<String, Value> = matching::catalog::still_open(&conn)
-        .map_err(internal)?
-        .into_iter()
-        .map(|(id, open)| (id, json!(open)))
-        .collect();
+    let issues = receipt_issues::all(&conn, chrono::Utc::now().date_naive()).map_err(internal)?;
     let reading: Vec<Value> = state
         .ocr_queue
         .reading()
@@ -293,8 +257,7 @@ pub async fn get_progress(State(state): State<AppState>) -> Result<Json<Value>, 
         "reading": reading,
         "waiting": state.ocr_queue.waiting(),
         "waitingFor": waiting_for,
-        "review": review,
-        "stillOpen": still_open,
+        "issues": issues,
     })))
 }
 
