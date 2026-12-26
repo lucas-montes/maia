@@ -316,8 +316,14 @@ is applied; accepting one uses the same endpoint as a manual choice with
     picker, with Create product (Alt+N) and Skip (Alt+S). See
     [products.md](products.md#the-desktop).
   - **Total:** printed, the sum of the lines less receipt-wide discounts, and
-    the difference, red when they disagree (`totals`); "Use <sum>" when no total
-    was read.
+    the difference, red when they disagree (`totals` in `lib/receiptFacts.ts`);
+    "Use <sum>" when no total was read. With any discount it reads before
+    discounts, the discounts (on how many lines, on the receipt), with the
+    discounts (and the printed total), and whether they match. A receipt-wide
+    discount that is a line's own again, or the sum of the lines' discounts
+    ("Ukupan popust"), is counted once and said so (`splitDiscounts`), unless
+    counting it is what makes the total. A discounted line shows its price
+    before (struck through) and the discount beside what it cost.
   - **Payment:** the method as the receipt says it (Change corrects it) and the
     transaction apart: linked (Change, Unlink, Open), open ("linked by itself
     when a statement brings it"; the server's candidates and Search…), or none

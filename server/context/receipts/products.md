@@ -137,7 +137,13 @@ stored: it is derived on read.
   `lib/lineProducts.ts`. Without a store the line says "Choose the shop first".
   "Settle N open lines" walks the lines without a product in a picker (Alt+N
   create, Alt+S skip). The opened line adds "Not this product" (unlink).
-  Ingredients are not on the receipt page.
+  A product linked to an ingredient names it beside the product (`LineProduct.ingredientName`,
+  linked to its page). A food, drink or uncategorised product without one
+  shows the line's likely ingredient as "Ingredient X? Use" when it shares at
+  least half the printed words or the store learned it (`LIKELY_INGREDIENT`,
+  0.5: below it the guess is a shared word, "filet" or "xxl"); Use is
+  `PUT /products/:id/ingredient`, so it prices every line of the product,
+  confirmed receipts too. Any other ingredient is chosen on the product page.
 - **Receipt list:** confirmed receipts with something open read "Confirmed, 2
   lines without a product" or "Confirmed, 2 open" and are under the stage "Still
   open".
@@ -153,6 +159,10 @@ stored: it is derived on read.
   seen" in 2607 and 2706), and the list's newest-first order shows them first.
 - Open Food Facts is only asked by barcode; receipts rarely print one.
 - No AI enrichment yet (`source = ai` is reserved).
+- Nothing links a product to an ingredient by itself: on the live database
+  (2026-12-26) none of 471 products had one, so no line was priced as an
+  ingredient (`ingredient_prices` empty). The receipt page's "Ingredient X? Use"
+  and the product page are the ways in.
 
 See also: [matching.md](matching.md), [reading.md](reading.md),
 [context-map.md](../context-map.md)

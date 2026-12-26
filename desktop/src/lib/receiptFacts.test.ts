@@ -43,7 +43,7 @@ describe("a date that looks wrong", () => {
 
 describe("the total beside the lines", () => {
   test("agree", () => {
-    expect(totals(reading())).toEqual({ printed: 3, lines: 3, discounts: 0, included: false, difference: 0, agree: true });
+    expect(totals(reading())).toEqual({ printed: 3, lines: 3, discounts: 0, lineDiscounts: 0, repeated: 0, beforeDiscounts: 3, savings: 0, included: false, difference: 0, agree: true });
   });
 
   test("a line short", () => {
@@ -56,6 +56,34 @@ describe("the total beside the lines", () => {
 
   test("discounts already in the lines are not taken off twice", () => {
     expect(totals(reading({ discounts: [{ description: "Lidl Plus", amount: 0.5 }] }))).toMatchObject({ lines: 3, included: true, difference: 0, agree: true });
+  });
+
+  test("a line's own discount comes before its price, and listed again it is not counted twice", () => {
+    // As a Konzum reading: each POPUST on its line, again among the receipt's discounts, and twice as a total.
+    const r = reading({
+      total: 2.2,
+      items: [
+        { name: "A", price: 1, discount: 0.8, currency: "EUR" },
+        { name: "B", price: 1.2, discount: 0.3, currency: "EUR" },
+      ],
+      discounts: [
+        { description: "POPUST", amount: 0.8 },
+        { description: "POPUST", amount: 0.3 },
+        { description: "Popust", amount: 1.1 },
+        { description: "Ukupan popust", amount: 1.1 },
+      ],
+    });
+    expect(totals(r)).toEqual({ printed: 2.2, lines: 2.2, discounts: 0, lineDiscounts: 1.1, repeated: 3.3, beforeDiscounts: 3.3, savings: 1.1, included: false, difference: 0, agree: true });
+  });
+
+  test("a line's discount and a receipt-wide one add up", () => {
+    const r = reading({ total: 2, items: [{ name: "A", price: 1, discount: 0.5, currency: "EUR" }, { name: "B", price: 2, currency: "EUR" }], discounts: [{ description: "Lidl Plus", amount: 1 }] });
+    expect(totals(r)).toMatchObject({ discounts: 1, lineDiscounts: 0.5, repeated: 0, beforeDiscounts: 3.5, savings: 1.5, lines: 2, agree: true });
+  });
+
+  test("a receipt-wide discount equal to a line's is kept when the total says so", () => {
+    const r = reading({ total: 2.5, items: [{ name: "A", price: 1, discount: 0.5, currency: "EUR" }, { name: "B", price: 2, currency: "EUR" }], discounts: [{ description: "Lidl Plus", amount: 0.5 }] });
+    expect(totals(r)).toMatchObject({ discounts: 0.5, repeated: 0, lines: 2.5, savings: 1, agree: true });
   });
 
   test("no total read", () => {

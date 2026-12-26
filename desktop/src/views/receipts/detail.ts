@@ -26,6 +26,8 @@ import { attachCombobox, comboboxHtml } from "../../ui/combobox";
 import { loadProducts } from "../products";
 
 const READING_MS = 3000;
+/** How much of the printed name an ingredient must share to be offered for a line. */
+const LIKELY_INGREDIENT = 0.5;
 
 /** What the page shows right of the picture and the JSON. */
 type Pane = { kind: "receipt" } | { kind: "line"; line: number; form: Corrector } | { kind: "history" } | { kind: "compare"; s: CompareState };
@@ -255,7 +257,25 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     const p = l.product!;
     const href = escapeHtml(formatAddress({ view: "products", item: p.id }));
     const note = p.ignored ? "ignored" : p.category ? categoryWords(p.category).toLowerCase() : "";
-    return `<a class="ui-link" href="${href}" title="The product: every receipt it is on, its category and ingredient"><b>${escapeHtml(p.name)}</b></a>${note ? ` <small>${escapeHtml(note)}</small>` : ""}`;
+    return `<a class="ui-link" href="${href}" title="The product: every receipt it is on, its category and ingredient"><b>${escapeHtml(p.name)}</b></a>${note ? ` <small>${escapeHtml(note)}</small>` : ""}${ingredientHtml(l)}`;
+  };
+
+  /** The product's ingredient, or the likely one to use; food and drink only. */
+  const ingredientHtml = (l: MatchingLine): string => {
+    const p = l.product!;
+    if (p.ingredientId) {
+      const href = escapeHtml(formatAddress({ view: "ingredients", item: p.ingredientId }));
+      return ` <small>· <a class="ui-link" href="${href}" title="The ingredient this product is: its lines are priced as it">${escapeHtml(p.ingredientName ?? "ingredient")}</a></small>`;
+    }
+    // Below half the printed words, the likely one is mostly a shared word ("filet", "xxl"): not offered.
+    const best = l.candidates.find((c) => c.learned || c.score >= LIKELY_INGREDIENT);
+    if (p.ignored || !best || (p.category !== null && p.category !== "food" && p.category !== "drink")) return "";
+    return `<span class="rv-ingredient"><small>Ingredient <span class="ui-state-waiting">${escapeHtml(best.name)}${best.brand ? ` (${escapeHtml(best.brand)})` : ""}?</span></small>${button({
+      label: "Use",
+      action: "use-ingredient",
+      data: { product: p.id, ingredient: best.id },
+      hint: "The product is this ingredient: every line it was seen on is priced as it, confirmed receipts too. Another one is chosen on the product's page.",
+    })}</span>`;
   };
 
   /** What the line is: its product, a likely one to accept, or the field that finds or creates one. */
@@ -271,6 +291,16 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     return comboboxHtml(`line-${line}`, `What is ${l.name}?`, "Find a product, or type a name to create one");
   };
 
+  /** The line's price; with its own discount, the price before it and what was taken off. */
+  const priceHtml = (l: MatchingLine): string => {
+    const reading = readReading(receipt?.parsedJson ?? null);
+    const currency = l.currency === reading?.currency ? "" : l.currency;
+    const discount = reading?.items[l.line]?.discount ?? 0;
+    const paid = escapeHtml(money(l.price, currency));
+    if (!(discount > 0)) return paid;
+    return `<span class="rv-discounted" title="${escapeHtml(`${money(l.price + discount)} before a discount of ${money(discount)}`)}"><s>${escapeHtml(money(l.price + discount))}</s> <span class="rv-discount">−${escapeHtml(money(discount))}</span></span> ${paid}`;
+  };
+
   const lineHtml = (l: MatchingLine): string => {
     if (pane.kind === "line" && pane.line === l.line) return lineEditor(l, pane.form);
     const product = l.kind === "product";
@@ -278,7 +308,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     return `<tr class="${open ? "rv-left" : ""}${product ? "" : " rv-quiet"}">
         <td><span class="rv-printed">${escapeHtml(l.name)}</span> <span class="rv-quiet">${escapeHtml(quantity(l))}</span></td>
         <td class="rv-what">${whatItIs(l)}</td>
-        <td class="ui-number">${escapeHtml(money(l.price, l.currency === readReading(receipt?.parsedJson ?? null)?.currency ? "" : l.currency))}</td>
+        <td class="ui-number">${priceHtml(l)}</td>
         <td class="ui-number">${locked() ? "" : button({ label: "Edit", action: "edit-line", data: { line: String(l.line) }, hint: "Fix how this line was read, or remove it." })}</td>
       </tr>`;
   };
@@ -328,10 +358,23 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
         "",
         "bad",
       );
-    const cell = (label: string, amount: string, cls = ""): string => `<div><small>${escapeHtml(label)}</small><p class="${cls}">${escapeHtml(amount)}</p></div>`;
-    const linesLabel = t.included ? `${n} lines, discounts of ${money(t.discounts)} included` : t.discounts ? `${n} lines − discounts ${money(t.discounts)}` : `Sum of the ${n} lines`;
+    const cell = (label: string, amount: string, cls = "", note = ""): string =>
+      `<div><small>${escapeHtml(label)}</small><p class="${cls}">${escapeHtml(amount)}</p>${note ? `<small>${escapeHtml(note)}</small>` : ""}</div>`;
     const diff = t.difference ?? 0;
-    const body = `<div class="rv-totals">${cell("Printed", money(t.printed, reading.currency))}${cell(linesLabel, money(t.lines, reading.currency))}${cell(t.agree ? "They match" : "Difference", t.agree ? "✓" : `${diff > 0 ? "+" : "−"}${money(Math.abs(diff))}`, t.agree ? "ui-state-done" : wrong ? "is-bad" : "")}</div>`;
+    const match = cell(t.agree ? "They match" : "Difference", t.agree ? "✓" : `${diff > 0 ? "+" : "−"}${money(Math.abs(diff))}`, t.agree ? "ui-state-done" : wrong ? "is-bad" : "");
+    let body: string;
+    if (t.savings > 0) {
+      const onLines = reading.items.filter((l) => (l.discount ?? 0) > 0).length;
+      const parts = [
+        t.lineDiscounts > 0 ? `${money(t.lineDiscounts)} on ${onLines} line${onLines === 1 ? "" : "s"}` : "",
+        t.discounts > 0 ? `${money(t.discounts)} on the receipt${t.included ? ", already in the lines" : ""}` : "",
+      ].filter(Boolean);
+      const repeated = t.repeated > 0 ? `<small class="rv-quiet">The reading also lists ${money(t.repeated)} of discounts that are the lines' own again; they are counted once.</small>` : "";
+      body = `<div class="rv-totals">${cell(`Before discounts, ${n} lines`, money(t.beforeDiscounts, reading.currency))}${cell("Discounts", `−${money(t.savings, reading.currency)}`, "rv-discount", parts.join(" · "))}${cell("With the discounts", money(t.lines, reading.currency), "", `printed ${money(t.printed, reading.currency)}`)}${match}</div>${repeated}`;
+    } else {
+      const linesLabel = `Sum of the ${n} lines`;
+      body = `<div class="rv-totals">${cell("Printed", money(t.printed, reading.currency))}${cell(linesLabel, money(t.lines, reading.currency))}${match}</div>`;
+    }
     const why = !wrong ? "" : diff > 0 ? "The lines make less than the total: a line is probably missing or misread." : "The lines make more than the total: a line may be read twice, or a discount is missing.";
     return block("Total", body, locked() || !wrong ? [] : [{ label: "Change", action: "fix-total", hint: "Correct the total the model read." }], why ? `<small>${escapeHtml(why)}</small>` : "", wrong ? "bad" : "");
   };
@@ -583,6 +626,17 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
       const data = res.data as MatchingPage | undefined;
       if (data && "effects" in data && "lines" in data) page = whole(data);
       else await load();
+      return true;
+    });
+
+  /** The product is the ingredient: every line it was seen on is priced as it. */
+  const linkIngredient = (productId: string, ingredientId: string): Promise<boolean> =>
+    during("Linking the ingredient", async () => {
+      const res = await api.matchingRequest<{ priced?: number }>("PUT", `/products/${encodeURIComponent(productId)}/ingredient`, { ingredientId });
+      if (!res.success) throw new Error(res.error ?? "the server refused");
+      await load();
+      const n = res.data?.priced ?? 0;
+      toast(n ? `Priced ${n} line${n === 1 ? "" : "s"}` : "Linked", "ok");
       return true;
     });
 
@@ -917,6 +971,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     link: (d) => linkTo(d.transaction!),
     unlink: () => send("Unlinking the payment", "DELETE", at("/transaction")),
     "use-product": (d) => linkProduct(Number(d.line), d.product!),
+    "use-ingredient": (d) => linkIngredient(d.product!, d.ingredient!),
     "change-product": (d) => {
       choosing.add(Number(d.line));
       render();

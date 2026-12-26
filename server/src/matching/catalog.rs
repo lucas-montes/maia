@@ -40,6 +40,7 @@ pub struct LineProduct {
     pub name: String,
     pub category: Option<String>,
     pub ingredient_id: Option<String>,
+    pub ingredient_name: Option<String>,
     pub ignored: bool,
 }
 
@@ -300,8 +301,9 @@ pub fn of_lines(
     receipt_id: &str,
 ) -> rusqlite::Result<Vec<(usize, LineProduct)>> {
     let mut stmt = conn.prepare(
-        "SELECT s.line, p.id, p.name, p.category, p.ingredient_id, p.ignored_at IS NOT NULL
+        "SELECT s.line, p.id, p.name, p.category, p.ingredient_id, p.ignored_at IS NOT NULL, i.name
          FROM product_sightings s JOIN products p ON p.id = s.product_id
+         LEFT JOIN ingredients i ON i.id = p.ingredient_id
          WHERE s.receipt_id = ?1 AND p.deleted_at IS NULL",
     )?;
     stmt.query_map(params![receipt_id], |r| {
@@ -312,6 +314,7 @@ pub fn of_lines(
                 name: r.get(2)?,
                 category: r.get(3)?,
                 ingredient_id: r.get(4)?,
+                ingredient_name: r.get(6)?,
                 ignored: r.get(5)?,
             },
         ))
@@ -1362,6 +1365,12 @@ mod tests {
             ),
             1,
             "the category says where it came from"
+        );
+        let line = &of_lines(&conn, "r2").unwrap()[0].1;
+        assert_eq!(
+            line.ingredient_name.as_deref(),
+            Some("Milk"),
+            "the receipt page names the ingredient"
         );
         // Again: nothing new.
         assert_eq!(link(&conn, &milk, "milk", "manual", 11).unwrap(), 0);

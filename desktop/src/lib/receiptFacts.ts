@@ -60,25 +60,67 @@ export interface Totals {
   printed: number | null;
   /** Every line's price, less the receipt-wide discounts. */
   lines: number;
+  /** The receipt-wide discounts counted: not the ones that repeat the lines'. */
   discounts: number;
-  /** The lines' prices already have the discounts taken off, so they are not again. */
+  /** The lines' own discounts; each line's price is after its own. */
+  lineDiscounts: number;
+  /** Receipt-wide discounts the reading lists that are the lines' own again
+   *  (one by one, or their sum as a "total discount"): not counted twice. */
+  repeated: number;
+  /** What the lines came to before any discount. */
+  beforeDiscounts: number;
+  /** Every discount: `beforeDiscounts − savings = lines`. */
+  savings: number;
+  /** The lines' prices already have the receipt-wide discounts taken off, so they are not again. */
   included: boolean;
   /** printed − lines; null without a printed total. */
   difference: number | null;
   agree: boolean;
 }
 
+const round = (n: number): number => Math.round(n * 100) / 100;
+
+/** Splits the receipt-wide discounts into those that are a line's own discount
+ *  again (or the sum of the lines' discounts, printed as a total) and the rest. */
+export function splitDiscounts(r: Reading): { kept: Reading["discounts"]; repeated: Reading["discounts"] } {
+  const own = r.items.map((l) => l.discount ?? 0).filter((d) => d > 0);
+  const lineSum = round(own.reduce((s, d) => s + d, 0));
+  const same = (a: number, b: number): boolean => Math.abs(a - b) < 0.005;
+  const kept: Reading["discounts"] = [];
+  const repeated: Reading["discounts"] = [];
+  for (const d of r.discounts) {
+    const i = own.findIndex((x) => same(x, d.amount));
+    if (i >= 0) {
+      own.splice(i, 1);
+      repeated.push(d);
+    } else if (lineSum > 0 && same(lineSum, d.amount)) repeated.push(d);
+    else kept.push(d);
+  }
+  return { kept, repeated };
+}
+
 export function totals(r: Reading): Totals {
-  const round = (n: number): number => Math.round(n * 100) / 100;
-  const discounts = round(r.discounts.reduce((s, d) => s + d.amount, 0));
   const sum = round(r.items.reduce((s, l) => s + l.price, 0));
+  const lineDiscounts = round(r.items.reduce((s, l) => s + (l.discount && l.discount > 0 ? l.discount : 0), 0));
   // As the server's check: cash may be rounded to five cents.
   const slack = r.paymentMethod === "cash" ? 0.051 : 0.011;
   const makes = (n: number): boolean => r.total !== null && Math.abs(round(r.total - n)) <= slack;
-  const included = discounts !== 0 && !makes(sum - discounts) && makes(sum);
-  const lines = included ? sum : round(sum - discounts);
+  const counted = (list: Reading["discounts"]) => {
+    const discounts = round(list.reduce((s, d) => s + d.amount, 0));
+    const included = discounts !== 0 && !makes(sum - discounts) && makes(sum);
+    const lines = included ? sum : round(sum - discounts);
+    return { discounts, included, lines, agree: makes(lines) };
+  };
+  const split = splitDiscounts(r);
+  // A receipt-wide discount that only looks like a line's is kept when that is what makes the total.
+  const asSplit = counted(split.kept);
+  const asRead = counted(r.discounts);
+  const useRead = !asSplit.agree && asRead.agree;
+  const { discounts, included, lines, agree } = useRead ? asRead : asSplit;
+  const repeated = useRead ? 0 : round(split.repeated.reduce((s, d) => s + d.amount, 0));
+  const savings = round(lineDiscounts + discounts);
   const difference = r.total === null ? null : round(r.total - lines);
-  return { printed: r.total, lines, discounts, included, difference, agree: makes(lines) };
+  return { printed: r.total, lines, discounts, lineDiscounts, repeated, beforeDiscounts: round(lines + savings), savings, included, difference, agree };
 }
 
 /** How the receipt was paid, in words; "" when it does not say. */

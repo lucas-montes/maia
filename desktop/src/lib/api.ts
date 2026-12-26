@@ -1610,6 +1610,7 @@ export interface LineProduct {
   name: string;
   category: string | null;
   ingredientId: string | null;
+  ingredientName: string | null;
   ignored: boolean;
 }
 
