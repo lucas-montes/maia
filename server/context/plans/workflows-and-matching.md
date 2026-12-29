@@ -1,6 +1,6 @@
 # Workflows, events and matching
 
-**Status:** not started (planned 2026-12-29). No task begun.
+**Status:** in progress. T01 done (2026-12-29); next T02.
 
 One event log that every part of the server writes to, and **workflows**
 (triggers + conditions + steps) that react to it. On top of these: a
@@ -111,13 +111,17 @@ Tables (v39 is the current schema; this plan adds v40–v42):
 - `events (seq INTEGER PRIMARY KEY, id, at, kind, class change|signal,
   subject_table, subject_id, actor_kind rule|model|user|system, actor,
   run_id, suggestion_id, before_json, after_json, data_json, undone_at)`,
-  indexed by `(subject_table, subject_id, seq)` and `(kind, seq)`. (v40)
+  indexed by `(subject_table, subject_id, seq)` and `(kind, seq)`;
+  `kind` is checked as `<subject>.<verb>`. `event_cursors (consumer,
+  last_seq)`: one per consumer (a workflow uses its id), owned by the log
+  so pruning can see them. (v40, built)
 - `workflows (id, name, enabled, triggers_json, conditions_json, steps_json,
   settings_json, seeded, created_at, updated_at)`;
   `workflow_runs (id, workflow_id, trigger, event_from, event_to,
   started_at, ended_at, state running|done|failed|cancelled, tries,
   summary_json, error)`, which replaces `scheduled_runs` (its rows are
-  copied over); `workflow_cursors (workflow_id, last_seq)`. (v41)
+  copied over). A workflow's cursor is its `event_cursors` row
+  (`events::cursor/advance`), dropped with the workflow. (v41)
 - `suggestions (id, kind, target_table, target_id, value_json, confidence,
   reason, origin rule|likeness|model|openfoodfacts, model, fingerprint,
   state open|accepted|rejected|stale, run_id, created_at, decided_at)`,
@@ -182,7 +186,7 @@ counts) under the task when it is ticked.
 
 ### Phase 1: events and history
 
-- [ ] **T01 Event log.** `src/events/`: the v40 table, `publish(tx, Event)`,
+- [x] **T01 Event log.** `src/events/`: the v40 table, `publish(tx, Event)`,
   `since(seq, kinds)`, retention (`change` kept; `signal` pruned after N
   days once every cursor has passed it), and a `tokio::sync::Notify` that
   wakes listeners.
@@ -194,6 +198,17 @@ counts) under the task when it is ticked.
     signals a cursor has not passed.
   - Verify: `cargo test events::` and the migration test; `maia migrate`
     on the live-DB copy, then `SELECT count(*) FROM events` is 0.
+  - Evidence (2026-12-29): `cargo test` 493 passed, 0 failed (8
+    `events::tests`, `db::tests::migration_v40_adds_events`, which also
+    runs v40 twice and rejects a kind without a dot). Live-DB copy:
+    `maia migrate` v39 → v40, `events` 0 rows, `event_cursors` 0 rows.
+  - As built: `publish(conn, &Event, at) -> seq` (`Event::change(kind,
+    table, id, actor_kind)` / `Event::signal(kind)`, builders `.by .run
+    .suggestion .before .after .data .about`), `since(conn, seq, kinds,
+    limit)`, `last_seq`, `cursor/advance/drop_cursor`, `prune(conn, now)`,
+    `retention_days` (`app_settings.signal_retention_days`, default 30).
+    `notified()` wakes on publish, which can come just before the commit:
+    the engine (T04) must look again shortly when a wake finds nothing.
 - [ ] **T02 Writers publish.** The change and signal events marked T02 in
   the event-kinds table, each written in the writer's own transaction.
   Manual edits through the API have actor `user`; a model's decision has its

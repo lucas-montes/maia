@@ -493,7 +493,39 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
     // and why matching failed (`receipts.match_error`). Server-only.
     // context/receipts/reading.md#issues.
     (39, Step::Guarded(structured_failures)),
+    // The event log: every change and signal, append-only, written in the
+    // same transaction as the change; and a cursor per consumer. Server-only.
+    // src/events/mod.rs.
+    (40, Step::Sql(V40_EVENTS)),
 ];
+
+/// v40: `events` (`seq` orders them; `class` `change` is kept, `signal` is
+/// pruned) and `event_cursors` (the last `seq` each consumer has handled).
+const V40_EVENTS: &str = "
+CREATE TABLE IF NOT EXISTS events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    at INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind GLOB '[a-z]*.[a-z]*'),
+    class TEXT NOT NULL CHECK (class IN ('change', 'signal')),
+    subject_table TEXT,
+    subject_id TEXT,
+    actor_kind TEXT NOT NULL CHECK (actor_kind IN ('rule', 'model', 'user', 'system')),
+    actor TEXT,
+    run_id TEXT,
+    suggestion_id TEXT,
+    before_json TEXT,
+    after_json TEXT,
+    data_json TEXT,
+    undone_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_events_subject ON events(subject_table, subject_id, seq);
+CREATE INDEX IF NOT EXISTS idx_events_kind ON events(kind, seq);
+CREATE TABLE IF NOT EXISTS event_cursors (
+    consumer TEXT PRIMARY KEY,
+    last_seq INTEGER NOT NULL
+);
+";
 
 /// v39: `document_reads.last_failure` (`reads::ReadFailure` as JSON) in place
 /// of the text in `last_error`, which is converted: a model's failure is the
@@ -1250,7 +1282,7 @@ fn add_receipt_matching(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 39;
+pub const LATEST_VERSION: i64 = 40;
 
 /// The v1 schema, exactly as it shipped.
 ///
@@ -2814,6 +2846,31 @@ mod tests {
         }
         assert!(super::column_exists(&conn, "receipts", "match_error").unwrap());
         assert!(!super::column_exists(&conn, "document_reads", "last_error").unwrap());
+    }
+
+    /// v40 adds the event log and its cursors, empty, and running it again
+    /// changes nothing.
+    #[test]
+    fn migration_v40_adds_events() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        super::migrate(&conn).unwrap();
+        for _ in 0..2 {
+            super::set_user_version(&conn, 39).unwrap();
+            super::migrate(&conn).unwrap();
+            for table in ["events", "event_cursors"] {
+                assert!(super::table_exists(&conn, table).unwrap(), "{table}");
+                let n: i64 = conn
+                    .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                    .unwrap();
+                assert_eq!(n, 0, "{table}");
+            }
+        }
+        let bad = conn.execute(
+            "INSERT INTO events (id, at, kind, class, actor_kind)
+             VALUES ('x', 1, 'nodot', 'signal', 'system')",
+            [],
+        );
+        assert!(bad.is_err(), "a kind is <subject>.<verb>");
     }
 
     /// v36 adds instruments beside the trades: a trade and an opening position

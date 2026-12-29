@@ -6,6 +6,7 @@ pub use ai;
 pub use maia_read::config;
 pub mod db;
 pub mod error;
+pub mod events;
 pub mod finance_scenarios;
 pub mod fx;
 pub mod handlers;
