@@ -497,13 +497,19 @@ mod tests {
         let conn = conn();
         let (record, _) = apply(&conn, Kind::Receipt, "r", None, read(), 1).unwrap();
         let (record, _) = apply(&conn, Kind::Receipt, "r", Some(record), Event::Start, 2).unwrap();
-        assert_eq!(crate::events::last_seq(&conn).unwrap(), 0, "only an end is one");
+        assert_eq!(
+            crate::events::last_seq(&conn).unwrap(),
+            0,
+            "only an end is one"
+        );
         apply(
             &conn,
             Kind::Receipt,
             "r",
             Some(record),
-            Event::Finished { current: Some(true) },
+            Event::Finished {
+                current: Some(true),
+            },
             3,
         )
         .unwrap();

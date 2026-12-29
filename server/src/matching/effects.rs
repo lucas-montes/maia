@@ -568,15 +568,29 @@ mod tests {
         let events: Vec<(String, String, String, Option<String>, Option<i64>)> = conn
             .prepare("SELECT id, kind, actor_kind, actor, undone_at FROM events ORDER BY seq")
             .unwrap()
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(
             events,
             [
-                (ai, "receipt.effect".into(), "model".into(), Some("gemma".into()), None),
-                (auto, "receipt.effect".into(), "rule".into(), None, Some(300)),
+                (
+                    ai,
+                    "receipt.effect".into(),
+                    "model".into(),
+                    Some("gemma".into()),
+                    None
+                ),
+                (
+                    auto,
+                    "receipt.effect".into(),
+                    "rule".into(),
+                    None,
+                    Some(300)
+                ),
             ]
         );
     }

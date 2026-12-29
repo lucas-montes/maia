@@ -232,7 +232,10 @@ pub struct WorkoutTemplateSetPush {
 
 /// An ingredient's values as its history shows them; `None` when there is no
 /// such ingredient.
-pub(crate) fn ingredient_values(conn: &rusqlite::Connection, id: &str) -> Option<serde_json::Value> {
+pub(crate) fn ingredient_values(
+    conn: &rusqlite::Connection,
+    id: &str,
+) -> Option<serde_json::Value> {
     conn.query_row(
         "SELECT json_object('name', name, 'brand', brand, 'barcode', barcode,
                 'caloriesPer100g', calories_per100g, 'proteinPer100g', protein_per100g,
@@ -266,8 +269,9 @@ pub(crate) fn ingredient_changed(
     if before.as_ref() == Some(&after) {
         return Ok(());
     }
-    let deleted = |v: &serde_json::Value| v["deleted"].as_bool().unwrap_or(false)
-        || v["deleted"].as_i64() == Some(1);
+    let deleted = |v: &serde_json::Value| {
+        v["deleted"].as_bool().unwrap_or(false) || v["deleted"].as_i64() == Some(1)
+    };
     let kind = match &before {
         None => "ingredient.created",
         Some(b) if !deleted(b) && deleted(&after) => "ingredient.deleted",

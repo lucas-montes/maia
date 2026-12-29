@@ -2938,16 +2938,32 @@ mod tests {
             super::set_user_version(&conn, 40).unwrap();
             super::migrate(&conn).unwrap();
             let events: Vec<(String, i64, String, String, Option<String>, Option<i64>)> = conn
-                .prepare("SELECT id, at, kind, actor_kind, actor, undone_at FROM events ORDER BY seq")
+                .prepare(
+                    "SELECT id, at, kind, actor_kind, actor, undone_at FROM events ORDER BY seq",
+                )
                 .unwrap()
                 .query_map([], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
                 })
                 .unwrap()
                 .collect::<rusqlite::Result<_>>()
                 .unwrap();
             let row = |id: &str, at, kind: &str, actor_kind: &str, actor: Option<&str>, undone| {
-                (id.to_string(), at, kind.to_string(), actor_kind.to_string(), actor.map(Into::into), undone)
+                (
+                    id.to_string(),
+                    at,
+                    kind.to_string(),
+                    actor_kind.to_string(),
+                    actor.map(Into::into),
+                    undone,
+                )
             };
             assert_eq!(
                 events,

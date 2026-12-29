@@ -221,9 +221,14 @@ pub fn unlink_in(tx: &Connection, receipt_id: &str, now: i64) -> Result<LinkOutc
         )?;
         crate::events::publish(
             tx,
-            &crate::events::Event::change_by_source("receipt.unlinked", "receipts", receipt_id, MANUAL)
-                .before(json!({ "transactionId": p }))
-                .after(json!({ "transactionId": null })),
+            &crate::events::Event::change_by_source(
+                "receipt.unlinked",
+                "receipts",
+                receipt_id,
+                MANUAL,
+            )
+            .before(json!({ "transactionId": p }))
+            .after(json!({ "transactionId": null })),
             now,
         )?;
     }
@@ -569,7 +574,11 @@ mod tests {
             events,
             [
                 ("receipt.linked".into(), "rule".into(), Some("shop".into())),
-                ("receipt.linked".into(), "user".into(), Some("refund".into())),
+                (
+                    "receipt.linked".into(),
+                    "user".into(),
+                    Some("refund".into())
+                ),
                 ("receipt.unlinked".into(), "user".into(), None),
             ]
         );
