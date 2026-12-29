@@ -14,6 +14,7 @@
 
 pub mod check;
 pub mod engine;
+pub mod files;
 pub mod steps;
 #[cfg(test)]
 mod tests;
@@ -483,4 +484,12 @@ pub fn delete(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
     conn.execute("DELETE FROM workflow_runs WHERE workflow_id = ?1", [id])?;
     crate::events::drop_cursor(conn, &consumer(id))?;
     Ok(conn.execute("DELETE FROM workflows WHERE id = ?1", [id])? > 0)
+}
+
+/// The seeded workflows made at start, from the config: upkeep (FX rates,
+/// Housekeeping, Due tasks) and the watched folders (Import statements,
+/// Mirror notes). One already there is left as it is.
+pub fn seed(conn: &Connection, config: &crate::config::Config, now: i64) -> anyhow::Result<()> {
+    upkeep::seed(conn, config, now)?;
+    files::seed(conn, config, now)
 }

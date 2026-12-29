@@ -18,7 +18,14 @@ run against one `maia.db`.
   (`SQLITE_OPEN_READ_ONLY` + `PRAGMA query_only`); every write goes through the server's HTTP
   API. Depends on `maia` only as a dev-dependency (the schema in tests). Packaged as
   `maia-desktop`, installed by `services.maia.desktop.enable`. See `context/desktop/ui.md`.
-- **File watchers** inside the service: the notes markdown mirror (`src/notes_mirror/`) and the
+- **File watchers** inside the service only publish what they see, and seeded workflows do the
+  work (`src/workflows/files.rs`, made at start; each also runs every 15 minutes and at start):
+  the statement folders publish `file.appeared` (`data: {folder: "statements", path}`, also for
+  each file already waiting at start) for **Import statements** (`import_statement_file`:
+  `scan_folder`, a PDF read there by its strategy), and the notes folder publishes `file.changed`
+  (`{folder: "notes"}`, one per debounced burst) for **Mirror notes** (`mirror_note`:
+  `notes_mirror::reconcile`; on only with `notes_dir`). Watchers: the notes markdown mirror
+  (`src/notes_mirror/watch.rs`) and the
   statement intake (`src/statements/watch.rs`).
 - **Upkeep workflows** (`src/workflows/upkeep.rs`), seeded at start from the config (a
   migration cannot see it) and then edited as workflows: **FX rates** (every
@@ -99,8 +106,10 @@ run against one `maia.db`.
   recreated. A file with no known `id` is adopted as a new note (fresh UUID v7), matched by
   frontmatter `id`, never by path, so a rename is not delete + create.
 - Self-writes are never re-imported: the export stamps the file's mtime to `updated_at`, and a
-  content-hash `SignatureMap` covers mtime granularity. `reconcile()` runs at startup, on every
-  inotify event (debounced ~400 ms, 15-minute sweep) and inside `push_notes` after each commit.
+  content-hash `SignatureMap` covers mtime granularity, and a file already as it should be is not
+  written again (a write would publish a change and start another pass). `reconcile()` runs at
+  startup before the listener binds, in the workflow Mirror notes (each `file.changed`, every
+  15 minutes) and inside `push_notes` after each commit.
 - `GET /notes/audio/:id` serves voice-clip bytes; the notes pull carries a `noteAudio` list
   (metadata, no bytes). The desktop saves a note through the server, which rewrites its file.
 

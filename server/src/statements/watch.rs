@@ -15,14 +15,16 @@
 //! that never parsed is parked in `failed/` beside a `<name>.log` and has no
 //! statement rows, so the reconcile pass never sees it.
 //!
-//! inotify is the trigger, not the source of truth. A scan runs at startup,
-//! after every event batch, and on a slow sweep that catches files copied in
-//! while the service was down or a queue that overflowed. Re-running the scan
-//! is safe by construction: a restaged input dedupes by content hash, and
-//! anything already handled has been moved out.
+//! inotify is the trigger, not the source of truth. The watcher only
+//! publishes a `file.appeared` signal (`data: {folder: "statements", path}`)
+//! per file, and one for each file already waiting when the server starts;
+//! the seeded workflow "Import statements" scans ([`scan_folder`], step
+//! `import_statement_file`) on those events and every 15 minutes, which
+//! catches a queue that overflowed or inotify being unavailable. Re-running
+//! the scan is safe by construction: a restaged input dedupes by content
+//! hash, and anything already handled has been moved out.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use anyhow::Context as _;
 use inotify::{EventMask, Inotify, WatchMask};
@@ -31,9 +33,10 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use super::{SaveOutcome, SourceId, is_statement_file};
 use crate::server::AppState;
 
-/// Slow sweep, a backstop rather than the primary path: inotify delivers the
-/// common case immediately, and the sweep catches what an event could not.
-const SWEEP_INTERVAL: Duration = Duration::from_secs(15 * 60);
+/// The signal a watched folder publishes for a file that arrived.
+pub const APPEARED: &str = "file.appeared";
+/// The `data.folder` of this watcher's signals.
+pub const FOLDER: &str = "statements";
 
 /// Pseudo-source for files parked in the failed tree because they were never
 /// inside a source folder at all.
@@ -53,7 +56,71 @@ pub fn spawn(state: AppState) {
     // belong, and a file moved by hand snaps back.
     reconcile_files(&state);
     let events = start_inotify(&state);
+    // What arrived while the server was down is read as if it arrived now.
+    let waiting: Vec<Option<PathBuf>> = waiting_at_start(&state).into_iter().map(Some).collect();
+    appeared(&state, waiting);
     tokio::spawn(main_loop(state, events));
+}
+
+/// The files lying in the dump tree, and those in the intake a scan would
+/// take, oldest name first.
+fn waiting_at_start(state: &AppState) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(&state.config.statements.dump)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file())
+        .chain(
+            source_files(&state.config.statements.dump, None)
+                .into_iter()
+                .map(|(_, f)| f.path()),
+        )
+        .collect();
+    if let Some(intake) = &state.config.statements.intake
+        && let Ok(entries) = std::fs::read_dir(intake)
+    {
+        found.extend(entries.flatten().map(|e| e.path()).filter(|p| {
+            p.is_file()
+                && is_statement_file(p)
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .and_then(SourceId::from_file_name)
+                    .is_some()
+        }));
+    }
+    found.sort();
+    found
+}
+
+/// Publishes one [APPEARED] per distinct path; `None` (an overflowed queue)
+/// as one without a path, meaning "look again".
+fn appeared(state: &AppState, paths: Vec<Option<PathBuf>>) {
+    let mut paths = paths;
+    paths.sort();
+    paths.dedup();
+    let published = state
+        .db
+        .get()
+        .map_err(anyhow::Error::from)
+        .and_then(|conn| {
+            let now = crate::db::server_time_ms();
+            for path in &paths {
+                let data = serde_json::json!({
+                    "folder": FOLDER,
+                    "path": path.as_ref().map(|p| p.display().to_string()),
+                });
+                crate::events::publish(
+                    &conn,
+                    &crate::events::Event::signal(APPEARED).data(data),
+                    now,
+                )?;
+            }
+            Ok(())
+        });
+    if let Err(error) = published {
+        tracing::warn!(error = %format!("{error:#}"), "statement watcher: could not publish what appeared");
+    }
 }
 
 /// Creates every lifecycle root, each with one subdirectory per known source,
@@ -102,7 +169,7 @@ fn start_inotify(state: &AppState) -> Option<UnboundedReceiver<Option<PathBuf>>>
         if !dir.exists() {
             tracing::warn!(
                 path = %dir.display(),
-                "statement dump subfolder missing; relying on the sweep"
+                "statement dump subfolder missing; relying on the 15-minute scan"
             );
             return None;
         }
@@ -115,7 +182,7 @@ fn start_inotify(state: &AppState) -> Option<UnboundedReceiver<Option<PathBuf>>>
     // It is optional in a way the dump folders are not — a user-set path that
     // has gone away, or one watch past the inotify limit, must not cost the
     // dump tree its watches — so it is registered separately below and only
-    // ever downgrades itself to the sweep.
+    // ever downgrades itself to the 15-minute scan.
     let intake = state
         .config
         .statements
@@ -127,7 +194,7 @@ fn start_inotify(state: &AppState) -> Option<UnboundedReceiver<Option<PathBuf>>>
     let inotify = match Inotify::init() {
         Ok(inotify) => inotify,
         Err(error) => {
-            tracing::warn!(error = %error, "inotify unavailable; relying on the sweep");
+            tracing::warn!(error = %error, "inotify unavailable; relying on the 15-minute scan");
             return None;
         }
     };
@@ -160,7 +227,7 @@ fn start_inotify(state: &AppState) -> Option<UnboundedReceiver<Option<PathBuf>>>
             Err(error) => tracing::warn!(
                 path = %intake.display(),
                 error = %error,
-                "cannot watch the statement intake folder; it will be drained by the sweep"
+                "cannot watch the statement intake folder; it will be drained by the 15-minute scan"
             ),
         }
     }
@@ -187,7 +254,7 @@ fn inotify_loop(
         let events = match inotify.read_events_blocking(&mut buffer) {
             Ok(events) => events,
             Err(error) => {
-                tracing::warn!(error = %error, "statement watcher stopped; relying on the sweep");
+                tracing::warn!(error = %error, "statement watcher stopped; relying on the 15-minute scan");
                 return;
             }
         };
@@ -208,38 +275,20 @@ fn inotify_loop(
     }
 }
 
-async fn main_loop(state: AppState, mut stream: Option<UnboundedReceiver<Option<PathBuf>>>) {
-    let mut sweep = tokio::time::interval(SWEEP_INTERVAL);
-    // The interval's first tick completes immediately; the startup scan stands
-    // in for it, which keeps one scan per interval even when an event race
-    // would have run two.
-    scan_folder(&state).await;
-    sweep.tick().await;
-    loop {
-        let wake = match stream.as_mut() {
-            Some(events) => {
-                if events.recv().await.is_some() {
-                    true
-                } else {
-                    tracing::warn!("statement watcher stream closed; relying on the sweep");
-                    stream = None;
-                    false
-                }
-            }
-            None => {
-                sweep.tick().await;
-                scan_folder(&state).await;
-                false
-            }
-        };
-        if wake {
-            // Coalesce whatever arrived while the scan was running.
-            if let Some(events) = stream.as_mut() {
-                while events.try_recv().is_ok() {}
-            }
-            scan_folder(&state).await;
+/// Publishes what inotify reports, a batch at a time. Without inotify there
+/// is nothing to do: the workflow's every-15-minutes trigger scans.
+async fn main_loop(state: AppState, stream: Option<UnboundedReceiver<Option<PathBuf>>>) {
+    let Some(mut events) = stream else {
+        return;
+    };
+    while let Some(first) = events.recv().await {
+        let mut batch = vec![first];
+        while let Ok(more) = events.try_recv() {
+            batch.push(more);
         }
+        appeared(&state, batch);
     }
+    tracing::warn!("statement watcher stream closed; relying on the 15-minute scan");
 }
 
 /// One ingest pass over the whole dump tree.

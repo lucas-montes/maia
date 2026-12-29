@@ -712,9 +712,11 @@ where
     {
         let conn = state.db.get().unwrap();
         seed_exercises_if_empty(&conn, &state.config);
-        // FX rates, Housekeeping and Due tasks: made once, from the config.
-        if let Err(e) = crate::workflows::upkeep::seed(&conn, &state.config, db::server_time_ms()) {
-            tracing::warn!(error = %format!("{e:#}"), "could not seed the upkeep workflows");
+        // The seeded workflows that need the config (FX rates, Housekeeping,
+        // Due tasks, Import statements, Mirror notes), made once; before the
+        // watchers start, so their cursors see what the watchers publish.
+        if let Err(e) = crate::workflows::seed(&conn, &state.config, db::server_time_ms()) {
+            tracing::warn!(error = %format!("{e:#}"), "could not seed the workflows");
         }
         // The single backup kept before there was a history joins it.
         if let Err(e) = crate::phone_backups::adopt_legacy(&conn, &state.config.db_path) {
@@ -734,12 +736,12 @@ where
     }
     let listener = TcpListener::bind(&state.config.bind_addr).await?;
     let port = listener.local_addr()?.port();
-    // Start the pollers before the listener: a file dropped in while the
-    // service was down is picked up on the first tick either way, and
+    // Start the watchers before the listener: a file dropped in while the
+    // service was down is published at start and read by its workflow, and
     // spawning here keeps each watcher's lifetime tied to the server process.
     crate::statements::watch::spawn(state.clone());
     crate::notes_mirror::watch::spawn(state.clone());
-    // FX rates, pruning and due tasks are its seeded workflows.
+    // The engine: the watchers' work, FX rates, pruning and due tasks.
     crate::workflows::spawn(state.clone());
     // Before the listener serves, so a new upload cannot be taken for an old one.
     crate::handlers::receipt_ocr::resume_unfinished(&state);

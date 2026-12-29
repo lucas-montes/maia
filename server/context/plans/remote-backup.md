@@ -15,8 +15,9 @@ authorize whichever provider (Google Drive, OneDrive, Dropbox, Koofr, pCloud, et
 - [ ] `GET`/`PUT /remote-backup/settings` (overlay-stored, mirroring `statement-feeds/settings`):
       `enabled`, `rcloneRemote` (e.g. `gdrive:`), `destinationPath` (e.g. `maia-backups/`),
       `intervalHours`.
-- [ ] A background task (same interval/debounce/sweep shape as the existing statements/notes-mirror
-      watchers) that, when enabled, on the configured interval: regenerates/reuses the latest DB backup
+- [ ] A background task (a step on a seeded workflow, like Import statements and Mirror notes in
+      `src/workflows/files.rs`, every N hours)
+      that, when enabled, on the configured interval: regenerates/reuses the latest DB backup
       archive, assembles the raw-file set (receipt images, `exercise_media`, the notes `.md` mirror
       directory, `note_audio`) into a local staging tree, and runs `rclone sync <staging dir>
       <remote>:<path>` via a subprocess.

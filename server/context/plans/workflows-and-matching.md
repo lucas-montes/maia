@@ -1,6 +1,6 @@
 # Workflows, events and matching
 
-**Status:** in progress. T01–T09 done (2026-12-29; statement PDFs on arrival moved to T10); next T10.
+**Status:** in progress. T01–T10 done (2026-12-29); next T11.
 
 One event log that every part of the server writes to, and **workflows**
 (triggers + conditions + steps) that react to it. On top of these: a
@@ -555,7 +555,7 @@ counts) under the task when it is ticked.
     their database work in `spawn_blocking`; `notify-send` is skipped under
     test. Known effect: runs share the engine's 2 slots, so while two long
     runs go (a night's reading and an upload's), Due tasks waits for a slot.
-- [ ] **T10 Watchers publish.** The statements and notes watchers only
+- [x] **T10 Watchers publish.** The statements and notes watchers only
   publish `file.appeared`/`file.changed`; steps `import_statement_file` and
   `mirror_note` do the work. Their sweeps become scheduled backstops.
   A statement PDF is read on arrival inside `import_statement_file` (moved
@@ -566,6 +566,44 @@ counts) under the task when it is ticked.
     down is picked up after a restart.
   - Verify: on the standalone server, drop a statement into the intake and
     see the event and the run.
+  - Evidence (2026-12-29): `cargo test --workspace`: maia 535 passed (new
+    `workflows::files::tests::the_seeded_workflows_are_valid_and_mirror_notes_needs_a_folder`,
+    `…::a_statement_dropped_while_the_server_was_down_is_imported_after_a_restart`
+    (the CA fixture, published at the watcher's start, staged by one run; a
+    notes signal does not start it; the backstop after 15 minutes),
+    `notes_mirror::tests::an_unchanged_note_is_not_written_again`; the live
+    `notes_mirror::watch` test now goes through the engine and fails, "a pass
+    started another", without the fix below), maia-read 77, maia-ui 23, ai 26.
+    `grep -rn "time::interval" server/src` finds nothing. Live-DB copy
+    (v39 → v44): a CA file in the intake while down was published at start
+    and staged ("3 statements staged"); one dropped while running gave
+    `file.appeared` (intake, then dump) and runs ("3 statements already
+    in": same bytes); a note edited on disk gave `file.changed`, was
+    imported, and the runs settled (3 Mirror notes runs, then none); no
+    warnings.
+  - Found and fixed: `export_note` rewrote every note's file on every pass,
+    so each pass's own writes (`CLOSE_WRITE`) started the next: 64 runs in
+    a minute on the copy. The old watcher had the same loop, unrecorded. A
+    file already as it should be is now left alone (only its mtime set,
+    through a read-only handle).
+  - As built: `src/workflows/files.rs` (steps, `seed`, ids
+    `import-statements`, `mirror-notes`; triggers the watcher's kind and
+    every 15 minutes, condition `fieldEquals data.folder`), seeded at start
+    with the upkeep ones through `workflows::seed` (Mirror notes on only with
+    `notes_dir`), so suggestions stay v45. The statements watcher publishes
+    one `file.appeared` per distinct path per inotify batch (`None`, an
+    overflow, as one without a path) and, at start, one per file waiting in
+    the dump tree or taken by the intake; without inotify it publishes
+    nothing and the 15-minute run scans. The notes watcher publishes one
+    `file.changed` per 400 ms burst; the startup `reconcile` stays direct in
+    `start_server_with_shutdown`, before the listener. `import_statement_file`
+    reports a file that fails (already parked in `failed/`) in its summary
+    instead of failing the run; `mirror_note` says `changed: false` (reconcile
+    does not report). `POST /statements/scan` and `/statements/retry` stay.
+    Not covered: imports a step makes do not carry its run id (`.run`), so a
+    run's "Changes it made" lists none. Event-handling runs that change
+    nothing are not pruned (`prune_runs` keeps runs with events): a few a
+    day from notes edits and phone pushes.
 - [ ] **T11 Document pipeline on the log.** `document-pipeline.md` T04
   records its stage events in `events` (class `signal`, kind
   `stage.<name>`) instead of its own `pipeline_events` table.

@@ -159,10 +159,22 @@ pub fn export_note(
 ) -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(notes_dir)?;
     let canonical = notes_dir.join(filename_for(&note.id, &note.title, note.created_at));
-    std::fs::write(&canonical, render_markdown(note))?;
-    if let Ok(file) = std::fs::OpenOptions::new().write(true).open(&canonical) {
-        let stamp = UNIX_EPOCH + Duration::from_millis(note.updated_at.max(0) as u64);
-        let _ = file.set_modified(stamp);
+    let rendered = render_markdown(note);
+    let stamp = UNIX_EPOCH + Duration::from_millis(note.updated_at.max(0) as u64);
+    if std::fs::read(&canonical).is_ok_and(|bytes| bytes == rendered.as_bytes()) {
+        // Already as it should be: not written again, so the watcher sees no
+        // write of ours (a write would publish a change and start another
+        // pass). Only the mtime is put right, through a read-only handle.
+        if let Ok(file) = std::fs::File::open(&canonical)
+            && file.metadata().and_then(|m| m.modified()).ok() != Some(stamp)
+        {
+            let _ = file.set_modified(stamp);
+        }
+    } else {
+        std::fs::write(&canonical, rendered)?;
+        if let Ok(file) = std::fs::OpenOptions::new().write(true).open(&canonical) {
+            let _ = file.set_modified(stamp);
+        }
     }
     if let Some(old) = existing_path {
         if old != canonical && old.exists() {
@@ -679,6 +691,38 @@ mod tests {
             .collect();
         assert_eq!(files.len(), 1, "expected exactly one .md file in {dir:?}");
         files.pop().unwrap()
+    }
+
+    /// A pass that finds a note's file as it should be does not write it:
+    /// a write would reach the watcher as a change and start another pass,
+    /// for ever. A note that changed is written.
+    #[test]
+    fn an_unchanged_note_is_not_written_again() {
+        use std::os::unix::fs::MetadataExt;
+        let tmp = TempDir::new("no-rewrite");
+        let pool = crate::db::init_memory().unwrap();
+        let conn = pool.get().unwrap();
+        insert_note(&conn, "n1", "Quiet", "same body", 1_000, 2_000);
+        let signatures = new_signature_map();
+        reconcile(&conn, &tmp.0, &signatures).unwrap();
+        let path = one_md_file(&tmp.0);
+        let changed_at = |p: &Path| {
+            let m = std::fs::metadata(p).unwrap();
+            (m.ctime(), m.ctime_nsec())
+        };
+        let before = changed_at(&path);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        reconcile(&conn, &tmp.0, &signatures).unwrap();
+        assert_eq!(changed_at(&path), before, "not written again");
+
+        conn.execute(
+            "UPDATE notes SET body = 'new body', updated_at = 3000 WHERE id = 'n1'",
+            [],
+        )
+        .unwrap();
+        reconcile(&conn, &tmp.0, &signatures).unwrap();
+        assert_ne!(changed_at(&path), before);
+        assert!(std::fs::read_to_string(&path).unwrap().contains("new body"));
     }
 
     #[test]

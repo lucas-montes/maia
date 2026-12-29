@@ -17,6 +17,7 @@ pub fn all() -> Vec<Arc<dyn Step>> {
         Arc::new(ReadNew),
     ];
     steps.extend(super::upkeep::steps());
+    steps.extend(super::files::steps());
     steps
 }
 
