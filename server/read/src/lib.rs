@@ -16,6 +16,7 @@ pub mod dashboard;
 pub mod energy;
 pub mod exercises;
 pub mod finance;
+pub mod history;
 pub mod food;
 pub mod instruments;
 pub mod mail;

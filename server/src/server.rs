@@ -484,6 +484,11 @@ pub fn create_router(state: AppState) -> Router {
             "/stores/:id/details",
             axum::routing::put(crate::handlers::matching::put_store_details),
         )
+        .route("/history", get(crate::handlers::history::list))
+        .route(
+            "/history/:table/:id",
+            get(crate::handlers::history::of_item),
+        )
         .route("/products", get(crate::handlers::products::list_products))
         .route(
             "/products/:id",

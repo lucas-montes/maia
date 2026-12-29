@@ -261,6 +261,22 @@ counts) under the task when it is ticked.
     and the global page with filters and paging.
   - Verify: the drive's screenshots; `GET /history` on the live-DB copy
     returns the backfilled events newest first.
+  - Server half done (2026-12-29): `maia_read::history::{list, of_item}`
+    (`Filter`: `subject`, `kind` exact or `product.` for a subject's kinds,
+    `actor`, `model`, `from`, `to`, `class` change (default) | signal | all,
+    `page`, `perPage`; `Page` has `total`, `rows` with `subjectLabel`, and
+    every `kinds`/`models` for the filters). An item's history also holds a
+    receipt effect that targets it, a product line taken from a receipt
+    (on the receipt), and a product merged into another (on the one merged
+    away). Routes `GET /history`, `GET /history/:table/:id` (`handlers/history.rs`;
+    400 for another table or an unknown filter). Evidence: `maia-read`
+    `history::tests` (4), `tests::the_history_routes_list_the_log_and_one_items_part_of_it`;
+    workspace tests all pass. Live-DB copy on the standalone server:
+    `GET /history` total 1,306, newest first with shop/product names;
+    `/history/products/<linked product>` 2 events, `/history/stores/<store>` 43.
+  - Desktop half waits for round 16 on the design canvas (page `r16`:
+    the History page, a product page's History section, rows opened in
+    place; its sticky lists the open decisions).
 
 ### Phase 2: workflows
 

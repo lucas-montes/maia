@@ -1416,9 +1416,79 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_history_routes_list_the_log_and_one_items_part_of_it() {
+        use crate::events::{ActorKind, Event, publish};
+        let pool = crate::db::init_memory().unwrap();
+        {
+            let conn = pool.get().unwrap();
+            publish(
+                &conn,
+                &Event::change("product.created", "products", "p", ActorKind::Rule),
+                1,
+            )
+            .unwrap();
+            publish(
+                &conn,
+                &Event::change("receipt.effect", "receipts", "r", ActorKind::User)
+                    .data(serde_json::json!({"targetTable": "stores", "targetId": "s"})),
+                2,
+            )
+            .unwrap();
+            publish(
+                &conn,
+                &Event::signal("receipt.read").about("receipts", "r"),
+                3,
+            )
+            .unwrap();
+        }
+        let (port, handle) = crate::server::start_test_server_with_db(pool).await;
+        let client = reqwest::Client::new();
+        let get = |path: &str| {
+            client
+                .get(format!("http://127.0.0.1:{port}{path}"))
+                .header("Authorization", "Bearer test-key")
+                .send()
+        };
+        let kinds = |body: &serde_json::Value| -> Vec<String> {
+            body["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["kind"].as_str().unwrap().to_string())
+                .collect()
+        };
+
+        let resp = get("/history?perPage=1&page=2").await.unwrap();
+        assert_eq!(resp.status(), 200);
+        let body: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(
+            (body["total"].as_i64(), kinds(&body)),
+            (Some(2), vec!["product.created".to_string()])
+        );
+        let body: serde_json::Value = get("/history?kind=receipt.&class=all")
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(kinds(&body), ["receipt.read", "receipt.effect"]);
+        let body: serde_json::Value = get("/history/stores/s")
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(kinds(&body), ["receipt.effect"]);
+        assert_eq!(get("/history/secrets/s").await.unwrap().status(), 400);
+        assert_eq!(get("/history?colour=red").await.unwrap().status(), 400);
+        handle.abort();
+    }
+
+    #[tokio::test]
     async fn confirm_then_reopen_round_trips_the_image() {
         let (dir, pool, config) = archive_fixture("archive");
-        let (port, handle) = crate::server::start_test_server_with_config(config, pool.clone()).await;
+        let (port, handle) =
+            crate::server::start_test_server_with_config(config, pool.clone()).await;
         let client = reqwest::Client::new();
         let folder = dir.join("receipts_archive/r1");
 
@@ -1497,7 +1567,8 @@ mod tests {
     #[tokio::test]
     async fn confirming_twice_is_a_conflict_not_a_second_move() {
         let (_dir, pool, config) = archive_fixture("archive-twice");
-        let (port, handle) = crate::server::start_test_server_with_config(config, pool.clone()).await;
+        let (port, handle) =
+            crate::server::start_test_server_with_config(config, pool.clone()).await;
         let client = reqwest::Client::new();
         let url = format!("http://127.0.0.1:{port}/receipt-pictures/r1/confirm");
 
@@ -1521,7 +1592,11 @@ mod tests {
         let confirmed: i64 = pool
             .get()
             .unwrap()
-            .query_row("SELECT count(*) FROM events WHERE kind = 'receipt.confirmed'", [], |r| r.get(0))
+            .query_row(
+                "SELECT count(*) FROM events WHERE kind = 'receipt.confirmed'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(confirmed, 1);
         handle.abort();
@@ -1669,7 +1744,9 @@ mod tests {
         );
         assert_eq!(delete_r1(port, &[]).await.0, 404, "it is gone");
         assert_eq!(
-            count("SELECT count(*) FROM events WHERE kind = 'receipt.deleted' AND subject_id = 'r1'"),
+            count(
+                "SELECT count(*) FROM events WHERE kind = 'receipt.deleted' AND subject_id = 'r1'"
+            ),
             1
         );
         assert_eq!(
