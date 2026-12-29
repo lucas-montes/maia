@@ -1,6 +1,6 @@
 # Workflows, events and matching
 
-**Status:** not started (planned 2026-12-29). Absorbs `matching-sweep.md`.
+**Status:** not started (planned 2026-12-29). No task begun.
 
 One event log that every part of the server writes to, and **workflows**
 (triggers + conditions + steps) that react to it. On top of these: a
@@ -101,209 +101,334 @@ flowchart LR
   E --> X[engine]
   C[clock] --> X
   X -->|cursor per workflow| R[workflow_runs]
-  R --> S[steps: read, match, sweep, fx, prune, notify, import...]
+  R --> S[steps]
   S --> W
   E --> H[History: per item + global]
   S --> G[(suggestions)] --> U[desktop: accept / reject] --> W
 ```
 
-Tables (from v40; v39 is the current schema):
+Tables (v39 is the current schema; this plan adds v40–v42):
 - `events (seq INTEGER PRIMARY KEY, id, at, kind, class change|signal,
-  subject_table, subject_id, actor_kind, actor, run_id, suggestion_id,
-  before_json, after_json, data_json, undone_at)`, indexed by
-  `(subject_table, subject_id, seq)` and `(kind, seq)`.
+  subject_table, subject_id, actor_kind rule|model|user|system, actor,
+  run_id, suggestion_id, before_json, after_json, data_json, undone_at)`,
+  indexed by `(subject_table, subject_id, seq)` and `(kind, seq)`. (v40)
 - `workflows (id, name, enabled, triggers_json, conditions_json, steps_json,
-  settings_json, created_at, updated_at)`.
-- `workflow_runs (id, workflow_id, trigger, event_from, event_to, started_at,
-  ended_at, state running|done|failed|cancelled, tries, summary_json,
-  error)`. It replaces `scheduled_runs`, whose rows are copied over.
-- `workflow_cursors (workflow_id, last_seq)`.
+  settings_json, seeded, created_at, updated_at)`;
+  `workflow_runs (id, workflow_id, trigger, event_from, event_to,
+  started_at, ended_at, state running|done|failed|cancelled, tries,
+  summary_json, error)`, which replaces `scheduled_runs` (its rows are
+  copied over); `workflow_cursors (workflow_id, last_seq)`. (v41)
 - `suggestions (id, kind, target_table, target_id, value_json, confidence,
   reason, origin rule|likeness|model|openfoodfacts, model, fingerprint,
   state open|accepted|rejected|stale, run_id, created_at, decided_at)`,
-  with one open suggestion per (kind, target, value).
+  with one open suggestion per (kind, target, value). (v42)
+
+Event kinds to start with (a name is `<subject>.<verb>`):
+
+| Kind | Class | Published by | Task |
+|---|---|---|---|
+| `receipt.uploaded` | signal | `handlers/receipt_ocr.rs` upload | T08 |
+| `receipt.read`, `statement.read` | signal | `reads::apply` when a reading ends | T02 |
+| `receipt.effect` | change | `matching/effects.rs` (store, transaction, line price) | T02 |
+| `receipt.confirmed`, `receipt.deleted` | change | `handlers/receipt_confirm.rs`, `receipt_delete.rs` | T02 |
+| `receipt.linked`, `receipt.unlinked` | change | `receipt_links.rs` | T02 |
+| `product.created`, `product.changed`, `product.linked`, `product.unlinked`, `product.merged` | change | `matching/catalog.rs` (facts included) | T02 |
+| `ingredient.created`, `ingredient.changed` | change | ingredient handlers | T02 |
+| `statement.imported`, `transaction.added` | change | both import handlers | T02 |
+| `file.appeared`, `file.changed` | signal | statements and notes watchers | T10 |
+| `workflow.finished` | signal | engine, `data: {changed}` | T04 |
+| `suggestion.accepted`, `suggestion.rejected` | change | suggestions API | T13 |
+| `stage.<name>` | signal | document pipeline stages (`document-pipeline.md` T04) | T11 |
+
+Steps to start with (one Rust step each, registered in `src/workflows/`):
+
+| Step | Wraps | Task |
+|---|---|---|
+| `read_receipts`, `read_statements` | `scheduled_reading::receipts/statements` | T07 |
+| `read_receipt`, `read_statement` | the reading on arrival | T08 |
+| `fetch_fx_rates`, `prune_model_errors`, `prune_events`, `notify_due_tasks` | `fx.rs`, `model_errors.rs`, `events`, `notifier.rs` | T09 |
+| `import_statement_file`, `mirror_note` | `statements/watch.rs`, `notes_mirror/watch.rs` | T10 |
+| `match_rules`, `match_other_stores`, `match_likeness`, `payments_missed` | `matching::run_all`, new | T14 |
+| `match_model` | `receipt_matching` route | T15 |
+| `lookup_openfoodfacts` | `openfoodfacts.rs` | T16 |
+
+Seeded workflows (made once and editable; `seeded` marks them):
+
+| Workflow | Trigger | Steps | Task |
+|---|---|---|---|
+| Read what is left | the scheduled reading's daily window | `read_receipts`, `read_statements` | T07 |
+| Read new receipts | `receipt.uploaded` | `read_receipt` | T08 |
+| Read new statement PDFs | the PDF arriving | `read_statement` | T08 |
+| FX rates | every `fx.interval_hours` | `fetch_fx_rates` | T09 |
+| Housekeeping | daily | `prune_model_errors`, `prune_events` | T09 |
+| Due tasks | every minute | `notify_due_tasks` | T09 |
+| Import statements | `file.appeared` in the statements intake; also a periodic backstop | `import_statement_file` | T10 |
+| Mirror notes | `file.appeared`/`file.changed` in the notes folder; also a backstop | `mirror_note` | T10 |
+| Match a read receipt | `receipt.read` | `match_rules`, `match_other_stores`, `match_likeness` | T17 |
+| Match after an import | `statement.imported` | `match_rules`, `payments_missed` | T17 |
+| Nightly matching | "Read what is left" finished | every matching step | T17 |
 
 ## Tasks
 
-Phase 1: events and history
+Every check runs inside `direnv exec .` (openssl needs the dev shell).
+Server: `cd server && cargo test`; `maia-read`: `cargo test -p maia-read`;
+desktop: `cd desktop && pnpm test`; `maia-ui` build:
+`cd desktop && pnpm tauri build --no-bundle` or the flake's `maia-desktop`.
+Clippy fails on utoipa-swagger-ui: report it, rely on build and test
+warnings. A copy of the live DB: `sqlite3 /var/lib/maia/maia.db ".backup
+<scratch>/maia.db"`, then the standalone server with a temp config (see the
+run-the-server-standalone memory). Record each task's evidence (test names,
+counts) under the task when it is ticked.
 
-- **T01 Event log.** `src/events/`: the v40 table, `publish(tx, Event)`,
+### Phase 1: events and history
+
+- [ ] **T01 Event log.** `src/events/`: the v40 table, `publish(tx, Event)`,
   `since(seq, kinds)`, retention (`change` kept; `signal` pruned after N
   days once every cursor has passed it), and a `tokio::sync::Notify` that
-  wakes the engine.
-  - Boundaries: `db.rs` migration, `src/events/`. No writer changed yet.
+  wakes listeners.
+  - Boundaries: `db.rs` migration and `src/events/` only. No writer
+    publishes yet, and behaviour is unchanged.
   - Done when: `db::tests::migration_v40_adds_events` passes on a fresh DB
     and on a copy of the live DB; unit tests cover publish inside a rolled
-    back transaction (no event), ordering, and pruning that keeps uncursored
-    signals.
-- **T02 Writers publish.** Change events from: receipt effects
-  (`matching/effects.rs`), product facts, product links/unlinks/merges
-  (`matching/catalog.rs`), receipt↔transaction links (`receipt_links.rs`),
-  reading state moves (`reads::apply`), statement imports, transactions
-  added, ingredients created or changed, and manual edits through the API
-  (actor `user`). The model name goes in `actor` wherever a model decided.
-  Backfill: one change event per existing `receipt_effects` row and per
-  `product_facts` row, with their original times.
-  - Boundaries: only an extra `publish` in each writer. Behaviour unchanged.
-  - Done when: all server tests pass unchanged, a test per writer finds its
-    event in the same transaction, and the backfill count equals effects +
-    facts on a copy of the live DB.
-- **T03 History API and desktop.** `GET /history?subject=&kind=&actor=&from=&to=&page=`
-  and `GET /history/:table/:id` (`maia-read`). Desktop: a History section on
-  the receipt, product, ingredient, store and transaction pages, and a
-  paged global History page (System group) filtered by kind, actor, model
-  and date. Undo is offered where today's routes allow it.
-  - Done when: `maia-read` tests for the queries, `pnpm test` passes, and a
-    headless drive (stubbed invoke) shows the per-item section and the
-    global page with filters.
+    back transaction (no event), ordering by `seq`, and pruning that keeps
+    signals a cursor has not passed.
+  - Verify: `cargo test events::` and the migration test; `maia migrate`
+    on the live-DB copy, then `SELECT count(*) FROM events` is 0.
+- [ ] **T02 Writers publish.** The change and signal events marked T02 in
+  the event-kinds table, each written in the writer's own transaction.
+  Manual edits through the API have actor `user`; a model's decision has its
+  name in `actor`. Backfill: one change event per existing `receipt_effects`
+  row and per `product_facts` row, at their original times.
+  - Boundaries: one extra `publish` per writer plus the backfill migration.
+    Nothing else in the writers changes.
+  - Done when: every server test passes unchanged; a test per writer finds
+    its event, rolled back with a failed change; the backfill count equals
+    effects + facts.
+  - Verify: `cargo test`; on the live-DB copy, compare `SELECT count(*)
+    FROM events` with the effects + facts counts and record both.
+- [ ] **T03 History API and desktop.** `maia-read` queries and `GET
+  /history?subject=&kind=&actor=&model=&from=&to=&page=&perPage=`, `GET
+  /history/:table/:id`. Desktop: a History section on the receipt, product,
+  ingredient, store and transaction pages, and a paged global History page
+  (System group) filtered by kind, actor, model and date. Undo where
+  today's routes allow it, through those routes.
+  - Boundaries: reads in `maia-read`; no new undo logic in the server; the
+    desktop's `ui/` parts only.
+  - Done when: `maia-read` tests for both queries and their filters;
+    `pnpm test`; a headless drive (stubbed invoke) shows the per-item section
+    and the global page with filters and paging.
+  - Verify: the drive's screenshots; `GET /history` on the live-DB copy
+    returns the backfilled events newest first.
 
-Phase 2: workflows
+### Phase 2: workflows
 
-- **T04 Engine and step registry.** `src/workflows/`: the `Step` trait
-  (name, settings schema, `run(ctx, input) -> Outcome {changed, summary}`),
-  one registry, the v41 tables, and the engine loop. It wakes on `Notify`
-  and on a 30 s tick, works out which triggers fired (schedule, event kinds
-  past the cursor, a workflow finishing), checks conditions, starts runs
-  within the concurrency limits, advances the cursor only after a run
-  commits, and retries a failed run with backoff up to N tries. A run in
-  progress when the server restarts is marked failed and retried.
-  - Boundaries: no existing loop moved yet. Test steps only.
-  - Done when: unit tests cover each trigger kind, conditions, at-least-once
-    delivery across a simulated restart, retries, the concurrency limits,
-    and a chain A → B that runs B only when A changed something.
-- **T05 Workflows API.** `GET/POST /workflows`, `GET/PUT/DELETE
+- [ ] **T04 Engine and step registry.** `src/workflows/`: the `Step` trait
+  (name, settings JSON schema, `run(ctx, input) -> Outcome {changed,
+  summary}`), one registry, the v41 tables, and the engine loop. It wakes on
+  `Notify` and on a 30 s tick, works out which triggers fired (schedule,
+  event kinds past the cursor, a workflow finishing), checks conditions,
+  starts runs within the concurrency limits, advances the cursor only after
+  a run commits, and retries a failed run with backoff up to N tries. A run
+  still `running` when the server starts is marked failed and retried.
+  - Boundaries: `src/workflows/`, `db.rs`, the spawn in `server.rs`. No
+    existing loop moves; tests use test steps only.
+  - Done when: unit tests cover each trigger kind, each condition,
+    at-least-once delivery across a simulated restart, retries and their
+    cap, the concurrency limits, and a chain A → B that runs B only when A
+    changed something.
+  - Verify: `cargo test workflows::`; on the live-DB copy, the server
+    starts with the engine and an empty `workflows` table and does nothing.
+- [ ] **T05 Workflows API.** `GET/POST /workflows`, `GET/PUT/DELETE
   /workflows/:id`, `POST /workflows/:id/run`, `GET /workflows/:id/runs`,
-  `GET /workflow-steps` (the registry with settings schemas). Settings are
-  checked against the step's schema.
-  - Done when: handler tests cover create, edit, an invalid setting, Run now
-    (`202`, `409` while running), and the runs list.
-- **T06 Workflows desktop.** System › Workflows: a paged list (name,
-  triggers, last run, state, enabled); a workflow page with triggers,
-  conditions and steps (each step's settings form built from its schema),
-  Run now, and its runs (paged; each run's summary and the events it
-  handled). Follows `desktop/ui.md`.
-  - Done when: `pnpm test` passes, and a headless drive (stubbed invoke)
-    shows creating a workflow from steps, editing a trigger, Run now and a
-    run's summary.
-- **T07 Scheduled reading as a workflow.** Steps `read_receipts` and
-  `read_statements` (today's `scheduled_reading::receipts/statements`, once
-  per strategy, `scheduled_attempts` kept). The seeded workflow "Read what
-  is left" uses the current window and strategies. `scheduled_runs` rows are
-  copied into `workflow_runs`. The AI › Scheduled reading page moves to the
-  workflow page, and the Overview line reads the workflow's last run.
-  - Done when: the existing scheduled-reading tests pass through the
-    workflow, and the migration copies runs on a copy of the live DB.
-- **T08 Reading on arrival as a workflow.** An upload publishes
-  `receipt.uploaded`. The seeded workflow "Read new receipts" (event trigger
-  → `read_receipt` with the strategy that reads new documents) replaces the
-  spawn in `handlers/receipt_ocr.rs`. Same for statement PDFs. Read ▾ and
-  restart resume stay direct calls, but record their runs.
-  - Done when: upload-to-read tests pass, a restart mid-read still carries
-    on from its step, and the upload answers as fast as before.
-- **T09 Housekeeping as workflows.** Steps `fetch_fx_rates`,
+  `GET /workflow-steps` (the registry and each step's settings schema).
+  Settings are checked against the step's schema; a seeded workflow can be
+  disabled but not deleted. Reads in `maia-read`, in the OpenAPI document.
+  - Boundaries: handlers, `maia-read`, `openapi.rs`.
+  - Done when: handler tests cover create, edit, an invalid setting,
+    deleting a seeded one (`409`), Run now (`202`, `409` while running), and
+    the runs list paged.
+  - Verify: `cargo test handlers::workflows`; the routes listed in
+    `/openapi.json` on the standalone server.
+- [ ] **T06 Workflows desktop.** System › Workflows: a paged list (name,
+  triggers, last run and its state, enabled); a workflow page with its
+  triggers, conditions and steps (each step's settings form built from its
+  schema), Run now, and its runs (paged; a run shows its summary and the
+  events it handled).
+  - Boundaries: `desktop/src/views/workflows/`, the nav, `ui/` parts; no new
+    shared part unless two pages need it.
+  - Done when: `pnpm test` (nav test included); a headless drive (stubbed
+    invoke) shows making a workflow from steps, editing a trigger, Run now,
+    and a run's summary.
+  - Verify: the drive's screenshots; `maia-ui` builds.
+- [ ] **T07 Scheduled reading as a workflow.** Steps `read_receipts` and
+  `read_statements` (once per strategy, `scheduled_attempts` kept). The
+  seeded "Read what is left" takes the current window and strategies from
+  `ai_settings`. `scheduled_runs` rows are copied into `workflow_runs`, and
+  the table is dropped. AI › Scheduled reading becomes that workflow's page;
+  the Overview line reads its last run.
+  - Boundaries: `scheduled_reading.rs` keeps the reading logic and loses
+    its loop and run bookkeeping; `GET/PUT /ai/schedule` answer from the
+    workflow until the desktop no longer calls them, then go.
+  - Done when: the existing `scheduled_reading::tests` and
+    `tests::the_scheduled_reading_reads_what_is_left_once_per_strategy`
+    pass through the workflow; the migration copies every run.
+  - Verify: on the live-DB copy, the run count before and after the
+    migration match; Run now on the standalone server with stub models.
+- [ ] **T08 Reading on arrival as a workflow.** An upload publishes
+  `receipt.uploaded`; "Read new receipts" replaces the `tokio::spawn` in
+  `handlers/receipt_ocr.rs`. The same for statement PDFs. Read ▾ and the
+  restart resume stay direct calls but record a run.
+  - Boundaries: the strategy runner and `reading_queue` are unchanged.
+  - Done when: upload-to-read tests pass; a restart mid-read carries on
+    from its step; the upload's response time is unchanged.
+  - Verify: `cargo test receipt_ocr`; on the standalone server, upload a
+    receipt with a stub model and see one run of "Read new receipts".
+- [ ] **T09 Housekeeping as workflows.** Steps `fetch_fx_rates`,
   `prune_model_errors`, `prune_events`, `notify_due_tasks`. Seeded workflows
-  keep today's intervals. The old loops are removed.
-  - Done when: each step's existing tests pass through it, and nothing in
-    `src/` calls `tokio::time::interval` for these any more.
-- **T10 Watchers publish.** The statements and notes watchers only publish
-  `file.appeared` / `file.changed`. Steps `import_statement_file` and
-  `mirror_note` do the work. Seeded workflows react to them, with the
-  watchers' sweep kept as a scheduled backstop.
-  - Done when: the watcher tests pass, and a file dropped while the server
-    is down is picked up after a restart.
-- **T11 Document pipeline on the log.** `document-pipeline.md` T04 records
-  its stage events in `events` (class `signal`, kind `stage.<name>`) instead
-  of a `pipeline_events` table. That plan is edited to say so.
-  - Boundaries: the plan file only. Its T04 is built under that plan.
-  - Done when: `document-pipeline.md` no longer defines `pipeline_events`.
+  keep today's intervals (`fx.interval_hours`, daily, every minute). The old
+  loops go.
+  - Boundaries: `fx.rs`, `model_errors.rs`, `notifier.rs` keep their logic
+    and lose their loops.
+  - Done when: each module's tests pass through its step; the notifier still
+    fires once per crossing after a restart.
+  - Verify: `grep -rn "time::interval" server/src` shows only the engine
+    and the watchers' backstops.
+- [ ] **T10 Watchers publish.** The statements and notes watchers only
+  publish `file.appeared`/`file.changed`; steps `import_statement_file` and
+  `mirror_note` do the work. Their sweeps become scheduled backstops.
+  - Boundaries: inotify handling stays in the watchers; the import and
+    mirror logic moves into steps without change.
+  - Done when: the watcher tests pass; a file dropped while the server is
+    down is picked up after a restart.
+  - Verify: on the standalone server, drop a statement into the intake and
+    see the event and the run.
+- [ ] **T11 Document pipeline on the log.** `document-pipeline.md` T04
+  records its stage events in `events` (class `signal`, kind
+  `stage.<name>`) instead of its own `pipeline_events` table.
+  - Boundaries: that plan file only; its T04 is built under that plan.
+  - Done when: `document-pipeline.md` no longer defines `pipeline_events`
+    and points at this plan's `events`.
+  - Verify: `grep -n pipeline_events server/context/plans/document-pipeline.md`
+    is empty.
 
-Phase 3: what receipt lines carry
+### Phase 3: what receipt lines carry
 
-- **T12 Package size on lines.** The v2 item gets `package` (amount and
+- [ ] **T12 Package size on lines.** The v2 item gets `package` (amount and
   unit as printed: "160G", "1 kg", "1L", "6x0,33L"), apart from the
   `quantity`/`unit` sold. The prompt asks for it, and `receipt_normalize`
-  also pulls a size out of the printed name with one parser (`text.rs`).
-  "1 kg" with quantity 1, unit kg and unit price = price becomes a 1 kg
-  package, not a weighed kilo. A sighting records the package, and a
-  product without a package size gets one from its sightings when they
-  agree (a `receipt` fact). Backfill: the parser over existing sightings,
-  without asking a model.
-  - Done when: normaliser tests on the live examples (160G, 1 kg, LOOK
-    LIMONADE ZERO 1, 6x0,33L, PRSA … 0.709 kg weighed); on a copy of the
-    live DB, the backfill's count of package sizes found is recorded here.
+  also pulls a size out of the printed name with one parser
+  (`matching/text.rs`). "1 kg" with quantity 1, unit kg and unit price =
+  price becomes a 1 kg package, not a weighed kilo. A sighting records the
+  package; a product without a package size gets one from its sightings when
+  they agree (a `receipt` fact, published as an event). Backfill: the parser
+  over existing sightings, without asking a model.
+  - Boundaries: the reading schema stays v2 (a new optional field);
+    `receipt_normalize`, `text.rs`, sightings, the prompt. No model call in
+    the backfill.
+  - Done when: normaliser tests on the live examples (DORITOS PAPRIKA 160G,
+    CARSKA MJE.S-BUDGET 1 kg, LOOK LIMONADE ZERO 1 (cut off, no size),
+    6x0,33L, PRSA PILEĆA K PLU 0.709 kg weighed); backfill tests.
+  - Verify: on the live-DB copy, record products with a package size before
+    (0) and after the backfill.
 
-Phase 4: matching
+### Phase 4: matching
 
-- **T13 Suggestions.** The v42 table, writing one (skipping it when the same
-  one is already open or rejected, marking it stale when its target is gone
-  or already matched), and `GET /suggestions`, `POST
-  /suggestions/:id/accept|reject`, `POST /suggestions/decide {accept,
-  reject}`. Accepting goes through the existing function (`catalog::link`,
+- [ ] **T13 Suggestions.** The v42 table; writing one skips it when the same
+  one is open or rejected, and marks open ones stale when their target is
+  gone or already matched. `GET /suggestions?kind=&state=&origin=&page=`,
+  `POST /suggestions/:id/accept|reject`, `POST /suggestions/decide {accept,
+  reject}`. Accepting calls the existing function (`catalog::link`,
   `catalog::set_fields`, `receipt_links::link_in`) with source `ai` or
-  `auto`, and publishes events that carry the suggestion id. A stale one
-  answers `409`.
-  - Done when: handler tests cover accept for each kind (with effects and
-    pricing as the manual route makes them), reject, bulk, and stale.
-- **T14 Free matching steps.** `match_rules` (`matching::run_all`);
+  `auto`; its events carry the suggestion id. Accepting a stale one answers
+  `409`.
+  - Boundaries: no new way to change a product or link; only the existing
+    functions.
+  - Done when: handler tests cover accept for each kind (effects and pricing
+    as the manual route makes them), reject, bulk, stale, and a rejected one
+    not written again.
+  - Verify: `cargo test suggestions`.
+- [ ] **T14 Free matching steps.** `match_rules` (`matching::run_all`);
   `match_other_stores` (same barcode on a linked product → apply, a sure
-  rule; same brand + normalised name → suggest; two ingredients → nothing);
-  `match_likeness` (the receipt page's `overlap` scoring, taken out into one
-  function, best one at or above `LIKELY_INGREDIENT`); `payments_missed`
-  (for a receipt without a transaction that is not cash: the nearest
-  expense and which hard test it failed, suggested only when one is clearly
-  nearest). The hard tests in `matching/transactions.rs` stay unchanged.
+  rule, with its category; same brand + normalised name → suggest; two
+  different ingredients → nothing); `match_likeness` (the receipt page's
+  `overlap` scoring from `matching::products::lines`, taken out into one
+  function both use, best one at or above `LIKELY_INGREDIENT` (0.5));
+  `payments_missed` (a receipt without a transaction, not cash: the nearest
+  live expense not held by another receipt and which hard test it failed;
+  suggested only when one is clearly nearest, otherwise the reason alone,
+  e.g. "nothing within ±30 days").
+  - Boundaries: the hard tests in `matching/transactions.rs` are unchanged;
+    the receipt page's likely ingredient gives the same answers.
   - Done when: unit tests cover barcode apply, brand+name suggest,
     conflicting evidence, below-threshold likeness, a single shared word
     ("filet") giving nothing, off-by-amount, late posting, foreign currency,
-    and two equal misses.
-- **T15 Model step.** `match_model`: per store, batches of open products
-  (no ingredient, category, brand or package; not ignored; no open
+    held by another receipt, and two equal misses.
+  - Verify: `cargo test matching::`; `pnpm test` for the likely ingredient.
+- [ ] **T15 Model step.** `match_model`: per store, batches of up to N open
+  products (no ingredient, category, brand or package; not ignored; no open
   suggestion with the same fingerprint) with the ingredient list, through
-  the `receipt_matching` route, within the daily cloud limits. It suggests
-  category, clean name, brand, package size, and an existing ingredient or
-  "new: X" (food and drink only). Unknown ids are dropped. It counts what
-  it left out.
+  the `receipt_matching` route and within the daily cloud limits
+  (`Model::affordable`). It suggests a category, clean name, brand, package
+  size, and an existing ingredient or "new: X" (food and drink only).
+  Unknown ids are dropped (as in `assist.rs`); what it left out is counted.
+  - Boundaries: suggestions only; the `ai` crate unchanged.
   - Done when: stub-model tests cover a valid answer, an unknown id, running
     over budget, a restart, and a fingerprint that stops a second ask.
-- **T16 Open Food Facts by name.** `lookup_openfoodfacts`: search by name
-  and brand, rate-limited, cached by query, only when there is a brand or a
-  model-cleaned name. It suggests barcode, brand and package size, and adds
-  a nutrition draft to a "new ingredient" suggestion. It can be turned off.
+  - Verify: `cargo test match_model`.
+- [ ] **T16 Open Food Facts by name.** `lookup_openfoodfacts`: search by
+  name and brand, rate-limited, cached by query, only when there is a brand
+  or a model-cleaned name. It suggests a barcode, brand and package size,
+  and adds a nutrition draft to a "new ingredient" suggestion. A setting
+  turns it off.
+  - Boundaries: `openfoodfacts.rs`; no network in tests (recorded
+    responses).
   - Done when: parser tests on recorded responses; more than one close hit
-    gives no suggestion; no network call in tests.
-- **T17 Matching workflows and the Suggestions page.** Seeded workflows:
-  on `receipt.read` → the free steps for that receipt; on
-  `statement.imported` → `match_rules` + `payments_missed`; nightly after
-  "Read what is left" → all matching steps. Desktop: a paged Suggestions
-  page (filter by kind and origin; reason, confidence and model on each row;
+    gives no suggestion; turned off, it calls nothing.
+  - Verify: `cargo test openfoodfacts`.
+- [ ] **T17 Matching workflows and the Suggestions page.** The three seeded
+  matching workflows. Desktop: a paged Suggestions page (System group;
+  filter by kind and origin; reason, confidence and model on each row;
   Accept / Reject; ticks for bulk). "New ingredient" opens the filled
-  ingredient form. A count shows on the Products page and in the Overview's
-  waiting counts. Each run's summary has % products linked, % with a
-  category, % food and drink lines priced, and receipts without a
-  transaction. The page shows accepted/rejected per kind, origin and model.
-  - Done when: `pnpm test` passes; a headless drive shows accept, reject,
-    bulk and the new-ingredient form; `maia-read` tests for the counts.
+  ingredient form, and saving it links the product. A count on the Products
+  page and in the Overview's waiting counts. Each run's summary has %
+  products linked, % with a category, % with a package, % food and drink
+  lines priced, and receipts without a transaction; the page shows
+  accepted/rejected per kind, origin and model.
+  - Boundaries: seeded workflows, `maia-read` counts, the desktop; nothing
+    is applied that is not a sure rule.
+  - Done when: `maia-read` tests for the counts; `pnpm test`; a headless
+    drive shows accept, reject, bulk and the new-ingredient form.
+  - Verify: on the live-DB copy, run "Nightly matching" with stub models and
+    record the suggestions per step.
 
-Phase 5: prices
+### Phase 5: prices
 
-- **T18 Products on the price pages.** `maia-read`: prices of products
-  without an ingredient from their sightings (per 100 g or litre when
-  weighed or with a package size, otherwise per item, flagged). Desktop:
-  the Ingredients list's "Products without an ingredient" filter with their
-  latest price, 12-month trend and cheapest store, each row opening the
-  product with Choose ingredient. Price comparison shows a count of them,
-  linked to that filter.
+- [ ] **T18 Products on the price pages.** `maia-read`: prices of products
+  without an ingredient from their sightings (per 100 g or per litre when
+  weighed or with a package size, otherwise per item, flagged as not
+  comparable). Desktop: the Ingredients list's "Products without an
+  ingredient" filter with the latest price, 12-month trend and cheapest
+  store, each row opening the product with Choose ingredient. Price
+  comparison shows how many there are, linked to that filter.
+  - Boundaries: reads in `maia-read`; `views/ingredients.ts`,
+    `views/priceComparison.ts`.
   - Done when: `maia-read` tests for per-100 g, per-litre and per-item;
-    `pnpm test`; a headless drive shows the filter.
+    `pnpm test`; a headless drive shows the filter and the count.
+  - Verify: on the live-DB copy, record how many products get a price on
+    the page.
 
-- **T19 Validation and cleanup.** Server, `ai`, `maia-read` and desktop
-  tests pass; `maia-ui` builds; clippy (or its known swagger-ui failure
-  reported). On a copy of the live DB (see the standalone-server memory):
-  run every seeded workflow once and record here, before and after: products
-  with an ingredient, a category and a package size, lines priced,
-  receipts without a transaction, and suggestions per stage. Then update
-  `overview.md`, `receipts/reading.md` (scheduled reading → workflows),
-  `receipts/matching.md`, `receipts/products.md` (known gaps),
-  `desktop/ui.md`, the glossary (Event, Workflow, Step, Suggestion),
-  `context-map.md`, and `decisions/` (the event log and workflows). Delete
-  this plan.
+- [ ] **T19 Validation and cleanup.** Server, `ai`, `maia-read` and desktop
+  tests pass; `maia-ui` builds; clippy run (or its swagger-ui failure
+  reported). On a copy of the live DB: run every seeded workflow once and
+  record here, before and after, products with an ingredient, a category and
+  a package size, lines priced, receipts without a transaction, and
+  suggestions per step. Then update `overview.md`, `receipts/reading.md`
+  (scheduled reading → workflows), `receipts/matching.md`,
+  `receipts/products.md` (known gaps), `desktop/ui.md`, the glossary (Event,
+  Workflow, Step, Suggestion), `context-map.md`, and `decisions/` (the event
+  log and workflows). Delete this plan.
+  - Boundaries: no new behaviour.
+  - Done when: every check above passes with evidence recorded, and context
+    and code agree.
+  - Verify: `git grep -n "scheduled_runs\|pipeline_events" server/context`
+    finds nothing that describes them as current; this file is gone.

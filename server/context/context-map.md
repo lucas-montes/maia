@@ -49,7 +49,7 @@ deleted once what it built is described in the files above.
 | Plan | Description |
 |---|---|
 | `document-pipeline` | Phase 1 (faults) built, not deployed; next: named stages for every document, an event per stage, versioned transformations, a watchdog, and monitoring; starts with the faults an audit found |
-| `workflows-and-matching` | One persisted event log (also the change history, per item and global), workflows (schedule, event and chain triggers + conditions + steps in code, composed in the desktop) replacing every background loop, package sizes on receipt lines, a matching sweep (sure rules apply, the rest are suggestions), and products on the price pages; absorbs `matching-sweep` |
+| `workflows-and-matching` | One persisted event log (also the change history, per item and global), workflows (schedule, event and chain triggers + conditions + steps in code, composed in the desktop) replacing every background loop, package sizes on receipt lines, a matching sweep (sure rules apply, the rest are suggestions), and products on the price pages |
 | `knowledge-base-similarity-search` | A hand-rolled TF-IDF index over notes and captured URLs, a cosine-similarity "find related" feature, a free-text search view, and a desktop knowledge-base screen |
 | `meeting-recording` | A `meetings` table, server-side microphone capture, background transcription through the existing `ai` crate, and a desktop Meetings screen |
 | `remote-backup` | `GET`/`PUT /remote-backup/settings`, a staging-tree assembly, a scheduled upload task, a status endpoint and a desktop Settings section; `rclone` is not currently packaged |
