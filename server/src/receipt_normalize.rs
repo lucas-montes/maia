@@ -15,7 +15,7 @@ use chrono::{Datelike, NaiveDate, NaiveTime};
 use serde::{Deserialize, Serialize};
 
 use crate::receipt_checks::{is_oib, is_siren, is_siret};
-use crate::receipt_ocr::{PAYMENT_METHODS, ParsedReceipt, TAX_ID_KINDS, UNITS};
+use crate::receipt_ocr::{PAYMENT_METHODS, ParsedItem, ParsedReceipt, TAX_ID_KINDS, UNITS};
 
 /// A value the cleaning dropped or moved.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -137,7 +137,7 @@ pub fn clean(r: &mut ParsedReceipt, today: NaiveDate) -> Vec<Fix> {
     if let Some(code) = currency(&r.currency) {
         r.currency = code;
     }
-    for item in &mut r.items {
+    for (i, item) in r.items.iter_mut().enumerate() {
         if let Some(code) = currency(&item.currency) {
             item.currency = code;
         }
@@ -150,6 +150,7 @@ pub fn clean(r: &mut ParsedReceipt, today: NaiveDate) -> Vec<Fix> {
         if item.unit.as_deref().is_some_and(|u| !UNITS.contains(&u)) {
             item.unit = None;
         }
+        package(i, item, &mut fixes);
     }
     for row in &mut r.vat {
         blank_to_none(&mut row.code);
@@ -157,6 +158,60 @@ pub fn clean(r: &mut ParsedReceipt, today: NaiveDate) -> Vec<Fix> {
     fixes
 }
 
+/// Line [i]'s package (`matching::text::line_package`): one the model gave
+/// that is no size, or is the weight of a weighed line, is dropped; a size
+/// in the printed name fills it in; a line read as weighed that is a
+/// package of that size ("CARSKA 1 kg" at its kilo price) becomes one piece.
+fn package(i: usize, item: &mut ParsedItem, fixes: &mut Vec<Fix>) {
+    use crate::matching::text::{Package, line_package};
+    blank_to_none(&mut item.package);
+    let field = format!("items[{i}].package");
+    if let Some(given) = item.package.take() {
+        if Package::parse(&given).is_some() {
+            item.package = Some(given.trim().to_string());
+        } else {
+            fixes.push(Fix::dropped(&field, &given));
+        }
+    }
+    let (found, a_package) = line_package(
+        &item.name,
+        item.package.as_deref(),
+        item.quantity,
+        item.unit.as_deref(),
+        item.unit_price,
+        item.price,
+    );
+    let Some(found) = found else {
+        if let Some(given) = item.package.take() {
+            fixes.push(Fix {
+                field,
+                seen: given,
+                done: "dropped: the weight sold, not a package".into(),
+            });
+        }
+        return;
+    };
+    if item.package.is_none() {
+        item.package = Some(
+            Package::find(&item.name)
+                .map(|(_, printed)| printed)
+                .unwrap_or_else(|| found.to_string()),
+        );
+    }
+    if a_package {
+        fixes.push(Fix {
+            field: format!("items[{i}].unit"),
+            seen: format!(
+                "{} {}",
+                item.quantity.unwrap_or(1.0),
+                item.unit.as_deref().unwrap_or_default()
+            ),
+            done: format!("one package of {found}, not weighed"),
+        });
+        item.quantity = Some(1.0);
+        item.unit = Some("pcs".into());
+    }
+}
 fn blank_to_none(value: &mut Option<String>) {
     if value.as_deref().is_some_and(|v| {
         let v = v.trim();
@@ -648,5 +703,101 @@ mod tests {
         let fixes = clean(&mut r, today());
         assert_eq!((r.tax_id, r.tax_id_kind), (None, None));
         assert_eq!(fixes, [Fix::dropped("tax_id", "CB SANS CONTACT")]);
+    }
+
+    /// The live examples: a size in the name fills in the package; "1 kg"
+    /// read as a weighed kilo at its kilo price is one 1 kg package; a cut
+    /// off name has none; a weighed line keeps none, even when the model
+    /// copied its weight into package; what is no size is dropped.
+    #[test]
+    fn a_lines_package_comes_from_what_is_printed() {
+        let line = |name: &str,
+                    package: Option<&str>,
+                    q: Option<f64>,
+                    unit: Option<&str>,
+                    up: Option<f64>,
+                    price: f64| {
+            crate::receipt_ocr::ParsedItem {
+                name: name.into(),
+                package: package.map(Into::into),
+                quantity: q,
+                unit: unit.map(Into::into),
+                unit_price: up,
+                price,
+                ..Default::default()
+            }
+        };
+        let mut r = ParsedReceipt {
+            date: "2026-12-01".into(),
+            items: vec![
+                line(
+                    "DORITOS PAPRIKA 160G",
+                    None,
+                    Some(1.0),
+                    Some("pcs"),
+                    Some(1.99),
+                    1.99,
+                ),
+                line(
+                    "CARSKA MJE.S-BUDGET 1 kg",
+                    None,
+                    Some(1.0),
+                    Some("kg"),
+                    Some(2.99),
+                    2.99,
+                ),
+                line("LOOK LIMONADE ZERO 1", None, None, None, None, 1.29),
+                line("PIVO", Some("6x0,33L"), Some(1.0), Some("pcs"), None, 6.49),
+                line(
+                    "PRSA PILEĆA K PLU",
+                    Some("0.709 kg"),
+                    Some(0.709),
+                    Some("kg"),
+                    Some(7.39),
+                    5.24,
+                ),
+                line("KRUH", Some("big"), None, None, None, 1.0),
+            ],
+            ..Default::default()
+        };
+        let fixes = clean(&mut r, today());
+        let packages: Vec<Option<&str>> = r.items.iter().map(|i| i.package.as_deref()).collect();
+        assert_eq!(
+            packages,
+            [
+                Some("160G"),
+                Some("1 kg"),
+                None,
+                Some("6x0,33L"),
+                None,
+                None
+            ]
+        );
+        let carska = &r.items[1];
+        assert_eq!(
+            (carska.quantity, carska.unit.as_deref()),
+            (Some(1.0), Some("pcs"))
+        );
+        let prsa = &r.items[4];
+        assert_eq!(
+            (prsa.quantity, prsa.unit.as_deref()),
+            (Some(0.709), Some("kg")),
+            "still weighed"
+        );
+        let done: Vec<(&str, &str)> = fixes
+            .iter()
+            .map(|f| (f.field.as_str(), f.done.as_str()))
+            .collect();
+        assert_eq!(
+            done,
+            [
+                ("items[1].unit", "one package of 1 kg, not weighed"),
+                (
+                    "items[4].package",
+                    "dropped: the weight sold, not a package"
+                ),
+                ("items[5].package", "dropped"),
+            ]
+        );
     }
 }

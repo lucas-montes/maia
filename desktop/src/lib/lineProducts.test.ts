@@ -3,7 +3,7 @@ import type { ProductRow } from "./api";
 import { CREATE, lineProductItems } from "./lineProducts";
 
 const product = (id: string, name: string, seen: number, over: Partial<ProductRow> = {}): ProductRow => ({
-  id, storeId: "lidl", storeName: "Lidl", name, brand: null, barcode: null, category: null, packageGrams: null,
+  id, storeId: "lidl", storeName: "Lidl", name, brand: null, barcode: null, category: null, package: null, packageAmount: null, packageUnit: null, packageCount: null,
   ingredientId: null, ingredientName: null, linkSource: null, ignored: false, open: false, seen, lastSeenAt: null, lastPrice: null, currency: null, ...over,
 });
 

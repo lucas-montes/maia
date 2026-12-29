@@ -79,6 +79,10 @@ pub struct ParsedItem {
     pub unit: Option<String>,
     #[serde(default)]
     pub unit_price: Option<f64>,
+    /// The package size as printed ("160G", "1 kg", "6x0,33L"), apart from
+    /// the quantity sold; none for a weighed line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
     /// The line total paid, after the line's own discount.
     pub price: f64,
     /// The line's own discount, as a positive amount taken off.
@@ -185,7 +189,10 @@ The total, subtotal, payment, change, VAT summary and loyalty lines are not item
 10. A line's detail may be printed on the next line, or the line before, with no VAT letter: \
 \"0,522 kg x 7,39 EUR/kg\" is quantity 0.522, unit kg, unit_price 7.39 of the product beside it, whose price stays \
 the amount printed on its line (3,86); \"3 x 0,19\" or \"0,19x 3\" is quantity 3, unit pcs, unit_price 0.19. \
-Never put the unit price in price.
+Never put the unit price in price. \
+A size printed in the name (DORITOS 160G, MLIJEKO 1L, PIVO 6x0,33L) is the package, not the quantity: \
+copy it into package and leave quantity and unit for how many were bought; \
+\"CARSKA 1 kg\" at its price is one 1 kg package, quantity 1, unit pcs. A weighed line has no package.
 11. A discount printed under a line (POPUST, Remise, Rabatt, Akcija, a negative amount) belongs to that line: \
 put it in that line's discount and the amount paid after it in price; it is not an item of its own. \
 A discount on the whole receipt goes in discounts.
@@ -222,6 +229,12 @@ impl ai::StructuredOutput for ParsedReceipt {
                 (
                     "unit_price",
                     opt_number("Price of one piece or one kg, as printed; null if not printed"),
+                ),
+                (
+                    "package",
+                    opt_text(
+                        "The package size as printed in the name or beside it, e.g. 160G, 1 kg, 1L, 6x0,33L; null if none is printed or the line is weighed",
+                    ),
                 ),
                 (
                     "price",

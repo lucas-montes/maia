@@ -560,8 +560,14 @@ Every usable answer is cleaned (`src/receipt_normalize.rs`, called in
   (names mapped); `currency` from a symbol; `postcode` and `phone` need
   digits; `payment_method`, `tax_id_kind`, a line's `unit` must be known values;
   blank, `null` and `N/A` become null.
+- a line's `package` (the size of what was bought, apart from the amount
+  sold) must read as a size (`matching::text::Package`); a size printed in
+  the name fills it in; a weighed line has none (a copy of its weight is
+  dropped). A line read as weighed whose name prints that very size at the
+  unit price ("CARSKA 1 kg", 1 kg × 2.99 = 2.99) becomes 1 pcs of a 1 kg
+  package (`text::line_package`).
 
-The cleaning never invents a value. What it dropped or moved is the attempt's
+The cleaning never invents a value: a package comes from the printed name. What it dropped or moved is the attempt's
 `cleaned` check in `receipt_readings.checks_json` (failed, naming each value);
 it does not count toward completeness. The model's own text stays in
 `raw_text`. Readings saved before this (2026-12-11) are not cleaned: read them

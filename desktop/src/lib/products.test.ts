@@ -10,7 +10,10 @@ const row = (over: Partial<ProductRow> = {}): ProductRow => ({
   brand: null,
   barcode: null,
   category: null,
-  packageGrams: null,
+  package: null,
+  packageAmount: null,
+  packageUnit: null,
+  packageCount: null,
   ingredientId: null,
   ingredientName: null,
   linkSource: null,
@@ -33,21 +36,21 @@ describe("products", () => {
   });
 
   test("send only what changed, an emptied field as null", () => {
-    const before = row({ brand: "Dukat", packageGrams: 1000 });
-    expect(changedFields(before, { name: "MLIJEKO 1L", brand: "", barcode: "", category: "food", packageGrams: "1000" })).toEqual({ brand: null, category: "food" });
-    expect(changedFields(before, { name: "Milk", brand: "Dukat", barcode: null, category: null, packageGrams: 500 })).toEqual({ name: "Milk", packageGrams: 500 });
+    const before = row({ brand: "Dukat", package: "1 l" });
+    expect(changedFields(before, { name: "MLIJEKO 1L", brand: "", barcode: "", category: "food", package: "1 l" })).toEqual({ brand: null, category: "food" });
+    expect(changedFields(before, { name: "Milk", brand: "Dukat", barcode: null, category: null, package: "6x0,5L" })).toEqual({ name: "Milk", package: "6x0,5L" });
   });
 
   test("tell where a value came from", () => {
     expect(sourceWords("openfoodfacts")).toBe("from Open Food Facts");
     expect(factValue({ field: "category", value: "household", source: "manual", reference: null, createdAt: 1 })).toBe("Household");
-    expect(factValue({ field: "package_grams", value: "1000", source: "manual", reference: null, createdAt: 1 })).toBe("1000 g");
+    expect(factValue({ field: "package", value: "6 x 330 ml", source: "receipt", reference: "r1", createdAt: 1 })).toBe("6 x 330 ml");
     expect(factValue({ field: "brand", value: null, source: "manual", reference: null, createdAt: 1 })).toBe("cleared");
   });
 });
 
 describe("what a product lacks", () => {
-  const p = { ignored: false, category: "food", ingredientId: null, brand: null, barcode: null, packageGrams: null };
+  const p = { ignored: false, category: "food", ingredientId: null, brand: null, barcode: null, package: null };
   test("food without an ingredient: nice to know, like the rest", () => {
     expect(productMissing(p).map((m) => [m.key, m.needed])).toEqual([["ingredient", false], ["brand", false], ["barcode", false], ["package", false]]);
   });

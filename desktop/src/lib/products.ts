@@ -24,17 +24,16 @@ export function sourceWords(source: string): string {
   }
 }
 
-const FIELD_WORDS: Record<string, string> = { name: "Name", brand: "Brand", barcode: "Barcode", category: "Category", package_grams: "Package", merged: "Merged in" };
+const FIELD_WORDS: Record<string, string> = { name: "Name", brand: "Brand", barcode: "Barcode", category: "Category", package: "Package", merged: "Merged in" };
 
 export function fieldWords(field: string): string {
   return FIELD_WORDS[field] ?? field.replace(/_/g, " ");
 }
 
-/** A fact's value as it reads: a category in words, a package in grams. */
+/** A fact's value as it reads: a category in words. */
 export function factValue(f: ProductFact): string {
   if (f.value === null) return "cleared";
   if (f.field === "category") return categoryWords(f.value);
-  if (f.field === "package_grams") return `${Number(f.value)} g`;
   return f.value;
 }
 
@@ -53,12 +52,12 @@ export function changedFields(row: ProductRow, values: Record<string, string | n
     brand: row.brand,
     barcode: row.barcode,
     category: row.category,
-    packageGrams: row.packageGrams,
+    package: row.package,
   };
   const out: Record<string, string | number | null> = {};
   for (const [key, was] of Object.entries(before)) {
     const raw = values[key];
-    const now = raw === "" || raw === undefined ? null : key === "packageGrams" && raw !== null ? Number(raw) : raw;
+    const now = raw === "" || raw === undefined ? null : raw;
     if (now !== was) out[key] = now;
   }
   return out;
@@ -81,7 +80,7 @@ export const MISSING_WORDS: [Missing["key"], string][] = [
 ];
 
 /** What a product still lacks; nothing for an ignored one. */
-export function productMissing(p: Pick<ProductRow, "ignored" | "category" | "ingredientId" | "brand" | "barcode" | "packageGrams">): Missing[] {
+export function productMissing(p: Pick<ProductRow, "ignored" | "category" | "ingredientId" | "brand" | "barcode" | "package">): Missing[] {
   if (p.ignored) return [];
   const food = p.category === "food" || p.category === "drink";
   const lacks: Record<Missing["key"], boolean> = {
@@ -89,7 +88,7 @@ export function productMissing(p: Pick<ProductRow, "ignored" | "category" | "ing
     ingredient: food && !p.ingredientId,
     brand: !p.brand,
     barcode: !p.barcode,
-    package: food && p.packageGrams === null,
+    package: food && p.package === null,
   };
   return MISSING_WORDS.filter(([key]) => lacks[key]).map(([key, words]) => ({ key, words, needed: key === "category" }));
 }

@@ -18,13 +18,13 @@ erDiagram
   stores ||--o{ products : sells
 ```
 
-## Tables (v29)
+## Tables (v29; packages v45)
 
 | Table | Holds |
 |---|---|
-| `products` | `store_id`, current `name`, `brand`, `barcode`, `category`, `package_grams`; `ingredient_id` and `link_source` (auto, ai, manual); `ignored_at`; soft-deleted by a merge |
+| `products` | `store_id`, current `name`, `brand`, `barcode`, `category`, package (`package_amount` in `g` or `ml`, `package_unit`, `package_count`: "6 x 330 ml" is 1980 ml, 6); `ingredient_id` and `link_source` (auto, ai, manual); `ignored_at`; soft-deleted by a merge |
 | `product_keys` | `(store_id, key)` → `product_id`: the normalised printed name (`matching/text.rs`) and `code:<code>`. Several printings of one product are several keys. Replaced `product_aliases` |
-| `product_sightings` | `(receipt_id, line)` → product, with `printed`, `quantity`, `unit`, `unit_price`, `price`, `currency`, `seen_at` (noon on the receipt's day). The product's own price history, priced or not |
+| `product_sightings` | `(receipt_id, line)` → product, with `printed`, `quantity`, `unit`, `unit_price`, `price`, `currency`, `seen_at` (noon on the receipt's day), and the line's package (same three columns; none for a weighed line). The product's own price history, priced or not |
 | `product_facts` | every value a field was ever given: `field`, `value`, `source`, `reference`, `created_at` |
 
 **Per store:** the same thing at two shops is two products; the barcode and the
@@ -55,6 +55,10 @@ matched. It is idempotent and derived, so sightings are not receipt effects:
   key elsewhere;
 - a receipt without a store has no sightings; one whose store changed moves
   to the new store's products.
+- a product without a package takes the one its sightings agree on
+  (`catalog::fill_package`): a `receipt` fact, field `package`, valued as
+  `Package` shows it ("160 g", "1.5 l", "6 x 330 ml"); sightings that
+  disagree give none. v45 did this over the existing sightings.
 
 A line's product is chosen on the receipt page (any receipt, confirmed too:
 products are not locked by confirming), through `catalog::link_line`,
@@ -90,7 +94,7 @@ Nothing runs by itself.
 |---|---|
 | `GET /products` | every live product of a live store with its ingredient, `open`, `seen`, last price and day; and the categories |
 | `GET /products/:id` | the product, its facts (newest first), sightings (with `confirmed` and the ingredient each line is priced as), keys |
-| `PUT /products/:id` | `name`, `brand`, `barcode` (8–14 digits), `category`, `packageGrams`; absent stays, null clears; each change a `manual` fact; same value, no fact |
+| `PUT /products/:id` | `name`, `brand`, `barcode` (8–14 digits), `category`, `package` (text: "500 g", "1 l", "6x0,33L"; anything else `422`); absent stays, null clears; each change a `manual` fact; same value, no fact |
 | `POST /products/:id/lookup {barcode?}` | Open Food Facts by the product's barcode or the one given; name, brand and barcode become `openfoodfacts` facts; answers the nutrition as `draft` |
 | `PUT /products/:id/ingredient {ingredientId, source?}` | links it and prices every sighting not already matched or rejected for that ingredient, **confirmed receipts too**; each price is an effect of its receipt; answers `priced` |
 | `DELETE /products/:id/ingredient` | unlinks it and undoes the prices its lines recorded as that ingredient, newest first (lines of one day share a price row), except edited ones |

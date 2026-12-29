@@ -19,7 +19,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use super::products::{code_key, printed_key};
-use super::text;
+use super::text::{self, Package};
 use super::transactions::receipt_day;
 use crate::receipt_ocr::{ParsedItem, ParsedReceipt};
 
@@ -312,20 +312,81 @@ pub fn sight(
         } else {
             &item.currency
         };
+        let (package, _) = text::line_package(
+            &item.name,
+            item.package.as_deref(),
+            item.quantity,
+            item.unit.as_deref(),
+            item.unit_price,
+            item.price,
+        );
         conn.execute(
-            "INSERT INTO product_sightings (receipt_id, line, product_id, printed, quantity, unit, unit_price, price, currency, seen_at, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            "INSERT INTO product_sightings (receipt_id, line, product_id, printed, quantity, unit, unit_price, price, currency, seen_at, created_at,
+                                            package_amount, package_unit, package_count)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
              ON CONFLICT(receipt_id, line) DO UPDATE SET product_id = excluded.product_id, printed = excluded.printed,
                 quantity = excluded.quantity, unit = excluded.unit, unit_price = excluded.unit_price, price = excluded.price,
-                currency = excluded.currency, seen_at = excluded.seen_at",
-            params![receipt_id, i as i64, product, item.name, item.quantity, item.unit, item.unit_price, item.price, currency, seen_at, now],
+                currency = excluded.currency, seen_at = excluded.seen_at, package_amount = excluded.package_amount,
+                package_unit = excluded.package_unit, package_count = excluded.package_count",
+            params![receipt_id, i as i64, product, item.name, item.quantity, item.unit, item.unit_price, item.price, currency, seen_at, now,
+                    package.map(|p| p.amount), package.map(|p| p.unit), package.map(|p| p.count)],
         )?;
+        if package.is_some() {
+            fill_package(conn, &product, Some(receipt_id), now)?;
+        }
     }
     conn.execute(
         "DELETE FROM product_sightings WHERE receipt_id = ?1 AND line >= ?2",
         params![receipt_id, reading.items.len() as i64],
     )?;
     prune(conn)
+}
+
+/// Gives product [id], when it has no package, the one its sightings agree
+/// on: a `receipt` fact (and its event) naming [receipt_id]. Sightings that
+/// disagree give none. Returns whether it gave one.
+pub fn fill_package(
+    conn: &Connection,
+    id: &str,
+    receipt_id: Option<&str>,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    if package_of(conn, id)?.is_some() {
+        return Ok(false);
+    }
+    let seen: Vec<Package> = conn
+        .prepare(
+            "SELECT package_amount, package_unit, package_count FROM product_sightings
+              WHERE product_id = ?1 AND package_unit IS NOT NULL",
+        )?
+        .query_map(params![id], |r| {
+            Ok(stored_package(
+                r.get(0)?,
+                r.get::<_, Option<String>>(1)?.as_deref(),
+                r.get(2)?,
+            ))
+        })?
+        .filter_map(|p| p.transpose())
+        .collect::<rusqlite::Result<_>>()?;
+    let Some(first) = seen.first() else {
+        return Ok(false);
+    };
+    if !seen.iter().all(|p| p.same(first)) {
+        return Ok(false);
+    }
+    store_package(conn, id, Some(first), now)?;
+    fact(
+        conn,
+        "product.changed",
+        id,
+        PACKAGE,
+        None,
+        Some(&first.to_string()),
+        FROM_RECEIPT,
+        receipt_id,
+        now,
+    )?;
+    Ok(true)
 }
 
 /// Drops the receipt's sightings, for a receipt deleted or without a store.
@@ -394,7 +455,12 @@ pub struct ProductRow {
     pub brand: Option<String>,
     pub barcode: Option<String>,
     pub category: Option<String>,
-    pub package_grams: Option<f64>,
+    /// The package as it reads ("160 g", "6 x 330 ml"), and its parts:
+    /// the total in `g` or `ml` and how many units.
+    pub package: Option<String>,
+    pub package_amount: Option<f64>,
+    pub package_unit: Option<String>,
+    pub package_count: Option<u32>,
     pub ingredient_id: Option<String>,
     pub ingredient_name: Option<String>,
     pub link_source: Option<String>,
@@ -406,16 +472,80 @@ pub struct ProductRow {
     pub currency: Option<String>,
 }
 
-const ROW_SQL: &str = "SELECT p.id, p.store_id, s.name, p.name, p.brand, p.barcode, p.category, p.package_grams,
+const ROW_SQL: &str = "SELECT p.id, p.store_id, s.name, p.name, p.brand, p.barcode, p.category, p.package_amount,
         p.ingredient_id, i.name, p.link_source, p.ignored_at IS NOT NULL, (OPEN),
         (SELECT count(*) FROM product_sightings x WHERE x.product_id = p.id),
         (SELECT max(seen_at) FROM product_sightings x WHERE x.product_id = p.id),
         (SELECT price FROM product_sightings x WHERE x.product_id = p.id ORDER BY seen_at DESC LIMIT 1),
-        (SELECT currency FROM product_sightings x WHERE x.product_id = p.id ORDER BY seen_at DESC LIMIT 1)
+        (SELECT currency FROM product_sightings x WHERE x.product_id = p.id ORDER BY seen_at DESC LIMIT 1),
+        p.package_unit, p.package_count
      FROM products p JOIN stores s ON s.id = p.store_id AND s.deleted_at IS NULL
      LEFT JOIN ingredients i ON i.id = p.ingredient_id AND i.deleted_at IS NULL
      WHERE p.deleted_at IS NULL";
 
+/// A stored package (`package_amount`, `package_unit`, `package_count`).
+pub fn stored_package(
+    amount: Option<f64>,
+    unit: Option<&str>,
+    count: Option<u32>,
+) -> Option<Package> {
+    let unit = match unit? {
+        "g" => "g",
+        "ml" => "ml",
+        _ => return None,
+    };
+    Some(Package {
+        amount: amount?,
+        unit,
+        count: count.unwrap_or(1).max(1),
+    })
+}
+
+/// Product [id]'s package, if it has one.
+pub fn package_of(conn: &Connection, id: &str) -> rusqlite::Result<Option<Package>> {
+    Ok(conn
+        .query_row(
+            "SELECT package_amount, package_unit, package_count FROM products WHERE id = ?1",
+            params![id],
+            |r| {
+                Ok(stored_package(
+                    r.get(0)?,
+                    r.get::<_, Option<String>>(1)?.as_deref(),
+                    r.get(2)?,
+                ))
+            },
+        )
+        .optional()?
+        .flatten())
+}
+
+/// Sets product [id]'s package, or clears it.
+fn store_package(
+    conn: &Connection,
+    id: &str,
+    p: Option<&Package>,
+    now: i64,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE products SET package_amount = ?1, package_unit = ?2, package_count = ?3, updated_at = ?4
+          WHERE id = ?5",
+        params![p.map(|p| p.amount), p.map(|p| p.unit), p.map(|p| p.count), now, id],
+    )?;
+    Ok(())
+}
+
+impl ProductRow {
+    /// With [ProductRow::package] filled in from its parts.
+    fn shown(mut self) -> Self {
+        self.package = stored_package(
+            self.package_amount,
+            self.package_unit.as_deref(),
+            self.package_count,
+        )
+        .map(|p| p.to_string());
+        self
+    }
+}
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ProductRow> {
     Ok(ProductRow {
         id: r.get(0)?,
@@ -425,7 +555,10 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ProductRow> {
         brand: r.get(4)?,
         barcode: r.get(5)?,
         category: r.get(6)?,
-        package_grams: r.get(7)?,
+        package: None,
+        package_amount: r.get(7)?,
+        package_unit: r.get(17)?,
+        package_count: r.get(18)?,
         ingredient_id: r.get(8)?,
         ingredient_name: r.get(9)?,
         link_source: r.get(10)?,
@@ -435,7 +568,8 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ProductRow> {
         last_seen_at: r.get(14)?,
         last_price: r.get(15)?,
         currency: r.get(16)?,
-    })
+    }
+    .shown())
 }
 
 /// Every live product of a live store, most recently seen first.
@@ -530,6 +664,9 @@ pub fn keys(conn: &Connection, id: &str) -> rusqlite::Result<Vec<String>> {
     stmt.query_map(params![id], |r| r.get(0))?.collect()
 }
 
+/// The fact field of a product's package; its value as [Package] shows it.
+pub const PACKAGE: &str = "package";
+
 /// Values given to a product. `None` leaves a field as it is; `Some(None)`
 /// clears it.
 #[derive(Debug, Default, Clone, serde::Deserialize)]
@@ -543,8 +680,9 @@ pub struct Fields {
     pub barcode: Option<Option<String>>,
     #[serde(default, deserialize_with = "some")]
     pub category: Option<Option<String>>,
+    /// A package size as it is written: "500 g", "1 l", "6 x 330 ml".
     #[serde(default, deserialize_with = "some")]
-    pub package_grams: Option<Option<f64>>,
+    pub package: Option<Option<String>>,
 }
 
 /// A field that is present is `Some`, even when it is null.
@@ -637,37 +775,34 @@ pub fn set_fields(
         }
         changes.push(("category", category));
     }
-    if let Some(grams) = fields.package_grams {
-        if grams.is_some_and(|g| !(g > 0.0)) {
-            return Err(Refused::Invalid(
-                "the package must weigh more than 0 g".into(),
-            ));
-        }
-        changes.push(("package_grams", grams.map(|g| g.to_string())));
+    if let Some(package) = text(&fields.package) {
+        let package = match package {
+            Some(t) => Some(Package::parse(&t).ok_or_else(|| {
+                Refused::Invalid(format!(
+                    "“{t}” is not a package size: write it as 500 g, 1 l or 6 x 330 ml"
+                ))
+            })?),
+            None => None,
+        };
+        changes.push((PACKAGE, package.map(|p| p.to_string())));
     }
     for (field, value) in changes {
         // Field names come from the list above, never from input.
-        let current: Option<String> = conn.query_row(
-            &format!("SELECT CAST({field} AS TEXT) FROM products WHERE id = ?1"),
-            params![id],
-            |r| r.get(0),
-        )?;
-        let same = match (field, &current, &value) {
-            ("package_grams", Some(a), Some(b)) => a.parse::<f64>().ok() == b.parse::<f64>().ok(),
-            _ => current == value,
+        let current: Option<String> = if field == PACKAGE {
+            package_of(conn, id)?.map(|p| p.to_string())
+        } else {
+            conn.query_row(
+                &format!("SELECT CAST({field} AS TEXT) FROM products WHERE id = ?1"),
+                params![id],
+                |r| r.get(0),
+            )?
         };
-        if same {
+        if current == value {
             continue;
         }
-        if field == "package_grams" {
-            conn.execute(
-                "UPDATE products SET package_grams = ?1, updated_at = ?2 WHERE id = ?3",
-                params![
-                    value.as_deref().and_then(|v| v.parse::<f64>().ok()),
-                    now,
-                    id
-                ],
-            )?;
+        if field == PACKAGE {
+            let package = value.as_deref().and_then(Package::parse);
+            store_package(conn, id, package.as_ref(), now)?;
         } else {
             conn.execute(
                 &format!("UPDATE products SET {field} = ?1, updated_at = ?2 WHERE id = ?3"),
@@ -694,7 +829,7 @@ pub fn set_fields(
 /// effect of its receipt. Returns how many lines it priced.
 fn price_sightings(conn: &Connection, id: &str, source: &str, now: i64) -> anyhow::Result<usize> {
     let Some((ingredient, grams)) = conn
-        .query_row("SELECT ingredient_id, package_grams FROM products WHERE id = ?1 AND ingredient_id IS NOT NULL", params![id], |r| {
+        .query_row("SELECT ingredient_id, CASE WHEN package_unit = 'g' THEN package_amount END FROM products WHERE id = ?1 AND ingredient_id IS NOT NULL", params![id], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, Option<f64>>(1)?))
         })
         .optional()?
@@ -933,7 +1068,9 @@ pub fn merge(conn: &Connection, from: &str, into: &str, now: i64) -> Result<usiz
             brand = coalesce(brand, (SELECT brand FROM products WHERE id = ?1)),
             barcode = coalesce(barcode, (SELECT barcode FROM products WHERE id = ?1)),
             category = coalesce(category, (SELECT category FROM products WHERE id = ?1)),
-            package_grams = coalesce(package_grams, (SELECT package_grams FROM products WHERE id = ?1)),
+            package_unit = CASE WHEN package_amount IS NULL THEN (SELECT package_unit FROM products WHERE id = ?1) ELSE package_unit END,
+            package_count = CASE WHEN package_amount IS NULL THEN (SELECT package_count FROM products WHERE id = ?1) ELSE package_count END,
+            package_amount = coalesce(package_amount, (SELECT package_amount FROM products WHERE id = ?1)),
             link_source = CASE WHEN ingredient_id IS NULL THEN (SELECT link_source FROM products WHERE id = ?1) ELSE link_source END,
             ingredient_id = coalesce(ingredient_id, (SELECT ingredient_id FROM products WHERE id = ?1)),
             updated_at = ?2
@@ -1608,12 +1745,64 @@ mod tests {
                 name: Some(None),
                 ..Default::default()
             },
+            Fields {
+                package: Some(Some("a big one".into())),
+                ..Default::default()
+            },
+            Fields {
+                package: Some(Some("3 pcs".into())),
+                ..Default::default()
+            },
         ] {
             assert!(matches!(
                 set_fields(&conn, &cleaner, &bad, FROM_USER, None, 12),
                 Err(Refused::Invalid(_))
             ));
         }
+        // A package as it is written is kept as it reads; the same size
+        // written otherwise is no change, clearing it is one.
+        let package = |p: Option<&str>| Fields {
+            package: Some(p.map(Into::into)),
+            ..Default::default()
+        };
+        set_fields(
+            &conn,
+            &cleaner,
+            &package(Some("6x0,75L")),
+            FROM_USER,
+            None,
+            12,
+        )
+        .unwrap();
+        let row = get(&conn, &cleaner).unwrap().unwrap();
+        assert_eq!(
+            (
+                row.package.as_deref(),
+                row.package_amount,
+                row.package_unit.as_deref(),
+                row.package_count
+            ),
+            (Some("6 x 750 ml"), Some(4500.0), Some("ml"), Some(6))
+        );
+        set_fields(
+            &conn,
+            &cleaner,
+            &package(Some("6 x 750 ml")),
+            FROM_USER,
+            None,
+            13,
+        )
+        .unwrap();
+        set_fields(&conn, &cleaner, &package(None), FROM_USER, None, 14).unwrap();
+        assert_eq!(get(&conn, &cleaner).unwrap().unwrap().package, None);
+        let said: Vec<Option<String>> = conn
+            .prepare("SELECT value FROM product_facts WHERE field = 'package' AND product_id = ?1 ORDER BY created_at")
+            .unwrap()
+            .query_map([&cleaner], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(said, [Some("6 x 750 ml".into()), None]);
         ignore(&conn, &cleaner, true, 13).unwrap();
         assert!(get(&conn, &cleaner).unwrap().unwrap().ignored);
     }
@@ -1697,12 +1886,26 @@ mod tests {
     fn every_change_to_a_product_is_an_event_in_its_transaction() {
         let conn = conn();
         let milk = with_milk(&conn);
-        assert_eq!(events_of(&conn, &milk), [event("product.created", "rule")]);
+        assert_eq!(
+            events_of(&conn, &milk),
+            [
+                event("product.created", "rule"),
+                event("product.changed", "rule")
+            ],
+            "made, then its package from the receipt (MLIJEKO 1L)"
+        );
+        assert_eq!(
+            package_of(&conn, &milk)
+                .unwrap()
+                .map(|p| p.to_string())
+                .as_deref(),
+            Some("1 l")
+        );
 
         link(&conn, &milk, "milk", "manual", 10).unwrap();
         link(&conn, &milk, "milk", "manual", 11).unwrap();
         assert_eq!(
-            events_of(&conn, &milk)[1..],
+            events_of(&conn, &milk)[2..],
             [
                 event("product.changed", "user"),
                 event("product.linked", "user")
@@ -1711,7 +1914,7 @@ mod tests {
         );
         let (before, after): (String, String) = conn
             .query_row(
-                "SELECT before_json, after_json FROM events WHERE kind = 'product.changed'",
+                "SELECT before_json, after_json FROM events WHERE kind = 'product.changed' AND actor_kind = 'user'",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -1752,7 +1955,7 @@ mod tests {
         ignore(&conn, &milk, true, 16).unwrap();
         ignore(&conn, &milk, true, 17).unwrap();
         assert_eq!(
-            events_of(&conn, &milk)[4..],
+            events_of(&conn, &milk)[5..],
             [
                 event("product.merged", "user"),
                 event("product.changed", "user")
@@ -1773,6 +1976,7 @@ mod tests {
             [
                 event("product.created", "user"),
                 event("product.changed", "user"),
+                event("product.changed", "rule"),
                 event("product.line_linked", "user"),
                 event("product.line_unlinked", "user"),
                 event("product.line_linked", "user"),

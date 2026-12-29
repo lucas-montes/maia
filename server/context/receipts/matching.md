@@ -130,15 +130,16 @@ per-line ingredient match below is what Improve with AI and products linked
 to an ingredient use. What is trusted is what
 the user already matched at the same store: every manual or AI match links the
 line's product (found under the normalised printed name, or `code:<code>`) to
-the ingredient, with its package. Later receipts from the store price lines
-whose product has an ingredient automatically. A name that merely looks alike
+the ingredient, with its package in grams (none given leaves the product's
+package as it is: one its receipts gave, or one in ml). Later receipts from the
+store price lines whose product has an ingredient automatically. A name that merely looks alike
 is only suggested, and so is a matching barcode.
 
 **Price:** the line total after its own discount.
-- A weighed line (`kg`, `g`, `l`, `ml`) records its weight as
-  `package_grams`.
-- A counted line records the unit price, with the package from the product,
-  the match, or the ingredient's last known one.
+- A weighed line (`kg`, `g`, `l`, `ml`) records its weight as the
+  price's `package_grams`.
+- A counted line records the unit price, with the package from the product
+  (only one in grams), the match, or the ingredient's last known one.
 - It is recorded at noon on the receipt's day, one observation per
   ingredient, store and day.
 

@@ -81,7 +81,7 @@ function details(p: ProductPage): string {
             ["Brand", r.brand],
             ["Barcode", r.barcode],
             ["Category", categoryWords(r.category)],
-            ["Package", r.packageGrams === null ? null : `${r.packageGrams} g`],
+            ["Package", r.package],
           ]),
         )}
         ${ingredient ? `<p>Is the ingredient ${ingredient}${r.linkSource && r.linkSource !== "manual" ? ` <span class="ui-note">(${r.linkSource === "ai" ? "the AI's proposal" : "by a rule"})</span>` : ""}.</p>` : ""}
@@ -105,7 +105,7 @@ const fields = (p: ProductPage | null): Field[] => [
     value: p?.product.category ?? "",
     options: [["", "Not known"], ...(p?.categories ?? []).map((c): [string, string] => [c, categoryWords(c)])],
   },
-  { name: "packageGrams", label: "Package", unit: "g", type: "number", min: 0, value: p?.product.packageGrams ?? null },
+  { name: "package", label: "Package", value: p?.product.package ?? "", hint: "As on the package: 500 g, 1 l or 6 x 330 ml." },
 ];
 
 async function send(method: "PUT" | "POST" | "DELETE", url: string, body?: unknown): Promise<ProductPage> {

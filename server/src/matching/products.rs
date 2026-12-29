@@ -140,7 +140,7 @@ fn alias(conn: &Connection, store_id: &str, item: &ParsedItem) -> rusqlite::Resu
     for key in catalog::keys_of(item) {
         let found = conn
             .query_row(
-                "SELECT p.ingredient_id, p.package_grams FROM product_keys k
+                "SELECT p.ingredient_id, CASE WHEN p.package_unit = 'g' THEN p.package_amount END FROM product_keys k
                  JOIN products p ON p.id = k.product_id AND p.deleted_at IS NULL
                  JOIN ingredients i ON i.id = p.ingredient_id AND i.deleted_at IS NULL
                  WHERE k.store_id = ?1 AND k.key = ?2",
@@ -470,15 +470,23 @@ fn learn(conn: &Connection, l: Learn<'_>, now: i64) -> rusqlite::Result<()> {
         Option<f64>,
         Option<String>,
     ) = conn.query_row(
-        "SELECT ingredient_id, package_grams, link_source FROM products WHERE id = ?1",
+        "SELECT ingredient_id, CASE WHEN package_unit = 'g' THEN package_amount END, link_source FROM products WHERE id = ?1",
         params![product],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
-    if before_ingredient.as_deref() == Some(l.ingredient_id) && before_grams == l.package_grams {
+    if before_ingredient.as_deref() == Some(l.ingredient_id)
+        && (l.package_grams.is_none() || before_grams == l.package_grams)
+    {
         return Ok(());
     }
+    // Grams given set the package; none leave it as it is (one its receipts
+    // gave, or in ml).
     conn.execute(
-        "UPDATE products SET ingredient_id = ?1, package_grams = ?2, link_source = ?3, updated_at = ?4 WHERE id = ?5",
+        "UPDATE products SET ingredient_id = ?1, link_source = ?3, updated_at = ?4,
+                package_amount = coalesce(?2, package_amount),
+                package_unit = CASE WHEN ?2 IS NULL THEN package_unit ELSE 'g' END,
+                package_count = CASE WHEN ?2 IS NULL THEN package_count ELSE 1 END
+          WHERE id = ?5",
         params![l.ingredient_id, l.package_grams, l.source, now, product],
     )?;
     effects::record(
@@ -694,8 +702,16 @@ pub fn undo_effect(conn: &Connection, effect: &Effect, now: i64) -> Result<(), U
                 match effect.before.get("ingredientId").and_then(Value::as_str) {
                     // A product that was another ingredient before goes back to it.
                     Some(previous) => {
+                        // The package goes back too when the link set one (in grams).
+                        let set_grams = effect
+                            .after
+                            .get("packageGrams")
+                            .is_some_and(|g| !g.is_null());
                         conn.execute(
-                            "UPDATE products SET ingredient_id = ?1, package_grams = ?2, link_source = ?3, updated_at = ?4
+                            "UPDATE products SET ingredient_id = ?1, link_source = ?3, updated_at = ?4,
+                                    package_amount = CASE WHEN ?7 THEN ?2 ELSE package_amount END,
+                                    package_unit = CASE WHEN ?7 THEN (CASE WHEN ?2 IS NULL THEN NULL ELSE 'g' END) ELSE package_unit END,
+                                    package_count = CASE WHEN ?7 THEN (CASE WHEN ?2 IS NULL THEN NULL ELSE 1 END) ELSE package_count END
                              WHERE id = ?5 AND ingredient_id = ?6",
                             params![
                                 previous,
@@ -703,7 +719,8 @@ pub fn undo_effect(conn: &Connection, effect: &Effect, now: i64) -> Result<(), U
                                 effect.before.get("linkSource").and_then(Value::as_str).unwrap_or(MANUAL),
                                 now,
                                 product,
-                                ingredient
+                                ingredient,
+                                set_grams
                             ],
                         )?;
                     }

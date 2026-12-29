@@ -508,6 +508,9 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
     // `scheduled_runs`, which goes, with the schedule's settings.
     (43, Step::Guarded(scheduled_reading_as_a_workflow)),
     (44, Step::Guarded(reading_on_arrival_as_a_workflow)),
+    // Package sizes: on sightings, and a product's as an amount and a unit
+    // (`package_grams` becomes `package_amount`), filled from the sightings.
+    (45, Step::Guarded(package_sizes)),
 ];
 
 /// v42: `workflows` (each list is JSON: `triggers_json`, `conditions_json`,
@@ -1103,9 +1106,17 @@ fn add_products(conn: &Connection) -> anyhow::Result<()> {
                     let name =
                         printed.unwrap_or_else(|| key.trim_start_matches("code:").to_string());
                     let id = uuid::Uuid::now_v7().to_string();
+                    // `package_grams` until v45 renames it.
+                    let column = if column_exists(conn, "products", "package_grams")? {
+                        "package_grams"
+                    } else {
+                        "package_amount"
+                    };
                     conn.execute(
-                        "INSERT INTO products (id, store_id, name, package_grams, ingredient_id, link_source, created_at, updated_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                        &format!(
+                            "INSERT INTO products (id, store_id, name, {column}, ingredient_id, link_source, created_at, updated_at)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
+                        ),
                         rusqlite::params![id, store, name, grams, ingredient, source, created_at, now],
                     )?;
                     catalog::insert_fact(
@@ -1532,11 +1543,105 @@ fn scheduled_reading_as_a_workflow(conn: &Connection) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// v45: package sizes. A product's `package_grams` becomes `package_amount`
+/// with `package_unit` (`g` or `ml`) and `package_count`; its facts are
+/// field `package`, valued as `Package` shows it. Each sighting gets the
+/// package of its line (`text::line_package` over what it recorded, no
+/// model), and a product without one takes the one its sightings agree on
+/// (`catalog::fill_package`, a `receipt` fact and its event).
+fn package_sizes(conn: &Connection) -> anyhow::Result<()> {
+    use crate::matching::text::{Package, line_package};
+    if column_exists(conn, "products", "package_grams")? {
+        conn.execute_batch("ALTER TABLE products RENAME COLUMN package_grams TO package_amount;")?;
+    }
+    for (table, column, kind) in [
+        ("products", "package_unit", "TEXT"),
+        ("products", "package_count", "INTEGER"),
+        ("product_sightings", "package_amount", "REAL"),
+        ("product_sightings", "package_unit", "TEXT"),
+        ("product_sightings", "package_count", "INTEGER"),
+    ] {
+        if !column_exists(conn, table, column)? {
+            conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind};"))?;
+        }
+    }
+    conn.execute(
+        "UPDATE products SET package_unit = 'g', package_count = 1
+          WHERE package_amount IS NOT NULL AND package_unit IS NULL",
+        [],
+    )?;
+    let facts: Vec<(String, Option<String>)> = conn
+        .prepare("SELECT id, value FROM product_facts WHERE field = 'package_grams'")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, value) in facts {
+        let shown = value.and_then(|v| v.parse::<f64>().ok()).map(|g| {
+            Package {
+                amount: g,
+                unit: "g",
+                count: 1,
+            }
+            .to_string()
+        });
+        conn.execute(
+            "UPDATE product_facts SET field = 'package', value = ?2 WHERE id = ?1",
+            params![id, shown],
+        )?;
+    }
+
+    type Line = (
+        String,
+        i64,
+        String,
+        Option<f64>,
+        Option<String>,
+        Option<f64>,
+        f64,
+    );
+    let lines: Vec<Line> = conn
+        .prepare(
+            "SELECT receipt_id, line, printed, quantity, unit, unit_price, price FROM product_sightings
+              WHERE package_unit IS NULL",
+        )?
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for (receipt, line, printed, quantity, unit, unit_price, price) in lines {
+        let (package, _) =
+            line_package(&printed, None, quantity, unit.as_deref(), unit_price, price);
+        if let Some(p) = package {
+            conn.execute(
+                "UPDATE product_sightings SET package_amount = ?3, package_unit = ?4, package_count = ?5
+                  WHERE receipt_id = ?1 AND line = ?2",
+                params![receipt, line, p.amount, p.unit, p.count],
+            )?;
+        }
+    }
+    let now = server_time_ms();
+    let products: Vec<(String, Option<String>)> = conn
+        .prepare(
+            "SELECT p.id, (SELECT s.receipt_id FROM product_sightings s
+                            WHERE s.product_id = p.id AND s.package_unit IS NOT NULL
+                            ORDER BY s.seen_at DESC LIMIT 1)
+               FROM products p
+              WHERE p.package_amount IS NULL AND p.deleted_at IS NULL
+                AND EXISTS (SELECT 1 FROM product_sightings s
+                             WHERE s.product_id = p.id AND s.package_unit IS NOT NULL)",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (product, receipt) in products {
+        crate::matching::catalog::fill_package(conn, &product, receipt.as_deref(), now)?;
+    }
+    Ok(())
+}
+
 /// Highest version in `MIGRATIONS`.
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 44;
+pub const LATEST_VERSION: i64 = 45;
 
 /// The v1 schema, exactly as it shipped.
 ///
@@ -3141,6 +3246,125 @@ mod tests {
             [],
         );
         assert!(bad.is_err(), "a kind is <subject>.<verb>");
+    }
+
+    /// v45: a product's grams become an amount in g, its facts field
+    /// `package`; each sighting gets its line's package from what it
+    /// recorded (a 1 kg package read as a weighed kilo too, a weighed line
+    /// none); a product without one takes the one its sightings agree on,
+    /// as a `receipt` fact and its event, and none when they disagree.
+    #[test]
+    fn migration_v45_gives_sightings_and_products_their_package() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate_through(&conn, 44);
+        conn.execute_batch(
+            "INSERT INTO stores (id, name, created_at, updated_at) VALUES ('lidl', 'Lidl', 1, 1);
+             INSERT INTO receipts (id, local_path, created_at) VALUES ('r1', '', 1), ('r2', '', 2);
+             INSERT INTO products (id, store_id, name, package_grams, created_at, updated_at) VALUES
+                ('set', 'lidl', 'SIR', 500, 1, 1),
+                ('chips', 'lidl', 'DORITOS PAPRIKA 160G', NULL, 1, 1),
+                ('meat', 'lidl', 'CARSKA MJE.S-BUDGET 1 kg', NULL, 1, 1),
+                ('chicken', 'lidl', 'PRSA PILEĆA K PLU', NULL, 1, 1),
+                ('beer', 'lidl', 'PIVO', NULL, 1, 1);
+             INSERT INTO product_facts (id, product_id, field, value, source, created_at) VALUES
+                ('f1', 'set', 'package_grams', '500', 'manual', 1);
+             INSERT INTO product_sightings (receipt_id, line, product_id, printed, quantity, unit, unit_price, price, currency, seen_at, created_at) VALUES
+                ('r1', 0, 'chips', 'DORITOS PAPRIKA 160G', 1, 'pcs', 1.99, 1.99, 'EUR', 10, 1),
+                ('r2', 0, 'chips', 'DORITOS PAPRIKA 160G', 2, 'pcs', 1.99, 3.98, 'EUR', 20, 1),
+                ('r1', 1, 'meat', 'CARSKA MJE.S-BUDGET 1 kg', 1, 'kg', 2.99, 2.99, 'EUR', 10, 1),
+                ('r1', 2, 'chicken', 'PRSA PILEĆA K PLU', 0.709, 'kg', 7.39, 5.24, 'EUR', 10, 1),
+                ('r1', 3, 'beer', 'PIVO 0,5L', 1, 'pcs', NULL, 1, 'EUR', 10, 1),
+                ('r2', 1, 'beer', 'PIVO 6x0,33L', 1, 'pcs', NULL, 6, 'EUR', 20, 1);",
+        )
+        .unwrap();
+        migrate_through(&conn, 45);
+        let package = |id: &str| {
+            crate::matching::catalog::package_of(&conn, id)
+                .unwrap()
+                .map(|p| p.to_string())
+        };
+        assert_eq!(package("set").as_deref(), Some("500 g"));
+        assert_eq!(package("chips").as_deref(), Some("160 g"));
+        assert_eq!(package("meat").as_deref(), Some("1 kg"));
+        assert_eq!(package("chicken"), None, "weighed");
+        assert_eq!(package("beer"), None, "its sightings disagree");
+        let sighted: Vec<(String, Option<f64>, Option<String>, Option<u32>)> = conn
+            .prepare(
+                "SELECT product_id, package_amount, package_unit, package_count FROM product_sightings
+                  WHERE product_id = 'beer' ORDER BY seen_at",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            sighted,
+            [
+                ("beer".into(), Some(500.0), Some("ml".into()), Some(1)),
+                ("beer".into(), Some(1980.0), Some("ml".into()), Some(6)),
+            ]
+        );
+        let facts: Vec<(String, String, Option<String>, String, Option<String>)> = conn
+            .prepare(
+                "SELECT product_id, field, value, source, reference FROM product_facts
+                  WHERE field LIKE 'package%' ORDER BY product_id",
+            )
+            .unwrap()
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            facts,
+            [
+                (
+                    "chips".into(),
+                    "package".into(),
+                    Some("160 g".into()),
+                    "receipt".into(),
+                    Some("r2".into())
+                ),
+                (
+                    "meat".into(),
+                    "package".into(),
+                    Some("1 kg".into()),
+                    "receipt".into(),
+                    Some("r1".into())
+                ),
+                (
+                    "set".into(),
+                    "package".into(),
+                    Some("500 g".into()),
+                    "manual".into(),
+                    None
+                ),
+            ]
+        );
+        let changed: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM events WHERE kind = 'product.changed' AND actor_kind = 'rule'
+                   AND json_extract(after_json, '$.package') IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(changed, 2);
+
+        // Again, as on a database already at v45: nothing changes.
+        conn.pragma_update(None, "user_version", 44).unwrap();
+        migrate_through(&conn, 45);
+        assert_eq!(
+            conn.query_row(
+                "SELECT count(*) FROM product_facts WHERE field = 'package'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            3
+        );
     }
 
     /// v43 makes the scheduled reading the workflow "Read what is left": its

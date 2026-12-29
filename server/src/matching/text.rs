@@ -223,6 +223,210 @@ pub fn purchase_day(description: &str, posted_ms: i64) -> Option<NaiveDate> {
     }
 }
 
+/// A package size: its total `amount` in `g` or `ml`, and how many units it
+/// holds (6 for "6x0,33L", whose amount is 1980 ml).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Package {
+    pub amount: f64,
+    /// `g` or `ml`.
+    pub unit: &'static str,
+    pub count: u32,
+}
+
+/// Units a size may be printed in: (word, base unit, factor).
+const SIZE_UNITS: &[(&str, &str, f64)] = &[
+    ("kg", "g", 1000.0),
+    ("g", "g", 1.0),
+    ("gr", "g", 1.0),
+    ("l", "ml", 1000.0),
+    ("lt", "ml", 1000.0),
+    ("ml", "ml", 1.0),
+    ("cl", "ml", 10.0),
+    ("dl", "ml", 100.0),
+];
+
+/// The units a line can be weighed or measured in (`ParsedItem::unit`), in
+/// the base unit with their factor.
+fn measured(unit: &str) -> Option<(&'static str, f64)> {
+    match unit {
+        "kg" => Some(("g", 1000.0)),
+        "g" => Some(("g", 1.0)),
+        "l" => Some(("ml", 1000.0)),
+        "ml" => Some(("ml", 1.0)),
+        _ => None,
+    }
+}
+
+fn rounded(x: f64) -> f64 {
+    (x * 1000.0).round() / 1000.0
+}
+
+/// A number at the start of [s] (`0,33`, `160`, `1.5`), with how many bytes
+/// it takes.
+fn number(s: &str) -> Option<(f64, usize)> {
+    let bytes = s.as_bytes();
+    let mut end = 0;
+    let mut sep = false;
+    while end < bytes.len() {
+        let c = bytes[end];
+        if c.is_ascii_digit() {
+            end += 1;
+        } else if (c == b',' || c == b'.')
+            && !sep
+            && end > 0
+            && bytes.get(end + 1).is_some_and(u8::is_ascii_digit)
+        {
+            sep = true;
+            end += 1;
+        } else {
+            break;
+        }
+    }
+    if end == 0 {
+        return None;
+    }
+    s[..end].replace(',', ".").parse().ok().map(|n| (n, end))
+}
+
+fn skip_spaces(s: &str) -> usize {
+    s.len() - s.trim_start_matches(' ').len()
+}
+
+/// A size starting at [s]: "160G", "1 kg", "6x0,33L", "4 X 125 g". Returns
+/// the package and how many bytes it takes.
+fn size_at(s: &str) -> Option<(Package, usize)> {
+    let (first, mut at) = number(s)?;
+    let (count, each) = {
+        let rest = &s[at..];
+        let gap = skip_spaces(rest);
+        let mark = rest[gap..].chars().next();
+        match mark {
+            Some('x' | 'X' | '×' | '*') => {
+                let after = gap + mark.map_or(0, char::len_utf8);
+                let gap2 = after + skip_spaces(&rest[after..]);
+                match number(&rest[gap2..]) {
+                    Some((size, len)) if first.fract() == 0.0 && (2.0..=100.0).contains(&first) => {
+                        at += gap2 + len;
+                        (first as u32, size)
+                    }
+                    _ => (1, first),
+                }
+            }
+            _ => (1, first),
+        }
+    };
+    let rest = &s[at..];
+    let gap = skip_spaces(rest);
+    let word: String = rest[gap..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let (_, unit, factor) = SIZE_UNITS.iter().find(|(w, _, _)| *w == word)?;
+    let amount = rounded(each * factor * f64::from(count));
+    (amount > 0.0).then_some((
+        Package {
+            amount,
+            unit,
+            count,
+        },
+        at + gap + word.len(),
+    ))
+}
+
+impl Package {
+    /// The first size printed in [text] ("DORITOS PAPRIKA 160G"), with the
+    /// words it was printed as; none in "LOOK LIMONADE ZERO 1" (no unit).
+    pub fn find(text: &str) -> Option<(Package, String)> {
+        let mut start = 0;
+        while start < text.len() {
+            let before = text[..start].chars().next_back();
+            let boundary = before.is_none_or(|c| !c.is_alphanumeric() && c != ',' && c != '.');
+            if boundary && text[start..].starts_with(|c: char| c.is_ascii_digit()) {
+                if let Some((p, len)) = size_at(&text[start..]) {
+                    return Some((p, text[start..start + len].to_string()));
+                }
+            }
+            start += text[start..].chars().next().map_or(1, char::len_utf8);
+        }
+        None
+    }
+
+    /// [text] read as a package and nothing else: "1 kg", "6x0,33L".
+    pub fn parse(text: &str) -> Option<Package> {
+        let text = text.trim();
+        size_at(text)
+            .filter(|(_, len)| *len == text.len())
+            .map(|(p, _)| p)
+    }
+
+    /// Whether the two are the same size.
+    pub fn same(&self, other: &Package) -> bool {
+        self.unit == other.unit
+            && self.count == other.count
+            && (self.amount - other.amount).abs() < 0.001
+    }
+}
+
+/// As [Package::parse] reads it back: "160 g", "1.5 l", "6 x 330 ml".
+impl std::fmt::Display for Package {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let each = self.amount / f64::from(self.count.max(1));
+        let (n, unit) = if each >= 1000.0 {
+            (each / 1000.0, if self.unit == "g" { "kg" } else { "l" })
+        } else {
+            (each, self.unit)
+        };
+        let n = rounded(n);
+        if self.count > 1 {
+            write!(f, "{} x {n} {unit}", self.count)
+        } else {
+            write!(f, "{n} {unit}")
+        }
+    }
+}
+
+/// The package of a receipt line, from what the reading says ([package] as
+/// printed, else a size in its [name]), or none. A line weighed or measured
+/// ([unit] kg, g, l or ml) is sold by weight, so a size equal to what was
+/// sold is that weight, not a package, unless the name prints that size and
+/// the line costs its unit price: "CARSKA MJE.S-BUDGET 1 kg", 1 kg at 2.99 a
+/// kg for 2.99, is a 1 kg package. The second value says whether the line is
+/// such a package read as weighed.
+pub fn line_package(
+    name: &str,
+    package: Option<&str>,
+    quantity: Option<f64>,
+    unit: Option<&str>,
+    unit_price: Option<f64>,
+    price: f64,
+) -> (Option<Package>, bool) {
+    let in_name = Package::find(name).map(|(p, _)| p);
+    let found = package.and_then(Package::parse).or(in_name);
+    let Some(found) = found else {
+        return (None, false);
+    };
+    let Some((base, factor)) = unit.and_then(measured) else {
+        return (Some(found), false);
+    };
+    let sold = Package {
+        amount: rounded(quantity.unwrap_or(1.0) * factor),
+        unit: base,
+        count: 1,
+    };
+    if !found.same(&sold) {
+        return (Some(found), false);
+    }
+    let costs_its_unit_price =
+        unit_price.is_none_or(|u| (u * quantity.unwrap_or(1.0) - price).abs() < 0.005);
+    let printed = in_name.is_some_and(|p| p.same(&sold));
+    if printed && costs_its_unit_price {
+        (Some(found), true)
+    } else {
+        (None, false)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -286,5 +490,123 @@ mod tests {
         assert_eq!(purchase_day("Lidl", ms(2026, 8, 3)), None);
         assert_eq!(purchase_day("Facture 12/07/2026", ms(2026, 8, 3)), None);
         assert_eq!(purchase_day("ref 123/456", ms(2026, 8, 3)), None);
+    }
+
+    fn pkg(amount: f64, unit: &'static str, count: u32) -> Package {
+        Package {
+            amount,
+            unit,
+            count,
+        }
+    }
+
+    #[test]
+    fn a_size_is_found_in_a_printed_name() {
+        let found = |s: &str| Package::find(s);
+        assert_eq!(
+            found("DORITOS PAPRIKA 160G"),
+            Some((pkg(160.0, "g", 1), "160G".into()))
+        );
+        assert_eq!(
+            found("CARSKA MJE.S-BUDGET 1 kg"),
+            Some((pkg(1000.0, "g", 1), "1 kg".into()))
+        );
+        assert_eq!(found("LOOK LIMONADE ZERO 1"), None, "cut off: no unit");
+        assert_eq!(
+            found("PIVO 6x0,33L"),
+            Some((pkg(1980.0, "ml", 6), "6x0,33L".into()))
+        );
+        assert_eq!(
+            found("JOGURT 4 X 125 g"),
+            Some((pkg(500.0, "g", 4), "4 X 125 g".into()))
+        );
+        assert_eq!(
+            found("MLIJEKO 2,8% 1L"),
+            Some((pkg(1000.0, "ml", 1), "1L".into())),
+            "a percentage is no size"
+        );
+        assert_eq!(
+            found("CREME 20CL"),
+            Some((pkg(200.0, "ml", 1), "20CL".into()))
+        );
+        assert_eq!(found("PRSA PILEĆA K PLU"), None);
+        assert_eq!(found("B12 TABLETE"), None, "part of a word");
+        assert_eq!(found("GLASS 0G"), None);
+    }
+
+    #[test]
+    fn a_package_reads_back_as_it_is_shown() {
+        for (text, p, shown) in [
+            ("1 kg", pkg(1000.0, "g", 1), "1 kg"),
+            ("160G", pkg(160.0, "g", 1), "160 g"),
+            ("1,5 l", pkg(1500.0, "ml", 1), "1.5 l"),
+            ("6x0,33L", pkg(1980.0, "ml", 6), "6 x 330 ml"),
+        ] {
+            assert_eq!(Package::parse(text), Some(p), "{text}");
+            assert_eq!(p.to_string(), shown);
+            assert_eq!(Package::parse(shown), Some(p), "{shown}");
+        }
+        assert_eq!(Package::parse("1 kg of flour"), None);
+        assert_eq!(Package::parse("big"), None);
+    }
+
+    #[test]
+    fn a_weighed_line_has_no_package_unless_it_is_one() {
+        // 1 kg at its kilo price, the size printed in the name: a package.
+        assert_eq!(
+            line_package(
+                "CARSKA MJE.S-BUDGET 1 kg",
+                None,
+                Some(1.0),
+                Some("kg"),
+                Some(2.99),
+                2.99
+            ),
+            (Some(pkg(1000.0, "g", 1)), true)
+        );
+        // Weighed: the weight sold is not a package, even when the model says so.
+        assert_eq!(
+            line_package(
+                "PRSA PILEĆA K PLU",
+                Some("0.709 kg"),
+                Some(0.709),
+                Some("kg"),
+                Some(7.39),
+                5.24
+            ),
+            (None, false)
+        );
+        // Exactly 1 kg weighed with no size in the name stays weighed.
+        assert_eq!(
+            line_package(
+                "BANANE",
+                Some("1 kg"),
+                Some(1.0),
+                Some("kg"),
+                Some(1.29),
+                1.29
+            ),
+            (None, false)
+        );
+        // Counted lines take the package given, else the name's.
+        assert_eq!(
+            line_package(
+                "DORITOS PAPRIKA 160G",
+                None,
+                Some(2.0),
+                Some("pcs"),
+                Some(1.99),
+                3.98
+            ),
+            (Some(pkg(160.0, "g", 1)), false)
+        );
+        assert_eq!(
+            line_package("PIVO", Some("6x0,33L"), None, None, None, 6.0),
+            (Some(pkg(1980.0, "ml", 6)), false)
+        );
+        assert_eq!(
+            line_package("LOOK LIMONADE ZERO 1", None, None, None, None, 1.0),
+            (None, false)
+        );
     }
 }

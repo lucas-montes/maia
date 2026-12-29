@@ -1623,7 +1623,11 @@ export interface ProductRow {
   brand: string | null;
   barcode: string | null;
   category: string | null;
-  packageGrams: number | null;
+  /** The package as it reads ("160 g", "6 x 330 ml"), and its parts: the total in g or ml and how many units. */
+  package: string | null;
+  packageAmount: number | null;
+  packageUnit: "g" | "ml" | null;
+  packageCount: number | null;
   ingredientId: string | null;
   ingredientName: string | null;
   linkSource: string | null;

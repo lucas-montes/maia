@@ -3963,6 +3963,7 @@ mod tests {
                 "quantity",
                 "unit",
                 "unit_price",
+                "package",
                 "price",
                 "discount",
                 "vat_rate",

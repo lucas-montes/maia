@@ -107,7 +107,7 @@ flowchart LR
   S --> G[(suggestions)] --> U[desktop: accept / reject] --> W
 ```
 
-Tables (v39 is the live schema; this plan adds v40–v45; v40–v44 are built):
+Tables (v39 is the live schema; this plan adds v40–v46; v40–v44 are built, v45 is T12's package sizes):
 - `events (seq INTEGER PRIMARY KEY, id, at, kind, class change|signal,
   subject_table, subject_id, actor_kind rule|model|user|system, actor,
   run_id, suggestion_id, before_json, after_json, data_json, undone_at)`,
@@ -125,7 +125,7 @@ Tables (v39 is the live schema; this plan adds v40–v45; v40–v44 are built):
 - `suggestions (id, kind, target_table, target_id, value_json, confidence,
   reason, origin rule|likeness|model|openfoodfacts, model, fingerprint,
   state open|accepted|rejected|stale, run_id, created_at, decided_at)`,
-  with one open suggestion per (kind, target, value). (v45)
+  with one open suggestion per (kind, target, value). (v46)
 
 Event kinds to start with (a name is `<subject>.<verb>`):
 
@@ -238,7 +238,7 @@ counts) under the task when it is ticked.
     copy, v39 → v41: 500 effects + 806 facts = 1,306 events (471
     `product.created`, one per live product); a second migrate adds none.
   - As built: the backfill is v41, so workflows are v42, the scheduled
-    reading's move v43 (T07) and suggestions v45 (v44 seeds "Read new receipts", T08). An effect's or a fact's event has the row's id; an undone effect
+    reading's move v43 (T07) and suggestions v46 (v45 package sizes, T12; v44 seeds "Read new receipts", T08). An effect's or a fact's event has the row's id; an undone effect
     stamps `events.undone_at` (`effects::mark_undone`/`undo_events`), and
     `effects::tag_model` names the model on its events. Sources map to
     actors in `Event::change_by_source` (`manual` user, `ai` model, `auto`/
@@ -361,7 +361,7 @@ counts) under the task when it is ticked.
     publishes `workflow.finished`: an every-minute workflow (T09's due tasks)
     would add 1,440 signals a day to What happened; since T09 a run that
     changed nothing publishes none unless a workflow follows it whatever it changed. T07's copy of
-    `scheduled_runs` took v43; suggestions are v45 (v44 is T08).
+    `scheduled_runs` took v43; suggestions are v46 (v45 is T12, v44 is T08).
 - [x] **T05 Workflows API.** `GET/POST /workflows`, `GET/PUT/DELETE
   /workflows/:id`, `POST /workflows/:id/run`, `GET /workflows/:id/runs`,
   `GET /workflow-steps` (the registry and each step's settings schema).
@@ -622,7 +622,7 @@ counts) under the task when it is ticked.
 
 ### Phase 3: what receipt lines carry
 
-- [ ] **T12 Package size on lines.** The v2 item gets `package` (amount and
+- [x] **T12 Package size on lines.** The v2 item gets `package` (amount and
   unit as printed: "160G", "1 kg", "1L", "6x0,33L"), apart from the
   `quantity`/`unit` sold. The prompt asks for it, and `receipt_normalize`
   also pulls a size out of the printed name with one parser
@@ -634,15 +634,42 @@ counts) under the task when it is ticked.
   - Boundaries: the reading schema stays v2 (a new optional field);
     `receipt_normalize`, `text.rs`, sightings, the prompt. No model call in
     the backfill.
+  - Decided (2026-12-29): T12 takes v45 (suggestions v46). A package is an
+    amount and a unit, `g` or `ml` (kg and l converted); a multipack is its
+    total with the count kept ("6x0,33L" = 1980 ml, 6). `products.package_grams`
+    (no product has one) becomes `package_amount` + `package_unit` (+
+    `package_count`), so T18 can price per 100 g or per litre.
   - Done when: normaliser tests on the live examples (DORITOS PAPRIKA 160G,
     CARSKA MJE.S-BUDGET 1 kg, LOOK LIMONADE ZERO 1 (cut off, no size),
     6x0,33L, PRSA PILEĆA K PLU 0.709 kg weighed); backfill tests.
   - Verify: on the live-DB copy, record products with a package size before
     (0) and after the backfill.
+  - As built: `matching/text.rs` (`Package`: `find` in a printed name,
+    `parse` a whole size, `Display` "160 g" / "1.5 l" / "6 x 330 ml";
+    `line_package`); `ParsedItem.package` (schema, prompt rule 10);
+    `receipt_normalize::package`; v45 `db::package_sizes`;
+    `catalog::{fill_package, package_of, PACKAGE}`, `sight` records the
+    line's package; `PUT /products/:id` takes `package` as text (`422`
+    otherwise); `ProductRow` gives `package` plus its parts. Grams paths
+    (`alias`, `learn`, pricing a product's sightings) read only a `g`
+    package; `learn` without grams leaves the package. Desktop: product page
+    shows and edits the package as text.
+  - Known: "6 *650G HACHE 20%" (a six-pack of patties, 650 g in all) reads
+    as 6 × 650 g; a printing that puts the count before a total is not told
+    apart.
+  - Evidence (2026-12-29): `cargo test --workspace`: maia 540 passed (new:
+    `a_lines_package_comes_from_what_is_printed` on the five live examples,
+    `migration_v45_gives_sightings_and_products_their_package`, the
+    package cases of `a_value_says_where_it_came_from_and_a_bad_one_is_refused`,
+    three `text` tests), `maia-read` 77, `maia-ui` 23, `ai` 26,
+    `gemini_schema_tests` 1; desktop `pnpm test` 419, `tsc` clean. Live-DB
+    copy (v39 → v45): products with a package 0 → 77 (each with a `receipt`
+    fact and event); sightings with one 166 of 1,536 (74 g, 92 ml, 49
+    multipacks); no product's sightings disagree.
 
 ### Phase 4: matching
 
-- [ ] **T13 Suggestions.** The v45 table; writing one skips it when the same
+- [ ] **T13 Suggestions.** The v46 table; writing one skips it when the same
   one is open or rejected, and marks open ones stale when their target is
   gone or already matched. `GET /suggestions?kind=&state=&origin=&page=`,
   `POST /suggestions/:id/accept|reject`, `POST /suggestions/decide {accept,
