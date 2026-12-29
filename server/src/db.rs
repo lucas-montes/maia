@@ -511,7 +511,36 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
     // Package sizes: on sightings, and a product's as an amount and a unit
     // (`package_grams` becomes `package_amount`), filled from the sightings.
     (45, Step::Guarded(package_sizes)),
+    // What a matcher proposes and the user accepts or rejects
+    // (`crate::suggestions`).
+    (46, Step::Sql(V46_SUGGESTIONS)),
 ];
+
+/// v46: suggestions. One open suggestion per (kind, target, value); a
+/// rejected one stays, so it is never written again.
+const V46_SUGGESTIONS: &str = "
+CREATE TABLE IF NOT EXISTS suggestions (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    target_table TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    value_json TEXT NOT NULL,
+    confidence REAL,
+    reason TEXT,
+    origin TEXT NOT NULL CHECK (origin IN ('rule', 'likeness', 'model', 'openfoodfacts')),
+    model TEXT,
+    fingerprint TEXT,
+    state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'accepted', 'rejected', 'stale')),
+    run_id TEXT,
+    created_at INTEGER NOT NULL,
+    decided_at INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS suggestions_one_open
+    ON suggestions (kind, target_table, target_id, value_json) WHERE state = 'open';
+CREATE INDEX IF NOT EXISTS suggestions_by_state ON suggestions (state, kind, created_at);
+CREATE INDEX IF NOT EXISTS suggestions_by_target ON suggestions (target_table, target_id);
+CREATE INDEX IF NOT EXISTS suggestions_by_fingerprint ON suggestions (fingerprint) WHERE fingerprint IS NOT NULL;
+";
 
 /// v42: `workflows` (each list is JSON: `triggers_json`, `conditions_json`,
 /// `steps_json`; `seeded` marks one the server made) and `workflow_runs`
@@ -1641,7 +1670,7 @@ fn package_sizes(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 45;
+pub const LATEST_VERSION: i64 = 46;
 
 /// The v1 schema, exactly as it shipped.
 ///

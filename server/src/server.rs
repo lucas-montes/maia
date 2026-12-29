@@ -505,6 +505,19 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route("/workflows/:id/runs", get(crate::handlers::workflows::runs))
         .route("/workflow-steps", get(crate::handlers::workflows::steps))
+        .route("/suggestions", get(crate::handlers::suggestions::list))
+        .route(
+            "/suggestions/decide",
+            post(crate::handlers::suggestions::decide_many),
+        )
+        .route(
+            "/suggestions/:id/accept",
+            post(crate::handlers::suggestions::accept),
+        )
+        .route(
+            "/suggestions/:id/reject",
+            post(crate::handlers::suggestions::reject),
+        )
         .route("/products", get(crate::handlers::products::list_products))
         .route(
             "/products/:id",

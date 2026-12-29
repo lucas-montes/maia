@@ -21,6 +21,7 @@ pub mod receipt_ocr;
 pub mod receipts;
 pub mod statement_readings;
 pub mod statements;
+pub mod suggestions;
 pub mod tasks;
 pub mod workflows;
 

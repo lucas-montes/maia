@@ -152,7 +152,7 @@ run against one `maia.db`.
   deterministically.
 
 ### Receipts and products
-- Reading, matching and products: `context/receipts/reading.md`, `matching.md`, `products.md`.
+- Reading, matching and products: `context/receipts/reading.md`, `matching.md`, `products.md`, `suggestions.md`.
   Reading is one state machine for receipts and statement PDFs:
   `context/reading-state-machine.md`. A receipt is never an expense.
 

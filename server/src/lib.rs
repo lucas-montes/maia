@@ -38,6 +38,7 @@ pub mod seed;
 pub mod server;
 pub mod statement_readings;
 pub mod statements;
+pub mod suggestions;
 pub mod trades;
 pub mod workflows;
 

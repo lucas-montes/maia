@@ -669,7 +669,7 @@ counts) under the task when it is ticked.
 
 ### Phase 4: matching
 
-- [ ] **T13 Suggestions.** The v46 table; writing one skips it when the same
+- [x] **T13 Suggestions.** The v46 table; writing one skips it when the same
   one is open or rejected, and marks open ones stale when their target is
   gone or already matched. `GET /suggestions?kind=&state=&origin=&page=`,
   `POST /suggestions/:id/accept|reject`, `POST /suggestions/decide {accept,
@@ -683,6 +683,18 @@ counts) under the task when it is ticked.
     as the manual route makes them), reject, bulk, stale, and a rejected one
     not written again.
   - Verify: `cargo test suggestions`.
+  - As built: `src/suggestions.rs` (`suggest`, `sweep`, `list`, `accept`,
+    `reject`), `src/handlers/suggestions.rs`, v46 `V46_SUGGESTIONS`; see
+    `receipts/suggestions.md`. Kinds: `product.ingredient`,
+    `product.{name,brand,barcode,category,package}`, `receipt.transaction`
+    ("new ingredient" is left to T15/T17). Source `ai` for origin `model`,
+    `auto` for `rule`, `likeness` and `openfoodfacts`. A refused value is
+    `400` and stays open; anything not open is `409`.
+  - Evidence (2026-12-30): `cargo test suggestions`: 6 passed (accept per
+    kind with pricing, facts, effects and event ids; reject and not again;
+    stale on accept and in the list; a refused value; bulk; list filters and
+    paging). `cargo test --workspace`: maia 546, `maia-read` 77, `maia-ui`
+    23, `ai` 26. Live-DB copy migrates to v46.
 - [ ] **T14 Free matching steps.** `match_rules` (`matching::run_all`);
   `match_other_stores` (same barcode on a linked product → apply, a sure
   rule, with its category; same brand + normalised name → suggest; two
