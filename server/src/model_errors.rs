@@ -3,16 +3,14 @@
 //! receipts, statements and matching. Kept `error_retention_days` (Settings,
 //! default 30), then deleted with the failed attempts of `receipt_readings`
 //! and `statement_readings`; readings that answered are kept, as each
-//! document's history. context/receipts/reading.md.
-
-use std::time::Duration;
+//! document's history. Pruned once a day by the seeded workflow
+//! "Housekeeping" (step `prune_model_errors`). context/receipts/reading.md.
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use crate::receipt_checks::{Check, Status};
 use crate::receipt_normalize::Fix;
-use crate::server::AppState;
 
 /// `ai_settings` key of the retention, in days.
 pub const RETENTION_KEY: &str = "error_retention_days";
@@ -209,26 +207,6 @@ pub fn prune(conn: &Connection, now: i64) -> rusqlite::Result<Pruned> {
             [before],
         )?,
     })
-}
-
-/// Prunes once at start, then every day.
-pub fn spawn(state: AppState) {
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_secs(24 * 3600));
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            interval.tick().await;
-            let pruned = state
-                .db
-                .get()
-                .map_err(anyhow::Error::from)
-                .and_then(|conn| Ok(prune(&conn, crate::db::server_time_ms())?));
-            match pruned {
-                Ok(p) => tracing::info!(?p, "model errors pruned"),
-                Err(e) => tracing::warn!(error = %e, "model errors not pruned"),
-            }
-        }
-    });
 }
 
 /// One row, as the API returns it.

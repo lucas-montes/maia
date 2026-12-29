@@ -17,6 +17,7 @@ pub mod engine;
 pub mod steps;
 #[cfg(test)]
 mod tests;
+pub mod upkeep;
 
 use std::collections::BTreeMap;
 use std::future::Future;

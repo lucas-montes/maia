@@ -621,10 +621,36 @@ async fn a_chain_runs_b_after_a_only_when_a_changed_something() {
     let log = logged(&probe);
     assert_eq!(log.len(), 2);
     assert_eq!((log[1].0.as_str(), log[1].1.as_str()), ("b", "workflow"));
-    let finished = events::since(&state.db.get().unwrap(), 0, &[engine::FINISHED], 10).unwrap();
-    assert_eq!(finished.len(), 3, "a twice, then b");
-    assert_eq!(finished[1].data.as_ref().unwrap()["changed"], true);
-    assert_eq!(finished[1].subject_table.as_deref(), Some("workflows"));
+    let finished = || events::since(&state.db.get().unwrap(), 0, &[engine::FINISHED], 10).unwrap();
+    let said = finished();
+    assert_eq!(
+        said.len(),
+        1,
+        "only a's run that changed something: nothing uses the others"
+    );
+    assert_eq!(said[0].data.as_ref().unwrap()["changed"], true);
+    assert_eq!(said[0].subject_table.as_deref(), Some("workflows"));
+
+    // With a workflow that runs after a whatever it changed, a run of a that
+    // changed nothing says it finished too.
+    save(
+        &state,
+        &workflow(
+            "c",
+            json!([{ "kind": "workflow", "workflow": "a" }]),
+            json!([]),
+            steps(RECORD),
+        ),
+    );
+    save(&state, &a(false));
+    state.workflows.request("a");
+    assert_eq!(pass(&state, now).await, 1);
+    assert_eq!(pass(&state, now).await, 1, "c, not b");
+    let log = logged(&probe);
+    assert_eq!((log[1].0.as_str(), log[1].1.as_str()), ("c", "workflow"));
+    let said = finished();
+    assert_eq!(said.len(), 2);
+    assert_eq!(said[1].data.as_ref().unwrap()["changed"], false);
 }
 
 #[test]

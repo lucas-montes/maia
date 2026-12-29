@@ -6,7 +6,7 @@
 //! line's date. So any currency in use needs rates going back to its oldest
 //! dated row, or that row fails with `no USD/EUR FX rate on or before …`.
 //!
-//! Each tick does three things:
+//! Each pull does three things:
 //!
 //! 1. It lists every non-base currency that a dated row uses (transactions,
 //!    statement lines, ingredient prices), with the earliest date it needs.
@@ -17,12 +17,11 @@
 //!
 //! An upsert only touches a row whose value actually changed. Re-fetching the
 //! last business day over a weekend therefore does not bump `updated_at`, and
-//! the phone does not re-pull the same row every tick.
+//! the phone does not re-pull the same row every pull.
 //!
-//! Shaped like `crate::notifier`: a fixed-interval loop spawned from
-//! `start_server_with_shutdown`, where the first tick runs at boot.
-
-use std::time::Duration;
+//! The seeded workflow "FX rates" pulls (step `fetch_fx_rates`,
+//! `workflows::upkeep`), every `fx.interval_hours` and once at start;
+//! `POST /fx-rates/refresh` pulls now.
 
 use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
 use chrono::{Datelike, NaiveDate, Utc};
@@ -30,30 +29,6 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 
 use crate::{db, error::error_response, server::AppState};
-
-/// Starts the puller. Lives for as long as the server process.
-pub fn spawn(state: AppState) {
-    if !state.config.fx.enabled {
-        tracing::info!("fx puller disabled");
-        return;
-    }
-    tokio::spawn(main_loop(state));
-}
-
-async fn main_loop(state: AppState) {
-    let hours = state.config.fx.interval_hours.max(1);
-    let mut interval = tokio::time::interval(Duration::from_secs(hours * 3600));
-    // A tick that overran (a long backfill, a suspended laptop) should not
-    // fire a burst of catch-up pulls.
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    loop {
-        interval.tick().await;
-        match run_once(&state).await {
-            Ok(written) => tracing::info!(written, "fx pull finished"),
-            Err(error) => tracing::warn!(error = %error, "fx pull failed"),
-        }
-    }
-}
 
 /// `POST /fx-rates/refresh`: one pull now. Returns how many rows changed.
 pub async fn refresh(State(state): State<AppState>) -> axum::response::Response {

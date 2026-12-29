@@ -1,6 +1,6 @@
 # Workflows, events and matching
 
-**Status:** in progress. T01–T08 done (2026-12-29; statement PDFs on arrival moved to T10); next T09.
+**Status:** in progress. T01–T09 done (2026-12-29; statement PDFs on arrival moved to T10); next T10.
 
 One event log that every part of the server writes to, and **workflows**
 (triggers + conditions + steps) that react to it. On top of these: a
@@ -150,7 +150,7 @@ Steps to start with (one Rust step each, registered in `src/workflows/`):
 |---|---|---|
 | `read_receipts`, `read_statements` | `scheduled_reading::receipts/statements` | T07 |
 | `read_receipt` | the reading on arrival (statement PDFs are read inside `import_statement_file`, T10) | T08 |
-| `fetch_fx_rates`, `prune_model_errors`, `prune_events`, `notify_due_tasks` | `fx.rs`, `model_errors.rs`, `events`, `notifier.rs` | T09 |
+| `fetch_fx_rates`, `prune_model_errors`, `prune_events`, `prune_runs`, `notify_due_tasks` | `fx.rs`, `model_errors.rs`, `events`, the engine's runs, `notifier.rs` | T09 |
 | `import_statement_file`, `mirror_note` | `statements/watch.rs`, `notes_mirror/watch.rs` | T10 |
 | `match_rules`, `match_other_stores`, `match_likeness`, `payments_missed` | `matching::run_all`, new | T14 |
 | `match_model` | `receipt_matching` route | T15 |
@@ -163,7 +163,7 @@ Seeded workflows (made once and editable; `seeded` marks them):
 | Read what is left | the scheduled reading's daily window | `read_receipts`, `read_statements` | T07 |
 | Read new receipts | `receipt.uploaded` | `read_receipt` | T08 |
 | FX rates | every `fx.interval_hours` | `fetch_fx_rates` | T09 |
-| Housekeeping | daily | `prune_model_errors`, `prune_events` | T09 |
+| Housekeeping | daily | `prune_model_errors`, `prune_events`, `prune_runs` | T09 |
 | Due tasks | every minute | `notify_due_tasks` | T09 |
 | Import statements | `file.appeared` in the statements intake; also a periodic backstop | `import_statement_file` | T10 |
 | Mirror notes | `file.appeared`/`file.changed` in the notes folder; also a backstop | `mirror_note` | T10 |
@@ -359,8 +359,8 @@ counts) under the task when it is ticked.
     (default 3, at most 20); then its events are passed over. Steps run in
     their own task (a panic fails the run). Every run that ends well
     publishes `workflow.finished`: an every-minute workflow (T09's due tasks)
-    would add 1,440 signals a day to What happened; decide in T09 whether to
-    skip the signal when a run handled and changed nothing. T07's copy of
+    would add 1,440 signals a day to What happened; since T09 a run that
+    changed nothing publishes none unless a workflow follows it whatever it changed. T07's copy of
     `scheduled_runs` took v43; suggestions are v45 (v44 is T08).
 - [x] **T05 Workflows API.** `GET/POST /workflows`, `GET/PUT/DELETE
   /workflows/:id`, `POST /workflows/:id/run`, `GET /workflows/:id/runs`,
@@ -515,7 +515,7 @@ counts) under the task when it is ticked.
     not by a spawn. Making it a workflow means the upload answers before
     the PDF is read. T10 moves the import itself onto a workflow
     (`import_statement_file`), which carries the reading.
-- [ ] **T09 Housekeeping as workflows.** Steps `fetch_fx_rates`,
+- [x] **T09 Housekeeping as workflows.** Steps `fetch_fx_rates`,
   `prune_model_errors`, `prune_events`, `notify_due_tasks`. Seeded workflows
   keep today's intervals (`fx.interval_hours`, daily, every minute). The old
   loops go.
@@ -525,6 +525,36 @@ counts) under the task when it is ticked.
     fires once per crossing after a restart.
   - Verify: `grep -rn "time::interval" server/src` shows only the engine
     and the watchers' backstops.
+  - Decided (2026-12-29): a run that changed nothing publishes no
+    `workflow.finished` unless an enabled workflow follows it with
+    `changedOnly` off (`engine::say_finished`, also for `record`); a separate
+    step `prune_runs` in Housekeeping deletes runs that ended `done`, changed
+    nothing and handled no events, once past the signal retention, keeping
+    the latest per workflow and trigger and any a change event names.
+  - Evidence (2026-12-29): `cargo test --workspace`: maia 532 passed (new
+    `workflows::upkeep::tests`: `the_seeded_workflows_keep_todays_intervals_and_are_valid`,
+    `fx_rates_fetch_through_the_step` (stub provider, then nothing before 6 h),
+    `a_due_task_is_notified_once_across_a_restart` (one run notifies, the
+    next minute's and one after a restart do not; one `workflow.finished`),
+    `housekeeping_prunes_what_is_past_its_retention`; the chain test now
+    also covers a follower without `changedOnly`), maia-read 77, maia-ui 23,
+    ai 26. `grep -rn "time::interval" server/src`: only the two watchers'
+    sweeps (the engine sleeps). Live-DB copy (v39 → v44, no new migration):
+    `serve` seeded FX rates (360 min, on), Housekeeping (1440), Due tasks (1);
+    each ran at start ("No new rates", "0 … deleted", "No task fell due"),
+    Due tasks again a minute later, 0 events added; `/workflow-steps` lists
+    the five; Run now on FX rates `202` and a `manual` run; `DELETE
+    /workflows/due-tasks` `409`; no warnings.
+  - As built: `src/workflows/upkeep.rs` (steps, `seed`, ids `fx-rates`,
+    `housekeeping`, `due-tasks`). Seeded at start in
+    `start_server_with_shutdown`, not by a migration (it needs the config:
+    `fx.enabled`, `fx.interval_hours`, which now only seed it), so
+    suggestions stay v45; test servers seed nothing. `every` triggers, so
+    each runs at start as the loops did. `fx::spawn`, `model_errors::spawn`,
+    `notifier::spawn` are gone; `POST /fx-rates/refresh` stays. Steps run
+    their database work in `spawn_blocking`; `notify-send` is skipped under
+    test. Known effect: runs share the engine's 2 slots, so while two long
+    runs go (a night's reading and an upload's), Due tasks waits for a slot.
 - [ ] **T10 Watchers publish.** The statements and notes watchers only
   publish `file.appeared`/`file.changed`; steps `import_statement_file` and
   `mirror_note` do the work. Their sweeps become scheduled backstops.

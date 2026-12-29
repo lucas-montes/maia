@@ -111,7 +111,7 @@ signs in through `/common`, which refuses a personal-only app.
   - Left: the browser round trip with both providers, together with T02.
 
 - [ ] T04: Mail sync (status:open)
-  - Goal: a loop shaped like `src/fx.rs`, every 5 minutes, plus a refresh route.
+  - Goal: a step on a seeded workflow, like FX rates (`src/workflows/upkeep.rs`), every 5 minutes, plus a refresh route.
     Gmail uses `historyId`; Graph uses delta per folder with immutable ids. An
     expired cursor causes a full resync. Honour `Retry-After`.
   - Done when: fake responses prove that a repeated sync adds nothing, remote

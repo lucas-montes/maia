@@ -11,11 +11,13 @@ use serde_json::{Value, json};
 use super::{Ctx, Outcome, Step, StepFuture, Trigger};
 
 pub fn all() -> Vec<Arc<dyn Step>> {
-    vec![
+    let mut steps: Vec<Arc<dyn Step>> = vec![
         Arc::new(ReadLeft(ReadKind::Receipt)),
         Arc::new(ReadLeft(ReadKind::Statement)),
         Arc::new(ReadNew),
-    ]
+    ];
+    steps.extend(super::upkeep::steps());
+    steps
 }
 
 /// Tries per document when the settings say none.

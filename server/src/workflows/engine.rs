@@ -4,9 +4,10 @@
 //!
 //! A run handles the events after its workflow's cursor (at most
 //! [`Limits::batch`]); the cursor moves past them in the transaction that
-//! ends the run well, with a `workflow.finished` signal. A failed run is
-//! tried again, the same events, after a backoff that doubles, up to its
-//! workflow's `maxTries`; then it is given up and its events are passed over.
+//! ends the run well, with a `workflow.finished` signal when something can
+//! use it (`say_finished`). A failed run is tried again, the same events,
+//! after a backoff that doubles, up to its workflow's `maxTries`; then it is
+//! given up and its events are passed over.
 //! A run still `running` when the server starts failed, and is tried again.
 
 use std::collections::HashSet;
@@ -23,7 +24,8 @@ use super::{Ctx, Registry, StepCall, Trigger, Workflow};
 use crate::events::{self, Event, Stored};
 use crate::server::AppState;
 
-/// The signal a run that ended well publishes: `data: {workflow, changed}`.
+/// The signal a run that ended well publishes, `data: {workflow, changed}`,
+/// unless it changed nothing and no workflow follows it whatever it changed.
 pub const FINISHED: &str = "workflow.finished";
 
 /// How the engine runs.
@@ -240,7 +242,7 @@ pub const APART: [&str; 2] = ["read", "resume"];
 
 /// Records work done apart from the engine as one ended run of workflow
 /// [id], started by [trigger] (one of [APART]) at [started_at], with one
-/// step's outcome; it says it finished, as the engine's runs do. Nothing
+/// step's outcome; it says it finished as the engine's runs do. Nothing
 /// when the workflow is gone.
 pub fn record(
     state: &AppState,
@@ -270,14 +272,7 @@ pub fn record(
          VALUES (?1, ?2, ?3, ?4, ?5, 'done', 1, ?6)",
         params![run_id, id, trigger, started_at, now, summary.to_string()],
     )?;
-    events::publish(
-        &tx,
-        &Event::signal(FINISHED)
-            .about("workflows", id)
-            .run(&run_id)
-            .data(json!({ "workflow": id, "changed": changed })),
-        now,
-    )?;
+    say_finished(&tx, id, &run_id, changed, now)?;
     tx.commit()?;
     Ok(())
 }
@@ -557,14 +552,7 @@ fn finish(state: &AppState, plan: &Plan, ran: Ran) -> anyhow::Result<()> {
             {
                 events::advance(&tx, &w.consumer(), to)?;
             }
-            events::publish(
-                &tx,
-                &Event::signal(FINISHED)
-                    .about("workflows", &w.id)
-                    .run(&plan.run_id)
-                    .data(json!({ "workflow": w.id, "changed": changed })),
-                now,
-            )?;
+            say_finished(&tx, &w.id, &plan.run_id, changed, now)?;
         }
         Err((error, steps)) => {
             tracing::warn!(workflow = %w.id, run = %plan.run_id, %error, "workflows: a run failed");
@@ -578,4 +566,60 @@ fn finish(state: &AppState, plan: &Plan, ran: Ran) -> anyhow::Result<()> {
     }
     tx.commit()?;
     Ok(())
+}
+
+/// Publishes [FINISHED] for run [run_id] of workflow [id], unless nothing
+/// would use it: the run changed nothing and no workflow that is on runs
+/// after this one whatever it changed. An every-minute workflow then adds
+/// nothing to What happened while it finds nothing to do.
+fn say_finished(
+    conn: &Connection,
+    id: &str,
+    run_id: &str,
+    changed: bool,
+    now: i64,
+) -> anyhow::Result<()> {
+    if !changed && !followed_always(conn, id)? {
+        return Ok(());
+    }
+    events::publish(
+        conn,
+        &Event::signal(FINISHED)
+            .about("workflows", id)
+            .run(run_id)
+            .data(json!({ "workflow": id, "changed": changed })),
+        now,
+    )?;
+    Ok(())
+}
+
+/// Whether a workflow that is on runs after [id] finishes, changed or not.
+fn followed_always(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
+    Ok(super::all(conn)?.iter().any(|w| {
+        w.enabled
+            && w.triggers.iter().any(|t| {
+                matches!(t, Trigger::Workflow { workflow, changed_only: false } if workflow == id)
+            })
+    }))
+}
+
+/// Deletes the runs that ended well more than the signal retention
+/// (`events::retention_days`) before [now] having changed nothing and
+/// handled no events, except the latest of each workflow and trigger (the
+/// clock triggers count from it) and any a change event names. Returns how
+/// many went.
+pub fn prune_runs(conn: &Connection, now: i64) -> rusqlite::Result<usize> {
+    let before = now - events::retention_days(conn)? * 24 * 3600 * 1000;
+    conn.execute(
+        "DELETE FROM workflow_runs
+          WHERE state = 'done' AND ended_at < ?1 AND event_from IS NULL
+            AND coalesce(json_extract(summary_json, '$.changed'), 0) = 0
+            AND id NOT IN (SELECT id FROM (
+                    SELECT id, row_number() OVER (PARTITION BY workflow_id, trigger
+                                                  ORDER BY started_at DESC, rowid DESC) AS n
+                      FROM workflow_runs) WHERE n = 1)
+            AND id NOT IN (SELECT run_id FROM events
+                            WHERE class = 'change' AND run_id IS NOT NULL)",
+        [before],
+    )
 }

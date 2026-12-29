@@ -712,6 +712,10 @@ where
     {
         let conn = state.db.get().unwrap();
         seed_exercises_if_empty(&conn, &state.config);
+        // FX rates, Housekeeping and Due tasks: made once, from the config.
+        if let Err(e) = crate::workflows::upkeep::seed(&conn, &state.config, db::server_time_ms()) {
+            tracing::warn!(error = %format!("{e:#}"), "could not seed the upkeep workflows");
+        }
         // The single backup kept before there was a history joins it.
         if let Err(e) = crate::phone_backups::adopt_legacy(&conn, &state.config.db_path) {
             tracing::warn!(error = %e, "moving the old phone backup into the history failed");
@@ -735,9 +739,7 @@ where
     // spawning here keeps each watcher's lifetime tied to the server process.
     crate::statements::watch::spawn(state.clone());
     crate::notes_mirror::watch::spawn(state.clone());
-    crate::notifier::spawn(state.clone());
-    crate::fx::spawn(state.clone());
-    crate::model_errors::spawn(state.clone());
+    // FX rates, pruning and due tasks are its seeded workflows.
     crate::workflows::spawn(state.clone());
     // Before the listener serves, so a new upload cannot be taken for an old one.
     crate::handlers::receipt_ocr::resume_unfinished(&state);

@@ -192,7 +192,10 @@ pub struct T212FeedConfig {
 /// Periodic FX rate pull. The server is the only writer of `fx_rates`.
 #[derive(Clone, Debug)]
 pub struct FxConfig {
+    /// Whether the workflow "FX rates" is seeded on. Only its seed: once
+    /// made, the workflow is turned on and off in the desktop.
     pub enabled: bool,
+    /// The seeded workflow's interval; editing the workflow changes it.
     pub interval_hours: u64,
     /// Frankfurter-compatible API root (`{base_url}/{start}..{end}?base=..&symbols=..`).
     pub base_url: String,

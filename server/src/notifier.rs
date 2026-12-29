@@ -1,68 +1,21 @@
-//! Background due-task desktop notifier.
+//! Due-task desktop notifications.
 //!
-//! Shaped like `notes_mirror::watch` / `statements::watch` -- a loop spawned
-//! from `start_server_with_shutdown` with its own lifetime tied to the
-//! server process -- but simpler: there is no filesystem event to react to
-//! for "a due time just passed", so a fixed-interval tick is both the
-//! trigger and the sweep, rather than an inotify stream with a sweep
-//! backstop.
+//! The seeded workflow "Due tasks" runs every minute and once at start
+//! (step `notify_due_tasks`, `workflows::upkeep`): `due_time_minutes` has
+//! minute resolution, so there is nothing to gain from looking more often,
+//! and a task that crossed its due time while the service was down is
+//! caught at start.
 //!
-//! Every tick asks the database which not-yet-notified tasks have a due
-//! instant at or before now, fires one `notify-send` per task, and marks
-//! `tasks.notified_at` in the same pass. That marker is what makes "once per
-//! crossing" true: a task already marked is excluded from the next tick's
-//! query, and a service restart sees the same marker, so it never replays
-//! every already-overdue task as a fresh notification.
+//! Each run asks the database which not-yet-notified tasks have a due
+//! instant at or before now, marks `tasks.notified_at`, and fires one
+//! `notify-send` per task. That marker is what makes "once per crossing"
+//! true: a task already marked is excluded from the next run's query, and a
+//! service restart sees the same marker, so it never replays every
+//! already-overdue task as a fresh notification.
 
 use rusqlite::{Connection, params};
 
-use crate::db;
 use crate::handlers::agenda::due_instant_ms;
-use crate::server::AppState;
-
-/// How often to check for newly-due tasks. `due_time_minutes` only has
-/// minute resolution, so there is nothing to gain from polling more often
-/// than that.
-const TICK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
-
-/// Starts the notifier. Lives for as long as the server process.
-pub fn spawn(state: AppState) {
-    tokio::spawn(main_loop(state));
-}
-
-async fn main_loop(state: AppState) {
-    let mut interval = tokio::time::interval(TICK_INTERVAL);
-    loop {
-        // `interval`'s first tick completes immediately, so a task that
-        // crossed its due time while the service was down is caught on
-        // startup -- the same "catch up on boot" behaviour the file
-        // watchers get from their startup scan.
-        interval.tick().await;
-        tick(&state).await;
-    }
-}
-
-async fn tick(state: &AppState) {
-    let due = {
-        let conn = match state.db.get() {
-            Ok(conn) => conn,
-            Err(error) => {
-                tracing::warn!(error = %error, "due-task notifier: database unavailable");
-                return;
-            }
-        };
-        match select_and_mark_due_tasks(&conn, db::server_time_ms()) {
-            Ok(due) => due,
-            Err(error) => {
-                tracing::warn!(error = %error, "due-task notifier: query failed");
-                return;
-            }
-        }
-    };
-    for task in due {
-        send_notification(&task.title);
-    }
-}
 
 /// A task whose due instant has passed and that has just been marked
 /// notified by this call.
@@ -111,14 +64,9 @@ pub(crate) fn select_and_mark_due_tasks(
     Ok(due)
 }
 
-/// Fires one desktop notification. Logged rather than propagated: a single
-/// unreachable notification daemon should not stop the tick from marking
-/// (and thus not re-trying forever) the other due tasks in the same batch.
-fn send_notification(title: &str) {
-    notify("Task due", title);
-}
-
-/// One desktop notification, [summary] over [body]; a failure is logged.
+/// One desktop notification, [summary] over [body]. A failure is logged,
+/// not returned: one unreachable notification daemon must not stop the
+/// other due tasks of the same run, which are already marked.
 pub fn notify(summary: &str, body: &str) {
     match std::process::Command::new("notify-send")
         .arg(summary)
@@ -138,6 +86,7 @@ pub fn notify(summary: &str, body: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db;
     use crate::handlers::agenda::local_day_start_ms;
 
     fn insert_task(

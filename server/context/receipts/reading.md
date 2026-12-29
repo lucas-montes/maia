@@ -583,7 +583,7 @@ What went wrong with the models, for receipts, statements and matching
   statement's are text, no field).
 Every receipt reading is logged under `receipt_ocr`, every statement reading
 under `statement_extraction`, whatever the strategy. Kept `ai_settings.error_retention_days` (default 30),
-then deleted, once at start and daily (`model_errors::spawn`), with the
+then deleted, once at start and daily (the workflow Housekeeping, step `prune_model_errors`), with the
 failed attempts (`outcome != 'ok'`) of `receipt_readings` and
 `statement_readings`; readings that answered are kept.
 

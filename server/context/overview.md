@@ -20,10 +20,16 @@ run against one `maia.db`.
   `maia-desktop`, installed by `services.maia.desktop.enable`. See `context/desktop/ui.md`.
 - **File watchers** inside the service: the notes markdown mirror (`src/notes_mirror/`) and the
   statement intake (`src/statements/watch.rs`).
-- **Background notifier** (`src/notifier.rs`): every 60 s, `notify-send` once per task whose due
-  instant newly passed, marked in server-only `tasks.notified_at` so a restart does not replay.
-  The unit sets `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` to reach the user's session bus.
-- **FX puller** (`src/fx.rs`): see Money below.
+- **Upkeep workflows** (`src/workflows/upkeep.rs`), seeded at start from the config (a
+  migration cannot see it) and then edited as workflows: **FX rates** (every
+  `fx.interval_hours`, step `fetch_fx_rates`, see Money below), **Housekeeping** (daily:
+  `prune_model_errors`, `prune_events`, `prune_runs`) and **Due tasks** (every minute,
+  `notify_due_tasks`: `notify-send` once per task whose due instant newly passed, marked in
+  server-only `tasks.notified_at` so a restart does not replay; `src/notifier.rs`). Each runs
+  once at start. The unit sets `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` to reach the
+  user's session bus. A run that changed nothing publishes no `workflow.finished` unless a
+  workflow follows it whatever it changed; `prune_runs` deletes such runs (no events handled)
+  once past the signal retention, keeping each workflow's latest per trigger.
 - **Chrome extension** (`chrome_ext/`): posts the current page, optionally its HTML, to `/urls`.
 - **AI** (`ai` crate): Gemini, OpenRouter or any OpenAI-compatible endpoint (OpenAI, Ollama).
   Models, the strategies that read receipts and Firstrade PDFs (named steps with a logic,
@@ -108,8 +114,8 @@ run against one `maia.db`.
 - Mail and calendar accounts (Outlook, Gmail): in progress, `plans/mail-and-calendar-accounts.md`.
 
 ### Money
-- **The server is the only source of FX rates.** `src/fx.rs` runs every `fx.interval_hours`
-  (default 6, first tick at boot), finds every non-base currency a dated row uses and backfills
+- **The server is the only source of FX rates.** `src/fx.rs`, run by the workflow FX rates every `fx.interval_hours`
+  (default 6, and at start; `fx.enabled` and the interval only seed it), finds every non-base currency a dated row uses and backfills
   the missing days from Frankfurter (ECB, no key), one calendar year per request, writing only
   changed rows. `POST /fx-rates/refresh` runs one pull; `POST /fx-rates` answers 405.
 - **Statements**: one dropped file is one statement per account, keyed
