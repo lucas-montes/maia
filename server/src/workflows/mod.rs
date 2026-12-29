@@ -12,6 +12,7 @@
 //! transaction that ends its run well, so steps must be idempotent.
 //! context/plans/workflows-and-matching.md.
 
+pub mod check;
 pub mod engine;
 #[cfg(test)]
 mod tests;
@@ -441,4 +442,23 @@ pub fn save(conn: &Connection, w: &Workflow, now: i64) -> anyhow::Result<()> {
     )?;
     engine::keep_cursor(conn, w)?;
     Ok(())
+}
+
+/// Workflow [id]; `None` when there is none, or it cannot be read.
+pub fn get(conn: &Connection, id: &str) -> rusqlite::Result<Option<Workflow>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM workflows WHERE id = ?1"),
+            [id],
+            workflow,
+        )
+        .optional()?
+        .and_then(Result::ok))
+}
+
+/// Deletes workflow [id], its runs and its cursor; `false` when there was none.
+pub fn delete(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
+    conn.execute("DELETE FROM workflow_runs WHERE workflow_id = ?1", [id])?;
+    crate::events::drop_cursor(conn, &consumer(id))?;
+    Ok(conn.execute("DELETE FROM workflows WHERE id = ?1", [id])? > 0)
 }

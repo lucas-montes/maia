@@ -1,6 +1,6 @@
 # Workflows, events and matching
 
-**Status:** in progress. T01–T04 done (2026-12-29); next T05.
+**Status:** in progress. T01–T05 done (2026-12-29); next T06.
 
 One event log that every part of the server writes to, and **workflows**
 (triggers + conditions + steps) that react to it. On top of these: a
@@ -364,7 +364,7 @@ counts) under the task when it is ticked.
     skip the signal when a run handled and changed nothing. T07's copy of
     `scheduled_runs` into `workflow_runs` needs its own migration (v44, after
     the suggestions' v43, or renumber).
-- [ ] **T05 Workflows API.** `GET/POST /workflows`, `GET/PUT/DELETE
+- [x] **T05 Workflows API.** `GET/POST /workflows`, `GET/PUT/DELETE
   /workflows/:id`, `POST /workflows/:id/run`, `GET /workflows/:id/runs`,
   `GET /workflow-steps` (the registry and each step's settings schema).
   Settings are checked against the step's schema; a seeded workflow can be
@@ -375,6 +375,37 @@ counts) under the task when it is ticked.
     the runs list paged.
   - Verify: `cargo test handlers::workflows`; the routes listed in
     `/openapi.json` on the standalone server.
+  - Evidence (2026-12-29): `cargo test workflows` 24 passed: 6
+    `handlers::workflows::tests` (create and edit, 10 refusals with where,
+    seeded/followed/running delete `409` and a delete taking its runs and
+    cursor, Run now `202` then `409` asked and running, runs paged, steps),
+    2 `workflows::check::tests`; `maia-read` `workflows::tests` (2).
+    Workspace: lib 524, `maia-read` 77. Standalone server on the live-DB
+    copy: `GET /workflow-steps` (no steps yet), `GET /workflows` empty page,
+    `POST` with an unknown step `400` with why, `404` for an unknown id on
+    get, runs, run and delete; no warnings.
+  - Not done: the OpenAPI document. `openapi.rs` lists no path at all
+    (`paths()` is empty), so there is nothing to add these to; documenting
+    the API is its own piece of work.
+  - As built: reads `maia_read::workflows::{list, get, runs}` (`Paging`
+    `page`, `perPage` 50 by default, at most 500; `Page {total, page,
+    perPage, rows}`; a workflow carries `lastRun`; triggers, conditions,
+    steps and settings as stored JSON). Handlers `handlers/workflows.rs`.
+    Body `{name, enabled?, triggers?, conditions?, steps, settings?}`, the
+    same for `PUT` (replaces it all; `seeded` and `createdAt` kept). Checks
+    (`workflows::check`): a name, at least one step, steps known, step
+    settings against the step's schema (a subset of JSON Schema: `type`,
+    `properties`, `required`, `additionalProperties: false`, `items`,
+    `enum`, `minimum`, `maximum`, `minLength`), `HH:MM` times, `every`
+    ≥ 1 minute, event kinds `subject.verb`, a `workflow` trigger naming
+    another workflow that exists, field paths, and the workflow's own
+    settings (`maxTries` 1–20, nothing else). A `400` says where
+    (`steps[0].settings.limit must be at most 10`). `DELETE` is `204`, `409`
+    when seeded, while a run is going, or when another workflow runs after
+    it. `POST /workflows/:id/run` `202 {requested: true}`.
+    `GET /workflow-steps` `{steps: [{name, settingsSchema}],
+    workflowSettingsSchema}`; steps have no title yet (T06 may add one to
+    `Step`).
 - [ ] **T06 Workflows desktop.** System › Workflows: a paged list (name,
   triggers, last run and its state, enabled); a workflow page with its
   triggers, conditions and steps (each step's settings form built from its

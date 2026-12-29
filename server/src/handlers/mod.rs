@@ -22,6 +22,7 @@ pub mod receipts;
 pub mod statement_readings;
 pub mod statements;
 pub mod tasks;
+pub mod workflows;
 
 /// The models a task tried before the one that answered, for a response body:
 /// `[{ "model": "<id> (<name>)", "error": "…" }]`. Empty when the first model

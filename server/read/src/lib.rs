@@ -32,6 +32,7 @@ pub mod tasks;
 pub mod trades;
 pub mod training;
 pub mod urls;
+pub mod workflows;
 pub mod workouts;
 
 pub use config::Config;

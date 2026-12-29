@@ -492,6 +492,22 @@ pub fn create_router(state: AppState) -> Router {
             "/history/:table/:id",
             get(crate::handlers::history::of_item),
         )
+        .route(
+            "/workflows",
+            get(crate::handlers::workflows::list).post(crate::handlers::workflows::create),
+        )
+        .route(
+            "/workflows/:id",
+            get(crate::handlers::workflows::get)
+                .put(crate::handlers::workflows::update)
+                .delete(crate::handlers::workflows::delete),
+        )
+        .route(
+            "/workflows/:id/run",
+            post(crate::handlers::workflows::run_now),
+        )
+        .route("/workflows/:id/runs", get(crate::handlers::workflows::runs))
+        .route("/workflow-steps", get(crate::handlers::workflows::steps))
         .route("/products", get(crate::handlers::products::list_products))
         .route(
             "/products/:id",
