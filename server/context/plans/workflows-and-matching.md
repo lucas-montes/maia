@@ -274,9 +274,18 @@ counts) under the task when it is ticked.
     workspace tests all pass. Live-DB copy on the standalone server:
     `GET /history` total 1,306, newest first with shop/product names;
     `/history/products/<linked product>` 2 events, `/history/stores/<store>` 43.
-  - Desktop half waits for round 16 on the design canvas (page `r16`:
-    the History page, a product page's History section, rows opened in
-    place; its sticky lists the open decisions).
+  - Desktop design, round 16 on the canvas (page `r16`), decided
+    2026-12-29: History in a new System group under AI; Undo kept where a
+    route already does it (receipt store/transaction/price effects, a
+    product's ingredient link); a change opens on its own page
+    (`#/history/<event id>`: before/after per field, who, the run, what
+    Undo does, the changes made with it) with Back to History and the path
+    returning to the list as it was, Previous/Next walking it; History has
+    two sections, Changes and What happened (signals, kept 30 days); a
+    phone change says "on the phone" (`data.from = "phone"` on ingredient
+    pushes, built). Item pages get a History section (6 rows a page). Still
+    open: whether a receipt's History replaces its current list of changes;
+    until decided the list stays and History is added.
 
 ### Phase 2: workflows
 

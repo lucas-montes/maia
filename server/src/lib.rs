@@ -557,13 +557,13 @@ mod tests {
             assert_eq!(count_p, 1);
             // The same ingredient again changes nothing, so it is one event.
             let events: Vec<(String, String)> = conn
-                .prepare("SELECT kind, actor_kind FROM events WHERE subject_id = 'i1'")
+                .prepare("SELECT kind, actor_kind || ' ' || json_extract(data_json, '$.from') FROM events WHERE subject_id = 'i1'")
                 .unwrap()
                 .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
                 .unwrap()
                 .collect::<rusqlite::Result<_>>()
                 .unwrap();
-            assert_eq!(events, [("ingredient.created".into(), "user".into())]);
+            assert_eq!(events, [("ingredient.created".into(), "user phone".into())]);
         }
         let mut renamed = payload.clone();
         renamed["name"] = "Rolled oats".into();

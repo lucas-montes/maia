@@ -329,7 +329,7 @@ pub async fn push_ingredient(
         rusqlite::params![payload.name, format!("{DERIVED_FOOD_PREFIX}{}", payload.id)],
     )
     .unwrap();
-    ingredient_changed(&tx, &payload.id, before, None, server_time).unwrap();
+    ingredient_changed(&tx, &payload.id, before, Some("phone"), server_time).unwrap();
 
     for pic in payload.pictures {
         tx.execute(
@@ -372,7 +372,7 @@ pub async fn push_ingredient(
             "UPDATE ingredients SET deleted_at=?1, updated_at=?1 WHERE id=?2",
             rusqlite::params![server_time, id],
         );
-        ingredient_changed(&tx, &id, before, None, server_time).unwrap();
+        ingredient_changed(&tx, &id, before, Some("phone"), server_time).unwrap();
         let _ = tx.execute(
             "UPDATE ingredient_pictures SET deleted_at=?1, updated_at=?1 WHERE id=?2",
             rusqlite::params![server_time, id],
