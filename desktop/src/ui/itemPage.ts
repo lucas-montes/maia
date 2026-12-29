@@ -112,11 +112,12 @@ export function mountItemPage<T>(root: HTMLElement, id: string, page: ItemPage<T
         ${remove && item ? `<footer class="ui-remove"><span>${escapeHtml(remove.consequence(item))}</span>${button({ label: remove.label, kind: "danger", action: "remove" })}</footer>` : ""}
       </form>`;
     const form = view.querySelector("form") as HTMLFormElement;
+    // After onForm, so what it adds is part of the form as it was opened.
+    page.form.onForm?.(form, item);
     const before = JSON.stringify(rawValues(form));
     leaveForm();
     release = guardForm(() => JSON.stringify(rawValues(form)) !== before);
     form.querySelector<HTMLElement>(".ui-field")?.focus();
-    page.form.onForm?.(form, item);
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();

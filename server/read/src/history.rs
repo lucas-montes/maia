@@ -30,6 +30,8 @@ pub struct Filter {
     pub to: Option<i64>,
     /// `change` (the default), `signal` or `all`.
     pub class: Option<String>,
+    /// The workflow run that made it.
+    pub run: Option<String>,
     pub page: Option<u32>,
     pub per_page: Option<u32>,
 }
@@ -81,7 +83,7 @@ pub struct Page {
 /// The name of item `id` of `table` now, as SQL over two SQL expressions:
 /// a product's, an ingredient's or a store's name, a receipt's shop, a
 /// transaction's day, note and amount.
-fn label_sql(table: &str, id: &str) -> String {
+pub(crate) fn label_sql(table: &str, id: &str) -> String {
     format!(
         "CASE {table}
           WHEN 'products' THEN (SELECT name FROM products WHERE id = {id})
@@ -233,6 +235,9 @@ fn page(conn: &Connection, filter: &Filter, item: Option<(&str, &str)>) -> rusql
         ),
         Some(kind) => arg("e.kind = ?", Box::new(kind.to_string())),
         None => {}
+    }
+    if let Some(run) = &filter.run {
+        arg("e.run_id = ?", Box::new(run.clone()));
     }
     if let Some(actor) = &filter.actor {
         arg("e.actor_kind = ?", Box::new(actor.clone()));
@@ -410,7 +415,7 @@ mod tests {
         .unwrap();
         let events = [
             Event::change("product.created", "products", "p", ActorKind::Rule),
-            Event::change("product.linked", "products", "p", ActorKind::Model).by("gemma"),
+            Event::change("product.linked", "products", "p", ActorKind::Model).by("gemma").run("run1"),
             Event::change("receipt.effect", "receipts", "r", ActorKind::User).data(
                 json!({"effect": "store_resolved", "targetTable": "stores", "targetId": "s"}),
             ),
@@ -488,6 +493,13 @@ mod tests {
         assert_eq!(
             count(Filter {
                 model: Some("gemma".into()),
+                ..Default::default()
+            }),
+            [2]
+        );
+        assert_eq!(
+            count(Filter {
+                run: Some("run1".into()),
                 ..Default::default()
             }),
             [2]

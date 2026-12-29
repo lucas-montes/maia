@@ -1,6 +1,6 @@
 # Workflows, events and matching
 
-**Status:** in progress. T01–T05 done (2026-12-29); next T06.
+**Status:** in progress. T01–T06 done (2026-12-29); next T07.
 
 One event log that every part of the server writes to, and **workflows**
 (triggers + conditions + steps) that react to it. On top of these: a
@@ -406,7 +406,7 @@ counts) under the task when it is ticked.
     `GET /workflow-steps` `{steps: [{name, settingsSchema}],
     workflowSettingsSchema}`; steps have no title yet (T06 may add one to
     `Step`).
-- [ ] **T06 Workflows desktop.** System › Workflows: a paged list (name,
+- [x] **T06 Workflows desktop.** System › Workflows: a paged list (name,
   triggers, last run and its state, enabled); a workflow page with its
   triggers, conditions and steps (each step's settings form built from its
   schema), Run now, and its runs (paged; a run shows its summary and the
@@ -417,6 +417,29 @@ counts) under the task when it is ticked.
     invoke) shows making a workflow from steps, editing a trigger, Run now,
     and a run's summary.
   - Verify: the drive's screenshots; `maia-ui` builds.
+  - Design: round 17 on the canvas (page `r17`), decided 2026-12-29: System ›
+    Workflows under History; a workflow is a large item (Edit turns its page
+    into one form, option A); a run opens on its own page.
+  - Evidence (2026-12-29): `pnpm test` 424 passed (7 in
+    `lib/workflows.test.ts`); `pnpm build` clean; server workspace 524 +
+    maia-read 78 + maia-ui 23 passed. Headless drive (stubbed invoke): the
+    list (filters, On/Off row button), a workflow's page with its runs
+    paged, Edit adding a daily trigger and saving the whole body, a local
+    error under its field before sending, a server 400 shown under the field
+    it names, a new workflow from a step posted and opened, Run now posting
+    `/workflows/:id/run`, a run's page (state, next try, steps, what it was
+    given, changes it made); no overflow at 1440 and 800 px.
+  - As built: `views/workflows.ts` (one file, as other views), `lib/workflows.ts`
+    (words, run states, the form's rows and body), `styles/workflows.css`.
+    Server: `Step::title` and `Step::description` in `/workflow-steps`;
+    History filter `run`; `maia_read::workflows::run_detail` (the events of
+    its kinds between `event_from` and `event_to`, at most 200). Tauri:
+    `list_workflows`, `get_workflow`, `list_workflow_runs`,
+    `get_workflow_run`; `/workflows` and `/workflow-steps` allowed through
+    `matching_request`. `mountItemPage` now snapshots the form for "leave
+    without saving" after `onForm`, so fields a page adds count. A setting
+    left "As the step says" is not sent. Steps must tag what they publish
+    with `.run(ctx.run_id)` for a run's "Changes it made" (T07+).
 - [ ] **T07 Scheduled reading as a workflow.** Steps `read_receipts` and
   `read_statements` (once per strategy, `scheduled_attempts` kept). The
   seeded "Read what is left" takes the current window and strategies from

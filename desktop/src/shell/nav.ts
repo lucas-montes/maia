@@ -60,7 +60,7 @@ export const NAV: NavGroup[] = [
       page("aiErrors", "Model errors", "triangle-alert"),
     ],
   },
-  { name: "System", pages: [page("history", "History", "history")] },
+  { name: "System", pages: [page("history", "History", "history"), page("workflows", "Workflows", "git-fork")] },
 ];
 
 /** At the bottom, apart from the groups. */

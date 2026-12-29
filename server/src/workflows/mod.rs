@@ -61,7 +61,16 @@ pub type StepFuture = Pin<Box<dyn Future<Output = anyhow::Result<Outcome>> + Sen
 pub trait Step: Send + Sync + 'static {
     /// Its name in `steps_json`, e.g. `read_receipts`.
     fn name(&self) -> &'static str;
-    /// The JSON schema of its settings.
+    /// What people read: "Match by likeness".
+    fn title(&self) -> &'static str {
+        self.name()
+    }
+    /// One line on what it does.
+    fn description(&self) -> &'static str {
+        ""
+    }
+    /// The JSON schema of its settings. A property's `title` and
+    /// `description` label its field in the desktop.
     fn settings_schema(&self) -> Value {
         serde_json::json!({ "type": "object", "properties": {} })
     }

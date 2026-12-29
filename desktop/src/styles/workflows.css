@@ -1,0 +1,93 @@
+/* Workflows: a workflow's page (what it is beside When, Only if, Then and its
+   runs), its form's rows, and a run's page. */
+@layer components {
+  .wf-page,
+  .ui-details.wf-run {
+    display: grid;
+    grid-template-columns: minmax(16rem, 20rem) minmax(0, 1fr);
+    gap: 1.5rem;
+  }
+  .wf-about,
+  .wf-rest {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    min-width: 0;
+  }
+  .wf-about > p {
+    margin: 0;
+  }
+  .wf-sentences {
+    margin: 0;
+    padding-left: 1.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+  .wf-on {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .wf-what {
+    white-space: normal;
+  }
+  .wf-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    margin-top: 1.25rem;
+  }
+  .wf-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.75rem;
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--p-hairline);
+  }
+  .wf-row .ui-labelled {
+    min-width: 0;
+  }
+  .wf-row-tools {
+    margin-left: auto;
+    display: flex;
+    gap: 0.5rem;
+    padding-bottom: 0.1rem;
+  }
+  .wf-step {
+    border: 1px solid var(--p-line);
+    border-radius: 0.6rem;
+    padding: 0 0.75rem 0.75rem;
+    margin-bottom: 0.75rem;
+  }
+  .wf-step > .wf-row {
+    border-bottom: 0;
+  }
+  .wf-n {
+    color: var(--p-muted);
+    align-self: center;
+    min-width: 1.25rem;
+  }
+  .wf-desc {
+    align-self: center;
+  }
+  .wf-settings {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 1rem;
+    padding-left: 2rem;
+  }
+  .wf-adds {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding-top: 0.5rem;
+  }
+  @media (max-width: 56rem) {
+    .wf-page,
+    .ui-details.wf-run {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+}

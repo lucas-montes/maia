@@ -209,6 +209,115 @@ pub fn runs(conn: &Connection, id: &str, paging: &Paging) -> rusqlite::Result<Pa
     })
 }
 
+/// An event a run was given.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunEvent {
+    pub seq: i64,
+    pub id: String,
+    pub at: i64,
+    pub kind: String,
+    pub subject_table: Option<String>,
+    pub subject_id: Option<String>,
+    /// The subject's name now, when it has one.
+    pub subject_label: Option<String>,
+    pub data: Option<Value>,
+}
+
+/// One run, its workflow and what it was given.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunDetail {
+    pub run: Run,
+    pub workflow_name: String,
+    /// Its workflow's `maxTries`, when set.
+    pub max_tries: Option<u32>,
+    /// The events of its workflow's kinds in `eventFrom..=eventTo`, oldest
+    /// first; signals go after 30 days. At most 200.
+    pub events: Vec<RunEvent>,
+}
+
+/// The event kinds [triggers] read: an `event` trigger's kinds, and
+/// `workflow.finished` for a `workflow` trigger.
+fn kinds(triggers: &Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in triggers.as_array().into_iter().flatten() {
+        match t["kind"].as_str() {
+            Some("event") => out.extend(
+                t["kinds"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|k| k.as_str().map(str::to_string)),
+            ),
+            Some("workflow") => out.push("workflow.finished".into()),
+            _ => {}
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Run [id]; `None` when there is none.
+pub fn run_detail(conn: &Connection, id: &str) -> rusqlite::Result<Option<RunDetail>> {
+    if !table_exists(conn, "workflow_runs") {
+        return Ok(None);
+    }
+    let Some(run) = conn
+        .query_row(
+            &format!("SELECT {RUN_COLUMNS} FROM workflow_runs WHERE id = ?1"),
+            [id],
+            run,
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let workflow = get(conn, &run.workflow_id)?;
+    let (workflow_name, max_tries, kinds) = match &workflow {
+        Some(w) => (
+            w.name.clone(),
+            w.settings["maxTries"].as_u64().map(|n| n as u32),
+            kinds(&w.triggers),
+        ),
+        None => (String::new(), None, Vec::new()),
+    };
+    let mut events = Vec::new();
+    if let (Some(from), Some(to)) = (run.event_from, run.event_to)
+        && !kinds.is_empty()
+        && table_exists(conn, "events")
+    {
+        let label = crate::history::label_sql("subject_table", "subject_id");
+        let mut stmt = conn.prepare(&format!(
+            "SELECT seq, id, at, kind, subject_table, subject_id, {label}, data_json FROM events
+              WHERE seq BETWEEN ?1 AND ?2 AND kind IN (SELECT value FROM json_each(?3))
+              ORDER BY seq LIMIT 200"
+        ))?;
+        let kinds = serde_json::to_string(&kinds).unwrap_or_default();
+        events = stmt
+            .query_map(params![from, to, kinds], |r| {
+                Ok(RunEvent {
+                    seq: r.get(0)?,
+                    id: r.get(1)?,
+                    at: r.get(2)?,
+                    kind: r.get(3)?,
+                    subject_table: r.get(4)?,
+                    subject_id: r.get(5)?,
+                    subject_label: r.get(6)?,
+                    data: json(r.get(7)?),
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+    }
+    Ok(Some(RunDetail {
+        run,
+        workflow_name,
+        max_tries,
+        events,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,5 +399,35 @@ mod tests {
         .unwrap();
         assert_eq!(last.rows[0].summary, Some(json!({ "changed": true })));
         assert_eq!(runs(&conn, "a", &Paging::default()).unwrap().total, 0);
+    }
+
+    #[test]
+    fn a_run_with_the_events_of_its_kinds_it_was_given() {
+        let pool = seeded();
+        let conn = pool.get().unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO workflows (id, name, triggers_json, settings_json, created_at, updated_at)
+               VALUES ('m', 'Match', '[{"kind":"event","kinds":["receipt.read"]},{"kind":"workflow","workflow":"b"}]', '{"maxTries":5}', 1, 1);
+               INSERT INTO stores (id, name, created_at, updated_at) VALUES ('s', 'Lidl', 1, 1);
+               INSERT INTO receipts (id, local_path, store_id, created_at, updated_at) VALUES ('r', '', 's', 1, 1);
+               INSERT INTO workflow_runs (id, workflow_id, trigger, event_from, event_to, started_at, state, tries)
+               VALUES ('m1', 'm', 'event', 1, 3, 5, 'done', 1);"#,
+        )
+        .unwrap();
+        for e in [
+            maia::events::Event::signal("receipt.read").about("receipts", "r"),
+            maia::events::Event::signal("statement.read"),
+            maia::events::Event::signal("workflow.finished").data(json!({"workflow": "b"})),
+            maia::events::Event::signal("receipt.read").about("receipts", "r"),
+        ] {
+            maia::events::publish(&conn, &e, 9).unwrap();
+        }
+        let d = run_detail(&conn, "m1").unwrap().unwrap();
+        assert_eq!((d.workflow_name.as_str(), d.max_tries), ("Match", Some(5)));
+        let kinds: Vec<(i64, &str)> = d.events.iter().map(|e| (e.seq, e.kind.as_str())).collect();
+        assert_eq!(kinds, [(1, "receipt.read"), (3, "workflow.finished")]);
+        assert_eq!(d.events[0].subject_label.as_deref(), Some("Lidl"));
+        assert!(run_detail(&conn, "r1").unwrap().unwrap().events.is_empty());
+        assert_eq!(run_detail(&conn, "nope").unwrap(), None);
     }
 }

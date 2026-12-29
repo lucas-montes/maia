@@ -202,6 +202,8 @@ pub async fn runs(
 #[serde(rename_all = "camelCase")]
 pub struct StepInfo {
     pub name: &'static str,
+    pub title: &'static str,
+    pub description: &'static str,
     pub settings_schema: Value,
 }
 
@@ -223,6 +225,8 @@ pub async fn steps(State(state): State<AppState>) -> Json<Steps> {
             .steps()
             .map(|s| StepInfo {
                 name: s.name(),
+                title: s.title(),
+                description: s.description(),
                 settings_schema: s.settings_schema(),
             })
             .collect(),
@@ -247,6 +251,9 @@ mod tests {
     impl Step for Count {
         fn name(&self) -> &'static str {
             "count"
+        }
+        fn title(&self) -> &'static str {
+            "Count"
         }
         fn settings_schema(&self) -> Value {
             json!({
@@ -623,6 +630,7 @@ mod tests {
         let Json(s) = steps(State(state)).await;
         assert_eq!(s.steps.len(), 1);
         assert_eq!(s.steps[0].name, "count");
+        assert_eq!((s.steps[0].title, s.steps[0].description), ("Count", ""));
         assert_eq!(
             s.steps[0].settings_schema["properties"]["limit"]["maximum"],
             10

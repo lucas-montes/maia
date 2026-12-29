@@ -1714,6 +1714,43 @@ fn item_history(
     read(&state, |conn| maia_read::history::of_item(conn, &table, &id, &filter))
 }
 
+/// The workflows by name, each with its last run.
+#[tauri::command]
+fn list_workflows(
+    state: tauri::State<AppState>,
+    paging: maia_read::workflows::Paging,
+) -> CommandResult<maia_read::workflows::Page<maia_read::workflows::Workflow>> {
+    read(&state, |conn| maia_read::workflows::list(conn, &paging))
+}
+
+/// One workflow.
+#[tauri::command]
+fn get_workflow(
+    state: tauri::State<AppState>,
+    id: String,
+) -> CommandResult<maia_read::workflows::Workflow> {
+    read_one(&state, "Workflow", |conn| maia_read::workflows::get(conn, &id))
+}
+
+/// A workflow's runs, newest first, a page at a time.
+#[tauri::command]
+fn list_workflow_runs(
+    state: tauri::State<AppState>,
+    id: String,
+    paging: maia_read::workflows::Paging,
+) -> CommandResult<maia_read::workflows::Page<maia_read::workflows::Run>> {
+    read(&state, |conn| maia_read::workflows::runs(conn, &id, &paging))
+}
+
+/// One run, with what it was given.
+#[tauri::command]
+fn get_workflow_run(
+    state: tauri::State<AppState>,
+    id: String,
+) -> CommandResult<maia_read::workflows::RunDetail> {
+    read_one(&state, "Run", |conn| maia_read::workflows::run_detail(conn, &id))
+}
+
 /// One change, with how to undo it and the changes made with it.
 #[tauri::command]
 fn get_history_event(
@@ -1931,6 +1968,8 @@ async fn matching_request(
         "/instruments/",
         "/products",
         "/ai/",
+        "/workflows",
+        "/workflow-steps",
     ];
     if !allowed.iter().any(|p| path.starts_with(p)) || path.contains("..") {
         return Ok(CommandResult {
@@ -2587,6 +2626,10 @@ pub fn run() {
             list_history,
             item_history,
             get_history_event,
+            list_workflows,
+            get_workflow,
+            list_workflow_runs,
+            get_workflow_run,
             set_opening_position,
             clear_opening_position,
             create_account_root,
