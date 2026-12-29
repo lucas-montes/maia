@@ -63,11 +63,18 @@ or shares a payment.
 - **`src/pipeline/`**: `Stage`, `Outcome` (`ok`, `failed`, `skipped`), and one
   `run_stage` that times a stage, records its event and returns its typed
   error. No stage is run around it.
-- **`pipeline_events`** (append only): `kind`, `key`, `run_id`, `cause`,
-  `stage`, `outcome`, `code`, `detail`, `started_at`, `duration_ms`,
-  `version`. A state move writes its event in the same transaction
-  (`reads::apply`). Kept as long as model errors are (30 days unless set),
-  except each document's latest event per stage.
+- **Stage events go in the event log** (`events`, `src/events/`, built by
+  `workflows-and-matching.md`), not a table of their own: class `signal`,
+  kind `stage.<name>` (`stage.read`, `stage.check`, …), about the document
+  as `receipt.read`/`statement.read` are (a receipt: `receipts`/its id; a
+  statement: `document_reads`/its hash), `run_id` the workflow run when one
+  is going, and `data: {outcome, code, detail, startedAt, durationMs,
+  version, cause, readRun}` (`readRun` the reading's own run id). A state
+  move writes its event in the same transaction (`reads::apply`). Signals
+  are kept the signal retention (30 days unless set, once every workflow
+  cursor has passed them); T04 extends `events::prune` to keep each
+  document's latest `stage.*` event per kind. Workflows can react to them
+  like any event, and a document's History shows them under What happened.
 - **State stays in `document_reads`.** Events explain it, they never decide it:
   no event sourcing.
 - **Transformations are pure and versioned:** `clean` and `check` carry a
@@ -97,9 +104,10 @@ Phase 1, faults (each on its own, no new tables):
   know that a step answered before the restart.
 
 Phase 2, the pipeline:
-- [ ] **T04 Stages and events.** `src/pipeline/`, the table, receipts moved
-  onto `run_stage`. Check: one upload gives one event per stage, in order,
-  also when a stage fails.
+- [ ] **T04 Stages and events.** `src/pipeline/`, `stage.<name>` signals in
+  `events` with their prune exception, receipts moved onto `run_stage`.
+  Check: one upload gives one event per stage, in order, also when a stage
+  fails; pruning keeps each document's latest per stage.
 - [ ] **T05 Versioned transformations.** Versions, transforming again, and the
   90 old readings brought up to date. Check: on a copy of the live database,
   list what changes before it is applied.

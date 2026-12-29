@@ -1,6 +1,6 @@
 # Workflows, events and matching
 
-**Status:** in progress. T01–T10 done (2026-12-29); next T11.
+**Status:** in progress. T01–T11 done (2026-12-29); next T12.
 
 One event log that every part of the server writes to, and **workflows**
 (triggers + conditions + steps) that react to it. On top of these: a
@@ -604,7 +604,7 @@ counts) under the task when it is ticked.
     run's "Changes it made" lists none. Event-handling runs that change
     nothing are not pruned (`prune_runs` keeps runs with events): a few a
     day from notes edits and phone pushes.
-- [ ] **T11 Document pipeline on the log.** `document-pipeline.md` T04
+- [x] **T11 Document pipeline on the log.** `document-pipeline.md` T04
   records its stage events in `events` (class `signal`, kind
   `stage.<name>`) instead of its own `pipeline_events` table.
   - Boundaries: that plan file only; its T04 is built under that plan.
@@ -612,6 +612,13 @@ counts) under the task when it is ticked.
     and points at this plan's `events`.
   - Verify: `grep -n pipeline_events server/context/plans/document-pipeline.md`
     is empty.
+  - Evidence (2026-12-29): the grep is empty (and finds `pipeline_events`
+    nowhere else in `server/context` but this plan). `document-pipeline.md`'s
+    Design says stage events are `stage.<name>` signals about the document
+    (as `receipt.read`/`statement.read`), with the workflow run as `run_id`
+    and the reading's run in `data.readRun`; its T04 also extends
+    `events::prune` to keep each document's latest `stage.*` event per kind,
+    the exception its own table had.
 
 ### Phase 3: what receipt lines carry
 
