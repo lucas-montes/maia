@@ -55,6 +55,14 @@ pub struct Entry {
     pub after: Option<Value>,
     pub data: Option<Value>,
     pub undone_at: Option<i64>,
+    /// The other item it is about: a receipt change's store, transaction or
+    /// ingredient, the ingredient a product was linked to.
+    pub other_table: Option<String>,
+    pub other_id: Option<String>,
+    /// That item's name now.
+    pub other_label: Option<String>,
+    /// The server route that takes it back, while one can.
+    pub undo: Option<Undo>,
 }
 
 /// A page of entries and what the filters can choose from.
@@ -70,17 +78,61 @@ pub struct Page {
     pub models: Vec<String>,
 }
 
-const COLUMNS: &str = "e.seq, e.id, e.at, e.kind, e.class, e.subject_table, e.subject_id,
-    CASE e.subject_table
-      WHEN 'products' THEN (SELECT name FROM products WHERE id = e.subject_id)
-      WHEN 'ingredients' THEN (SELECT name FROM ingredients WHERE id = e.subject_id)
-      WHEN 'stores' THEN (SELECT name FROM stores WHERE id = e.subject_id)
-      WHEN 'receipts' THEN (SELECT s.name FROM receipts r JOIN stores s ON s.id = r.store_id
-                             WHERE r.id = e.subject_id)
-      WHEN 'transactions' THEN (SELECT note FROM transactions WHERE id = e.subject_id)
-    END,
-    e.actor_kind, e.actor, e.run_id, e.suggestion_id, e.before_json, e.after_json,
-    e.data_json, e.undone_at";
+/// The name of item `id` of `table` now, as SQL over two SQL expressions:
+/// a product's, an ingredient's or a store's name, a receipt's shop, a
+/// transaction's day, note and amount.
+fn label_sql(table: &str, id: &str) -> String {
+    format!(
+        "CASE {table}
+          WHEN 'products' THEN (SELECT name FROM products WHERE id = {id})
+          WHEN 'ingredients' THEN (SELECT name FROM ingredients WHERE id = {id})
+          WHEN 'stores' THEN (SELECT name FROM stores WHERE id = {id})
+          WHEN 'receipts' THEN (SELECT s.name FROM receipts r JOIN stores s ON s.id = r.store_id
+                                 WHERE r.id = {id})
+          WHEN 'transactions' THEN (SELECT date(t.date / 1000, 'unixepoch')
+                                      || coalesce(' · ' || nullif(t.note, ''), '')
+                                      || printf(' · %.2f %s', t.amount, t.currency_code)
+                                      FROM transactions t WHERE t.id = {id})
+          WHEN 'bank_statements' THEN (SELECT institution || ' · ' || account_name
+                                         || coalesce(' · ' || period_start || ' – ' || period_end, '')
+                                         FROM bank_statements WHERE id = {id})
+        END"
+    )
+}
+
+/// The other item a change is about, as a table and an id: a receipt
+/// effect's target (a price's ingredient, a learned name's store), the
+/// ingredient a product was linked to or taken off.
+const OTHER_TABLE: &str = "CASE
+      WHEN e.kind IN ('product.linked', 'product.unlinked') THEN 'ingredients'
+      WHEN e.kind IN ('receipt.linked', 'receipt.unlinked') THEN 'transactions'
+      WHEN json_extract(e.data_json, '$.targetTable') = 'ingredient_prices' THEN 'ingredients'
+      WHEN json_extract(e.data_json, '$.targetTable') = 'store_aliases' THEN 'stores'
+      ELSE json_extract(e.data_json, '$.targetTable') END";
+const OTHER_ID: &str = "CASE
+      WHEN e.kind = 'receipt.linked' THEN json_extract(e.after_json, '$.transactionId')
+      WHEN e.kind = 'receipt.unlinked' THEN json_extract(e.before_json, '$.transactionId')
+      WHEN e.kind = 'product.linked' THEN json_extract(e.after_json, '$.ingredientId')
+      WHEN e.kind = 'product.unlinked' THEN coalesce(json_extract(e.before_json, '$.ingredientId'),
+                                                     json_extract(e.data_json, '$.ingredientId'))
+      WHEN json_extract(e.data_json, '$.targetTable') = 'ingredient_prices'
+        THEN json_extract(e.after_json, '$.ingredientId')
+      WHEN json_extract(e.data_json, '$.targetTable') = 'store_aliases'
+        THEN json_extract(e.after_json, '$.storeId')
+      ELSE json_extract(e.data_json, '$.targetId') END";
+
+/// Every column [`entry`] reads, in its order.
+fn columns() -> String {
+    format!(
+        "e.seq, e.id, e.at, e.kind, e.class, e.subject_table, e.subject_id,
+         {subject},
+         e.actor_kind, e.actor, e.run_id, e.suggestion_id, e.before_json, e.after_json,
+         e.data_json, e.undone_at, {OTHER_TABLE}, {OTHER_ID},
+         {other}",
+        subject = label_sql("e.subject_table", "e.subject_id"),
+        other = label_sql(OTHER_TABLE, OTHER_ID),
+    )
+}
 
 fn entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
     let json = |i: usize| -> rusqlite::Result<Option<Value>> {
@@ -104,6 +156,10 @@ fn entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
         after: json(13)?,
         data: json(14)?,
         undone_at: r.get(15)?,
+        other_table: r.get(16)?,
+        other_id: r.get(17)?,
+        other_label: r.get(18)?,
+        undo: None,
     })
 }
 
@@ -209,12 +265,16 @@ fn page(conn: &Connection, filter: &Filter, item: Option<(&str, &str)>) -> rusql
     let mut paged = all.clone();
     paged.push(&limit);
     paged.push(&offset);
-    let rows = conn
+    let mut rows: Vec<Entry> = conn
         .prepare(&format!(
-            "SELECT {COLUMNS} FROM events e WHERE {wheres} ORDER BY e.seq DESC LIMIT ? OFFSET ?"
+            "SELECT {} FROM events e WHERE {wheres} ORDER BY e.seq DESC LIMIT ? OFFSET ?",
+            columns()
         ))?
         .query_map(paged.as_slice(), entry)?
         .collect::<rusqlite::Result<_>>()?;
+    for row in &mut rows {
+        row.undo = undo_of(conn, row)?;
+    }
     let strings = |sql: &str| -> rusqlite::Result<Vec<String>> {
         conn.prepare(sql)?.query_map([], |r| r.get(0))?.collect()
     };
@@ -228,6 +288,104 @@ fn page(conn: &Connection, filter: &Filter, item: Option<(&str, &str)>) -> rusql
             "SELECT DISTINCT actor FROM events WHERE actor_kind = 'model' AND actor IS NOT NULL ORDER BY actor",
         )?,
     })
+}
+
+/// How to take a change back: the server's own route, the one the item's
+/// page uses too.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Undo {
+    pub method: String,
+    pub path: String,
+}
+
+/// The route that undoes `e`, while it can be: a receipt's change not undone
+/// yet, and a product's link to an ingredient that is still its latest.
+fn undo_of(conn: &Connection, e: &Entry) -> rusqlite::Result<Option<Undo>> {
+    if e.class != "change" || e.undone_at.is_some() {
+        return Ok(None);
+    }
+    let Some(subject) = e.subject_id.as_deref() else {
+        return Ok(None);
+    };
+    match e.kind.as_str() {
+        "receipt.effect" => Ok(Some(Undo {
+            method: "POST".into(),
+            path: format!("/receipt-pictures/{subject}/effects/{}/undo", e.id),
+        })),
+        "product.linked" => {
+            let linked = e
+                .after
+                .as_ref()
+                .and_then(|a| a.get("ingredientId"))
+                .and_then(Value::as_str);
+            let still: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM products WHERE id = ?1 AND ingredient_id = ?2 AND deleted_at IS NULL)
+                    AND NOT EXISTS(SELECT 1 FROM events WHERE subject_table = 'products' AND subject_id = ?1
+                                     AND kind IN ('product.linked', 'product.unlinked') AND seq > ?3)",
+                rusqlite::params![subject, linked, e.seq],
+                |r| r.get(0),
+            )?;
+            Ok(still.then(|| Undo {
+                method: "DELETE".into(),
+                path: format!("/products/{subject}/ingredient"),
+            }))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// One change and the changes made with it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Detail {
+    pub entry: Entry,
+    /// Other changes of the same item at the same moment (or of the same
+    /// run), oldest first.
+    pub with: Vec<Entry>,
+}
+
+/// The event `id`, with what was made with it.
+pub fn event(conn: &Connection, id: &str) -> rusqlite::Result<Option<Detail>> {
+    if !table_exists(conn, "events") {
+        return Ok(None);
+    }
+    let found = conn
+        .prepare(&format!(
+            "SELECT {} FROM events e WHERE e.id = ?1",
+            columns()
+        ))?
+        .query_map([id], entry)?
+        .next()
+        .transpose()?;
+    let Some(mut main) = found else {
+        return Ok(None);
+    };
+    main.undo = undo_of(conn, &main)?;
+    let mut with: Vec<Entry> = conn
+        .prepare(&format!(
+            "SELECT {} FROM events e
+              WHERE e.id <> ?1 AND e.class = 'change'
+                AND ((?2 IS NOT NULL AND e.run_id = ?2)
+                     OR (e.subject_table IS ?3 AND e.subject_id IS ?4 AND e.at = ?5))
+              ORDER BY e.seq",
+            columns()
+        ))?
+        .query_map(
+            rusqlite::params![
+                main.id,
+                main.run_id,
+                main.subject_table,
+                main.subject_id,
+                main.at
+            ],
+            entry,
+        )?
+        .collect::<rusqlite::Result<_>>()?;
+    for w in &mut with {
+        w.undo = undo_of(conn, w)?;
+    }
+    Ok(Some(Detail { entry: main, with }))
 }
 
 #[cfg(test)]
@@ -382,6 +540,73 @@ mod tests {
             seqs(&of_item(&conn, "receipts", "r", &with_signals).unwrap()),
             [5, 4, 3]
         );
+    }
+
+    #[test]
+    fn undo_is_offered_while_the_change_still_stands() {
+        let pool = seeded();
+        let conn = pool.get().unwrap();
+        conn.execute_batch(
+            "INSERT INTO ingredients (id, name, calories_per100g, protein_per100g, carbs_per100g, fat_per100g, created_at, updated_at) VALUES ('i', 'Milk', 0, 0, 0, 0, 1, 1);
+             UPDATE products SET ingredient_id = 'i' WHERE id = 'p';",
+        )
+        .unwrap();
+        let link = Event::change("product.linked", "products", "p", ActorKind::User)
+            .with_id("link")
+            .after(json!({"ingredientId": "i"}));
+        publish(&conn, &link, 70).unwrap();
+        let effect =
+            Event::change("receipt.effect", "receipts", "r", ActorKind::Rule).with_id("eff");
+        publish(&conn, &effect, 70).unwrap();
+        let undo = |id: &str| {
+            event(&conn, id)
+                .unwrap()
+                .unwrap()
+                .entry
+                .undo
+                .map(|u| format!("{} {}", u.method, u.path))
+        };
+        assert_eq!(
+            undo("link").as_deref(),
+            Some("DELETE /products/p/ingredient")
+        );
+        assert_eq!(
+            undo("eff").as_deref(),
+            Some("POST /receipt-pictures/r/effects/eff/undo")
+        );
+        let detail = event(&conn, "link").unwrap().unwrap();
+        assert_eq!(
+            detail.entry.other_label.as_deref(),
+            Some("Milk"),
+            "the ingredient it was linked to"
+        );
+        let store = list(
+            &conn,
+            &Filter {
+                kind: Some("receipt.effect".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            store.rows.last().unwrap().other_label.as_deref(),
+            Some("Lidl"),
+            "the store a receipt resolved"
+        );
+        assert!(detail.with.is_empty(), "the effect is another item's");
+        assert_eq!(event(&conn, "eff").unwrap().unwrap().with.len(), 0);
+
+        // A later unlink, and an undone effect, have nothing left to undo.
+        publish(
+            &conn,
+            &Event::change("product.unlinked", "products", "p", ActorKind::User),
+            80,
+        )
+        .unwrap();
+        maia::events::mark_undone(&conn, "eff", 90).unwrap();
+        assert_eq!(undo("link"), None);
+        assert_eq!(undo("eff"), None);
+        assert!(event(&conn, "nothing").unwrap().is_none());
     }
 
     #[test]

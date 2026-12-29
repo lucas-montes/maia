@@ -180,6 +180,7 @@ export function mountStore(root: HTMLElement, id: string): () => void {
       };
     },
     title: (p) => (p.store.city && !p.store.name.includes(p.store.city) ? `${p.store.name}, ${p.store.city}` : p.store.name),
+    history: () => ({ table: "stores", id }),
     details,
     onDetails: (element, p) => {
       const slot = element.querySelector<HTMLElement>("[data-slot='receipts']");

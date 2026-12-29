@@ -1694,6 +1694,35 @@ fn get_instrument(
     read_one(&state, "Instrument", |conn| maia_read::instruments::detail(conn, &id))
 }
 
+/// The history: changes (or what happened) newest first, a page at a time.
+#[tauri::command]
+fn list_history(
+    state: tauri::State<AppState>,
+    filter: maia_read::history::Filter,
+) -> CommandResult<maia_read::history::Page> {
+    read(&state, |conn| maia_read::history::list(conn, &filter))
+}
+
+/// One item's history, including what other items did to it.
+#[tauri::command]
+fn item_history(
+    state: tauri::State<AppState>,
+    table: String,
+    id: String,
+    filter: maia_read::history::Filter,
+) -> CommandResult<maia_read::history::Page> {
+    read(&state, |conn| maia_read::history::of_item(conn, &table, &id, &filter))
+}
+
+/// One change, with how to undo it and the changes made with it.
+#[tauri::command]
+fn get_history_event(
+    state: tauri::State<AppState>,
+    id: String,
+) -> CommandResult<maia_read::history::Detail> {
+    read_one(&state, "Change", |conn| maia_read::history::event(conn, &id))
+}
+
 /// A path segment with everything but the unreserved characters escaped, so
 /// a symbol such as `BRK/B` stays one segment.
 fn path_segment(raw: &str) -> String {
@@ -2555,6 +2584,9 @@ pub fn run() {
             list_positions,
             list_instruments,
             get_instrument,
+            list_history,
+            item_history,
+            get_history_event,
             set_opening_position,
             clear_opening_position,
             create_account_root,

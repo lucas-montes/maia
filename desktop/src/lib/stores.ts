@@ -50,7 +50,8 @@ export type ViewId =
   | "aiModels"
   | "aiTrust"
   | "aiSchedule"
-  | "aiErrors";
+  | "aiErrors"
+  | "history";
 
 export const routeAtom = atom<ViewId>("dashboard");
 

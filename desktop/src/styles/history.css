@@ -1,0 +1,28 @@
+/* History: a change's page, with what it is beside what changed; undone rows quiet. */
+@layer components {
+  .ui-details.history-change {
+    grid-template-columns: minmax(16rem, 20rem) minmax(0, 1fr);
+  }
+  .history-about,
+  .history-rest {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    min-width: 0;
+  }
+  .history-rest p {
+    margin: 0;
+    max-width: 40rem;
+  }
+  .ui-table tr.ui-undone td {
+    color: var(--p-muted);
+  }
+  [data-history-section] {
+    margin-top: 1.5rem;
+  }
+  @media (max-width: 56rem) {
+    .ui-details.history-change {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+}

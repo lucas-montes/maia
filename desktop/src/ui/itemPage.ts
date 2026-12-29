@@ -5,6 +5,7 @@ import { confirmDialog } from "../lib/overlay";
 import type { ViewId } from "../lib/stores";
 import { fieldsHtml, rawValues, readValues, showErrors, type Field, type Values } from "./form";
 import { listState, neighbours } from "./listState";
+import { mountHistorySection } from "./history";
 import { button, emptyList, errorText, path, phoneNote, problem } from "./parts";
 
 export interface ItemPage<T> {
@@ -21,6 +22,9 @@ export interface ItemPage<T> {
   /** Called with the details on screen, for charts and the like; `reload`
    *  reads the item again, as after a change made from its details. */
   onDetails?: (element: HTMLElement, item: T, reload: () => Promise<void>) => void | (() => void);
+  /** The item in the history (its table and id): a History section under
+   *  the details, newest first, with Undo. */
+  history?: (item: T) => { table: string; id: string };
   /** HTML between the heading and the details. */
   above?: () => string;
   /** Buttons of the page's own, before Edit; `run` gets the item and a way to
@@ -80,7 +84,15 @@ export function mountItemPage<T>(root: HTMLElement, id: string, page: ItemPage<T
       </header>
       ${problem(failure)}${page.above?.() ?? ""}
       <div class="ui-details">${page.details(item)}</div>`;
-    disposeDetails = page.onDetails?.(view.querySelector(".ui-details") as HTMLElement, item, () => load());
+    const own = page.onDetails?.(view.querySelector(".ui-details") as HTMLElement, item, () => load());
+    const subject = page.history?.(item);
+    const history = subject
+      ? mountHistorySection(view, subject, { href: formatAddress({ view: page.view, item: id }), label: page.title(item) }, () => void load())
+      : undefined;
+    disposeDetails = () => {
+      own?.();
+      history?.();
+    };
   };
 
   const showForm = (): void => {

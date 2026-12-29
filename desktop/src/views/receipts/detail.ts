@@ -12,6 +12,7 @@ import { attemptSummary, effectSentence, openTarget, readingNote, recommendation
 import { addressLine, readReading, type Reading } from "../../lib/receiptReading";
 import { changesMade, decidedBy } from "../../lib/receiptSteps";
 import { listState } from "../../ui/listState";
+import { mountHistorySection } from "../../ui/history";
 import { button, emptyList, errorText, notice, path, problem, type ButtonSpec } from "../../ui/parts";
 import { askFields } from "../../ui/picker";
 import { afterThis, jsonHtml, placeIn } from "../../ui/review";
@@ -73,6 +74,7 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
 
   // ---- Drawing ----
 
+  let disposeChanges: (() => void) | undefined;
   const render = (): void => {
     if (!receipt) return;
     slot("head").innerHTML = head(receipt);
@@ -80,7 +82,12 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     renderJson();
     const doc = slot("doc");
     const top = doc.scrollTop;
+    disposeChanges?.();
+    disposeChanges = undefined;
     doc.innerHTML = pane.kind === "history" ? historyHtml() : pane.kind === "compare" ? compareHtml(pane.s) : receiptHtml(receipt);
+    const changes = doc.querySelector<HTMLElement>("[data-slot='every-change']");
+    if (changes)
+      disposeChanges = mountHistorySection(changes, { table: "receipts", id }, { href: formatAddress({ view: "receipts", item: id }), label: "the receipt" }, () => void load(), "Every change, with who and when");
     doc.scrollTop = top;
     attachFields();
   };
@@ -489,7 +496,8 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     );
     return `<div class="rv-block-top"><h2>History</h2><span class="rv-space"></span>${button({ label: "Back to the receipt", action: "history" })}</div>
       <section class="rv-block"><h2>What this receipt changed</h2><div class="rv-block-body rv-wide">${made}${back}</div></section>
-      ${attempts.length ? `<section class="rv-block"><h2>Each time it was read</h2><div class="rv-block-body rv-wide"><table class="rv-lines"><tbody>${attempts.join("")}</tbody></table></div></section>` : ""}`;
+      ${attempts.length ? `<section class="rv-block"><h2>Each time it was read</h2><div class="rv-block-body rv-wide"><table class="rv-lines"><tbody>${attempts.join("")}</tbody></table></div></section>` : ""}
+      <div class="rv-block" data-slot="every-change"></div>`;
   };
 
   // ---- Comparing the final with the readings ----
@@ -1035,5 +1043,6 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
     for (const undo of fields.splice(0)) undo();
     release?.();
     unzoom?.();
+    disposeChanges?.();
   };
 }

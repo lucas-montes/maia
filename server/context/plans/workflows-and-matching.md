@@ -1,6 +1,6 @@
 # Workflows, events and matching
 
-**Status:** in progress. T01, T02 done (2026-12-29); next T03.
+**Status:** in progress. T01, T02, T03 done (2026-12-29); next T04.
 
 One event log that every part of the server writes to, and **workflows**
 (triggers + conditions + steps) that react to it. On top of these: a
@@ -248,7 +248,7 @@ counts) under the task when it is ticked.
     `before`. Not covered: transactions pushed by the phone and drafts made
     by the matcher publish no `transaction.added` (only statement imports
     do); add them when a workflow needs them.
-- [ ] **T03 History API and desktop.** `maia-read` queries and `GET
+- [x] **T03 History API and desktop.** `maia-read` queries and `GET
   /history?subject=&kind=&actor=&model=&from=&to=&page=&perPage=`, `GET
   /history/:table/:id`. Desktop: a History section on the receipt, product,
   ingredient, store and transaction pages, and a paged global History page
@@ -286,6 +286,24 @@ counts) under the task when it is ticked.
     pushes, built). Item pages get a History section (6 rows a page). Still
     open: whether a receipt's History replaces its current list of changes;
     until decided the list stays and History is added.
+  - Desktop half done (2026-12-29). Reads: `maia_read::history::event` (one
+    change and the changes of the same run or moment on its item), and on
+    every entry `undo` (the route, while it stands: a receipt effect not
+    undone; a product.linked still the product's latest link) and the other
+    item it is about (`otherTable`, `otherId`, `otherLabel`: an effect's
+    target, a price's ingredient, a learned name's store, a linked
+    ingredient or transaction). Tauri commands `list_history`,
+    `item_history`, `get_history_event`; Undo goes through
+    `matching_request`. Pages as in `context/desktop/ui.md` (History row).
+    Not built: a transaction History section (transactions have no item
+    page; rows open in place). Evidence: `maia-read` `history::tests` (5,
+    with undo and names); workspace tests pass (lib 500, read 75);
+    `pnpm test` 52 files, 417 tests (`lib/history.test.ts` 11); headless
+    drive on the live-DB copy's `/history` rows: 20 rows of 1,306, page 3
+    kept after opening a change and Back, Next walks the list, Undo dialog
+    then the effect's undo route, What happened rows and note; product page
+    History section opens a change whose Back returns to the product. The
+    receipt pane's "Every change" section is type-checked, not driven.
 
 ### Phase 2: workflows
 

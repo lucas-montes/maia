@@ -313,6 +313,7 @@ export function mountIngredient(root: HTMLElement, id: string): () => void {
       return ingredient ? { ingredient, stores, recipes, eaten } : null;
     },
     title: (p) => p.ingredient.name,
+    history: () => ({ table: "ingredients", id }),
     details,
     onDetails: (element, p, reload) => {
       let chart: DrawnChart | null = null;

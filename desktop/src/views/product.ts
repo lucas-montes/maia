@@ -242,6 +242,7 @@ export function mountProduct(root: HTMLElement, id: string): () => void {
       return res.success && res.data ? res.data : null;
     },
     title: (p) => p.product.name,
+    history: () => ({ table: "products", id }),
     details,
     onDetails: (element, p, reload) => {
       const onClick = (event: Event): void => {
