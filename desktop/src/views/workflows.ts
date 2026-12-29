@@ -13,10 +13,12 @@ import {
   newCondition,
   newTrigger,
   nextTry,
+  READ_WHAT_IS_LEFT,
   refusedField,
   rowsOf,
   runState,
   runWhat,
+  settingWords,
   startedByWords,
   stepTitle,
   stepsSummary,
@@ -38,6 +40,7 @@ import { showErrors, type Field } from "../ui/form";
 import { call, whoHtml } from "../ui/history";
 import { mountItemPage } from "../ui/itemPage";
 import { mountListPage } from "../ui/listPage";
+import { mountCloudCalls } from "./ai/cloudCalls";
 import { neighbours } from "../ui/listState";
 import { pagerHtml, wirePager } from "../ui/pager";
 import { button, emptyList, errorText, problem, section, stateLabel } from "../ui/parts";
@@ -165,7 +168,7 @@ function details(w: Workflow): string {
   const then = w.steps.map((s) => {
     const info = stepList.find((x) => x.name === s.step);
     const set = Object.entries(s.settings ?? {})
-      .map(([k, v]) => `${info?.settingsSchema.properties?.[k]?.title ?? k}: ${summaryWords(v) || JSON.stringify(v)}`)
+      .map(([k, v]) => `${info?.settingsSchema.properties?.[k]?.title ?? k}: ${settingWords(info?.settingsSchema.properties?.[k], v)}`)
       .join(", ");
     const note = [info?.description, set].filter(Boolean).join(" · ");
     return `${escapeHtml(stepTitle(s.step, stepList))}${note ? ` <span class="ui-note">${escapeHtml(note)}</span>` : ""}${info ? "" : ` <span class="ui-state ui-state-failed">not on the server</span>`}`;
@@ -177,6 +180,7 @@ function details(w: Workflow): string {
       ${section("Only if", sentences(onlyIf, "Nothing more."))}
       ${section("Then", sentences(then, "No steps."))}
       <div data-slot="runs"></div>
+      ${w.id === READ_WHAT_IS_LEFT ? section("Cloud calls a day", `<div class="wf-calls" data-slot="cloud-calls"></div>`) : ""}
     </div>
   </div>`;
 }
@@ -332,7 +336,10 @@ function settingControl(name: string, key: string, prop: Schema, value: string):
     ]);
   // Left as the step says, a setting is not sent.
   if (prop.enum)
-    return selectControl(name, label, value, [["", prop.default === undefined ? "As the step says" : `As the step says (${String(prop.default)})`], ...prop.enum.map((v): [string, string] => [String(v), String(v)])]);
+    return selectControl(name, label, value, [
+      ["", prop.default === undefined ? "None" : `As the step says (${settingWords(prop, prop.default)})`],
+      ...prop.enum.map((v, i): [string, string] => [String(v), prop.enumTitles?.[i] ?? String(v)]),
+    ]);
   const range = prop.minimum !== undefined && prop.maximum !== undefined ? `${prop.minimum} to ${prop.maximum}` : "";
   return textControl(name, label, value, { width: prop.type === "integer" || prop.type === "number" ? "8rem" : "16rem", hint: [hint, range].filter(Boolean).join(". "), placeholder: prop.default !== undefined ? String(prop.default) : "" });
 }
@@ -463,6 +470,8 @@ function mountWorkflow(root: HTMLElement, id: string): () => void {
     details,
     onDetails: (element, w, reload) => {
       const unRuns = mountRuns(element, w);
+      const calls = element.querySelector<HTMLElement>("[data-slot='cloud-calls']");
+      const unCalls = calls ? mountCloudCalls(calls) : () => undefined;
       const toggle = (event: Event): void => {
         const box = (event.target as HTMLElement).closest<HTMLInputElement>("[data-wf='enabled']");
         if (!box) return;
@@ -478,6 +487,7 @@ function mountWorkflow(root: HTMLElement, id: string): () => void {
       element.addEventListener("change", toggle);
       return () => {
         unRuns();
+        unCalls();
         element.removeEventListener("change", toggle);
       };
     },

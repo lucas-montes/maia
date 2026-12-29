@@ -217,8 +217,9 @@ pub struct Steps {
 }
 
 /// `GET /workflow-steps`: every step, by name, with its settings' schema.
-pub async fn steps(State(state): State<AppState>) -> Json<Steps> {
-    Json(Steps {
+pub async fn steps(State(state): State<AppState>) -> Result<Json<Steps>, ApiError> {
+    let conn = state.db.get().map_err(internal)?;
+    Ok(Json(Steps {
         steps: state
             .workflows
             .registry()
@@ -227,11 +228,11 @@ pub async fn steps(State(state): State<AppState>) -> Json<Steps> {
                 name: s.name(),
                 title: s.title(),
                 description: s.description(),
-                settings_schema: s.settings_schema(),
+                settings_schema: s.settings_schema_for(&conn),
             })
             .collect(),
         workflow_settings_schema: check::own_settings_schema(),
-    })
+    }))
 }
 
 #[cfg(test)]
@@ -279,6 +280,8 @@ mod tests {
     fn state() -> (AppState, Arc<tokio::sync::Semaphore>) {
         let gate = Arc::new(tokio::sync::Semaphore::new(0));
         let mut state = AppState::new(Config::default(), db::init_memory().unwrap());
+        // Without the seeded ones: these tests count what they make.
+        state.db.get().unwrap().execute("DELETE FROM workflows", []).unwrap();
         state.workflows = Engine::new(
             Registry::with(vec![Arc::new(Count(gate.clone()))]),
             Limits::default(),
@@ -627,7 +630,9 @@ mod tests {
     #[tokio::test]
     async fn the_steps_and_their_settings_schemas() {
         let (state, _) = state();
-        let Json(s) = steps(State(state)).await;
+        let Ok(Json(s)) = steps(State(state)).await else {
+            panic!("the steps are listed")
+        };
         assert_eq!(s.steps.len(), 1);
         assert_eq!(s.steps[0].name, "count");
         assert_eq!((s.steps[0].title, s.steps[0].description), ("Count", ""));

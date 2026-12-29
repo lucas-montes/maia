@@ -10,6 +10,7 @@ import {
   runState,
   runWhat,
   settingValue,
+  settingWords,
   stepTitle,
   tookWords,
   triggerWords,
@@ -181,5 +182,15 @@ describe("the form", () => {
     expect(refusedField("triggers[1].start must be a time, HH:MM")).toEqual({ name: "triggers.1.start", words: "Must be a time, HH:MM" });
     expect(refusedField("triggers[0]: there is no workflow ghost")).toEqual({ name: "triggers.0", words: "There is no workflow ghost" });
     expect(refusedField("a workflow needs a name")).toBeNull();
+  });
+});
+
+describe("settingWords", () => {
+  it("says a choice by its title, a list joined, anything else as it is", () => {
+    const strategy = { type: "string", enum: ["s1", "s2"], enumTitles: ["Night", "Cloud"] };
+    expect(settingWords(strategy, "s2")).toBe("Cloud");
+    expect(settingWords(strategy, "gone")).toBe("gone");
+    expect(settingWords(undefined, ["a", "b"])).toBe("a, b");
+    expect(settingWords(undefined, 3)).toBe("3");
   });
 });

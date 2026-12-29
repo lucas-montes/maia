@@ -36,6 +36,9 @@ pub struct Page<T> {
     pub rows: Vec<T>,
 }
 
+/// The seeded workflow that reads what is left in a daily window (v43).
+pub const READ_WHAT_IS_LEFT: &str = "read-what-is-left";
+
 /// A run of a workflow.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -328,7 +331,8 @@ mod tests {
         pool.get()
             .unwrap()
             .execute_batch(
-                r#"INSERT INTO workflows (id, name, enabled, triggers_json, steps_json, seeded, created_at, updated_at)
+                r#"DELETE FROM workflows;
+                   INSERT INTO workflows (id, name, enabled, triggers_json, steps_json, seeded, created_at, updated_at)
                    VALUES ('b', 'beta', 1, '[{"kind":"every","minutes":5}]', '[{"step":"x"}]', 1, 1, 2),
                           ('a', 'Alpha', 0, '[]', '[]', 0, 1, 1);
                    INSERT INTO workflow_runs (id, workflow_id, trigger, event_from, event_to, started_at, ended_at, state, tries, summary_json, error)

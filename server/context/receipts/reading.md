@@ -106,18 +106,17 @@ a `model_id` that fills the schema, with or without the picture.
   - `GET /ai/errors?model&task&kind&field&page&perPage`: the error log
     (below); `GET/PUT /ai/errors/retention {days}` (1–365; a change prunes at
     once and returns what it deleted).
-  - `GET/PUT /ai/schedule`, `POST /ai/schedule/run`, `GET
-    /ai/schedule/runs`, `PUT /ai/services/:service`: the scheduled reading
-    and the day's cloud limits
-    ([below](#scheduled-reading)).
+  - `GET /ai/budget`, `PUT /ai/services/:service`: the day's cloud calls and
+    limits ([below](#the-days-cloud-budget)).
 - The desktop edits all of it in the sidebar's **AI** group
-  (`desktop/src/views/ai/`: `index.ts` the pages, `models.ts` the first four,
-  `schedule.ts` the last; `lib/aiSetup.ts`; through the `matching_request`
-  proxy, which allows `/ai/` and `PATCH`): **Strategies** (Receipts,
+  (`desktop/src/views/ai/`: `index.ts` the pages, `models.ts` the four of
+  models, `cloudCalls.ts` the cloud calls a day; `lib/aiSetup.ts`; through
+  the `matching_request` proxy, which allows `/ai/` and `PATCH`):
+  **Strategies** (Receipts,
   Statements: each kind's strategies, a form to add or change one with its
   steps in the route editor, the strategy that reads new documents, and for
   receipts what incomplete means; Match receipts: its routes, saved at once),
-  **Scheduled reading** (below), **Models** (each model's service, key, health
+  **Scheduled reading** (the workflow "Read what is left", [below](#scheduled-reading)), **Models** (each model's service, key, health
   and figures; add, change, turn off, test, delete in a form; the local
   models' unload pause), **Field trust** (`receipt_ocr`'s groups, saved
   together) and **Model errors** (filters, paged log, retention). Settings has
@@ -272,7 +271,8 @@ again. Local models are never counted.
   OpenAI-style server), one account whose models share the limit.
   `ai_service_limits (service, calls_per_day)` (v38): no row is
   `ai::DEFAULT_SERVICE_CALLS` (20), a `NULL` limit is none, 0 asks none. Set
-  in AI › Scheduled reading, `PUT /ai/services/:service {callsPerDay}`.
+  on the "Read what is left" page (AI › Scheduled reading), `PUT
+  /ai/services/:service {callsPerDay}`.
 - **Its model's own:** `ai_models.calls_per_day` (v38), `NULL` (the default)
   none; `callsPerDay` in `POST`/`PATCH /ai/models`, the model form in AI ›
   Models. A call needs room in both.
@@ -291,61 +291,64 @@ again. Local models are never counted.
   error, and the scheduled reading picks it up later. The refusal is an
   attempt like any failed call: a `receipt_readings`/`statement_readings` row
   and a `model_errors` row of kind `budget_used`.
-- `GET /ai/schedule` reports `budget {day, total, services: [{service, used,
-  limit, set, models: [{id, used, limit}]}]}`: every host a cloud model is
+- `GET /ai/budget` reports `{day, total, services: [{service, used, limit,
+  set, models: [{id, used, limit}]}]}`: every host a cloud model is
   called at, or was called at today; `set` false is the default 20.
 - `GET /ai/models` gives each model its `service` and `local`.
 
 ## Scheduled reading
 
-A sweep on top of reading on arrival, which is unchanged
-(`src/scheduled_reading.rs`; settings `maia_read::ai_setup::Schedule`).
+A sweep on top of reading on arrival, which is unchanged: the seeded
+workflow **Read what is left** (`maia_read::workflows::READ_WHAT_IS_LEFT`,
+v43; engine in `context/plans/workflows-and-matching.md`). Its steps
+`read_receipts` and `read_statements` (`src/workflows/steps.rs`) call
+`scheduled_reading::read` once per kind.
 
-- **Settings** (`ai_settings`): `receipt_scheduled_strategy`,
-  `statement_scheduled_strategy` (a strategy of that kind; none: that kind is
-  not swept), `schedule_window_start`/`_end` (`HH:MM` local, default 02:00 to
-  06:00, may cross midnight, the same time twice is the whole day),
-  `schedule_max_tries` (1–20, default 3). `GET/PUT /ai/schedule` (`400` for a
-  strategy of the other kind, a time that is not `HH:MM`, tries out of range).
-  A strategy chosen here cannot be deleted (`409`).
+- **The workflow:** a daily trigger (the window, `HH:MM` local, default 02:00
+  to 06:00, may cross midnight, the same time twice is all day), then
+  `read_receipts` and `read_statements`. A step's settings: `strategy` (one of
+  its kind; none: nothing read) and `triesPerDocument` (1–20, default 3).
+  Saving refuses a strategy of the other kind or one that does not exist
+  (`400 steps[i].settings.strategy …`, `Step::check`); `GET /workflow-steps`
+  gives each step's strategies as `enum` and `enumTitles`. A strategy a
+  workflow step reads with cannot be deleted (`409`). It is on when a strategy
+  was chosen before v43, which copied the window, the strategies and the tries
+  from `ai_settings` and removed those keys.
 - **What it reads:** receipts that are live, not confirmed and have a picture;
   Firstrade statement files (one statement id per `source_hash`) whose final
   the user did not fix (`merged`). Of those, `Failed`, `NeedsReview` and never
   read; never busy, `Settled` or `Locked` (`scheduled_reading::eligible`).
 - **Once per strategy:** `scheduled_attempts (kind, key, strategy_id,
-  fingerprint, tries, last_at)` counts each scheduled read. A document the
-  strategy read as it is now (`Strategy::fingerprint`: logic and steps, not
-  the name) is not read again, except one whose last read failed (`Failed`, or
-  with a `last_failure` beside an earlier reading), up to the tries; a
-  changed strategy starts again. A failed try that met a daily cloud limit
-  or found every model resting is taken back (`ReadFailure::not_tried`).
-- **A run** reads receipts in batches of 8 through `queue_receipts` and
-  `run_strategy` (step by step, as Read ▾), then statements one at a time
+  fingerprint, tries, last_at)` counts each read. A document the strategy
+  read as it is now (`Strategy::fingerprint`: logic and steps, not the name)
+  is not read again, except one whose last read failed (`Failed`, or with a
+  `last_failure` beside an earlier reading), up to the tries; a changed
+  strategy starts again. A failed try that met a daily cloud limit or found
+  every model resting is taken back (`ReadFailure::not_tried`).
+- **A step** reads receipts in batches of 8 through `queue_receipts` and
+  `run_strategy` (step by step, as Read ▾), statements one at a time
   (`statement_readings::read_scheduled`), all with cause `scheduled`. Before
-  each batch it stops when the window closed (`windowClosed`) or when every
-  step of the strategy has a model whose service or own limit is reached
-  (`Model::affordable`; `budget`), or when every step waits for a resting model
-  (`Ai::all_resting`; `resting`); what was not read is `left`. A read that
-  failed counts as `failed`, whatever reading the document keeps. Then `matching::run_all` when
-  anything was read. One run at a time (`AppState::scheduled`).
-- **Kept** in `scheduled_runs (id, started_at, ended_at, trigger
-  window|manual, summary)`; the summary (per kind: strategy, chosen, read,
-  settled, needsReview, failed, refused, left; `cloudCalls`, `stopped`) is
-  sent as a desktop notification (`notifier::notify`) when there was anything
-  to read. A run a restart cut short is closed at start with
-  `{"interrupted": true}`.
-- **The window:** a tick each minute starts a `window` run when a strategy is
-  chosen, the window is open, and no window run started since it last opened
-  (`opened_at`): once a night, also across restarts.
-- **Run now:** `POST /ai/schedule/run`, outside the window, same rules and
-  limits: `202 {id}`, `409` while one runs, `503` with no scheduled strategy.
-  `GET /ai/schedule` has `running {kind, done, total}` and `lastRun`; `GET
-  /ai/schedule/runs?page&perPage` lists them (page from 1).
-- **Desktop:** AI › Scheduled reading (`views/ai/schedule.ts`): the strategy
-  per kind, the window and the tries in one form; Cloud calls a day, a row per
-  service (today's calls, its models' calls and own limits, its limit saved in
-  place); Run now; a paged table of runs. The Overview shows the last run in
-  one line under Waiting for you (`maia_read::overview::last_scheduled_run`).
+  each batch it stops when a run the window started finds it closed
+  (`windowClosed`; a run by hand is not stopped), when every step of the
+  strategy has a model whose service or own limit is reached
+  (`Model::affordable`; `budget`), or when every step waits for a resting
+  model (`Ai::all_resting`; `resting`); what was not read is `left`. A read
+  that failed counts as `failed`, whatever reading the document keeps. Then
+  `matching::run_all` when anything was read.
+- **Its summary** (the step's, in `workflow_runs.summary_json`): strategy,
+  chosen, read, settled, needsReview, failed, refused, left, `cloudCalls`,
+  `stopped`, and `words`, which is also sent as a desktop notification titled
+  with the workflow's name when there was anything to read. Runs, retries,
+  one at a time and Run now are the engine's (`POST /workflows/:id/run`); the
+  window runs once each time it opens, across restarts. The runs of the old
+  `scheduled_runs` were copied by v43 (a window run as `daily`, one a restart
+  cut short as `cancelled`).
+- **Desktop:** AI › Scheduled reading opens the workflow's page
+  (`views/workflows.ts`; Edit for the window, the strategies and the tries),
+  with **Cloud calls a day** under its runs (`views/ai/cloudCalls.ts`: a row
+  per service, today's calls, its models' calls and own limits, its limit
+  saved in place). The Overview shows its last run in one line under Waiting
+  for you (`maia_read::overview::last_scheduled_run`).
 
 ## Merging by field trust
 

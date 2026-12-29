@@ -1,24 +1,19 @@
-//! Scheduled reading: in a daily window (or from Run now), receipts and
-//! statement PDFs that failed, need review or were never read are read again
-//! with the strategy chosen for it per kind (`Schedule` in
-//! `maia_read::ai_setup`). Reading on arrival is untouched; this is a sweep
-//! on top.
+//! Reading what is left: receipts and statement PDFs that failed, need
+//! review or were never read are read again with a strategy. The steps
+//! `read_receipts` and `read_statements` (`workflows::steps`) call [read];
+//! the seeded workflow "Read what is left" runs them in a daily window.
+//! Reading on arrival is untouched; this is a sweep on top.
 //!
 //! A document is not read again by a strategy that already read it here,
 //! until the strategy's steps change (its fingerprint); one that keeps
-//! failing gets `max_tries`. A try that failed only because a daily cloud
-//! limit was reached is not counted. A run reads receipts in small batches
-//! (step by step, as Read ▾ does) and statements one at a time; it starts no
-//! more once the window closes or once the daily cloud limits leave no step
-//! of the strategy that can run. Then receipt matching runs, the summary is kept in
-//! `scheduled_runs` and sent as a desktop notification.
+//! failing gets its tries per document. A try that failed only because a
+//! daily cloud limit was reached is not counted. Receipts are read in small
+//! batches (step by step, as Read ▾ does) and statements one at a time; no
+//! more start once the window closes or once the daily cloud limits leave no
+//! step of the strategy that can run.
 //! context/receipts/reading.md#scheduled-reading.
 
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
-
-use chrono::{Local, TimeZone, Timelike};
-use maia_read::ai_setup::{ReadKind, Schedule, Strategy};
+use maia_read::ai_setup::{ReadKind, Strategy};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
@@ -29,25 +24,6 @@ use crate::{db, server::AppState};
 /// Receipts read together, step by step: big enough that a local model is
 /// loaded once for several, small enough that a closing window stops soon.
 const RECEIPT_BATCH: usize = 8;
-/// How often the window is looked at.
-const TICK: Duration = Duration::from_secs(60);
-
-/// What started a run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Trigger {
-    Window,
-    Manual,
-}
-
-impl Trigger {
-    fn as_str(self) -> &'static str {
-        match self {
-            Trigger::Window => "window",
-            Trigger::Manual => "manual",
-        }
-    }
-}
 
 /// Why a run stopped before it read everything it chose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -77,94 +53,6 @@ pub struct KindSummary {
     /// Chosen but not read: the window closed, the budget ran out or the
     /// models are resting.
     pub left: u32,
-}
-
-/// What a run did.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Summary {
-    pub receipts: Option<KindSummary>,
-    pub statements: Option<KindSummary>,
-    /// Calls to cloud models while it ran, by anyone.
-    pub cloud_calls: u32,
-    pub stopped: Option<Stop>,
-}
-
-impl Summary {
-    /// The notification's text; `None` when there was nothing to read.
-    pub fn words(&self) -> Option<String> {
-        let mut parts = Vec::new();
-        for (noun, kind) in [("receipt", &self.receipts), ("statement", &self.statements)] {
-            let Some(k) = kind else { continue };
-            if k.chosen == 0 {
-                continue;
-            }
-            let plural = if k.read == 1 { "" } else { "s" };
-            let mut line = format!(
-                "{} {noun}{plural} read: {} settled, {} to review, {} failed",
-                k.read, k.settled, k.needs_review, k.failed
-            );
-            if k.left > 0 {
-                line.push_str(&format!("; {} left", k.left));
-            }
-            parts.push(line);
-        }
-        if parts.is_empty() {
-            return None;
-        }
-        parts.push(format!("{} cloud calls", self.cloud_calls));
-        match self.stopped {
-            Some(Stop::Budget) => parts.push("stopped: the day's cloud limits are reached".into()),
-            Some(Stop::WindowClosed) => parts.push("stopped: the window closed".into()),
-            Some(Stop::Resting) => {
-                parts.push("stopped: every model is resting after failing".into())
-            }
-            None => {}
-        }
-        Some(parts.join(". "))
-    }
-}
-
-/// The run going now, for the desktop to show.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Progress {
-    pub id: String,
-    pub trigger: Trigger,
-    pub started_at: i64,
-    /// What it reads now; `None` before it chose or while matching.
-    pub kind: Option<ReadKind>,
-    pub done: u32,
-    pub total: u32,
-}
-
-/// At most one run at a time.
-#[derive(Clone, Default)]
-pub struct Running(Arc<Mutex<Option<Progress>>>);
-
-impl Running {
-    pub fn now(&self) -> Option<Progress> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-
-    fn begin(&self, progress: Progress) -> bool {
-        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if slot.is_some() {
-            return false;
-        }
-        *slot = Some(progress);
-        true
-    }
-
-    fn update(&self, f: impl FnOnce(&mut Progress)) {
-        if let Some(p) = self.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-            f(p);
-        }
-    }
-
-    fn end(&self) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    }
 }
 
 /// A document's scheduled reads with one strategy.
@@ -389,140 +277,94 @@ fn tally(summary: &mut KindSummary, state: Option<State>, failure: Option<&ReadF
     }
 }
 
-/// What a run is told.
-pub struct Options {
-    /// Asked before each batch: `false` starts no more (the window closed).
-    pub keep_going: Box<dyn Fn() -> bool + Send + Sync>,
-    /// Send the summary as a desktop notification.
-    pub notify: bool,
+/// What [read] did with one kind.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Done {
+    #[serde(flatten)]
+    pub kind: KindSummary,
+    /// Calls to cloud models while it read, by anyone.
+    pub cloud_calls: u32,
+    pub stopped: Option<Stop>,
 }
 
-/// Starts a run in the background, unless one is going: its id.
-pub fn start(state: &AppState, trigger: Trigger, options: Options) -> Option<String> {
-    let id = uuid::Uuid::now_v7().to_string();
-    let started_at = db::server_time_ms();
-    let progress = Progress {
-        id: id.clone(),
-        trigger,
-        started_at,
-        kind: None,
-        done: 0,
-        total: 0,
-    };
-    if !state.scheduled.begin(progress) {
-        return None;
-    }
-    let saved = state
-        .db
-        .get()
-        .map_err(anyhow::Error::from)
-        .and_then(|conn| {
-            conn.execute(
-                "INSERT INTO scheduled_runs (id, started_at, trigger) VALUES (?1, ?2, ?3)",
-                params![id, started_at, trigger.as_str()],
-            )?;
-            Ok(())
-        });
-    if let Err(e) = saved {
-        tracing::warn!(error = %e, "could not record the scheduled reading's run");
-    }
-    let state = state.clone();
-    let run_id = id.clone();
-    tokio::spawn(async move {
-        let summary = run(&state, &options).await;
-        finish(&state, &run_id, &summary);
-        if options.notify
-            && let Some(words) = summary.words()
-        {
-            crate::notifier::notify("Scheduled reading", &words);
+impl Done {
+    /// In words, for the run's page and the notification; `None` when there
+    /// was nothing to read.
+    pub fn words(&self, noun: &str) -> Option<String> {
+        let k = &self.kind;
+        if k.chosen == 0 {
+            return None;
         }
-        state.scheduled.end();
-    });
-    Some(id)
-}
-
-fn finish(state: &AppState, id: &str, summary: &Summary) {
-    let saved = state
-        .db
-        .get()
-        .map_err(anyhow::Error::from)
-        .and_then(|conn| {
-            conn.execute(
-                "UPDATE scheduled_runs SET ended_at = ?2, summary = ?3 WHERE id = ?1",
-                params![id, db::server_time_ms(), serde_json::to_string(summary)?],
-            )?;
-            Ok(())
-        });
-    if let Err(e) = saved {
-        tracing::warn!(error = %e, "could not save the scheduled reading's summary");
+        let plural = if k.read == 1 { "" } else { "s" };
+        let mut line = format!(
+            "{} {noun}{plural} read: {} settled, {} to review, {} failed",
+            k.read, k.settled, k.needs_review, k.failed
+        );
+        if k.refused > 0 {
+            line.push_str(&format!(", {} could not start", k.refused));
+        }
+        if k.left > 0 {
+            line.push_str(&format!("; {} left", k.left));
+        }
+        let calls = self.cloud_calls;
+        line.push_str(&format!(". {calls} cloud call{}", if calls == 1 { "" } else { "s" }));
+        match self.stopped {
+            Some(Stop::Budget) => line.push_str(". Stopped: the day's cloud limits are reached"),
+            Some(Stop::WindowClosed) => line.push_str(". Stopped: the window closed"),
+            Some(Stop::Resting) => line.push_str(". Stopped: every model is resting after failing"),
+            None => {}
+        }
+        Some(line)
     }
 }
 
-/// Reads what the schedule chooses, receipts first, then runs matching.
-async fn run(state: &AppState, options: &Options) -> Summary {
+/// Reads what is left of [kind] with strategy [strategy_id], each document
+/// at most [max_tries] times while it keeps failing. [keep_going] is asked
+/// before each batch: `false` starts no more (the window closed). Matching
+/// runs after, when something was read.
+pub async fn read(
+    state: &AppState,
+    kind: ReadKind,
+    strategy_id: &str,
+    max_tries: u32,
+    keep_going: &(dyn Fn() -> bool + Send + Sync),
+) -> anyhow::Result<Done> {
     let ai = state.ai();
-    let schedule = ai.setup.schedule.clone();
+    let Some(strategy) = ai.setup.strategy(strategy_id).filter(|s| s.kind == kind).cloned() else {
+        anyhow::bail!("there is no {} strategy {strategy_id}", kind.as_str());
+    };
     let calls_before = ai.budget.counts();
-    let mut summary = Summary::default();
-    for kind in ReadKind::ALL {
-        let Some(strategy) = schedule
-            .strategy(kind)
-            .and_then(|id| ai.setup.strategy(id))
-            .cloned()
-        else {
-            continue;
-        };
-        let chosen = {
-            let Ok(conn) = state.db.get() else { break };
-            let found = match kind {
-                ReadKind::Receipt => receipts(state, &conn, &strategy, schedule.max_tries),
-                ReadKind::Statement => statements(state, &conn, &strategy, schedule.max_tries),
-            };
-            match found {
-                Ok(found) => found,
-                Err(e) => {
-                    tracing::warn!(kind = kind.as_str(), error = %e, "scheduled reading: could not choose");
-                    continue;
-                }
-            }
-        };
-        let mut done = KindSummary {
+    drop(ai);
+    let chosen = {
+        let conn = state.db.get()?;
+        match kind {
+            ReadKind::Receipt => receipts(state, &conn, &strategy, max_tries)?,
+            ReadKind::Statement => statements(state, &conn, &strategy, max_tries)?,
+        }
+    };
+    let mut done = Done {
+        kind: KindSummary {
             strategy: strategy.name.clone(),
             chosen: chosen.len() as u32,
             ..Default::default()
-        };
-        state.scheduled.update(|p| {
-            p.kind = Some(kind);
-            p.done = 0;
-            p.total = chosen.len() as u32;
-        });
-        let stopped = read_kind(state, &strategy, kind, &chosen, options, &mut done).await;
-        summary.stopped = summary.stopped.or(stopped);
-        match kind {
-            ReadKind::Receipt => summary.receipts = Some(done),
-            ReadKind::Statement => summary.statements = Some(done),
-        }
-    }
-    state.scheduled.update(|p| p.kind = None);
-    if summary.receipts.as_ref().is_some_and(|r| r.read > 0)
-        || summary.statements.as_ref().is_some_and(|s| s.read > 0)
-    {
-        let matched = state
-            .db
-            .get()
-            .map_err(anyhow::Error::from)
-            .and_then(|conn| crate::matching::run_all(&conn, db::server_time_ms()));
-        if let Err(e) = matched {
-            tracing::warn!(error = %e, "scheduled reading: matching failed");
+        },
+        ..Default::default()
+    };
+    done.stopped = read_kind(state, &strategy, kind, &chosen, keep_going, &mut done.kind).await;
+    if done.kind.read > 0 {
+        let conn = state.db.get()?;
+        if let Err(e) = crate::matching::run_all(&conn, db::server_time_ms()) {
+            tracing::warn!(error = %e, "reading what is left: matching failed");
         }
     }
     let after = state.ai().budget.counts();
-    summary.cloud_calls = if after.day == calls_before.day {
+    done.cloud_calls = if after.day == calls_before.day {
         after.total().saturating_sub(calls_before.total())
     } else {
         after.total()
     };
-    summary
+    Ok(done)
 }
 
 /// Reads [chosen] with [strategy]; why it stopped early, if it did.
@@ -531,7 +373,7 @@ async fn read_kind(
     strategy: &Strategy,
     kind: ReadKind,
     chosen: &[Chosen],
-    options: &Options,
+    keep_going: &(dyn Fn() -> bool + Send + Sync),
     done: &mut KindSummary,
 ) -> Option<Stop> {
     let batch = match kind {
@@ -539,7 +381,7 @@ async fn read_kind(
         ReadKind::Statement => 1,
     };
     for (i, group) in chosen.chunks(batch).enumerate() {
-        let stop = if !(options.keep_going)() {
+        let stop = if !keep_going() {
             Some(Stop::WindowClosed)
         } else {
             let ai = state.ai();
@@ -610,128 +452,8 @@ async fn read_kind(
                 }
             }
         }
-        state.scheduled.update(|p| p.done += group.len() as u32);
     }
     None
-}
-
-// ---- The window ----
-
-/// When the window [schedule] is in at [now] last opened, as epoch ms.
-pub fn opened_at(schedule: &Schedule, now: chrono::DateTime<Local>) -> Option<i64> {
-    let start = maia_read::ai_setup::minutes(&schedule.start)?;
-    let today = now.date_naive().and_hms_opt(start / 60, start % 60, 0)?;
-    let today = Local.from_local_datetime(&today).earliest()?;
-    let opened = if today > now {
-        today - chrono::Duration::days(1)
-    } else {
-        today
-    };
-    Some(opened.timestamp_millis())
-}
-
-fn minute_of(now: chrono::DateTime<Local>) -> u32 {
-    now.hour() * 60 + now.minute()
-}
-
-/// Whether a window run is due now: a strategy is chosen, the window is
-/// open, and no window run started since it opened.
-fn due(state: &AppState, now: chrono::DateTime<Local>) -> anyhow::Result<bool> {
-    let schedule = state.ai().setup.schedule.clone();
-    if schedule.receipt.is_none() && schedule.statement.is_none() {
-        return Ok(false);
-    }
-    if !schedule.open_at(minute_of(now)) {
-        return Ok(false);
-    }
-    let Some(opened) = opened_at(&schedule, now) else {
-        return Ok(false);
-    };
-    let conn = state.db.get()?;
-    let ran: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM scheduled_runs WHERE trigger = 'window' AND started_at >= ?1)",
-        [opened],
-        |r| r.get(0),
-    )?;
-    Ok(!ran)
-}
-
-/// Starts the window's clock. A run a restart cut short is marked ended.
-pub fn spawn(state: AppState) {
-    if let Ok(conn) = state.db.get()
-        && let Err(e) = conn.execute(
-            "UPDATE scheduled_runs SET ended_at = started_at, summary = '{\"interrupted\":true}'
-              WHERE ended_at IS NULL",
-            [],
-        )
-    {
-        tracing::warn!(error = %e, "could not close the scheduled runs a restart cut short");
-    }
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(TICK);
-        loop {
-            interval.tick().await;
-            match due(&state, Local::now()) {
-                Ok(true) => {
-                    let watched = state.clone();
-                    let keep_going = Box::new(move || {
-                        watched.ai().setup.schedule.open_at(minute_of(Local::now()))
-                    });
-                    let options = Options {
-                        keep_going,
-                        notify: true,
-                    };
-                    if let Some(id) = start(&state, Trigger::Window, options) {
-                        tracing::info!(run = %id, "scheduled reading: the window opened");
-                    }
-                }
-                Ok(false) => {}
-                Err(e) => {
-                    tracing::warn!(error = %e, "scheduled reading: could not check the window")
-                }
-            }
-        }
-    });
-}
-
-// ---- What the desktop reads ----
-
-/// One run as listed.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RunRow {
-    pub id: String,
-    pub started_at: i64,
-    pub ended_at: Option<i64>,
-    pub trigger: String,
-    pub summary: Option<serde_json::Value>,
-}
-
-/// The runs, newest first, [per_page] from page [page] (0-based), and how
-/// many there are.
-pub fn runs(conn: &Connection, page: u32, per_page: u32) -> rusqlite::Result<(Vec<RunRow>, u32)> {
-    let total: i64 = conn.query_row("SELECT count(*) FROM scheduled_runs", [], |r| r.get(0))?;
-    let rows = conn
-        .prepare(
-            "SELECT id, started_at, ended_at, trigger, summary FROM scheduled_runs
-              ORDER BY started_at DESC, id DESC LIMIT ?1 OFFSET ?2",
-        )?
-        .query_map(
-            params![i64::from(per_page), i64::from(page) * i64::from(per_page)],
-            |r| {
-                Ok(RunRow {
-                    id: r.get(0)?,
-                    started_at: r.get(1)?,
-                    ended_at: r.get(2)?,
-                    trigger: r.get(3)?,
-                    summary: r
-                        .get::<_, Option<String>>(4)?
-                        .and_then(|s| serde_json::from_str(&s).ok()),
-                })
-            },
-        )?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok((rows, total.max(0) as u32))
 }
 
 #[cfg(test)]
@@ -805,27 +527,9 @@ mod tests {
     }
 
     #[test]
-    fn the_window_opened_today_or_yesterday() {
-        let schedule = Schedule {
-            start: "23:00".into(),
-            end: "02:00".into(),
-            ..Schedule::default()
-        };
-        let at = |d: u32, h: u32, m: u32| Local.with_ymd_and_hms(2026, 12, d, h, m, 0).unwrap();
-        assert_eq!(
-            opened_at(&schedule, at(19, 1, 0)),
-            Some(at(18, 23, 0).timestamp_millis())
-        );
-        assert_eq!(
-            opened_at(&schedule, at(18, 23, 30)),
-            Some(at(18, 23, 0).timestamp_millis())
-        );
-    }
-
-    #[test]
-    fn the_summary_says_what_was_read() {
-        let summary = Summary {
-            receipts: Some(KindSummary {
+    fn what_was_read_is_said_in_words() {
+        let done = Done {
+            kind: KindSummary {
                 strategy: "Night".into(),
                 chosen: 4,
                 read: 3,
@@ -834,16 +538,17 @@ mod tests {
                 failed: 1,
                 refused: 0,
                 left: 1,
-            }),
-            statements: Some(KindSummary::default()),
+            },
             cloud_calls: 7,
             stopped: Some(Stop::Budget),
         };
         assert_eq!(
-            summary.words().unwrap(),
+            done.words("receipt").unwrap(),
             "3 receipts read: 1 settled, 1 to review, 1 failed; 1 left. 7 cloud calls. \
-             stopped: the day's cloud limits are reached"
+             Stopped: the day's cloud limits are reached"
         );
-        assert_eq!(Summary::default().words(), None);
+        assert_eq!(Done::default().words("receipt"), None);
+        let json = serde_json::to_value(&done).unwrap();
+        assert_eq!((json["read"].as_u64(), json["stopped"].as_str()), (Some(3), Some("budget")));
     }
 }

@@ -1,5 +1,5 @@
 import { formatAddress } from "../lib/address";
-import { runWords, type ScheduledRun } from "../lib/aiSetup";
+import { runWhat, type Run } from "../lib/workflows";
 import { when } from "../lib/syncText";
 import { api, type DashboardCounts, type Envelope, type Overview, type SyncInfo, type Timeline } from "../lib/api";
 import { el, escapeHtml } from "../lib/dom";
@@ -419,9 +419,9 @@ function yourDays(slot: (name: string) => HTMLElement, currency: () => string, c
 
 // ---- The scheduled reading ----
 
-/** The scheduled reading's last run, one line; nothing before the first. */
-export function scheduledHtml(run: ScheduledRun | null | undefined): string {
+/** The last run of "Read what is left", one line; nothing before the first. */
+export function scheduledHtml(run: Run | null | undefined): string {
   if (!run) return "";
-  const said = run.endedAt ? `${when(run.startedAt)}: ${runWords(run)}` : `reading now, since ${when(run.startedAt)}`;
+  const said = run.state === "running" ? `reading now, since ${when(run.startedAt)}` : `${when(run.startedAt)}: ${runWhat(run)}`;
   return `Scheduled reading, ${escapeHtml(said)}. <a href="${link("aiSchedule")}">See the runs</a>`;
 }

@@ -35,8 +35,8 @@ run against one `maia.db`.
   cool-down record (`model_health`) across tasks. Receipt readings can be merged by
   per-field trust; what went wrong is kept in `model_errors` for a set number of days.
   The model that answered is recorded beside each result. Every call to a cloud model counts
-  against its service's daily limit (20 unless set) and its model's own, if set; a scheduled reading in a nightly window reads
-  again what failed, needs review or was never read (`src/scheduled_reading.rs`).
+  against its service's daily limit (20 unless set) and its model's own, if set; the workflow "Read what is left" reads, in a nightly window,
+  again what failed, needs review or was never read (`src/scheduled_reading.rs`, `src/workflows/steps.rs`).
   `receipts/reading.md`.
 - **Open Food Facts**: server-side ingredient lookup by barcode (`src/openfoodfacts.rs`).
 

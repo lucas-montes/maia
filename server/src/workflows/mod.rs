@@ -14,6 +14,7 @@
 
 pub mod check;
 pub mod engine;
+pub mod steps;
 #[cfg(test)]
 mod tests;
 
@@ -46,6 +47,8 @@ pub struct Outcome {
 pub struct Ctx {
     pub state: AppState,
     pub workflow_id: String,
+    /// The workflow as it was when the run started.
+    pub workflow: Arc<Workflow>,
     pub run_id: String,
     /// What started the run: `manual`, `daily`, `every`, `event`, `workflow`.
     pub trigger: String,
@@ -74,6 +77,16 @@ pub trait Step: Send + Sync + 'static {
     fn settings_schema(&self) -> Value {
         serde_json::json!({ "type": "object", "properties": {} })
     }
+    /// The schema the desktop is given: [settings_schema] with what can be
+    /// chosen now (a strategy's `enum` and `enumTitles`).
+    fn settings_schema_for(&self, _conn: &rusqlite::Connection) -> Value {
+        self.settings_schema()
+    }
+    /// What the schema cannot say, such as a strategy that exists; the
+    /// error names the setting first: `strategy does not exist`.
+    fn check(&self, _conn: &rusqlite::Connection, _settings: &Value) -> Result<(), String> {
+        Ok(())
+    }
     fn run(&self, ctx: Ctx, settings: Value) -> StepFuture;
 }
 
@@ -84,10 +97,9 @@ pub struct Registry {
 }
 
 impl Registry {
-    /// The steps the server has. None yet: the existing loops move onto
-    /// workflows in T07–T10.
+    /// The steps the server has (`steps::all`).
     pub fn builtin() -> Self {
-        Self::default()
+        Self::with(steps::all())
     }
 
     pub fn with(steps: Vec<Arc<dyn Step>>) -> Self {

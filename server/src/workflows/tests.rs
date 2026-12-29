@@ -626,3 +626,30 @@ async fn a_chain_runs_b_after_a_only_when_a_changed_something() {
     assert_eq!(finished[1].data.as_ref().unwrap()["changed"], true);
     assert_eq!(finished[1].subject_table.as_deref(), Some("workflows"));
 }
+
+#[test]
+fn a_window_may_cross_midnight_and_the_same_times_are_the_whole_day() {
+    let window = |start: &str, end: &str| super::Window {
+        start: start.into(),
+        end: end.into(),
+    };
+    let at = |d: u32, h: u32, m: u32| Local.with_ymd_and_hms(2026, 12, d, h, m, 0).unwrap();
+    let night = window("02:00", "06:00");
+    assert!(!night.open_at(at(18, 1, 59)));
+    assert!(night.open_at(at(18, 2, 0)));
+    assert!(night.open_at(at(18, 5, 59)));
+    assert!(!night.open_at(at(18, 6, 0)));
+
+    let late = window("23:00", "01:30");
+    assert!(late.open_at(at(18, 23, 0)));
+    assert!(late.open_at(at(19, 0, 0)));
+    assert!(late.open_at(at(19, 1, 29)));
+    assert!(!late.open_at(at(19, 1, 30)));
+    assert!(!late.open_at(at(19, 12, 0)));
+    // It opened yesterday when today's opening is still to come.
+    assert_eq!(late.opened_at(at(19, 1, 0)), Some(at(18, 23, 0).timestamp_millis()));
+    assert_eq!(late.opened_at(at(18, 23, 30)), Some(at(18, 23, 0).timestamp_millis()));
+
+    assert!(window("04:00", "04:00").open_at(at(18, 0, 0)));
+    assert!(!window("x", "04:00").open_at(at(18, 0, 0)));
+}

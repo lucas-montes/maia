@@ -84,6 +84,8 @@ export interface Schema {
   properties?: Record<string, Schema>;
   required?: string[];
   enum?: unknown[];
+  /** What each of `enum` is called, in its order (a strategy's name). */
+  enumTitles?: string[];
   items?: Schema;
   minimum?: number;
   maximum?: number;
@@ -98,6 +100,10 @@ export interface StepInfo {
 }
 
 /** Tries of a failing run when the workflow does not say (the engine's). */
+/** The seeded workflow that reads what is left in a daily window, which
+ *  AI › Scheduled reading opens (`maia_read::workflows::READ_WHAT_IS_LEFT`). */
+export const READ_WHAT_IS_LEFT = "read-what-is-left";
+
 export const DEFAULT_TRIES = 3;
 /** The wait before the second try; it doubles after each. */
 const BACKOFF_MS = 60_000;
@@ -475,4 +481,12 @@ export function refusedField(message: string): { name: string; words: string } |
   const [, list, i, key, rest] = m;
   const name = key ? `${list}.${i}.${key}` : `${list}.${i}`;
   return { name, words: cap(rest) };
+}
+
+/** A setting's value as people read it: an enum's title, a list joined. */
+export function settingWords(prop: Schema | undefined, value: unknown): string {
+  const i = prop?.enum?.indexOf(value) ?? -1;
+  if (i >= 0 && prop?.enumTitles?.[i]) return prop.enumTitles[i];
+  if (Array.isArray(value)) return value.join(", ");
+  return typeof value === "object" && value !== null ? JSON.stringify(value) : String(value);
 }

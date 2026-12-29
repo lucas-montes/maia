@@ -503,6 +503,10 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
     // Workflows (triggers + conditions + steps) and their runs. Server-only.
     // src/workflows/.
     (42, Step::Sql(V42_WORKFLOWS)),
+    // The scheduled reading becomes the seeded workflow "Read what is left":
+    // its window and strategies from `ai_settings`, its runs copied from
+    // `scheduled_runs`, which goes, with the schedule's settings.
+    (43, Step::Guarded(scheduled_reading_as_a_workflow)),
 ];
 
 /// v42: `workflows` (each list is JSON: `triggers_json`, `conditions_json`,
@@ -1355,11 +1359,155 @@ fn add_receipt_matching(conn: &Connection) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The seeded workflow that reads what is left in a daily window (v43).
+pub const READ_WHAT_IS_LEFT: &str = maia_read::workflows::READ_WHAT_IS_LEFT;
+
+/// v43: the scheduled reading as the seeded workflow [READ_WHAT_IS_LEFT].
+/// Its daily trigger is the window as set (02:00–06:00 unless set), its steps
+/// `read_receipts` and `read_statements` with the strategy chosen per kind
+/// (none when it no longer exists) and the tries per document; it is on when
+/// a strategy is chosen. Each `scheduled_runs` row becomes a run of it (a
+/// window run is a `daily` one, so today's window does not run twice; one a
+/// restart cut short is `cancelled`), with a step summary per kind. Then
+/// `scheduled_runs` and the schedule's keys in `ai_settings` go.
+fn scheduled_reading_as_a_workflow(conn: &Connection) -> anyhow::Result<()> {
+    use serde_json::{Value, json};
+    let setting = |key: &str| -> rusqlite::Result<Option<String>> {
+        conn.query_row("SELECT value FROM ai_settings WHERE key = ?1", [key], |r| {
+            r.get(0)
+        })
+        .optional()
+    };
+    let time = |key: &str, default: &str| -> rusqlite::Result<String> {
+        Ok(setting(key)?
+            .filter(|t| maia_read::ai_setup::minutes(t).is_some())
+            .unwrap_or_else(|| default.to_string()))
+    };
+    let strategy = |key: &str, kind: &str| -> rusqlite::Result<Option<String>> {
+        let Some(id) = setting(key)? else {
+            return Ok(None);
+        };
+        conn.query_row(
+            "SELECT id FROM ai_strategies WHERE id = ?1 AND kind = ?2",
+            params![id, kind],
+            |r| r.get(0),
+        )
+        .optional()
+    };
+    let receipt = strategy("receipt_scheduled_strategy", "receipt")?;
+    let statement = strategy("statement_scheduled_strategy", "statement")?;
+    let tries: u32 = setting("schedule_max_tries")?
+        .and_then(|v| v.parse().ok())
+        .filter(|n| (1..=20).contains(n))
+        .unwrap_or(3);
+    let step = |name: &str, strategy: &Option<String>| {
+        let mut settings = json!({ "triesPerDocument": tries });
+        if let Some(id) = strategy {
+            settings["strategy"] = json!(id);
+        }
+        json!({ "step": name, "settings": settings })
+    };
+    let triggers = json!([{
+        "kind": "daily",
+        "start": time("schedule_window_start", "02:00")?,
+        "end": time("schedule_window_end", "06:00")?,
+    }]);
+    let steps = json!([step("read_receipts", &receipt), step("read_statements", &statement)]);
+    let now = server_time_ms();
+    conn.execute(
+        "INSERT OR IGNORE INTO workflows (id, name, enabled, triggers_json, conditions_json,
+                steps_json, settings_json, seeded, created_at, updated_at)
+         VALUES (?1, 'Read what is left', ?2, ?3, '[]', ?4, '{}', 1, ?5, ?5)",
+        params![
+            READ_WHAT_IS_LEFT,
+            receipt.is_some() || statement.is_some(),
+            triggers.to_string(),
+            steps.to_string(),
+            now
+        ],
+    )?;
+
+    if table_exists(conn, "scheduled_runs")? {
+        let runs: Vec<(String, i64, Option<i64>, String, Option<String>)> = conn
+            .prepare("SELECT id, started_at, ended_at, trigger, summary FROM scheduled_runs")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (id, started, ended, trigger, summary) in runs {
+            let summary: Value = summary
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or(Value::Null);
+            let cut_short = ended.is_none() || summary["interrupted"] == json!(true);
+            let mut steps = Vec::new();
+            let mut changed = false;
+            for (name, key) in [("read_receipts", "receipts"), ("read_statements", "statements")] {
+                let kind = &summary[key];
+                if !kind.is_object() {
+                    continue;
+                }
+                let read = kind["read"].as_u64().unwrap_or(0);
+                changed |= read > 0;
+                let mut s = kind.clone();
+                s["stopped"] = summary["stopped"].clone();
+                // As the step says it (`scheduled_reading::Done::words`),
+                // without the calls, which were counted for the whole run.
+                let n = |k: &str| kind[k].as_u64().unwrap_or(0);
+                let noun = if name == "read_receipts" { "receipt" } else { "statement" };
+                let mut words = if n("chosen") == 0 {
+                    format!("No {noun}s left to read")
+                } else {
+                    format!(
+                        "{read} {noun}{} read: {} settled, {} to review, {} failed",
+                        if read == 1 { "" } else { "s" },
+                        n("settled"),
+                        n("needsReview"),
+                        n("failed")
+                    )
+                };
+                if n("chosen") > 0 && n("refused") > 0 {
+                    words.push_str(&format!(", {} could not start", n("refused")));
+                }
+                if n("chosen") > 0 && n("left") > 0 {
+                    words.push_str(&format!("; {} left", n("left")));
+                }
+                s["words"] = json!(words);
+                steps.push(json!({ "step": name, "changed": read > 0, "summary": s }));
+            }
+            let mut run = json!({ "changed": changed, "events": 0, "steps": steps });
+            if let Some(calls) = summary["cloudCalls"].as_u64() {
+                run["cloudCalls"] = json!(calls);
+            }
+            conn.execute(
+                "INSERT OR IGNORE INTO workflow_runs (id, workflow_id, trigger, started_at,
+                        ended_at, state, tries, summary_json, error)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8)",
+                params![
+                    id,
+                    READ_WHAT_IS_LEFT,
+                    if trigger == "window" { "daily" } else { "manual" },
+                    started,
+                    ended.unwrap_or(started),
+                    if cut_short { "cancelled" } else { "done" },
+                    (!cut_short).then(|| run.to_string()),
+                    cut_short.then_some("a restart cut it short"),
+                ],
+            )?;
+        }
+        conn.execute_batch("DROP TABLE scheduled_runs;")?;
+    }
+    conn.execute(
+        "DELETE FROM ai_settings WHERE key IN ('receipt_scheduled_strategy',
+            'statement_scheduled_strategy', 'schedule_window_start', 'schedule_window_end',
+            'schedule_max_tries')",
+        [],
+    )?;
+    Ok(())
+}
+
 /// Highest version in `MIGRATIONS`.
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 42;
+pub const LATEST_VERSION: i64 = 43;
 
 /// The v1 schema, exactly as it shipped.
 ///
@@ -2373,6 +2521,19 @@ mod tests {
     use rusqlite::params;
     use std::sync::Arc;
 
+    /// Applies the migrations after the database's version up to [version],
+    /// as `migrate` does: for a test of a migration later ones undo.
+    fn migrate_through(conn: &Connection, version: i64) {
+        let current = user_version(conn).unwrap();
+        for (v, step) in MIGRATIONS.iter().filter(|(v, _)| *v > current && *v <= version) {
+            match step {
+                Step::Sql(sql) => conn.execute_batch(sql).unwrap(),
+                Step::Guarded(f) => f(conn).unwrap(),
+            }
+            set_user_version(conn, *v).unwrap();
+        }
+    }
+
     /// Unique scratch directory, removed by the caller.
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("maia-test-{tag}-{}", uuid::Uuid::new_v4()));
@@ -2831,7 +2992,6 @@ mod tests {
     fn migration_v37_adds_scheduled_reading() {
         let pool = init_memory().unwrap();
         let conn = pool.get().unwrap();
-        super::migrate(&conn).unwrap();
         let setting = |key: &str| -> Option<String> {
             conn.query_row("SELECT value FROM ai_settings WHERE key = ?1", [key], |r| {
                 r.get(0)
@@ -2839,15 +2999,19 @@ mod tests {
             .optional()
             .unwrap()
         };
+        let again = |sql: &str| {
+            conn.execute_batch(&format!(
+                "DROP TABLE ai_call_counts; DROP TABLE scheduled_attempts;
+                 DROP TABLE IF EXISTS scheduled_runs; {sql}"
+            ))
+            .unwrap();
+            super::set_user_version(&conn, 36).unwrap();
+            migrate_through(&conn, 37);
+        };
+        again("");
         assert_eq!(setting("schedule_max_tries").as_deref(), Some("3"));
 
-        conn.execute_batch(
-            "DROP TABLE ai_call_counts; DROP TABLE scheduled_attempts; DROP TABLE scheduled_runs;
-             UPDATE ai_settings SET value = '5' WHERE key = 'schedule_max_tries';",
-        )
-        .unwrap();
-        super::set_user_version(&conn, 36).unwrap();
-        super::migrate(&conn).unwrap();
+        again("UPDATE ai_settings SET value = '5' WHERE key = 'schedule_max_tries';");
         assert_eq!(setting("schedule_max_tries").as_deref(), Some("5"));
         for table in ["ai_call_counts", "scheduled_attempts", "scheduled_runs"] {
             let n: i64 = conn
@@ -2950,15 +3114,104 @@ mod tests {
         assert!(bad.is_err(), "a kind is <subject>.<verb>");
     }
 
+    /// v43 makes the scheduled reading the workflow "Read what is left": its
+    /// window, its strategies (one that is gone reads none), its tries per
+    /// document; every run is copied, a window run as a daily one, one a
+    /// restart cut short as cancelled; `scheduled_runs` and the keys go.
+    #[test]
+    fn migration_v43_makes_the_scheduled_reading_a_workflow() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        migrate_through(&conn, 42);
+        conn.execute_batch(
+            r#"INSERT INTO ai_strategies (id, kind, name, logic, position, created_at, updated_at)
+                 VALUES ('night', 'receipt', 'Night', 'first', 0, 1, 1);
+               INSERT OR REPLACE INTO ai_settings (key, value) VALUES
+                 ('receipt_scheduled_strategy', 'night'), ('statement_scheduled_strategy', 'gone'),
+                 ('schedule_window_start', '23:30'), ('schedule_window_end', '01:00'),
+                 ('schedule_max_tries', '5');
+               INSERT INTO scheduled_runs (id, started_at, ended_at, trigger, summary) VALUES
+                 ('a', 10, 20, 'window', '{"receipts":{"strategy":"Night","chosen":2,"read":2,"settled":2,"needsReview":0,"failed":0,"refused":0,"left":0},"statements":null,"cloudCalls":4,"stopped":null}'),
+                 ('b', 30, 30, 'manual', '{"interrupted":true}'),
+                 ('c', 40, NULL, 'manual', NULL);"#,
+        )
+        .unwrap();
+        migrate_through(&conn, 43);
+
+        let (enabled, triggers, steps, seeded): (bool, String, String, bool) = conn
+            .query_row(
+                "SELECT enabled, triggers_json, steps_json, seeded FROM workflows WHERE id = ?1",
+                [READ_WHAT_IS_LEFT],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        let json = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        assert!(enabled && seeded);
+        assert_eq!(
+            json(&triggers),
+            serde_json::json!([{"kind": "daily", "start": "23:30", "end": "01:00"}])
+        );
+        assert_eq!(
+            json(&steps),
+            serde_json::json!([
+                {"step": "read_receipts", "settings": {"strategy": "night", "triesPerDocument": 5}},
+                {"step": "read_statements", "settings": {"triesPerDocument": 5}},
+            ])
+        );
+        let runs: Vec<(String, String, String, i64, Option<String>)> = conn
+            .prepare(
+                "SELECT id, trigger, state, ended_at, summary_json FROM workflow_runs ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let states: Vec<_> = runs
+            .iter()
+            .map(|(id, t, s, ended, _)| (id.as_str(), t.as_str(), s.as_str(), *ended))
+            .collect();
+        assert_eq!(
+            states,
+            [
+                ("a", "daily", "done", 20),
+                ("b", "manual", "cancelled", 30),
+                ("c", "manual", "cancelled", 40)
+            ]
+        );
+        let a = json(runs[0].4.as_deref().unwrap());
+        assert_eq!((a["changed"].clone(), a["cloudCalls"].clone()), (serde_json::json!(true), serde_json::json!(4)));
+        assert_eq!(a["steps"][0]["step"], "read_receipts");
+        assert_eq!(a["steps"][0]["summary"]["read"], 2);
+        assert_eq!(
+            a["steps"][0]["summary"]["words"],
+            "2 receipts read: 2 settled, 0 to review, 0 failed"
+        );
+        assert_eq!(a["steps"].as_array().unwrap().len(), 1);
+        assert!(!table_exists(&conn, "scheduled_runs").unwrap());
+        let keys: i64 = conn
+            .query_row("SELECT count(*) FROM ai_settings WHERE key LIKE 'schedule%'
+                           OR key LIKE '%scheduled_strategy'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(keys, 0);
+
+        // Again, as on a database already at v43: nothing changes.
+        set_user_version(&conn, 42).unwrap();
+        migrate_through(&conn, 43);
+        let n: i64 = conn
+            .query_row("SELECT count(*) FROM workflow_runs", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 3);
+    }
+
     /// v42 adds the workflows and their runs, empty, and running it again
     /// changes nothing.
     #[test]
     fn migration_v42_adds_workflows() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
-        super::migrate(&conn).unwrap();
+        migrate_through(&conn, 42);
         for _ in 0..2 {
             super::set_user_version(&conn, 41).unwrap();
-            super::migrate(&conn).unwrap();
+            migrate_through(&conn, 42);
             for table in ["workflows", "workflow_runs"] {
                 assert!(super::table_exists(&conn, table).unwrap(), "{table}");
                 let n: i64 = conn

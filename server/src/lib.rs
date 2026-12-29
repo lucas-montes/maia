@@ -3583,14 +3583,7 @@ mod tests {
             &[("receipt_ocr", &["gemma"])],
         );
         let night = strategy_for_tests(&pool, "Night", Logic::First, &["gemma"]);
-        crate::ai_setup::set_schedule(
-            &pool.get().unwrap(),
-            &maia_read::ai_setup::Schedule {
-                receipt: Some(night.clone()),
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        read_receipts_with(&pool, &night);
         let state = crate::AppState::new(config.clone(), pool.clone());
         let (port, handle) =
             crate::server::start_test_server_with_config(config, pool.clone()).await;
@@ -3636,31 +3629,10 @@ mod tests {
         assert_eq!(seen.lock().unwrap().len(), 2, "asked by hand");
 
         let state = crate::AppState::new(state.config.as_ref().clone(), pool.clone());
-        let id = crate::scheduled_reading::start(
-            &state,
-            crate::scheduled_reading::Trigger::Manual,
-            crate::scheduled_reading::Options {
-                keep_going: Box::new(|| true),
-                notify: false,
-            },
-        )
-        .unwrap();
-        while state.scheduled.now().is_some() {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        let summary: String = pool
-            .get()
-            .unwrap()
-            .query_row(
-                "SELECT summary FROM scheduled_runs WHERE id = ?1",
-                [&id],
-                |r| r.get(0),
-            )
-            .unwrap();
-        let summary: serde_json::Value = serde_json::from_str(&summary).unwrap();
+        let summary = read_what_is_left(&state, false).await;
         assert_eq!(summary["stopped"], "resting");
-        assert_eq!(summary["receipts"]["left"], 2);
-        assert_eq!(summary["receipts"]["read"], 0);
+        assert_eq!(summary["left"], 2);
+        assert_eq!(summary["read"], 0);
         assert_eq!(seen.lock().unwrap().len(), 2);
         handle.abort();
         let _ = std::fs::remove_dir_all(&dir);
@@ -3693,36 +3665,12 @@ mod tests {
                      VALUES ('receipt', 'r1', 'needs_review', 1);"#,
             )
             .unwrap();
-            crate::ai_setup::set_schedule(
-                &conn,
-                &maia_read::ai_setup::Schedule {
-                    receipt: Some(night),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
         }
+        read_receipts_with(&pool, &night);
         let state = crate::AppState::new(config, pool.clone());
-        crate::scheduled_reading::start(
-            &state,
-            crate::scheduled_reading::Trigger::Manual,
-            crate::scheduled_reading::Options {
-                keep_going: Box::new(|| true),
-                notify: false,
-            },
-        )
-        .unwrap();
-        while state.scheduled.now().is_some() {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        let summary: String = pool
-            .get()
-            .unwrap()
-            .query_row("SELECT summary FROM scheduled_runs", [], |r| r.get(0))
-            .unwrap();
-        let summary: serde_json::Value = serde_json::from_str(&summary).unwrap();
-        assert_eq!(summary["receipts"]["failed"], 1, "{summary}");
-        assert_eq!(summary["receipts"]["needsReview"], 0);
+        let summary = read_what_is_left(&state, false).await;
+        assert_eq!(summary["failed"], 1, "{summary}");
+        assert_eq!(summary["needsReview"], 0);
         assert_eq!(rested_receipt(&pool, "r1").await.0, "needs_review");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3837,59 +3785,21 @@ mod tests {
                     ('receipt', 'settled', 'settled', 1), ('receipt', 'confirmed', 'locked', 1);",
             )
             .unwrap();
-            crate::ai_setup::set_schedule(
-                &conn,
-                &maia_read::ai_setup::Schedule {
-                    receipt: Some(night.clone()),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
         }
+        read_receipts_with(&pool, &night);
         let state = crate::AppState::new(config, pool.clone());
-        let run = |open: bool| {
-            let state = state.clone();
-            let pool = pool.clone();
-            async move {
-                let options = crate::scheduled_reading::Options {
-                    keep_going: Box::new(move || open),
-                    notify: false,
-                };
-                let id = crate::scheduled_reading::start(
-                    &state,
-                    crate::scheduled_reading::Trigger::Manual,
-                    options,
-                )
-                .expect("no run is going");
-                for _ in 0..300 {
-                    if state.scheduled.now().is_none() {
-                        break;
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-                }
-                let summary: String = pool
-                    .get()
-                    .unwrap()
-                    .query_row(
-                        "SELECT summary FROM scheduled_runs WHERE id = ?1",
-                        [&id],
-                        |r| r.get(0),
-                    )
-                    .unwrap();
-                serde_json::from_str::<serde_json::Value>(&summary).unwrap()
-            }
-        };
 
-        let closed = run(false).await;
-        assert_eq!(closed["stopped"], "windowClosed");
-        assert_eq!(closed["receipts"]["chosen"], 3);
-        assert_eq!(closed["receipts"]["left"], 3);
-        assert_eq!(closed["receipts"]["read"], 0);
+        // Its window opens while the real clock is outside it: it starts none.
+        let closed = read_what_is_left(&state, true).await;
+        assert_eq!(closed["stopped"], "windowClosed", "{closed}");
+        assert_eq!(closed["chosen"], 3);
+        assert_eq!(closed["left"], 3);
+        assert_eq!(closed["read"], 0);
         assert!(seen.lock().unwrap().is_empty());
 
-        let first = run(true).await;
+        let first = read_what_is_left(&state, false).await;
         assert_eq!(first["stopped"], serde_json::Value::Null);
-        let receipts = &first["receipts"];
+        let receipts = &first;
         assert_eq!(receipts["strategy"], "Night");
         assert_eq!(
             (receipts["chosen"].as_u64(), receipts["read"].as_u64()),
@@ -3907,9 +3817,61 @@ mod tests {
             .unwrap();
         assert_eq!(causes, ["scheduled"]);
 
-        let second = run(true).await;
-        assert_eq!(second["receipts"]["chosen"], 0, "read once per strategy");
+        let second = read_what_is_left(&state, false).await;
+        assert_eq!(second["chosen"], 0, "read once per strategy");
         assert_eq!(seen.lock().unwrap().len(), 3);
+    }
+
+    /// Sets "Read what is left" to read receipts with [strategy], in a window
+    /// of an hour starting 12 hours from now, so it is closed now.
+    fn read_receipts_with(pool: &crate::db::DbPool, strategy: &str) {
+        let conn = pool.get().unwrap();
+        let mut w = crate::workflows::get(&conn, crate::db::READ_WHAT_IS_LEFT)
+            .unwrap()
+            .unwrap();
+        let later = chrono::Local::now() + chrono::Duration::hours(12);
+        w.enabled = true;
+        w.triggers = vec![crate::workflows::Trigger::Daily {
+            window: crate::workflows::Window {
+                start: later.format("%H:00").to_string(),
+                end: (later + chrono::Duration::hours(1)).format("%H:00").to_string(),
+            },
+        }];
+        w.steps = vec![crate::workflows::StepCall {
+            step: "read_receipts".into(),
+            settings: serde_json::json!({ "strategy": strategy }),
+        }];
+        crate::workflows::save(&conn, &w, crate::db::server_time_ms()).unwrap();
+    }
+
+    /// Runs "Read what is left" through the engine, by hand or, with
+    /// [window], as its window opening (while the real clock is outside it):
+    /// the `read_receipts` step's summary.
+    async fn read_what_is_left(state: &crate::AppState, window: bool) -> serde_json::Value {
+        let at = if window {
+            chrono::Local::now() + chrono::Duration::hours(12)
+        } else {
+            assert!(state.workflows.request(crate::db::READ_WHAT_IS_LEFT));
+            chrono::Local::now()
+        };
+        for run in crate::workflows::engine::tick(state, at).unwrap() {
+            run.await.unwrap();
+        }
+        let (summary, error): (Option<String>, Option<String>) = state
+            .db
+            .get()
+            .unwrap()
+            .query_row(
+                "SELECT summary_json, error FROM workflow_runs WHERE workflow_id = ?1
+                  ORDER BY rowid DESC LIMIT 1",
+                [crate::db::READ_WHAT_IS_LEFT],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        let summary: serde_json::Value =
+            serde_json::from_str(&summary.unwrap_or_else(|| panic!("the run failed: {error:?}")))
+                .unwrap();
+        summary["steps"][0]["summary"].clone()
     }
 
     fn openai_spec(id: &str, base_url: String) -> ai::ModelSpec {

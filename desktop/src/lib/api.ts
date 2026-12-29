@@ -828,8 +828,8 @@ export interface Nutrients {
 /** `maia_read::overview`: days are local, as `YYYY-MM-DD`. */
 export interface Overview {
   overdue: { id: string; title: string; day: string }[];
-  /** The scheduled reading's newest run; null before the first. */
-  lastScheduledRun: import("./aiSetup").ScheduledRun | null;
+  /** The last run of "Read what is left" (the scheduled reading); null before the first. */
+  lastScheduledRun: import("./workflows").Run | null;
 }
 
 /** `maia_read::energy`: every day of a range, days local as `YYYY-MM-DD`. */

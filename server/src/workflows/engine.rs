@@ -444,6 +444,7 @@ fn start(state: &AppState, plan: Plan) -> JoinHandle<()> {
         let ctx = Ctx {
             state: state.clone(),
             workflow_id: plan.workflow.id.clone(),
+            workflow: Arc::new(plan.workflow.clone()),
             run_id: plan.run_id.clone(),
             trigger: plan.trigger.clone(),
             events: Arc::new(plan.events.clone()),

@@ -1,6 +1,6 @@
 # Workflows, events and matching
 
-**Status:** in progress. T01–T06 done (2026-12-29); next T07.
+**Status:** in progress. T01–T07 done (2026-12-29); next T08.
 
 One event log that every part of the server writes to, and **workflows**
 (triggers + conditions + steps) that react to it. On top of these: a
@@ -107,7 +107,7 @@ flowchart LR
   S --> G[(suggestions)] --> U[desktop: accept / reject] --> W
 ```
 
-Tables (v39 is the live schema; this plan adds v40–v43; v40–v42 are built):
+Tables (v39 is the live schema; this plan adds v40–v44; v40–v43 are built):
 - `events (seq INTEGER PRIMARY KEY, id, at, kind, class change|signal,
   subject_table, subject_id, actor_kind rule|model|user|system, actor,
   run_id, suggestion_id, before_json, after_json, data_json, undone_at)`,
@@ -125,7 +125,7 @@ Tables (v39 is the live schema; this plan adds v40–v43; v40–v42 are built):
 - `suggestions (id, kind, target_table, target_id, value_json, confidence,
   reason, origin rule|likeness|model|openfoodfacts, model, fingerprint,
   state open|accepted|rejected|stale, run_id, created_at, decided_at)`,
-  with one open suggestion per (kind, target, value). (v43)
+  with one open suggestion per (kind, target, value). (v44)
 
 Event kinds to start with (a name is `<subject>.<verb>`):
 
@@ -238,8 +238,8 @@ counts) under the task when it is ticked.
     `an_unchanged_statement_with_an_imported_entry_is_a_no_op`. Live-DB
     copy, v39 → v41: 500 effects + 806 facts = 1,306 events (471
     `product.created`, one per live product); a second migrate adds none.
-  - As built: the backfill is v41, so workflows are v42 and suggestions
-    v43. An effect's or a fact's event has the row's id; an undone effect
+  - As built: the backfill is v41, so workflows are v42, the scheduled
+    reading's move v43 (T07) and suggestions v44. An effect's or a fact's event has the row's id; an undone effect
     stamps `events.undone_at` (`effects::mark_undone`/`undo_events`), and
     `effects::tag_model` names the model on its events. Sources map to
     actors in `Event::change_by_source` (`manual` user, `ai` model, `auto`/
@@ -362,8 +362,7 @@ counts) under the task when it is ticked.
     publishes `workflow.finished`: an every-minute workflow (T09's due tasks)
     would add 1,440 signals a day to What happened; decide in T09 whether to
     skip the signal when a run handled and changed nothing. T07's copy of
-    `scheduled_runs` into `workflow_runs` needs its own migration (v44, after
-    the suggestions' v43, or renumber).
+    `scheduled_runs` took v43; suggestions are v44.
 - [x] **T05 Workflows API.** `GET/POST /workflows`, `GET/PUT/DELETE
   /workflows/:id`, `POST /workflows/:id/run`, `GET /workflows/:id/runs`,
   `GET /workflow-steps` (the registry and each step's settings schema).
@@ -440,7 +439,7 @@ counts) under the task when it is ticked.
     without saving" after `onForm`, so fields a page adds count. A setting
     left "As the step says" is not sent. Steps must tag what they publish
     with `.run(ctx.run_id)` for a run's "Changes it made" (T07+).
-- [ ] **T07 Scheduled reading as a workflow.** Steps `read_receipts` and
+- [x] **T07 Scheduled reading as a workflow.** Steps `read_receipts` and
   `read_statements` (once per strategy, `scheduled_attempts` kept). The
   seeded "Read what is left" takes the current window and strategies from
   `ai_settings`. `scheduled_runs` rows are copied into `workflow_runs`, and
@@ -454,6 +453,33 @@ counts) under the task when it is ticked.
     pass through the workflow; the migration copies every run.
   - Verify: on the live-DB copy, the run count before and after the
     migration match; Run now on the standalone server with stub models.
+  - Decided 2026-12-29: the cloud calls a day go on the workflow's page (a
+    section under its runs, only on "Read what is left").
+  - Evidence (2026-12-29): server 525 passed, including
+    `tests::the_scheduled_reading_reads_what_is_left_once_per_strategy`,
+    `the_scheduled_reading_counts_a_failed_read_as_failed` and
+    `a_resting_model_is_only_asked_by_hand` run through the engine (`tick`),
+    `scheduled_reading::tests`, `db::tests::migration_v43_makes_the_scheduled_reading_a_workflow`,
+    `handlers::ai_setup::tests::read_what_is_left_keeps_its_strategies_and_the_budget_is_limited`;
+    maia-read 77, maia-ui 23; desktop 419. Live-DB copy: 8 `scheduled_runs`
+    (7 window) became 8 runs (7 `daily`), the workflow on with the receipt
+    strategy, 02:00–06:00, 3 tries; the keys and the table gone. Standalone
+    server: `/ai/schedule` 404, `/ai/budget` and `/workflow-steps` (strategies
+    by name) answer, Run now made a done `manual` run, no warnings. Headless
+    drive: AI › Scheduled reading shows the workflow (Scheduled reading lit in
+    the sidebar), the strategy by name, the cloud calls; Edit offers the
+    strategies by name; no overflow at 1440 and 800 px.
+  - As built: `scheduled_reading::read(state, kind, strategy, tries,
+    keep_going)` → `Done` (kind summary, `cloudCalls`, `stopped`, `words`);
+    its loop, `AppState::scheduled`, `scheduled_runs` and the `/ai/schedule`
+    routes are gone, `GET /ai/budget` added. Steps in `src/workflows/steps.rs`;
+    `Ctx.workflow`; `Step::check` and `Step::settings_schema_for` (choices
+    filled in for the desktop). v43 is Guarded: it seeds the workflow (off
+    when no strategy was chosen) and copies the runs with words per step.
+    `maia_read::ai_setup::Schedule` is gone; the window tests moved to
+    `workflows::tests`. A strategy a workflow step names cannot be deleted.
+    The `scheduled-reading` plan was deleted (its last item, a real-model
+    run, is under Known gaps in `receipts/reading.md`).
 - [ ] **T08 Reading on arrival as a workflow.** An upload publishes
   `receipt.uploaded`; "Read new receipts" replaces the `tokio::spawn` in
   `handlers/receipt_ocr.rs`. The same for statement PDFs. Read ▾ and the
@@ -513,7 +539,7 @@ counts) under the task when it is ticked.
 
 ### Phase 4: matching
 
-- [ ] **T13 Suggestions.** The v43 table; writing one skips it when the same
+- [ ] **T13 Suggestions.** The v44 table; writing one skips it when the same
   one is open or rejected, and marks open ones stale when their target is
   gone or already matched. `GET /suggestions?kind=&state=&origin=&page=`,
   `POST /suggestions/:id/accept|reject`, `POST /suggestions/decide {accept,

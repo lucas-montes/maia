@@ -8,31 +8,19 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveDate, TimeZone};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use serde::Serialize;
 
 use crate::rows::column_exists;
+use crate::workflows::{Paging, READ_WHAT_IS_LEFT, Run, runs};
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Overview {
     /// Oldest first.
     pub overdue: Vec<OverdueTask>,
-    /// The scheduled reading's last run, ended or going; `None` before the
-    /// first, or on a database from before it (v37).
-    pub last_scheduled_run: Option<ScheduledRun>,
-}
-
-/// One run of the scheduled reading (`scheduled_runs`). `summary` is the
-/// server's `scheduled_reading::Summary` as JSON, `None` while it runs.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ScheduledRun {
-    pub started_at: i64,
-    pub ended_at: Option<i64>,
-    /// `window` or `manual`.
-    pub trigger: String,
-    pub summary: Option<serde_json::Value>,
+    /// The last run of "Read what is left" ([last_scheduled_run]).
+    pub last_scheduled_run: Option<Run>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -57,27 +45,15 @@ pub fn overview<Tz: TimeZone>(conn: &Connection, now: &DateTime<Tz>) -> rusqlite
     })
 }
 
-/// The newest run of the scheduled reading.
-pub fn last_scheduled_run(conn: &Connection) -> rusqlite::Result<Option<ScheduledRun>> {
-    if !column_exists(conn, "scheduled_runs", "summary") {
-        return Ok(None);
-    }
-    conn.query_row(
-        "SELECT started_at, ended_at, trigger, summary FROM scheduled_runs
-          ORDER BY started_at DESC, id DESC LIMIT 1",
-        [],
-        |r| {
-            Ok(ScheduledRun {
-                started_at: r.get(0)?,
-                ended_at: r.get(1)?,
-                trigger: r.get(2)?,
-                summary: r
-                    .get::<_, Option<String>>(3)?
-                    .and_then(|s| serde_json::from_str(&s).ok()),
-            })
-        },
-    )
-    .optional()
+/// The newest run of "Read what is left", the seeded workflow that reads
+/// what is left in a daily window; `None` before the first, or on a database
+/// from before it (v43).
+pub fn last_scheduled_run(conn: &Connection) -> rusqlite::Result<Option<Run>> {
+    let paging = Paging {
+        page: Some(1),
+        per_page: Some(1),
+    };
+    Ok(runs(conn, READ_WHAT_IS_LEFT, &paging)?.rows.into_iter().next())
 }
 
 pub(crate) fn day_of<Tz: TimeZone>(tz: &Tz, epoch_ms: i64) -> NaiveDate {
@@ -282,16 +258,16 @@ mod tests {
             assert_eq!(overview(conn, &now()).unwrap().last_scheduled_run, None)
         });
         seeded(
-            r#"INSERT INTO scheduled_runs (id, started_at, ended_at, trigger, summary) VALUES
-                 ('a', 1, 2, 'window', '{"cloudCalls":3}'),
-                 ('b', 5, NULL, 'manual', NULL);"#,
+            r#"INSERT INTO workflow_runs (id, workflow_id, trigger, started_at, ended_at, state, tries, summary_json) VALUES
+                 ('a', 'read-what-is-left', 'daily', 1, 2, 'done', 1, '{"changed":false,"events":0,"steps":[]}'),
+                 ('b', 'read-what-is-left', 'manual', 5, NULL, 'running', 1, NULL);"#,
             |conn| {
                 let run = overview(conn, &now()).unwrap().last_scheduled_run.unwrap();
                 assert_eq!((run.started_at, run.ended_at), (5, None));
-                assert_eq!(run.trigger, "manual");
+                assert_eq!((run.trigger.as_str(), run.state.as_str()), ("manual", "running"));
             },
         );
-        seeded("DROP TABLE scheduled_runs;", |conn| {
+        seeded("DROP TABLE workflow_runs;", |conn| {
             assert_eq!(last_scheduled_run(conn).unwrap(), None)
         });
     }

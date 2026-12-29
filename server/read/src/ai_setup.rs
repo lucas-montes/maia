@@ -99,8 +99,6 @@ pub struct Setup {
     pub strategies: Vec<Strategy>,
     /// Which strategy reads each new document.
     pub automatic: Automatic,
-    /// Scheduled reading.
-    pub schedule: Schedule,
     /// Each cloud service's calls a day where set (`ai_service_limits`):
     /// `None` is no limit; a service not listed has
     /// [`ai::DEFAULT_SERVICE_CALLS`].
@@ -258,7 +256,6 @@ pub fn load(conn: &Connection) -> rusqlite::Result<Setup> {
         statement: setting(conn, STATEMENT_STRATEGY_KEY)?
             .filter(|id| strategies.iter().any(|s| &s.id == id)),
     };
-    let schedule = schedule(conn, &strategies)?;
     let services = service_limits(conn)?;
     Ok(Setup {
         services,
@@ -268,7 +265,6 @@ pub fn load(conn: &Connection) -> rusqlite::Result<Setup> {
         local,
         strategies,
         automatic,
-        schedule,
     })
 }
 
@@ -507,66 +503,8 @@ pub fn local_models(conn: &Connection) -> rusqlite::Result<LocalModels> {
     })
 }
 
-/// `ai_settings` keys of [Schedule].
-pub const RECEIPT_SCHEDULED_KEY: &str = "receipt_scheduled_strategy";
-pub const STATEMENT_SCHEDULED_KEY: &str = "statement_scheduled_strategy";
-pub const SCHEDULE_START_KEY: &str = "schedule_window_start";
-pub const SCHEDULE_END_KEY: &str = "schedule_window_end";
-pub const SCHEDULE_MAX_TRIES_KEY: &str = "schedule_max_tries";
-/// The most [Schedule::max_tries] can be.
+/// The most tries per document `read_receipts` and `read_statements` take.
 pub const MAX_TRIES: u32 = 20;
-
-/// Scheduled reading: in a daily window, documents that failed, need review
-/// or were never read are read again with a strategy chosen per kind.
-/// Set in AI › Scheduled reading. context/receipts/reading.md#scheduled-reading.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Schedule {
-    /// The strategy that reads receipts in the window; `None` reads none.
-    pub receipt: Option<String>,
-    /// The strategy that reads statement PDFs in the window; `None` reads none.
-    pub statement: Option<String>,
-    /// When the window opens and closes, `HH:MM` local time. It may cross
-    /// midnight; the same time for both is the whole day.
-    pub start: String,
-    pub end: String,
-    /// Scheduled reads of a document that keeps failing, per strategy, until
-    /// the strategy's steps change (1 to [MAX_TRIES]).
-    pub max_tries: u32,
-}
-
-impl Default for Schedule {
-    fn default() -> Self {
-        Self {
-            receipt: None,
-            statement: None,
-            start: "02:00".into(),
-            end: "06:00".into(),
-            max_tries: 3,
-        }
-    }
-}
-
-impl Schedule {
-    pub fn strategy(&self, kind: ReadKind) -> Option<&str> {
-        match kind {
-            ReadKind::Receipt => self.receipt.as_deref(),
-            ReadKind::Statement => self.statement.as_deref(),
-        }
-    }
-
-    /// Whether [minute] of the day (0 to 1439) is inside the window.
-    pub fn open_at(&self, minute: u32) -> bool {
-        let (Some(start), Some(end)) = (minutes(&self.start), minutes(&self.end)) else {
-            return false;
-        };
-        match start.cmp(&end) {
-            std::cmp::Ordering::Equal => true,
-            std::cmp::Ordering::Less => (start..end).contains(&minute),
-            std::cmp::Ordering::Greater => minute >= start || minute < end,
-        }
-    }
-}
 
 /// `HH:MM` as minutes of the day; `None` when it is not a time.
 pub fn minutes(time: &str) -> Option<u32> {
@@ -576,31 +514,6 @@ pub fn minutes(time: &str) -> Option<u32> {
     }
     let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
     (h < 24 && m < 60).then_some(h * 60 + m)
-}
-
-/// The schedule as stored, the defaults for any not set; a strategy that is
-/// gone, or of the other kind, reads as none.
-pub fn schedule(conn: &Connection, strategies: &[Strategy]) -> rusqlite::Result<Schedule> {
-    let d = Schedule::default();
-    let strategy = |key: &str, kind: ReadKind| -> rusqlite::Result<Option<String>> {
-        Ok(setting(conn, key)?
-            .filter(|id| strategies.iter().any(|s| &s.id == id && s.kind == kind)))
-    };
-    let time = |key: &str, default: String| -> rusqlite::Result<String> {
-        Ok(setting(conn, key)?
-            .filter(|t| minutes(t).is_some())
-            .unwrap_or(default))
-    };
-    Ok(Schedule {
-        receipt: strategy(RECEIPT_SCHEDULED_KEY, ReadKind::Receipt)?,
-        statement: strategy(STATEMENT_SCHEDULED_KEY, ReadKind::Statement)?,
-        start: time(SCHEDULE_START_KEY, d.start)?,
-        end: time(SCHEDULE_END_KEY, d.end)?,
-        max_tries: setting(conn, SCHEDULE_MAX_TRIES_KEY)?
-            .and_then(|v| v.parse().ok())
-            .filter(|n| (1..=MAX_TRIES).contains(n))
-            .unwrap_or(d.max_tries),
-    })
 }
 
 /// Each cloud service's limit as set (`ai_service_limits`, v38).
@@ -637,14 +550,6 @@ pub fn trust(conn: &Connection, task: Task) -> rusqlite::Result<BTreeMap<String,
 mod tests {
     use super::*;
 
-    fn window(start: &str, end: &str) -> Schedule {
-        Schedule {
-            start: start.into(),
-            end: end.into(),
-            ..Schedule::default()
-        }
-    }
-
     #[test]
     fn a_time_is_hours_and_minutes() {
         assert_eq!(minutes("02:00"), Some(120));
@@ -653,25 +558,6 @@ mod tests {
         for bad in ["24:00", "12:60", "12", "1:5", "", "ab:cd", "123:00"] {
             assert_eq!(minutes(bad), None, "{bad}");
         }
-    }
-
-    #[test]
-    fn the_window_may_cross_midnight_and_the_same_times_are_the_whole_day() {
-        let night = window("02:00", "06:00");
-        assert!(!night.open_at(119));
-        assert!(night.open_at(120));
-        assert!(night.open_at(359));
-        assert!(!night.open_at(360));
-
-        let late = window("23:00", "01:30");
-        assert!(late.open_at(23 * 60));
-        assert!(late.open_at(0));
-        assert!(late.open_at(89));
-        assert!(!late.open_at(90));
-        assert!(!late.open_at(12 * 60));
-
-        assert!(window("04:00", "04:00").open_at(0));
-        assert!(!window("x", "04:00").open_at(0));
     }
 
     #[test]

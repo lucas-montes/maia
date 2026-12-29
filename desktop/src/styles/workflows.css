@@ -29,6 +29,20 @@
     align-items: center;
     gap: 0.5rem;
   }
+  /* The cloud calls a day on "Read what is left", drawn as in the AI pages. */
+  .wf-calls small {
+    display: block;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    color: var(--p-muted);
+    overflow-wrap: anywhere;
+  }
+  .wf-calls .set-retention {
+    align-items: center;
+  }
+  .wf-calls > p {
+    margin: 0 0 0.5rem;
+  }
   .wf-what {
     white-space: normal;
   }

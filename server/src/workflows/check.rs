@@ -171,11 +171,10 @@ pub fn workflow(registry: &Registry, conn: &Connection, w: &Workflow) -> Result<
         let Some(step) = registry.get(&call.step) else {
             return Err(format!("steps[{i}]: there is no step {}", call.step));
         };
-        settings(
-            &step.settings_schema(),
-            &call.settings,
-            &format!("steps[{i}].settings"),
-        )?;
+        let at = format!("steps[{i}].settings");
+        settings(&step.settings_schema(), &call.settings, &at)?;
+        step.check(conn, &call.settings)
+            .map_err(|e| format!("{at}.{e}"))?;
     }
     settings(&own_settings_schema(), &w.settings, "settings")
 }
