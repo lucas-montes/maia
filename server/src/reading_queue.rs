@@ -38,7 +38,20 @@ impl ReadingQueue {
 
     /// Joins the end of the queue.
     pub fn join(&self, receipt_id: &str) -> Place {
+        self.push(&mut self.jobs(), receipt_id)
+    }
+
+    /// Joins the end of the queue unless a job already holds [receipt_id]:
+    /// one reader per receipt, whoever asks.
+    pub fn claim(&self, receipt_id: &str) -> Option<Place> {
         let mut jobs = self.jobs();
+        if jobs.list.iter().any(|j| j.receipt_id == receipt_id) {
+            return None;
+        }
+        Some(self.push(&mut jobs, receipt_id))
+    }
+
+    fn push(&self, jobs: &mut Jobs, receipt_id: &str) -> Place {
         let key = jobs.next_key;
         jobs.next_key += 1;
         jobs.list.push(Job {
@@ -115,6 +128,16 @@ impl Drop for Place {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_receipt_is_claimed_by_one_read_at_a_time() {
+        let queue = ReadingQueue::default();
+        let held = queue.claim("a").unwrap();
+        assert!(queue.claim("a").is_none());
+        assert!(queue.claim("b").is_some());
+        drop(held);
+        assert!(queue.claim("a").is_some());
+    }
 
     #[test]
     fn a_job_waits_is_read_and_leaves() {

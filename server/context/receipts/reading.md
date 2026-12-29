@@ -9,8 +9,8 @@ full, with stores, lines and endpoints, are in [matching.md](matching.md).
 
 | # | Step | Uses a model? | Code |
 |---|---|---|---|
-| 1 | The picture is uploaded and stored, and the receipt is queued with the strategy that reads new receipts (`Read`; `202`) | no | `handlers/receipt_ocr.rs` `upload_receipt_picture` |
-| 2 | A background job runs the strategy's steps, each a model reading the picture into a `ParsedReceipt` | **yes**, the strategy's models | `run_strategy`, `read_route`, `ai/src/model.rs` `ModelChain` |
+| 1 | The picture is uploaded and stored, the receipt is queued with the strategy that reads new receipts (`Read`) and `receipt.uploaded` is published, in one transaction (`202`) | no | `handlers/receipt_ocr.rs` `upload_receipt_picture` |
+| 2 | The seeded workflow "Read new receipts" wakes on the event; its step `read_receipt` runs the strategy's steps for each receipt, each a model reading the picture into a `ParsedReceipt` | **yes**, the strategy's models | `read_new`, `run_strategy`, `read_route`, `ai/src/model.rs` `ModelChain` |
 | 3 | Each answer becomes current when it is better; an `untilComplete` strategy reads on while the current reading misses too much | through step 2 | `answered`, `ai_setup::stops`, `src/receipt_completeness.rs` |
 | 4 | Rules find the store, then the transaction, then price the lines | no | `matching/mod.rs` `run` |
 | 5 | Step 4 runs again for every read receipt after each statement import | no | `handlers/statements.rs` → `matching::run_all` |
@@ -23,7 +23,28 @@ makes proposals the user has to accept.
 **The queue.** Uploads are accepted once the picture is on disk and the row and
 its state are stored together: the phone deletes its copy on `202`. One sent
 again while it is read, corrected or confirmed is accepted and kept as it is; a
-lost picture is put back. Up to 16 receipts are worked on at
+lost picture is put back.
+
+**Reading on arrival is a workflow** (v44, `READ_NEW_RECEIPTS`,
+`workflows/steps.rs` `ReadNew`). "Read new receipts" (seeded, on, trigger
+`receipt.uploaded`, step `read_receipt`, no settings) reads the receipts its
+events name that are still `queued`, with the strategy each was queued with;
+Run now reads every `queued` one. Inside a run each receipt is its own read,
+as before, so they go at once as far as the slots allow; an upload that
+comes while a run goes waits for the next run (one run per workflow). Its
+cursor started at v44, so no upload is missed before the engine first looks.
+Turned off, an upload stores the picture and leaves the receipt unread
+(`upload_status` 2, no `document_reads` row, answer `"uploaded"`, no strategy
+needed): "Read what is left" or Read ▾ reads it later. Read ▾, Read again and
+the startup resume stay direct calls, recorded as ended runs of the same
+workflow with trigger `read` or `resume` (`workflows::record`); the engine
+never tries those again nor counts them as its last run. One read per
+receipt at a time, whoever starts it: each takes the receipt's place in
+`reading_queue` first (`ReadingQueue::claim`) and leaves one another read
+holds. The run's step says how each ended ("2 receipts read: 1 settled, 1
+to review, 0 failed").
+
+Up to 16 receipts are worked on at
 a time (`AppState::ocr_slots`), which only bounds the pictures held in memory;
 how many calls go to each model is that model's own limit (below). The picture
 is read from disk when its turn comes. Every step is a move of the reading state
@@ -298,7 +319,7 @@ again. Local models are never counted.
 
 ## Scheduled reading
 
-A sweep on top of reading on arrival, which is unchanged: the seeded
+A sweep on top of reading on arrival (the workflow "Read new receipts", above): the seeded
 workflow **Read what is left** (`maia_read::workflows::READ_WHAT_IS_LEFT`,
 v43; engine in `context/plans/workflows-and-matching.md`). Its steps
 `read_receipts` and `read_statements` (`src/workflows/steps.rs`) call

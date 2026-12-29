@@ -507,6 +507,7 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
     // its window and strategies from `ai_settings`, its runs copied from
     // `scheduled_runs`, which goes, with the schedule's settings.
     (43, Step::Guarded(scheduled_reading_as_a_workflow)),
+    (44, Step::Guarded(reading_on_arrival_as_a_workflow)),
 ];
 
 /// v42: `workflows` (each list is JSON: `triggers_json`, `conditions_json`,
@@ -1361,6 +1362,34 @@ fn add_receipt_matching(conn: &Connection) -> anyhow::Result<()> {
 
 /// The seeded workflow that reads what is left in a daily window (v43).
 pub const READ_WHAT_IS_LEFT: &str = maia_read::workflows::READ_WHAT_IS_LEFT;
+pub const READ_NEW_RECEIPTS: &str = maia_read::workflows::READ_NEW_RECEIPTS;
+
+/// v44: reading receipts as they arrive as the seeded workflow
+/// [READ_NEW_RECEIPTS], on `receipt.uploaded`. Its cursor starts here, so no
+/// upload is missed before the engine first looks.
+fn reading_on_arrival_as_a_workflow(conn: &Connection) -> anyhow::Result<()> {
+    let triggers = serde_json::json!([{ "kind": "event", "kinds": ["receipt.uploaded"] }]);
+    let steps = serde_json::json!([{ "step": "read_receipt", "settings": {} }]);
+    let added = conn.execute(
+        "INSERT OR IGNORE INTO workflows (id, name, enabled, triggers_json, conditions_json,
+                steps_json, settings_json, seeded, created_at, updated_at)
+         VALUES (?1, 'Read new receipts', 1, ?2, '[]', ?3, '{}', 1, ?4, ?4)",
+        params![
+            READ_NEW_RECEIPTS,
+            triggers.to_string(),
+            steps.to_string(),
+            server_time_ms()
+        ],
+    )?;
+    if added > 0 {
+        conn.execute(
+            "INSERT OR IGNORE INTO event_cursors (consumer, last_seq)
+             VALUES ('workflow:' || ?1, (SELECT coalesce(max(seq), 0) FROM events))",
+            [READ_NEW_RECEIPTS],
+        )?;
+    }
+    Ok(())
+}
 
 /// v43: the scheduled reading as the seeded workflow [READ_WHAT_IS_LEFT].
 /// Its daily trigger is the window as set (02:00–06:00 unless set), its steps
@@ -1507,7 +1536,7 @@ fn scheduled_reading_as_a_workflow(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 43;
+pub const LATEST_VERSION: i64 = 44;
 
 /// The v1 schema, exactly as it shipped.
 ///
@@ -3094,10 +3123,10 @@ mod tests {
     #[test]
     fn migration_v40_adds_events() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
-        super::migrate(&conn).unwrap();
+        migrate_through(&conn, 40);
         for _ in 0..2 {
             super::set_user_version(&conn, 39).unwrap();
-            super::migrate(&conn).unwrap();
+            migrate_through(&conn, 40);
             for table in ["events", "event_cursors"] {
                 assert!(super::table_exists(&conn, table).unwrap(), "{table}");
                 let n: i64 = conn
@@ -3118,6 +3147,27 @@ mod tests {
     /// window, its strategies (one that is gone reads none), its tries per
     /// document; every run is copied, a window run as a daily one, one a
     /// restart cut short as cancelled; `scheduled_runs` and the keys go.
+    /// v44 seeds "Read new receipts", on, read on `receipt.uploaded`, with
+    /// its cursor at the last event so no upload before the engine is missed.
+    #[test]
+    fn migration_v44_seeds_read_new_receipts() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate_through(&conn, 43);
+        conn.execute(
+            "INSERT INTO events (id, at, kind, class, actor_kind) VALUES ('e', 1, 'receipt.read', 'signal', 'system')",
+            [],
+        )
+        .unwrap();
+        migrate_through(&conn, 44);
+        let w = crate::workflows::get(&conn, READ_NEW_RECEIPTS).unwrap().unwrap();
+        assert!(w.enabled && w.seeded);
+        assert_eq!(w.name, "Read new receipts");
+        assert_eq!(w.kinds(), ["receipt.uploaded"]);
+        assert_eq!(w.steps[0].step, "read_receipt");
+        assert_eq!(crate::events::cursor(&conn, &w.consumer()).unwrap(), Some(1));
+        crate::workflows::check::workflow(&crate::workflows::Registry::builtin(), &conn, &w).unwrap();
+    }
+
     #[test]
     fn migration_v43_makes_the_scheduled_reading_a_workflow() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();

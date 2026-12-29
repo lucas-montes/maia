@@ -232,6 +232,8 @@ export function startedByWords(trigger: string): string {
       every: "The clock",
       event: "What came in",
       workflow: "Another workflow",
+      read: "Read by hand",
+      resume: "Carried on after a restart",
     }[trigger] ?? trigger
   );
 }

@@ -11,6 +11,7 @@ import {
   runWhat,
   settingValue,
   settingWords,
+  startedByWords,
   stepTitle,
   tookWords,
   triggerWords,
@@ -114,6 +115,8 @@ describe("words", () => {
     expect(runWhat(run({ summary: { changed: false, steps: [] } }))).toBe("Changed nothing");
     expect(runWhat(run({ summary: { changed: true, steps: [{ step: "x", changed: true, summary: { linesPriced: 4 } }] } }))).toBe("lines priced: 4");
     expect(lastRunWords(null, 3)).toEqual({ state: null, words: "Never ran", when: "" });
+    expect(startedByWords("read")).toBe("Read by hand");
+    expect(startedByWords("resume")).toBe("Carried on after a restart");
   });
 });
 

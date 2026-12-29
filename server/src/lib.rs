@@ -5009,6 +5009,131 @@ mod tests {
             .unwrap();
         assert_eq!(record.steps_done, [0, 1]);
         assert_eq!(record.strategy_id.as_deref(), Some(every.as_str()));
+        let runs = new_receipt_runs(&pool, 1).await;
+        assert_eq!(runs[0].0, "resume", "{runs:?}");
+        stub.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The runs of "Read new receipts", oldest first, once there are [n]
+    /// ended: (trigger, state, the step's words).
+    async fn new_receipt_runs(
+        pool: &crate::db::DbPool,
+        n: usize,
+    ) -> Vec<(String, String, String)> {
+        let mut runs = Vec::new();
+        for _ in 0..300 {
+            runs = pool
+                .get()
+                .unwrap()
+                .prepare(
+                    "SELECT trigger, state, summary_json FROM workflow_runs
+                      WHERE workflow_id = ?1 AND state != 'running' ORDER BY rowid",
+                )
+                .unwrap()
+                .query_map([crate::db::READ_NEW_RECEIPTS], |r| {
+                    let summary: Option<String> = r.get(2)?;
+                    let words = summary
+                        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                        .and_then(|s| s["steps"][0]["summary"]["words"].as_str().map(String::from))
+                        .unwrap_or_default();
+                    Ok((r.get(0)?, r.get(1)?, words))
+                })
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            if runs.len() >= n {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(runs.len(), n, "{runs:?}");
+        runs
+    }
+
+    /// An upload is read by the workflow "Read new receipts": one run per
+    /// upload that comes alone. Read ▾ is recorded as a run of it too. Turned
+    /// off, an upload is kept unread and nothing reads it.
+    #[tokio::test]
+    async fn reading_on_arrival_is_the_workflow_read_new_receipts() {
+        let reading =
+            r#"{"merchant":"Lidl","date":"2026-11-01","total":1,"currency":"EUR","items":[]}"#;
+        let (url, seen, stub) =
+            stub_openai(vec![(axum::http::StatusCode::OK, chat_reply(reading))]).await;
+        let dir = std::env::temp_dir().join(format!("maia-test-arrival-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut config = crate::config::Config::new(dir.join("maia.db"), "test-key".to_string())
+            .with_bind_addr("127.0.0.1:0");
+        config.models = vec![openai_spec("m", url)];
+        let pool = crate::db::init_db(&config.db_path).unwrap();
+        crate::ai_setup::route_for_tests(&pool.get().unwrap(), &config, &[("receipt_ocr", &["m"])]);
+        let (port, server) =
+            crate::server::start_test_server_with_config(config, pool.clone()).await;
+        let client = reqwest::Client::new();
+        let upload = async |id: &str| -> serde_json::Value {
+            let resp = client
+                .post(format!("http://127.0.0.1:{port}/receipt-pictures/upload"))
+                .header("Authorization", "Bearer test-key")
+                .multipart(ocr_form(id, b"\xff\xd8\xff", "image/jpeg"))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), 202);
+            resp.json().await.unwrap()
+        };
+
+        assert_eq!(upload("a").await["status"], "parsing");
+        rested_receipt(&pool, "a").await;
+        let runs = new_receipt_runs(&pool, 1).await;
+        assert_eq!(
+            (runs[0].0.as_str(), runs[0].1.as_str()),
+            ("event", "done"),
+            "{runs:?}"
+        );
+        assert!(runs[0].2.starts_with("1 receipt read: "), "{runs:?}");
+        assert_eq!(seen.lock().unwrap().len(), 1);
+
+        let resp = client
+            .post(format!("http://127.0.0.1:{port}/receipt-pictures/read"))
+            .header("Authorization", "Bearer test-key")
+            .json(&serde_json::json!({ "ids": ["a"] }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 202);
+        let runs = new_receipt_runs(&pool, 2).await;
+        assert_eq!(runs[1].0, "read", "{runs:?}");
+        assert!(runs[1].2.starts_with("1 receipt read: "), "{runs:?}");
+
+        pool.get()
+            .unwrap()
+            .execute(
+                "UPDATE workflows SET enabled = 0 WHERE id = ?1",
+                [crate::db::READ_NEW_RECEIPTS],
+            )
+            .unwrap();
+        assert_eq!(upload("b").await["status"], "uploaded");
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        let conn = pool.get().unwrap();
+        let (status, parsed, picture): (i64, i64, String) = conn
+            .query_row(
+                "SELECT upload_status, parsed, remote_path FROM receipts WHERE id = 'b'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!((status, parsed), (2, 0));
+        assert_eq!(picture, "receipt_pictures/b.jpg");
+        assert!(
+            crate::reads::load(&conn, crate::reads::Kind::Receipt, "b")
+                .unwrap()
+                .is_none(),
+            "never read"
+        );
+        drop(conn);
+        new_receipt_runs(&pool, 2).await;
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        server.abort();
         stub.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -5139,7 +5264,8 @@ mod tests {
                 .unwrap()
         };
         let mut seen_both = false;
-        for _ in 0..40 {
+        // "Read new receipts" starts once the uploads settle.
+        for _ in 0..400 {
             let p = progress().await;
             let (reading, waiting) = (
                 p["reading"].as_array().unwrap(),

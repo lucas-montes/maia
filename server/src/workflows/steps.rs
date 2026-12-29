@@ -14,6 +14,7 @@ pub fn all() -> Vec<Arc<dyn Step>> {
     vec![
         Arc::new(ReadLeft(ReadKind::Receipt)),
         Arc::new(ReadLeft(ReadKind::Statement)),
+        Arc::new(ReadNew),
     ]
 }
 
@@ -168,6 +169,51 @@ impl Step for ReadLeft {
                 changed: done.kind.read > 0,
                 summary,
             })
+        })
+    }
+}
+
+/// `read_receipt`: the receipts its `receipt.uploaded` events name, read
+/// with the strategy each was queued with (the one that reads new receipts
+/// when it arrived); with no events (Run now), every receipt waiting to be
+/// read. `handlers::receipt_ocr::read_new`.
+struct ReadNew;
+
+impl Step for ReadNew {
+    fn name(&self) -> &'static str {
+        "read_receipt"
+    }
+
+    fn title(&self) -> &'static str {
+        "Read the new receipts"
+    }
+
+    fn description(&self) -> &'static str {
+        "Receipts just uploaded, read with the strategy that reads new receipts (AI › Strategies); then matching"
+    }
+
+    fn settings_schema(&self) -> Value {
+        json!({ "type": "object", "properties": {}, "additionalProperties": false })
+    }
+
+    fn run(&self, ctx: Ctx, _settings: Value) -> StepFuture {
+        Box::pin(async move {
+            use crate::handlers::receipt_ocr;
+            let ids: Vec<String> = ctx
+                .events
+                .iter()
+                .filter(|e| e.kind == receipt_ocr::UPLOADED)
+                .filter_map(|e| e.subject_id.clone())
+                .collect();
+            if ids.is_empty() && !ctx.events.is_empty() {
+                return Ok(Outcome {
+                    changed: false,
+                    summary: json!({ "words": "No new receipts to read" }),
+                });
+            }
+            let done = receipt_ocr::read_new(&ctx.state, ids).await;
+            let (changed, summary) = receipt_ocr::outcome(&done);
+            Ok(Outcome { changed, summary })
         })
     }
 }

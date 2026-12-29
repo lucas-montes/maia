@@ -402,6 +402,8 @@ mod tests {
     fn db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         crate::db::migrate(&conn).unwrap();
+        // Without the seeded workflows' cursors: these tests set their own.
+        conn.execute("DELETE FROM event_cursors", []).unwrap();
         conn
     }
 

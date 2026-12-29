@@ -245,7 +245,7 @@ fn out_of_budget(ai: &crate::ai_setup::Ai, strategy: &Strategy) -> bool {
 }
 
 /// How a document ended, and why its read failed, if it did.
-fn ended(
+pub(crate) fn ended(
     state: &AppState,
     conn: &Connection,
     kind: ReadKind,
@@ -263,7 +263,7 @@ fn ended(
 
 /// Counts a document as the read went, not as it rests: one that keeps an
 /// earlier reading after a failed read has failed.
-fn tally(summary: &mut KindSummary, state: Option<State>, failure: Option<&ReadFailure>) {
+pub(crate) fn tally(summary: &mut KindSummary, state: Option<State>, failure: Option<&ReadFailure>) {
     if failure.is_some_and(|f| f.reason == Reason::Resting) {
         summary.left += 1;
         return;
@@ -288,25 +288,33 @@ pub struct Done {
     pub stopped: Option<Stop>,
 }
 
+impl KindSummary {
+    /// "3 receipts read: 1 settled, 1 to review, 1 failed; 1 left"; `None`
+    /// when there was nothing to read.
+    pub fn words(&self, noun: &str) -> Option<String> {
+        if self.chosen == 0 {
+            return None;
+        }
+        let plural = if self.read == 1 { "" } else { "s" };
+        let mut line = format!(
+            "{} {noun}{plural} read: {} settled, {} to review, {} failed",
+            self.read, self.settled, self.needs_review, self.failed
+        );
+        if self.refused > 0 {
+            line.push_str(&format!(", {} could not start", self.refused));
+        }
+        if self.left > 0 {
+            line.push_str(&format!("; {} left", self.left));
+        }
+        Some(line)
+    }
+}
+
 impl Done {
     /// In words, for the run's page and the notification; `None` when there
     /// was nothing to read.
     pub fn words(&self, noun: &str) -> Option<String> {
-        let k = &self.kind;
-        if k.chosen == 0 {
-            return None;
-        }
-        let plural = if k.read == 1 { "" } else { "s" };
-        let mut line = format!(
-            "{} {noun}{plural} read: {} settled, {} to review, {} failed",
-            k.read, k.settled, k.needs_review, k.failed
-        );
-        if k.refused > 0 {
-            line.push_str(&format!(", {} could not start", k.refused));
-        }
-        if k.left > 0 {
-            line.push_str(&format!("; {} left", k.left));
-        }
+        let mut line = self.kind.words(noun)?;
         let calls = self.cloud_calls;
         line.push_str(&format!(". {calls} cloud call{}", if calls == 1 { "" } else { "s" }));
         match self.stopped {

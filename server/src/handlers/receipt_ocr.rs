@@ -85,9 +85,19 @@ pub async fn upload_receipt_picture(
     State(state): State<AppState>,
     mut multipart: Multipart,
 ) -> impl IntoResponse {
-    let Some(strategy) = automatic(&state) else {
-        return error_response(StatusCode::SERVICE_UNAVAILABLE, NO_STRATEGY).into_response();
+    // "Read new receipts" turned off: the picture is kept, unread, for
+    // "Read what is left" or Read ▾, and no strategy is needed.
+    let read_on_arrival = {
+        let conn = state.db.get().unwrap();
+        maia_read::workflows::get(&conn, READ_NEW_RECEIPTS)
+            .ok()
+            .flatten()
+            .is_some_and(|w| w.enabled)
     };
+    let strategy = automatic(&state);
+    if read_on_arrival && strategy.is_none() {
+        return error_response(StatusCode::SERVICE_UNAVAILABLE, NO_STRATEGY).into_response();
+    }
 
     let mut requested_id: Option<String> = None;
     let mut picture: Option<(Vec<u8>, String, &'static str)> = None;
@@ -138,7 +148,7 @@ pub async fn upload_receipt_picture(
         }
     }
 
-    let Some((bytes, ext, mime)) = picture else {
+    let Some((bytes, ext, _mime)) = picture else {
         return error_response(StatusCode::BAD_REQUEST, "missing `picture` field").into_response();
     };
 
@@ -228,6 +238,22 @@ pub async fn upload_receipt_picture(
     // and must not leak the server's filesystem layout.
     let relative = format!("{PICTURE_SUBDIR}/{file_name}");
     let now = db::server_time_ms();
+    if !read_on_arrival {
+        let conn = state.db.get().unwrap();
+        // An unread receipt keeps what it had; only its picture changes.
+        return match conn.execute(
+            "INSERT INTO receipts (id, local_path, remote_path, upload_status, parsed, created_at, updated_at)
+             VALUES (?1, '', ?2, ?3, 0, ?4, ?4)
+             ON CONFLICT(id) DO UPDATE SET remote_path = excluded.remote_path,
+                                           updated_at = excluded.updated_at,
+                                           deleted_at = NULL",
+            rusqlite::params![id, relative, UPLOAD_STATUS_UPLOADED, now],
+        ) {
+            Ok(_) => kept("uploaded"),
+            Err(e) => error_response(StatusCode::INTERNAL_SERVER_ERROR, format!("db: {e}"))
+                .into_response(),
+        };
+    }
     if busy || corrected {
         // Its picture was lost; now it is back.
         let conn = state.db.get().unwrap();
@@ -240,7 +266,12 @@ pub async fn upload_receipt_picture(
                 .into_response(),
         };
     }
-    // The state and the row together: neither stands without the other.
+    // Read by "Read new receipts", which the event wakes.
+    let Some(strategy) = strategy else {
+        return error_response(StatusCode::SERVICE_UNAVAILABLE, NO_STRATEGY).into_response();
+    };
+    // The state, the row and the event together: none stands without the
+    // others.
     let queued = (|| {
         let conn = state.db.get().map_err(|e| reads::MoveError::Db(e.into()))?;
         let tx = conn.unchecked_transaction()?;
@@ -259,6 +290,11 @@ pub async fn upload_receipt_picture(
                                            deleted_at = NULL",
             rusqlite::params![id, relative, UPLOAD_STATUS_PARSING, now, now],
         )?;
+        crate::events::publish(
+            &tx,
+            &crate::events::Event::signal(UPLOADED).about("receipts", &id),
+            now,
+        )?;
         tx.commit()?;
         Ok::<_, reads::MoveError>(())
     })();
@@ -268,17 +304,6 @@ pub async fn upload_receipt_picture(
         Err(reads::MoveError::Refused(_)) => return kept("parsing"),
         Err(e) => return refused(e),
     }
-
-    // Detached: the model call outlives this request.
-    tokio::spawn(run_strategy(
-        state,
-        vec![Job {
-            id: id.clone(),
-            path: stored,
-            mime: mime.to_string(),
-        }],
-        Cause::Upload,
-    ));
 
     (
         StatusCode::ACCEPTED,
@@ -417,7 +442,7 @@ pub async fn reparse_receipt_picture(
     if let Err(e) = moved {
         return refused(e);
     }
-    tokio::spawn(run_strategy(
+    read_and_record(
         state,
         vec![Job {
             id: id.clone(),
@@ -425,7 +450,7 @@ pub async fn reparse_receipt_picture(
             mime,
         }],
         Cause::Reread,
-    ));
+    );
     (
         StatusCode::ACCEPTED,
         Json(json!({ "id": id, "status": "parsing", "server_time": db::server_time_ms() })),
@@ -477,8 +502,149 @@ pub fn resume_unfinished(state: &AppState) {
         }
     }
     if !jobs.is_empty() {
-        tokio::spawn(run_strategy(state.clone(), jobs, Cause::Resume));
+        read_and_record(state.clone(), jobs, Cause::Resume);
     }
+}
+
+/// The seeded workflow that reads receipts as they arrive; reads started
+/// apart from it (Read ▾, Read again, a restart's resume) are recorded as its
+/// runs too.
+pub use maia_read::workflows::READ_NEW_RECEIPTS;
+
+/// The signal an upload publishes once its receipt waits to be read.
+pub const UPLOADED: &str = "receipt.uploaded";
+
+/// What reading [ids] did, by how each rests now.
+fn summary(state: &AppState, ids: &[String]) -> crate::scheduled_reading::KindSummary {
+    let mut summary = crate::scheduled_reading::KindSummary {
+        chosen: ids.len() as u32,
+        ..Default::default()
+    };
+    let Ok(conn) = state.db.get() else {
+        return summary;
+    };
+    for id in ids {
+        let (rests, failure) =
+            crate::scheduled_reading::ended(state, &conn, ReadKind::Receipt, id);
+        crate::scheduled_reading::tally(&mut summary, rests, failure.as_ref());
+    }
+    summary
+}
+
+/// A read as a step's outcome: whether it read any, and what it did in words.
+pub(crate) fn outcome(summary: &crate::scheduled_reading::KindSummary) -> (bool, serde_json::Value) {
+    let mut value = serde_json::to_value(summary).unwrap_or_default();
+    value["words"] = json!(
+        summary
+            .words("receipt")
+            .unwrap_or_else(|| "No new receipts to read".to_string())
+    );
+    (summary.read > 0, value)
+}
+
+/// The step `read_receipt`: the receipts [ids] that still wait to be read
+/// with the strategy they were queued with; every waiting one when [ids] is
+/// empty (Run now). One that another read holds, or that is no longer
+/// waiting, is left alone. Waits until each rests.
+pub(crate) async fn read_new(
+    state: &AppState,
+    ids: Vec<String>,
+) -> crate::scheduled_reading::KindSummary {
+    let mut jobs = Vec::new();
+    let mut no_picture = Vec::new();
+    {
+        let Ok(conn) = state.db.get() else {
+            return Default::default();
+        };
+        let waiting: Vec<String> = if ids.is_empty() {
+            reads::busy(&conn, reads::Kind::Receipt)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(_, r)| r.state == reads::State::Queued)
+                .map(|(id, _)| id)
+                .collect()
+        } else {
+            let mut seen = std::collections::HashSet::new();
+            ids.into_iter()
+                .filter(|id| seen.insert(id.clone()))
+                .filter(|id| {
+                    record(state, &conn, id)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|r| r.state == reads::State::Queued)
+                })
+                .collect()
+        };
+        for id in waiting {
+            match stored_picture(state, &id) {
+                Ok((path, mime)) => jobs.push(Job { id, path, mime }),
+                Err(_) => no_picture.push(id),
+            }
+        }
+    }
+    let claimed = claim(state, jobs);
+    for id in &no_picture {
+        if let Some(_place) = state.ocr_queue.claim(id) {
+            finish(
+                state,
+                id,
+                Some(ReadFailure::no_picture("the receipt has no stored picture")),
+            );
+        }
+    }
+    let mut ids = claimed.ids();
+    ids.extend(no_picture);
+    // Each its own read, as when an upload started it: they go at once as
+    // far as the job and model slots allow.
+    let reads: Vec<_> = claimed
+        .jobs
+        .into_iter()
+        .zip(claimed.places)
+        .map(|(job, place)| {
+            let one = Claimed {
+                jobs: vec![job],
+                places: vec![place],
+            };
+            tokio::spawn(run_claimed(state.clone(), one, Cause::Upload))
+        })
+        .collect();
+    for read in reads {
+        if let Err(e) = read.await {
+            tracing::warn!(error = %e, "a new receipt's read stopped");
+        }
+    }
+    summary(state, &ids)
+}
+
+/// Reads [jobs] apart from the engine, recorded as a run of "Read new
+/// receipts" started by `resume` (a restart's) or `read` (by hand). Their
+/// places are taken now, before this returns.
+fn read_and_record(state: AppState, jobs: Vec<Job>, cause: Cause) {
+    let claimed = claim(&state, jobs);
+    if claimed.jobs.is_empty() {
+        return;
+    }
+    let trigger = match cause {
+        Cause::Resume => "resume",
+        _ => "read",
+    };
+    tokio::spawn(async move {
+        let started = db::server_time_ms();
+        let ids = claimed.ids();
+        run_claimed(state.clone(), claimed, cause).await;
+        let (changed, summary) = outcome(&summary(&state, &ids));
+        if let Err(e) = crate::workflows::record(
+            &state,
+            READ_NEW_RECEIPTS,
+            trigger,
+            started,
+            "read_receipt",
+            changed,
+            summary,
+        ) {
+            tracing::warn!(error = %format!("{e:#}"), "the receipts' read was not recorded as a run");
+        }
+    });
 }
 
 /// Reads queued receipts with their strategies, step by step: each step
@@ -489,7 +655,44 @@ pub fn resume_unfinished(state: &AppState) {
 /// restart carries on. One job slot for the batch; pictures are read from
 /// disk as their turn comes. Every receipt ends resting ([finish]).
 pub(crate) async fn run_strategy(state: AppState, jobs: Vec<Job>, cause: Cause) {
-    let places: Vec<_> = jobs.iter().map(|j| state.ocr_queue.join(&j.id)).collect();
+    let claimed = claim(&state, jobs);
+    run_claimed(state, claimed, cause).await
+}
+
+/// Receipts whose places in the reading queue are held: no other read takes
+/// them until these end.
+pub(crate) struct Claimed {
+    jobs: Vec<Job>,
+    places: Vec<crate::reading_queue::Place>,
+}
+
+impl Claimed {
+    pub(crate) fn ids(&self) -> Vec<String> {
+        self.jobs.iter().map(|j| j.id.clone()).collect()
+    }
+}
+
+/// Takes [jobs]' places in the reading queue; one another read holds is
+/// left to it.
+pub(crate) fn claim(state: &AppState, jobs: Vec<Job>) -> Claimed {
+    let mut claimed = Claimed {
+        jobs: Vec::new(),
+        places: Vec::new(),
+    };
+    for job in jobs {
+        match state.ocr_queue.claim(&job.id) {
+            Some(place) => {
+                claimed.jobs.push(job);
+                claimed.places.push(place);
+            }
+            None => tracing::info!(id = %job.id, "receipt left to the read that holds it"),
+        }
+    }
+    claimed
+}
+
+async fn run_claimed(state: AppState, claimed: Claimed, cause: Cause) {
+    let Claimed { jobs, places } = claimed;
     // Only a closed semaphore fails, and nothing closes this one.
     let _slot = state.ocr_slots.acquire().await;
     let ai = state.ai();
@@ -997,7 +1200,7 @@ pub async fn read_receipts(
     let accepted: Vec<&String> = jobs.iter().map(|j| &j.id).collect();
     let answer = json!({ "accepted": accepted, "refused": refused, "strategy": found.name, "server_time": db::server_time_ms() });
     if !jobs.is_empty() {
-        tokio::spawn(run_strategy(state.clone(), jobs, Cause::Reread));
+        read_and_record(state.clone(), jobs, Cause::Reread);
     }
     (StatusCode::ACCEPTED, Json(answer)).into_response()
 }

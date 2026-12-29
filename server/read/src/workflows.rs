@@ -38,6 +38,8 @@ pub struct Page<T> {
 
 /// The seeded workflow that reads what is left in a daily window (v43).
 pub const READ_WHAT_IS_LEFT: &str = "read-what-is-left";
+/// The seeded workflow that reads receipts as they are uploaded.
+pub const READ_NEW_RECEIPTS: &str = "read-new-receipts";
 
 /// A run of a workflow.
 #[derive(Debug, Clone, PartialEq, Serialize)]

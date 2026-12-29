@@ -1,6 +1,6 @@
 # Workflows, events and matching
 
-**Status:** in progress. T01–T07 done (2026-12-29); next T08.
+**Status:** in progress. T01–T08 done (2026-12-29; statement PDFs on arrival moved to T10); next T09.
 
 One event log that every part of the server writes to, and **workflows**
 (triggers + conditions + steps) that react to it. On top of these: a
@@ -107,7 +107,7 @@ flowchart LR
   S --> G[(suggestions)] --> U[desktop: accept / reject] --> W
 ```
 
-Tables (v39 is the live schema; this plan adds v40–v44; v40–v43 are built):
+Tables (v39 is the live schema; this plan adds v40–v45; v40–v44 are built):
 - `events (seq INTEGER PRIMARY KEY, id, at, kind, class change|signal,
   subject_table, subject_id, actor_kind rule|model|user|system, actor,
   run_id, suggestion_id, before_json, after_json, data_json, undone_at)`,
@@ -125,7 +125,7 @@ Tables (v39 is the live schema; this plan adds v40–v44; v40–v43 are built):
 - `suggestions (id, kind, target_table, target_id, value_json, confidence,
   reason, origin rule|likeness|model|openfoodfacts, model, fingerprint,
   state open|accepted|rejected|stale, run_id, created_at, decided_at)`,
-  with one open suggestion per (kind, target, value). (v44)
+  with one open suggestion per (kind, target, value). (v45)
 
 Event kinds to start with (a name is `<subject>.<verb>`):
 
@@ -149,7 +149,7 @@ Steps to start with (one Rust step each, registered in `src/workflows/`):
 | Step | Wraps | Task |
 |---|---|---|
 | `read_receipts`, `read_statements` | `scheduled_reading::receipts/statements` | T07 |
-| `read_receipt`, `read_statement` | the reading on arrival | T08 |
+| `read_receipt` | the reading on arrival (statement PDFs are read inside `import_statement_file`, T10) | T08 |
 | `fetch_fx_rates`, `prune_model_errors`, `prune_events`, `notify_due_tasks` | `fx.rs`, `model_errors.rs`, `events`, `notifier.rs` | T09 |
 | `import_statement_file`, `mirror_note` | `statements/watch.rs`, `notes_mirror/watch.rs` | T10 |
 | `match_rules`, `match_other_stores`, `match_likeness`, `payments_missed` | `matching::run_all`, new | T14 |
@@ -162,7 +162,6 @@ Seeded workflows (made once and editable; `seeded` marks them):
 |---|---|---|---|
 | Read what is left | the scheduled reading's daily window | `read_receipts`, `read_statements` | T07 |
 | Read new receipts | `receipt.uploaded` | `read_receipt` | T08 |
-| Read new statement PDFs | the PDF arriving | `read_statement` | T08 |
 | FX rates | every `fx.interval_hours` | `fetch_fx_rates` | T09 |
 | Housekeeping | daily | `prune_model_errors`, `prune_events` | T09 |
 | Due tasks | every minute | `notify_due_tasks` | T09 |
@@ -239,7 +238,7 @@ counts) under the task when it is ticked.
     copy, v39 → v41: 500 effects + 806 facts = 1,306 events (471
     `product.created`, one per live product); a second migrate adds none.
   - As built: the backfill is v41, so workflows are v42, the scheduled
-    reading's move v43 (T07) and suggestions v44. An effect's or a fact's event has the row's id; an undone effect
+    reading's move v43 (T07) and suggestions v45 (v44 seeds "Read new receipts", T08). An effect's or a fact's event has the row's id; an undone effect
     stamps `events.undone_at` (`effects::mark_undone`/`undo_events`), and
     `effects::tag_model` names the model on its events. Sources map to
     actors in `Event::change_by_source` (`manual` user, `ai` model, `auto`/
@@ -362,7 +361,7 @@ counts) under the task when it is ticked.
     publishes `workflow.finished`: an every-minute workflow (T09's due tasks)
     would add 1,440 signals a day to What happened; decide in T09 whether to
     skip the signal when a run handled and changed nothing. T07's copy of
-    `scheduled_runs` took v43; suggestions are v44.
+    `scheduled_runs` took v43; suggestions are v45 (v44 is T08).
 - [x] **T05 Workflows API.** `GET/POST /workflows`, `GET/PUT/DELETE
   /workflows/:id`, `POST /workflows/:id/run`, `GET /workflows/:id/runs`,
   `GET /workflow-steps` (the registry and each step's settings schema).
@@ -480,7 +479,7 @@ counts) under the task when it is ticked.
     `workflows::tests`. A strategy a workflow step names cannot be deleted.
     The `scheduled-reading` plan was deleted (its last item, a real-model
     run, is under Known gaps in `receipts/reading.md`).
-- [ ] **T08 Reading on arrival as a workflow.** An upload publishes
+- [x] **T08 Reading on arrival as a workflow.** An upload publishes
   `receipt.uploaded`; "Read new receipts" replaces the `tokio::spawn` in
   `handlers/receipt_ocr.rs`. The same for statement PDFs. Read ▾ and the
   restart resume stay direct calls but record a run.
@@ -489,6 +488,33 @@ counts) under the task when it is ticked.
     from its step; the upload's response time is unchanged.
   - Verify: `cargo test receipt_ocr`; on the standalone server, upload a
     receipt with a stub model and see one run of "Read new receipts".
+  - Receipts part built (2026-12-29), as in `receipts/reading.md#the-steps`:
+    v44 seeds "Read new receipts" (on, `receipt.uploaded`, step
+    `read_receipt`, its cursor at the last event); the upload publishes in
+    its own transaction instead of spawning; each receipt in a run is its
+    own read, as before; turned off, uploads are kept unread; Read ▾, Read
+    again and the resume are recorded as runs `read`/`resume`
+    (`workflows::record`, which the engine's retries ignore);
+    `ReadingQueue::claim` makes one read per receipt whoever starts it. Test
+    servers now run the engine. The step has no settings: the strategy is
+    still the one AI › Strategies marks as reading new receipts.
+  - Evidence: `cargo test -p maia` 528 passed (new:
+    `reading_on_arrival_is_the_workflow_read_new_receipts`,
+    `migration_v44_seeds_read_new_receipts`,
+    `a_receipt_is_claimed_by_one_read_at_a_time`; the resume test checks its
+    `resume` run; `receipts_wait_their_turn_to_be_read` waits for the
+    settle); `maia-read` 77; desktop 419. Live-DB copy v39→v44: cursor at
+    1306; an upload answered `202` in 3 ms, published seq 1307, and one run
+    (`event`, done, 33 s) read it with the local models ("1 receipt read: 0
+    settled, 0 to review, 1 failed": a fake picture); Run now gave "No new
+    receipts to read"; Read ▾ gave a `read` run; `GET
+    /workflows/read-new-receipts/runs` lists the three.
+  - Decided (2026-12-29): **statement PDFs go with T10.** A PDF is read inside its import
+    (`statements::run_upload` and the watcher's scan await
+    `firstrade_pdf::extract`; the upload answers with the staged outcome),
+    not by a spawn. Making it a workflow means the upload answers before
+    the PDF is read. T10 moves the import itself onto a workflow
+    (`import_statement_file`), which carries the reading.
 - [ ] **T09 Housekeeping as workflows.** Steps `fetch_fx_rates`,
   `prune_model_errors`, `prune_events`, `notify_due_tasks`. Seeded workflows
   keep today's intervals (`fx.interval_hours`, daily, every minute). The old
@@ -502,6 +528,8 @@ counts) under the task when it is ticked.
 - [ ] **T10 Watchers publish.** The statements and notes watchers only
   publish `file.appeared`/`file.changed`; steps `import_statement_file` and
   `mirror_note` do the work. Their sweeps become scheduled backstops.
+  A statement PDF is read on arrival inside `import_statement_file` (moved
+  from T08); the upload route keeps answering with the staged outcome.
   - Boundaries: inotify handling stays in the watchers; the import and
     mirror logic moves into steps without change.
   - Done when: the watcher tests pass; a file dropped while the server is
@@ -539,7 +567,7 @@ counts) under the task when it is ticked.
 
 ### Phase 4: matching
 
-- [ ] **T13 Suggestions.** The v44 table; writing one skips it when the same
+- [ ] **T13 Suggestions.** The v45 table; writing one skips it when the same
   one is open or rejected, and marks open ones stale when their target is
   gone or already matched. `GET /suggestions?kind=&state=&origin=&page=`,
   `POST /suggestions/:id/accept|reject`, `POST /suggestions/decide {accept,

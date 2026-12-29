@@ -792,6 +792,8 @@ pub async fn start_test_server_with_config(
     let listener = TcpListener::bind(&config.bind_addr).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let state = AppState::new(config, db);
+    // Uploads are read by "Read new receipts", as in the real server.
+    crate::workflows::spawn(state.clone());
     let router = create_router(state);
     let handle = tokio::spawn(async move {
         axum::serve(

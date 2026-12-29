@@ -28,7 +28,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use engine::{Engine, Limits, spawn};
+pub use engine::{Engine, Limits, record, spawn};
 
 use crate::events::Stored;
 use crate::server::AppState;

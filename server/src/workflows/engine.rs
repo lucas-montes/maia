@@ -233,6 +233,55 @@ pub fn tick(state: &AppState, now: DateTime<Local>) -> anyhow::Result<Vec<JoinHa
     Ok(plans.into_iter().map(|p| start(state, p)).collect())
 }
 
+/// Triggers of runs made apart from the engine ([record]): a read by hand
+/// and a restart's resume. The engine neither tries them again nor counts
+/// them as its last run.
+pub const APART: [&str; 2] = ["read", "resume"];
+
+/// Records work done apart from the engine as one ended run of workflow
+/// [id], started by [trigger] (one of [APART]) at [started_at], with one
+/// step's outcome; it says it finished, as the engine's runs do. Nothing
+/// when the workflow is gone.
+pub fn record(
+    state: &AppState,
+    id: &str,
+    trigger: &str,
+    started_at: i64,
+    step: &str,
+    changed: bool,
+    summary: Value,
+) -> anyhow::Result<()> {
+    debug_assert!(APART.contains(&trigger));
+    let mut conn = state.db.get()?;
+    let tx = conn.transaction()?;
+    if super::get(&tx, id)?.is_none() {
+        return Ok(());
+    }
+    let now = crate::db::server_time_ms().max(started_at);
+    let run_id = uuid::Uuid::now_v7().to_string();
+    let summary = json!({
+        "changed": changed,
+        "events": 0,
+        "steps": [{ "step": step, "changed": changed, "summary": summary }],
+    });
+    tx.execute(
+        "INSERT INTO workflow_runs (id, workflow_id, trigger, started_at, ended_at, state, tries,
+                                    summary_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'done', 1, ?6)",
+        params![run_id, id, trigger, started_at, now, summary.to_string()],
+    )?;
+    events::publish(
+        &tx,
+        &Event::signal(FINISHED)
+            .about("workflows", id)
+            .run(&run_id)
+            .data(json!({ "workflow": id, "changed": changed })),
+        now,
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
 /// The latest run of a workflow.
 struct LastRun {
     id: String,
@@ -247,7 +296,8 @@ struct LastRun {
 fn last_run(conn: &Connection, workflow: &str) -> rusqlite::Result<Option<LastRun>> {
     conn.query_row(
         "SELECT id, trigger, event_from, event_to, state, tries, ended_at FROM workflow_runs
-          WHERE workflow_id = ?1 ORDER BY started_at DESC, rowid DESC LIMIT 1",
+          WHERE workflow_id = ?1 AND trigger NOT IN ('read', 'resume')
+          ORDER BY started_at DESC, rowid DESC LIMIT 1",
         [workflow],
         |r| {
             Ok(LastRun {
