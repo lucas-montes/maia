@@ -281,10 +281,7 @@ fn drop_match(
         match products::undo_price_only(conn, effect, now) {
             Ok(()) => {}
             Err(UndoError::Changed(_)) => {
-                conn.execute(
-                    "UPDATE receipt_effects SET undone_at = ?1 WHERE id = ?2",
-                    params![now, effect.id],
-                )?;
+                crate::matching::effects::mark_undone(conn, &effect.id, now)?;
             }
             Err(e) => return Err(e.into()),
         }

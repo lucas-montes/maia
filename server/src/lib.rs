@@ -555,6 +555,47 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(count_p, 1);
+            // The same ingredient again changes nothing, so it is one event.
+            let events: Vec<(String, String)> = conn
+                .prepare("SELECT kind, actor_kind FROM events WHERE subject_id = 'i1'")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            assert_eq!(events, [("ingredient.created".into(), "user".into())]);
+        }
+        let mut renamed = payload.clone();
+        renamed["name"] = "Rolled oats".into();
+        renamed["deleted"] = serde_json::json!(["i1"]);
+        let resp = client
+            .post(&url)
+            .header("Authorization", "Bearer test-key")
+            .json(&renamed)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 200);
+        {
+            let conn = pool.get().unwrap();
+            let events: Vec<(String, Option<String>)> = conn
+                .prepare(
+                    "SELECT kind, json_extract(after_json, '$.name') FROM events
+                      WHERE subject_id = 'i1' ORDER BY seq",
+                )
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            assert_eq!(
+                events,
+                [
+                    ("ingredient.created".into(), Some("Oats".into())),
+                    ("ingredient.changed".into(), Some("Rolled oats".into())),
+                    ("ingredient.deleted".into(), Some("Rolled oats".into())),
+                ]
+            );
         }
         handle.abort();
     }
@@ -1377,7 +1418,7 @@ mod tests {
     #[tokio::test]
     async fn confirm_then_reopen_round_trips_the_image() {
         let (dir, pool, config) = archive_fixture("archive");
-        let (port, handle) = crate::server::start_test_server_with_config(config, pool).await;
+        let (port, handle) = crate::server::start_test_server_with_config(config, pool.clone()).await;
         let client = reqwest::Client::new();
         let folder = dir.join("receipts_archive/r1");
 
@@ -1440,13 +1481,23 @@ mod tests {
         );
         assert!(!folder.join("receipt.jpg").exists());
         assert!(!folder.exists(), "the archive folder should be cleaned up");
+        let kinds: Vec<String> = pool
+            .get()
+            .unwrap()
+            .prepare("SELECT kind FROM events WHERE subject_id = 'r1' AND actor_kind = 'user' ORDER BY seq")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(kinds, ["receipt.confirmed", "receipt.reopened"]);
         handle.abort();
     }
 
     #[tokio::test]
     async fn confirming_twice_is_a_conflict_not_a_second_move() {
         let (_dir, pool, config) = archive_fixture("archive-twice");
-        let (port, handle) = crate::server::start_test_server_with_config(config, pool).await;
+        let (port, handle) = crate::server::start_test_server_with_config(config, pool.clone()).await;
         let client = reqwest::Client::new();
         let url = format!("http://127.0.0.1:{port}/receipt-pictures/r1/confirm");
 
@@ -1467,6 +1518,12 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), 409, "a second confirm should be refused");
+        let confirmed: i64 = pool
+            .get()
+            .unwrap()
+            .query_row("SELECT count(*) FROM events WHERE kind = 'receipt.confirmed'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(confirmed, 1);
         handle.abort();
     }
 
@@ -1611,6 +1668,18 @@ mod tests {
             1
         );
         assert_eq!(delete_r1(port, &[]).await.0, 404, "it is gone");
+        assert_eq!(
+            count("SELECT count(*) FROM events WHERE kind = 'receipt.deleted' AND subject_id = 'r1'"),
+            1
+        );
+        assert_eq!(
+            count(
+                "SELECT count(*) FROM events v JOIN receipt_effects e USING (id)
+                  WHERE e.kind = 'price_recorded' AND v.undone_at IS NOT NULL"
+            ),
+            1,
+            "the price it undid is undone in the log"
+        );
         handle.abort();
     }
 
@@ -1639,6 +1708,14 @@ mod tests {
                 kept, 2,
                 "the receipt, its link and the name are as they were"
             );
+            let logged: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM events WHERE kind = 'receipt.deleted' OR undone_at IS NOT NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(logged, 0, "and so is the log");
         }
         // With the price, in any order, the store can go.
         let (status, body) = delete_r1(port, &[store, effect_id(&pool, "price_recorded")]).await;
@@ -7228,6 +7305,19 @@ mod statement_tests {
             line_states(&pool, &first[0].statement_id),
             vec![("imported".to_string(), None)],
         );
+        // Importing again adds nothing, so it is no event.
+        let again = import(&pool, &first[0].statement_id, empty_request());
+        assert_eq!(again.created, 0);
+        let events: i64 = pool
+            .get()
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM events WHERE kind = 'statement.imported'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(events, 1);
     }
 
     /// The feed re-syncs on demand and its payload covers every month at
@@ -7366,6 +7456,25 @@ mod statement_tests {
             )
             .unwrap();
         assert_eq!(imported, 2);
+
+        // One transfer added, one import; both events of the import.
+        let events: Vec<(String, String)> = conn
+            .prepare("SELECT kind, subject_id FROM events ORDER BY seq")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            events,
+            [
+                ("transaction.added".to_string(), transaction_id),
+                (
+                    "statement.imported".to_string(),
+                    outcomes[0].statement_id.clone()
+                ),
+            ]
+        );
     }
 
     /// A failed import leaves both sides of a transfer in `error`. Retrying

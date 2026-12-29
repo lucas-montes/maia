@@ -84,6 +84,9 @@ impl ActorKind {
 /// An event to publish. Build with [`Event::change`] or [`Event::signal`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Event {
+    /// Its id; a new one when `None`. A change that has its own row (an
+    /// effect, a fact) uses that row's id, so the two can be found together.
+    pub id: Option<String>,
     /// `<subject>.<verb>`, e.g. `product.linked`.
     pub kind: String,
     pub class: Class,
@@ -105,6 +108,7 @@ impl Event {
     /// A change to `table`/`id`.
     pub fn change(kind: &str, table: &str, id: &str, actor_kind: ActorKind) -> Self {
         Self {
+            id: None,
             kind: kind.to_string(),
             class: Class::Change,
             subject: Some((table.to_string(), id.to_string())),
@@ -125,6 +129,26 @@ impl Event {
             subject: None,
             ..Self::change(kind, "", "", ActorKind::System)
         }
+    }
+
+    /// A change made by `source` as the receipt and product writers name it
+    /// (`manual`, `auto`, `ai`, `receipt`, `openfoodfacts`).
+    pub fn change_by_source(kind: &str, table: &str, id: &str, source: &str) -> Self {
+        let (actor_kind, actor) = match source {
+            "manual" => (ActorKind::User, None),
+            "ai" => (ActorKind::Model, None),
+            "auto" | "receipt" => (ActorKind::Rule, None),
+            other => (ActorKind::System, Some(other.to_string())),
+        };
+        Self {
+            actor,
+            ..Self::change(kind, table, id, actor_kind)
+        }
+    }
+
+    pub fn with_id(mut self, id: &str) -> Self {
+        self.id = Some(id.to_string());
+        self
     }
 
     pub fn about(mut self, table: &str, id: &str) -> Self {
@@ -233,7 +257,10 @@ pub fn publish(conn: &Connection, event: &Event, at: i64) -> rusqlite::Result<i6
             actor, run_id, suggestion_id, before_json, after_json, data_json)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
-            uuid::Uuid::now_v7().to_string(),
+            event
+                .id
+                .clone()
+                .unwrap_or_else(|| uuid::Uuid::now_v7().to_string()),
             at,
             event.kind,
             event.class.as_str(),
@@ -251,6 +278,25 @@ pub fn publish(conn: &Connection, event: &Event, at: i64) -> rusqlite::Result<i6
     let seq = conn.last_insert_rowid();
     NOTIFY.notify_waiters();
     Ok(seq)
+}
+
+/// Marks the change event `id` undone at `at`, when it is not already.
+pub fn mark_undone(conn: &Connection, id: &str, at: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE events SET undone_at = ?2 WHERE id = ?1 AND undone_at IS NULL",
+        params![id, at],
+    )?;
+    Ok(())
+}
+
+/// Names the model on events of `ids` made by an unnamed model: the model is
+/// known only after the writers ran, in the same transaction.
+pub fn name_model(conn: &Connection, ids: &[String], model: &str) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE events SET actor = ?2
+          WHERE id IN (SELECT value FROM json_each(?1)) AND actor_kind = 'model' AND actor IS NULL",
+        params![serde_json::to_string(ids).unwrap_or_default(), model],
+    )
 }
 
 /// Events after `seq`, oldest first, at most `limit`; only `kinds` when given.

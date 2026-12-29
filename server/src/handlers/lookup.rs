@@ -205,15 +205,20 @@ pub async fn import_from_barcode(
     let now = db::server_time_ms();
     {
         let conn = state.db.get().unwrap();
-        let res = conn.execute(
-            "INSERT INTO ingredients (id, name, calories_per100g, protein_per100g, carbs_per100g, fat_per100g, sodium_per100g, fiber_per100g, sugar_per100g, brand, barcode, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
-            rusqlite::params![
-                id, draft.name, draft.calories_per100g, draft.protein_per100g,
-                draft.carbs_per100g, draft.fat_per100g, draft.sodium_per100g,
-                draft.fiber_per100g, draft.sugar_per100g, draft.brand,
-                draft.barcode, now, now,
-            ],
-        );
+        // The ingredient and its event together.
+        let res = conn.unchecked_transaction().and_then(|tx| {
+            tx.execute(
+                "INSERT INTO ingredients (id, name, calories_per100g, protein_per100g, carbs_per100g, fat_per100g, sodium_per100g, fiber_per100g, sugar_per100g, brand, barcode, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+                rusqlite::params![
+                    id, draft.name, draft.calories_per100g, draft.protein_per100g,
+                    draft.carbs_per100g, draft.fat_per100g, draft.sodium_per100g,
+                    draft.fiber_per100g, draft.sugar_per100g, draft.brand,
+                    draft.barcode, now, now,
+                ],
+            )?;
+            crate::handlers::push::ingredient_changed(&tx, &id, None, Some("openfoodfacts"), now)?;
+            tx.commit()
+        });
         if let Err(e) = res {
             // Race: another import won; return existing row.
             if e.to_string().contains("UNIQUE") {

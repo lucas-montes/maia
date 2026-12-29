@@ -1177,6 +1177,23 @@ pub fn import_statement_with(
     }
 
     refresh_statement_status(tx, statement_id, now)?;
+    if outcome.created > 0 {
+        crate::events::publish(
+            tx,
+            &crate::events::Event::change(
+                "statement.imported",
+                "bank_statements",
+                statement_id,
+                crate::events::ActorKind::User,
+            )
+            .data(serde_json::json!({
+                "created": outcome.created,
+                "skipped": outcome.skipped,
+                "errors": outcome.errors,
+            })),
+            now,
+        )?;
+    }
     Ok(outcome)
 }
 
@@ -1637,7 +1654,7 @@ fn create_transaction(
     now: i64,
 ) -> anyhow::Result<()> {
     let amount_base = amount * rate;
-    tx.execute(
+    let inserted = tx.execute(
         "INSERT INTO transactions
             (id, type, amount, currency_code, amount_base, rate_used, account_id,
              to_account_id, category, date, note, receipt_id, is_draft,
@@ -1666,6 +1683,27 @@ fn create_transaction(
     )?;
     if deleted.is_some() {
         bail!("transaction {id} was deleted; not resurrecting it");
+    }
+    if inserted == 1 {
+        crate::events::publish(
+            tx,
+            &crate::events::Event::change(
+                "transaction.added",
+                "transactions",
+                id,
+                crate::events::ActorKind::User,
+            )
+            .after(serde_json::json!({
+                "type": type_,
+                "amount": amount,
+                "currencyCode": currency_code,
+                "accountId": account_id,
+                "toAccountId": to_account_id,
+                "date": date,
+            }))
+            .data(serde_json::json!({ "from": "statement" })),
+            now,
+        )?;
     }
     Ok(())
 }

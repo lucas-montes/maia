@@ -184,6 +184,13 @@ pub fn link_in(
         },
         now,
     )?;
+    crate::events::publish(
+        tx,
+        &crate::events::Event::change_by_source("receipt.linked", "receipts", receipt_id, source)
+            .before(json!({ "transactionId": previous }))
+            .after(json!({ "transactionId": transaction_id })),
+        now,
+    )?;
     Ok(LinkOutcome {
         receipt_id: receipt_id.to_string(),
         transaction_id: Some(transaction_id.to_string()),
@@ -211,6 +218,13 @@ pub fn unlink_in(tx: &Connection, receipt_id: &str, now: i64) -> Result<LinkOutc
         tx.execute(
             "UPDATE receipts SET transaction_id = NULL, link_source = NULL, updated_at = ?1 WHERE id = ?2",
             params![now, receipt_id],
+        )?;
+        crate::events::publish(
+            tx,
+            &crate::events::Event::change_by_source("receipt.unlinked", "receipts", receipt_id, MANUAL)
+                .before(json!({ "transactionId": p }))
+                .after(json!({ "transactionId": null })),
+            now,
         )?;
     }
     Ok(LinkOutcome {
@@ -530,6 +544,34 @@ mod tests {
         assert_eq!(
             link(&conn, "r1", "nope", MANUAL, 5),
             Err(LinkError::TransactionNotFound("nope".into()))
+        );
+    }
+
+    #[test]
+    fn a_link_and_an_unlink_are_events_of_the_receipt() {
+        let conn = conn();
+        link(&conn, "r1", "shop", "auto", 5).unwrap();
+        link(&conn, "r1", "refund", MANUAL, 6).unwrap();
+        unlink(&conn, "r1", 7).unwrap();
+        // A refused link is rolled back with its event.
+        assert!(link(&conn, "r1", "move", MANUAL, 8).is_err());
+        let events: Vec<(String, String, Option<String>)> = conn
+            .prepare(
+                "SELECT kind, actor_kind, json_extract(after_json, '$.transactionId') FROM events
+                  WHERE kind <> 'receipt.effect' ORDER BY seq",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            events,
+            [
+                ("receipt.linked".into(), "rule".into(), Some("shop".into())),
+                ("receipt.linked".into(), "user".into(), Some("refund".into())),
+                ("receipt.unlinked".into(), "user".into(), None),
+            ]
         );
     }
 }

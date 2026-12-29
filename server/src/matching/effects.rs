@@ -75,7 +75,37 @@ pub fn record(conn: &Connection, effect: NewEffect<'_>, now: i64) -> rusqlite::R
             now
         ],
     )?;
+    crate::events::publish(
+        conn,
+        &crate::events::Event::change_by_source(
+            "receipt.effect",
+            "receipts",
+            effect.receipt_id,
+            effect.source,
+        )
+        .with_id(&id)
+        .before(effect.before)
+        .after(effect.after)
+        .data(json!({
+            "effect": effect.kind,
+            "targetTable": effect.target_table,
+            "targetId": effect.target_id,
+            "line": effect.line,
+        })),
+        now,
+    )?;
     Ok(id)
+}
+
+/// Marks the events of the receipt's effects undone at `now` as undone too.
+pub fn undo_events(conn: &Connection, receipt_id: &str, now: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE events SET undone_at = ?1
+          WHERE undone_at IS NULL
+            AND id IN (SELECT id FROM receipt_effects WHERE receipt_id = ?2 AND undone_at = ?1)",
+        params![now, receipt_id],
+    )?;
+    Ok(())
 }
 
 const COLUMNS: &str = "id, receipt_id, kind, target_table, target_id, line, before_json, after_json, source, created_at, undone_at, model";
@@ -94,6 +124,14 @@ pub fn tag_model(
     now: i64,
     model: &str,
 ) -> rusqlite::Result<usize> {
+    let ids: Vec<String> = conn
+        .prepare(
+            "SELECT id FROM receipt_effects
+              WHERE receipt_id = ?1 AND created_at = ?2 AND source = 'ai' AND model IS NULL",
+        )?
+        .query_map(params![receipt_id, now], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    crate::events::name_model(conn, &ids, model)?;
     conn.execute(
         "UPDATE receipt_effects SET model = ?1
           WHERE receipt_id = ?2 AND created_at = ?3 AND source = 'ai' AND model IS NULL",
@@ -161,12 +199,14 @@ pub fn supersede(
     line: Option<i64>,
     now: i64,
 ) -> rusqlite::Result<usize> {
-    conn.execute(
+    let n = conn.execute(
         "UPDATE receipt_effects SET undone_at = ?1
          WHERE receipt_id = ?2 AND kind = ?3 AND undone_at IS NULL
            AND (?4 IS NULL OR target_id = ?4) AND (?5 IS NULL OR line = ?5)",
         params![now, receipt_id, kind, target_id, line],
-    )
+    )?;
+    undo_events(conn, receipt_id, now)?;
+    Ok(n)
 }
 
 pub fn reject(
@@ -245,11 +285,12 @@ pub const STORE_DETAIL_COLUMNS: [&str; 10] = [
     "website",
 ];
 
-fn mark_undone(conn: &Connection, id: &str, now: i64) -> rusqlite::Result<()> {
+pub fn mark_undone(conn: &Connection, id: &str, now: i64) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE receipt_effects SET undone_at = ?1 WHERE id = ?2",
         params![now, id],
     )?;
+    crate::events::mark_undone(conn, id, now)?;
     Ok(())
 }
 
@@ -339,6 +380,7 @@ pub fn undo(conn: &Connection, effect_id: &str, now: i64) -> Result<Effect, Undo
                    AND (target_id = ?3 OR json_extract(after_json, '$.storeId') = ?3)",
                 params![now, receipt, target],
             )?;
+            undo_events(conn, receipt, now)?;
             reject(conn, receipt, REJECT_STORE, target, None, now)?;
         }
         STORE_RENAMED => {
@@ -506,6 +548,35 @@ mod tests {
                     Some("gemini-flash (gemini-2.5-flash)".to_string())
                 ),
                 ("now-manual".to_string(), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_effect_is_an_event_with_its_id_and_its_undo_and_model_follow() {
+        let pool = crate::db::init_memory().unwrap();
+        let conn = pool.get().unwrap();
+        conn.execute(
+            "INSERT INTO receipts (id, local_path, parsed, created_at, updated_at) VALUES ('r1', '', 0, 1, 1)",
+            [],
+        )
+        .unwrap();
+        let ai = record(&conn, effect("ai", "a"), 200).unwrap();
+        let auto = record(&conn, effect("auto", "b"), 200).unwrap();
+        tag_model(&conn, "r1", 200, "gemma").unwrap();
+        supersede(&conn, "r1", STORE_RESOLVED, Some("b"), None, 300).unwrap();
+        let events: Vec<(String, String, String, Option<String>, Option<i64>)> = conn
+            .prepare("SELECT id, kind, actor_kind, actor, undone_at FROM events ORDER BY seq")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            events,
+            [
+                (ai, "receipt.effect".into(), "model".into(), Some("gemma".into()), None),
+                (auto, "receipt.effect".into(), "rule".into(), None, Some(300)),
             ]
         );
     }

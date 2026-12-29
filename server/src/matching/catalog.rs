@@ -116,6 +116,7 @@ pub fn add_key(
 }
 
 /// Records where a value came from. `reference` is the receipt, URL or model.
+/// Its event is `product.changed`.
 pub fn add_fact(
     conn: &Connection,
     product_id: &str,
@@ -125,11 +126,62 @@ pub fn add_fact(
     reference: Option<&str>,
     now: i64,
 ) -> rusqlite::Result<()> {
-    conn.execute(
-        "INSERT INTO product_facts (id, product_id, field, value, source, reference, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![uuid::Uuid::now_v7().to_string(), product_id, field, value, source, reference, now],
+    fact(
+        conn,
+        "product.changed",
+        product_id,
+        field,
+        None,
+        value,
+        source,
+        reference,
+        now,
+    )
+}
+
+/// A fact and its change event (`kind`), which has the fact's id: `field`
+/// went from `before` to `value`.
+#[allow(clippy::too_many_arguments)]
+fn fact(
+    conn: &Connection,
+    kind: &str,
+    product_id: &str,
+    field: &str,
+    before: Option<&str>,
+    value: Option<&str>,
+    source: &str,
+    reference: Option<&str>,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let id = insert_fact(conn, product_id, field, value, source, reference, now)?;
+    crate::events::publish(
+        conn,
+        &crate::events::Event::change_by_source(kind, "products", product_id, source)
+            .with_id(&id)
+            .before(serde_json::json!({ field: before }))
+            .after(serde_json::json!({ field: value }))
+            .data(serde_json::json!({ "reference": reference })),
+        now,
     )?;
     Ok(())
+}
+
+/// The fact alone, with no event: for migrations from before the event log.
+pub fn insert_fact(
+    conn: &Connection,
+    product_id: &str,
+    field: &str,
+    value: Option<&str>,
+    source: &str,
+    reference: Option<&str>,
+    now: i64,
+) -> rusqlite::Result<String> {
+    let id = uuid::Uuid::now_v7().to_string();
+    conn.execute(
+        "INSERT INTO product_facts (id, product_id, field, value, source, reference, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![id, product_id, field, value, source, reference, now],
+    )?;
+    Ok(id)
 }
 
 /// A new product of the store, named and coded as the line prints it.
@@ -146,10 +198,12 @@ pub fn create(
         "INSERT INTO products (id, store_id, name, barcode, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
         params![id, store_id, item.name, barcode, now],
     )?;
-    add_fact(
+    fact(
         conn,
+        "product.created",
         &id,
         "name",
+        None,
         Some(&item.name),
         FROM_RECEIPT,
         receipt_id,
@@ -620,7 +674,17 @@ pub fn set_fields(
                 params![value, now, id],
             )?;
         }
-        add_fact(conn, id, field, value.as_deref(), source, reference, now)?;
+        fact(
+            conn,
+            "product.changed",
+            id,
+            field,
+            current.as_deref(),
+            value.as_deref(),
+            source,
+            reference,
+            now,
+        )?;
     }
     Ok(())
 }
@@ -705,7 +769,7 @@ pub fn link(
     )?;
     if before.as_deref() != Some(ingredient_id) {
         if before.is_some() {
-            unlink(conn, id, now)?;
+            take_off(conn, id, now)?;
         }
         let category: Option<String> = conn.query_row(
             "SELECT category FROM products WHERE id = ?1",
@@ -731,13 +795,40 @@ pub fn link(
                 now,
             )?;
         }
+        crate::events::publish(
+            conn,
+            &crate::events::Event::change_by_source("product.linked", "products", id, source)
+                .before(serde_json::json!({ "ingredientId": before }))
+                .after(serde_json::json!({ "ingredientId": ingredient_id })),
+            now,
+        )?;
     }
     price_sightings(conn, id, source, now).map_err(|e| Refused::Invalid(e.to_string()))
 }
 
 /// Takes the ingredient off the product, and the prices its lines recorded as
-/// that ingredient with it, except a price edited since.
+/// that ingredient with it, except a price edited since. The user's: its event
+/// is `product.unlinked`.
 pub fn unlink(conn: &Connection, id: &str, now: i64) -> Result<(), Refused> {
+    if let Some(ingredient) = take_off(conn, id, now)? {
+        crate::events::publish(
+            conn,
+            &crate::events::Event::change_by_source(
+                "product.unlinked",
+                "products",
+                id,
+                super::MANUAL,
+            )
+            .before(serde_json::json!({ "ingredientId": ingredient }))
+            .after(serde_json::json!({ "ingredientId": null })),
+            now,
+        )?;
+    }
+    Ok(())
+}
+
+/// [`unlink`] with no event; the ingredient it took off.
+fn take_off(conn: &Connection, id: &str, now: i64) -> Result<Option<String>, Refused> {
     exists(conn, id)?;
     let Some(ingredient): Option<String> = conn.query_row(
         "SELECT ingredient_id FROM products WHERE id = ?1",
@@ -745,7 +836,7 @@ pub fn unlink(conn: &Connection, id: &str, now: i64) -> Result<(), Refused> {
         |r| r.get(0),
     )?
     else {
-        return Ok(());
+        return Ok(None);
     };
     let lines: Vec<(String, i64)> = conn
         .prepare("SELECT receipt_id, line FROM product_sightings WHERE product_id = ?1")?
@@ -782,16 +873,35 @@ pub fn unlink(conn: &Connection, id: &str, now: i64) -> Result<(), Refused> {
         }
     }
     conn.execute("UPDATE products SET ingredient_id = NULL, link_source = NULL, updated_at = ?1 WHERE id = ?2", params![now, id])?;
-    Ok(())
+    Ok(Some(ingredient))
 }
 
 /// Marks a product as not worth identifying, or takes the mark off.
 pub fn ignore(conn: &Connection, id: &str, ignored: bool, now: i64) -> Result<(), Refused> {
     exists(conn, id)?;
+    let was: bool = conn.query_row(
+        "SELECT ignored_at IS NOT NULL FROM products WHERE id = ?1",
+        params![id],
+        |r| r.get(0),
+    )?;
     conn.execute(
         "UPDATE products SET ignored_at = CASE WHEN ?1 THEN coalesce(ignored_at, ?2) END, updated_at = ?2 WHERE id = ?3",
         params![ignored, now, id],
     )?;
+    if was != ignored {
+        crate::events::publish(
+            conn,
+            &crate::events::Event::change_by_source(
+                "product.changed",
+                "products",
+                id,
+                super::MANUAL,
+            )
+            .before(serde_json::json!({ "ignored": was }))
+            .after(serde_json::json!({ "ignored": ignored })),
+            now,
+        )?;
+    }
     Ok(())
 }
 
@@ -836,7 +946,17 @@ pub fn merge(conn: &Connection, from: &str, into: &str, now: i64) -> Result<usiz
             params![into, from],
         )?;
     }
-    add_fact(conn, into, "merged", Some(from), FROM_USER, None, now)?;
+    fact(
+        conn,
+        "product.merged",
+        into,
+        "merged",
+        None,
+        Some(from),
+        FROM_USER,
+        None,
+        now,
+    )?;
     conn.execute(
         "UPDATE products SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2",
         params![now, from],
@@ -972,6 +1092,15 @@ pub fn link_line(
         params![receipt_id, line as i64],
     )?;
     sight(conn, receipt_id, reading, now)?;
+    line_event(
+        conn,
+        "product.line_linked",
+        product_id,
+        receipt_id,
+        line,
+        &item.name,
+        now,
+    )?;
     Ok(())
 }
 
@@ -1000,7 +1129,17 @@ pub fn create_for_line(
         "INSERT INTO products (id, store_id, name, barcode, category, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
         params![id, store_id, name, barcode, category, now],
     )?;
-    add_fact(conn, &id, "name", Some(name), FROM_USER, None, now)?;
+    fact(
+        conn,
+        "product.created",
+        &id,
+        "name",
+        None,
+        Some(name),
+        FROM_USER,
+        None,
+        now,
+    )?;
     add_fact(conn, &id, "category", Some(category), FROM_USER, None, now)?;
     if let Some(code) = &barcode {
         add_fact(
@@ -1048,7 +1187,34 @@ pub fn unlink_line(
         params![product, item.name],
     )?;
     sight(conn, receipt_id, reading, now)?;
+    line_event(
+        conn,
+        "product.line_unlinked",
+        &product,
+        receipt_id,
+        line,
+        &item.name,
+        now,
+    )?;
     Ok(())
+}
+
+/// The user put a receipt line on a product, or took it off.
+fn line_event(
+    conn: &Connection,
+    kind: &str,
+    product_id: &str,
+    receipt_id: &str,
+    line: usize,
+    printed: &str,
+    now: i64,
+) -> rusqlite::Result<i64> {
+    crate::events::publish(
+        conn,
+        &crate::events::Event::change_by_source(kind, "products", product_id, super::MANUAL)
+            .data(serde_json::json!({ "receiptId": receipt_id, "line": line, "printed": printed })),
+        now,
+    )
 }
 
 /// How many sold lines of the reading have no product.
@@ -1508,6 +1674,109 @@ mod tests {
                 "SELECT count(*) FROM products WHERE deleted_at IS NULL AND name LIKE 'MLIJ%'"
             ),
             1
+        );
+    }
+
+    /// `(kind, actor_kind, undone)` of every event about `subject`, in order.
+    fn events_of(conn: &Connection, subject: &str) -> Vec<(String, String, bool)> {
+        conn.prepare(
+            "SELECT kind, actor_kind, undone_at IS NOT NULL FROM events WHERE subject_id = ?1 ORDER BY seq",
+        )
+        .unwrap()
+        .query_map([subject], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+    }
+
+    fn event(kind: &str, actor: &str) -> (String, String, bool) {
+        (kind.into(), actor.into(), false)
+    }
+
+    #[test]
+    fn every_change_to_a_product_is_an_event_in_its_transaction() {
+        let conn = conn();
+        let milk = with_milk(&conn);
+        assert_eq!(events_of(&conn, &milk), [event("product.created", "rule")]);
+
+        link(&conn, &milk, "milk", "manual", 10).unwrap();
+        link(&conn, &milk, "milk", "manual", 11).unwrap();
+        assert_eq!(
+            events_of(&conn, &milk)[1..],
+            [
+                event("product.changed", "user"),
+                event("product.linked", "user")
+            ],
+            "the category it took, then the link; linking again is nothing"
+        );
+        let (before, after): (String, String) = conn
+            .query_row(
+                "SELECT before_json, after_json FROM events WHERE kind = 'product.changed'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (before.as_str(), after.as_str()),
+            (r#"{"category":null}"#, r#"{"category":"food"}"#)
+        );
+        // Each price is an effect of its receipt, and an event with its id.
+        let prices = "SELECT count(*) FROM events v JOIN receipt_effects e USING (id)
+                       WHERE v.kind = 'receipt.effect' AND e.kind = 'price_recorded'";
+        assert_eq!(count(&conn, prices), 2);
+
+        unlink(&conn, &milk, 12).unwrap();
+        assert_eq!(
+            events_of(&conn, &milk).last().unwrap(),
+            &event("product.unlinked", "user")
+        );
+        assert_eq!(
+            count(&conn, &format!("{prices} AND v.undone_at = 12")),
+            2,
+            "the prices it took back are undone in the log too"
+        );
+
+        // A change that is rolled back leaves no event.
+        let before = count(&conn, "SELECT count(*) FROM events");
+        let tx = conn.unchecked_transaction().unwrap();
+        let fields = Fields {
+            brand: Some(Some("Dukat".into())),
+            ..Default::default()
+        };
+        set_fields(&tx, &milk, &fields, FROM_USER, None, 13).unwrap();
+        drop(tx);
+        assert_eq!(count(&conn, "SELECT count(*) FROM events"), before);
+
+        let other = create(&conn, "lidl", &item("MLIJ. 1L", None, None), None, 14).unwrap();
+        merge(&conn, &other, &milk, 15).unwrap();
+        ignore(&conn, &milk, true, 16).unwrap();
+        ignore(&conn, &milk, true, 17).unwrap();
+        assert_eq!(
+            events_of(&conn, &milk)[4..],
+            [
+                event("product.merged", "user"),
+                event("product.changed", "user")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_put_on_a_product_or_taken_off_is_an_event_of_the_product() {
+        let conn = conn();
+        let r = reading(vec![item("MLIJEKO 1L", None, None)]);
+        read(&conn, "r1", &r);
+        let milk = create_for_line(&conn, "r1", &r, 0, "Milk", "food", 6).unwrap();
+        unlink_line(&conn, "r1", &r, 0, 7).unwrap();
+        link_line(&conn, "r1", &r, 0, &milk, 8).unwrap();
+        assert_eq!(
+            events_of(&conn, &milk),
+            [
+                event("product.created", "user"),
+                event("product.changed", "user"),
+                event("product.line_linked", "user"),
+                event("product.line_unlinked", "user"),
+                event("product.line_linked", "user"),
+            ]
         );
     }
 

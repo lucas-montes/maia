@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 
 use super::matching::{ApiError, error, internal};
 use super::receipt_ocr::{db_dir, move_receipt, passes, picture_dir, record};
+use crate::events::ActorKind;
 use crate::{db, reads, server::AppState};
 
 fn moved(e: reads::MoveError) -> ApiError {
@@ -126,7 +127,15 @@ pub async fn confirm_receipt(
           WHERE id = ?3 AND confirmed_at IS NULL AND deleted_at IS NULL",
         params![now, folder, id],
     );
-    let done = locked.is_ok() && matches!(updated, Ok(1)) && tx.commit().is_ok();
+    let done = locked.is_ok()
+        && matches!(updated, Ok(1))
+        && crate::events::publish(
+            &tx,
+            &crate::events::Event::change("receipt.confirmed", "receipts", &id, ActorKind::User),
+            now,
+        )
+        .is_ok()
+        && tx.commit().is_ok();
     if !done {
         if let Err(e) = locked {
             if let Some(filed) = filed {
@@ -250,6 +259,12 @@ pub async fn reopen_receipt(
             .is_some_and(|json| passes(&state, json));
         move_receipt(&state, &tx, &id, reads::Event::Unlock { passes: current })
             .map_err(self::moved)?;
+        crate::events::publish(
+            &tx,
+            &crate::events::Event::change("receipt.reopened", "receipts", &id, ActorKind::User),
+            now,
+        )
+        .map_err(internal)?;
         tx.commit().map_err(internal)
     };
     if let Err(e) = reopened() {

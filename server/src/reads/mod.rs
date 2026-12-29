@@ -144,6 +144,10 @@ pub fn apply(
         Event::Read { strategy } => Some(strategy.clone()),
         _ => None,
     };
+    let finished = match &event {
+        Event::Finished { current } => Some(*current),
+        _ => None,
+    };
     let (state, effects) =
         machine::transition(from.as_ref().map(|r| r.state), event).map_err(MoveError::Refused)?;
     let mut record = from.unwrap_or(Record {
@@ -169,6 +173,25 @@ pub fn apply(
         record.last_failure = None;
     }
     save(conn, kind, key, &record)?;
+    // A reading ended: `receipt.read` or `statement.read`.
+    if let Some(passes) = finished {
+        let table = match kind {
+            Kind::Receipt => "receipts",
+            // A statement PDF has no row of its own: its key is its hash.
+            Kind::Statement => "document_reads",
+        };
+        crate::events::publish(
+            conn,
+            &crate::events::Event::signal(&format!("{}.read", kind.as_str()))
+                .about(table, key)
+                .data(serde_json::json!({
+                    "state": record.state,
+                    "strategyId": record.strategy_id,
+                    "passes": passes,
+                })),
+            now,
+        )?;
+    }
     Ok((record, effects))
 }
 
@@ -467,5 +490,30 @@ mod tests {
         assert_eq!(record.state, State::NeedsReview);
         assert_eq!(record.current_reading_id.as_deref(), Some("r1"));
         assert!(load_statement(&conn, "none", || None).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_reading_that_ends_is_a_signal() {
+        let conn = conn();
+        let (record, _) = apply(&conn, Kind::Receipt, "r", None, read(), 1).unwrap();
+        let (record, _) = apply(&conn, Kind::Receipt, "r", Some(record), Event::Start, 2).unwrap();
+        assert_eq!(crate::events::last_seq(&conn).unwrap(), 0, "only an end is one");
+        apply(
+            &conn,
+            Kind::Receipt,
+            "r",
+            Some(record),
+            Event::Finished { current: Some(true) },
+            3,
+        )
+        .unwrap();
+        let events = crate::events::since(&conn, 0, &[], 10).unwrap();
+        assert_eq!(events.len(), 1);
+        let e = &events[0];
+        assert_eq!(
+            (e.kind.as_str(), e.class, e.subject_id.as_deref(), e.at),
+            ("receipt.read", crate::events::Class::Signal, Some("r"), 3)
+        );
+        assert_eq!(e.data.as_ref().unwrap()["passes"], true);
     }
 }

@@ -497,7 +497,48 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
     // same transaction as the change; and a cursor per consumer. Server-only.
     // src/events/mod.rs.
     (40, Step::Sql(V40_EVENTS)),
+    // The history from before the event log: one change event per receipt
+    // effect and per product fact, at its own time and with its id.
+    (41, Step::Sql(V41_BACKFILL_EVENTS)),
 ];
+
+/// v41: `receipt_effects` and `product_facts` as change events, oldest first.
+/// A product's first name is `product.created`, a merge `product.merged`.
+/// `INSERT OR IGNORE` on the shared id, so a row is never in twice.
+const V41_BACKFILL_EVENTS: &str = "
+INSERT OR IGNORE INTO events (id, at, kind, class, subject_table, subject_id, actor_kind, actor,
+                              before_json, after_json, data_json, undone_at)
+SELECT id, at, kind, 'change', subject_table, subject_id, actor_kind, actor,
+       before_json, after_json, data_json, undone_at
+  FROM (
+    SELECT e.id, e.created_at AS at, 'receipt.effect' AS kind,
+           'receipts' AS subject_table, e.receipt_id AS subject_id,
+           CASE e.source WHEN 'manual' THEN 'user' WHEN 'ai' THEN 'model'
+                         WHEN 'auto' THEN 'rule' ELSE 'system' END AS actor_kind,
+           CASE WHEN e.source IN ('manual', 'ai', 'auto') THEN e.model ELSE e.source END AS actor,
+           e.before_json, e.after_json,
+           json_object('effect', e.kind, 'targetTable', e.target_table,
+                       'targetId', e.target_id, 'line', e.line) AS data_json,
+           e.undone_at, e.rowid AS n
+      FROM receipt_effects e
+    UNION ALL
+    SELECT f.id, f.created_at,
+           CASE WHEN f.field = 'merged' THEN 'product.merged'
+                WHEN f.field = 'name' AND f.created_at = p.created_at
+                     AND f.rowid = (SELECT min(rowid) FROM product_facts
+                                     WHERE product_id = f.product_id AND field = 'name')
+                     THEN 'product.created'
+                ELSE 'product.changed' END,
+           'products', f.product_id,
+           CASE f.source WHEN 'manual' THEN 'user' WHEN 'ai' THEN 'model'
+                         WHEN 'auto' THEN 'rule' WHEN 'receipt' THEN 'rule' ELSE 'system' END,
+           CASE WHEN f.source IN ('manual', 'ai', 'auto', 'receipt') THEN NULL ELSE f.source END,
+           NULL, json_object(f.field, f.value),
+           json_object('reference', f.reference), NULL, f.rowid
+      FROM product_facts f LEFT JOIN products p ON p.id = f.product_id
+  )
+ ORDER BY at, n;
+";
 
 /// v40: `events` (`seq` orders them; `class` `change` is kept, `signal` is
 /// pruned) and `event_cursors` (the last `seq` each consumer has handled).
@@ -1026,7 +1067,7 @@ fn add_products(conn: &Connection) -> anyhow::Result<()> {
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                         rusqlite::params![id, store, name, grams, ingredient, source, created_at, now],
                     )?;
-                    catalog::add_fact(
+                    catalog::insert_fact(
                         conn,
                         &id,
                         "name",
@@ -1282,7 +1323,7 @@ fn add_receipt_matching(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 40;
+pub const LATEST_VERSION: i64 = 41;
 
 /// The v1 schema, exactly as it shipped.
 ///
@@ -2871,6 +2912,54 @@ mod tests {
             [],
         );
         assert!(bad.is_err(), "a kind is <subject>.<verb>");
+    }
+
+    /// v41 writes one change event per receipt effect and product fact, with
+    /// its id and time, and running it again adds none.
+    #[test]
+    fn migration_v41_backfills_effects_and_facts_as_events() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        super::migrate(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO stores (id, name, created_at, updated_at) VALUES ('s', 'Lidl', 1, 1);
+             INSERT INTO receipts (id, local_path, created_at, updated_at) VALUES ('r', '', 1, 1);
+             INSERT INTO products (id, store_id, name, created_at, updated_at) VALUES ('p', 's', 'MLIJEKO', 5, 5);
+             INSERT INTO receipt_effects (id, receipt_id, kind, target_table, target_id, before_json, after_json, source, model, created_at, undone_at) VALUES
+               ('e1', 'r', 'store_resolved', 'stores', 's', '{}', '{\"storeId\":\"s\"}', 'ai', 'gemma', 3, 4),
+               ('e2', 'r', 'transaction_linked', 'transactions', 't', '{}', '{}', 'auto', NULL, 6, NULL);
+             INSERT INTO product_facts (id, product_id, field, value, source, reference, created_at) VALUES
+               ('f1', 'p', 'name', 'MLIJEKO', 'receipt', 'r', 5),
+               ('f2', 'p', 'category', 'food', 'manual', NULL, 7),
+               ('f3', 'p', 'merged', 'q', 'manual', NULL, 8);
+             DELETE FROM events;",
+        )
+        .unwrap();
+        for _ in 0..2 {
+            super::set_user_version(&conn, 40).unwrap();
+            super::migrate(&conn).unwrap();
+            let events: Vec<(String, i64, String, String, Option<String>, Option<i64>)> = conn
+                .prepare("SELECT id, at, kind, actor_kind, actor, undone_at FROM events ORDER BY seq")
+                .unwrap()
+                .query_map([], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            let row = |id: &str, at, kind: &str, actor_kind: &str, actor: Option<&str>, undone| {
+                (id.to_string(), at, kind.to_string(), actor_kind.to_string(), actor.map(Into::into), undone)
+            };
+            assert_eq!(
+                events,
+                [
+                    row("e1", 3, "receipt.effect", "model", Some("gemma"), Some(4)),
+                    row("f1", 5, "product.created", "rule", None, None),
+                    row("e2", 6, "receipt.effect", "rule", None, None),
+                    row("f2", 7, "product.changed", "user", None, None),
+                    row("f3", 8, "product.merged", "user", None, None),
+                ]
+            );
+        }
     }
 
     /// v36 adds instruments beside the trades: a trade and an opening position

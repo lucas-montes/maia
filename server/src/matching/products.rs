@@ -637,10 +637,7 @@ fn undo_price(conn: &Connection, effect: &Effect, forget: bool, now: i64) -> Res
         "DELETE FROM receipt_line_matches WHERE receipt_id = ?1 AND line = ?2 AND ingredient_price_id = ?3",
         params![effect.receipt_id, line, target],
     )?;
-    conn.execute(
-        "UPDATE receipt_effects SET undone_at = ?1 WHERE id = ?2",
-        params![now, effect.id],
-    )?;
+    crate::matching::effects::mark_undone(conn, &effect.id, now)?;
     if forget {
         if let Some(ingredient) = effect.after.get("ingredientId").and_then(Value::as_str) {
             effects::reject(
@@ -675,6 +672,7 @@ fn undo_price(conn: &Connection, effect: &Effect, forget: bool, now: i64) -> Res
                      WHERE receipt_id = ?2 AND kind = ?3 AND line = ?4 AND undone_at IS NULL",
                     params![now, effect.receipt_id, effects::PRODUCT_ALIAS_LEARNED, line],
                 )?;
+                effects::undo_events(conn, &effect.receipt_id, now)?;
             }
         }
     }
@@ -712,10 +710,7 @@ pub fn undo_effect(conn: &Connection, effect: &Effect, now: i64) -> Result<(), U
                     None => unlink(conn, &product, ingredient, now)?,
                 }
             }
-            conn.execute(
-                "UPDATE receipt_effects SET undone_at = ?1 WHERE id = ?2",
-                params![now, effect.id],
-            )?;
+            crate::matching::effects::mark_undone(conn, &effect.id, now)?;
             Ok(())
         }
         _ => Err(UndoError::Db(format!(

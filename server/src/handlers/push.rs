@@ -230,6 +230,62 @@ pub struct WorkoutTemplateSetPush {
     pub deleted_at: Option<i64>,
 }
 
+/// An ingredient's values as its history shows them; `None` when there is no
+/// such ingredient.
+pub(crate) fn ingredient_values(conn: &rusqlite::Connection, id: &str) -> Option<serde_json::Value> {
+    conn.query_row(
+        "SELECT json_object('name', name, 'brand', brand, 'barcode', barcode,
+                'caloriesPer100g', calories_per100g, 'proteinPer100g', protein_per100g,
+                'carbsPer100g', carbs_per100g, 'fatPer100g', fat_per100g,
+                'sodiumPer100g', sodium_per100g, 'fiberPer100g', fiber_per100g,
+                'sugarPer100g', sugar_per100g, 'archived', is_archived = 1,
+                'deleted', deleted_at IS NOT NULL)
+           FROM ingredients WHERE id = ?1",
+        [id],
+        |r| r.get::<_, String>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .and_then(|s| serde_json::from_str(&s).ok())
+}
+
+/// The user's change to an ingredient, from `before` to what it holds now:
+/// `ingredient.created`, `ingredient.changed` or `ingredient.deleted`, and
+/// nothing when it holds the same. `by` names where the values came from.
+pub(crate) fn ingredient_changed(
+    conn: &rusqlite::Connection,
+    id: &str,
+    before: Option<serde_json::Value>,
+    by: Option<&str>,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let Some(after) = ingredient_values(conn, id) else {
+        return Ok(());
+    };
+    if before.as_ref() == Some(&after) {
+        return Ok(());
+    }
+    let deleted = |v: &serde_json::Value| v["deleted"].as_bool().unwrap_or(false)
+        || v["deleted"].as_i64() == Some(1);
+    let kind = match &before {
+        None => "ingredient.created",
+        Some(b) if !deleted(b) && deleted(&after) => "ingredient.deleted",
+        Some(_) => "ingredient.changed",
+    };
+    let mut event =
+        crate::events::Event::change(kind, "ingredients", id, crate::events::ActorKind::User)
+            .after(after);
+    if let Some(before) = before {
+        event = event.before(before);
+    }
+    if let Some(by) = by {
+        event = event.data(serde_json::json!({ "from": by }));
+    }
+    crate::events::publish(conn, &event, now)?;
+    Ok(())
+}
+
 pub async fn push_ingredient(
     State(state): State<AppState>,
     Json(payload): Json<IngredientContribution>,
@@ -238,6 +294,7 @@ pub async fn push_ingredient(
     let conn = state.db.get().unwrap();
     let tx = conn.unchecked_transaction().unwrap();
 
+    let before = ingredient_values(&tx, &payload.id);
     tx.execute(
         "INSERT INTO ingredients (id, name, calories_per100g, protein_per100g, carbs_per100g, fat_per100g, sodium_per100g, fiber_per100g, sugar_per100g, is_archived, brand, barcode, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, NULL) ON CONFLICT(id) DO UPDATE SET name=excluded.name, calories_per100g=excluded.calories_per100g, protein_per100g=excluded.protein_per100g, carbs_per100g=excluded.carbs_per100g, fat_per100g=excluded.fat_per100g, sodium_per100g=excluded.sodium_per100g, fiber_per100g=excluded.fiber_per100g, sugar_per100g=excluded.sugar_per100g, is_archived=excluded.is_archived, brand=excluded.brand, barcode=excluded.barcode, created_at=excluded.created_at, updated_at=excluded.updated_at WHERE ingredients.deleted_at IS NULL",
         rusqlite::params![
@@ -268,6 +325,7 @@ pub async fn push_ingredient(
         rusqlite::params![payload.name, format!("{DERIVED_FOOD_PREFIX}{}", payload.id)],
     )
     .unwrap();
+    ingredient_changed(&tx, &payload.id, before, None, server_time).unwrap();
 
     for pic in payload.pictures {
         tx.execute(
@@ -305,10 +363,12 @@ pub async fn push_ingredient(
         .unwrap();
     }
     for id in payload.deleted {
+        let before = ingredient_values(&tx, &id);
         let _ = tx.execute(
             "UPDATE ingredients SET deleted_at=?1, updated_at=?1 WHERE id=?2",
             rusqlite::params![server_time, id],
         );
+        ingredient_changed(&tx, &id, before, None, server_time).unwrap();
         let _ = tx.execute(
             "UPDATE ingredient_pictures SET deleted_at=?1, updated_at=?1 WHERE id=?2",
             rusqlite::params![server_time, id],

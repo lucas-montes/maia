@@ -118,6 +118,18 @@ pub async fn delete_receipt(
         rusqlite::params![now, id],
     )
     .map_err(internal)?;
+    crate::events::publish(
+        &tx,
+        &crate::events::Event::change(
+            "receipt.deleted",
+            "receipts",
+            &id,
+            crate::events::ActorKind::User,
+        )
+        .data(json!({ "undone": request.undo })),
+        now,
+    )
+    .map_err(internal)?;
     tx.commit().map_err(internal)?;
 
     // After the commit: a receipt without a picture is worse than a picture

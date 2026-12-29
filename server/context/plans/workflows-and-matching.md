@@ -1,6 +1,6 @@
 # Workflows, events and matching
 
-**Status:** in progress. T01 done (2026-12-29); next T02.
+**Status:** in progress. T01, T02 done (2026-12-29); next T03.
 
 One event log that every part of the server writes to, and **workflows**
 (triggers + conditions + steps) that react to it. On top of these: a
@@ -107,7 +107,7 @@ flowchart LR
   S --> G[(suggestions)] --> U[desktop: accept / reject] --> W
 ```
 
-Tables (v39 is the current schema; this plan adds v40–v42):
+Tables (v39 is the current schema; this plan adds v40–v43; v40 and v41 are built):
 - `events (seq INTEGER PRIMARY KEY, id, at, kind, class change|signal,
   subject_table, subject_id, actor_kind rule|model|user|system, actor,
   run_id, suggestion_id, before_json, after_json, data_json, undone_at)`,
@@ -121,24 +121,24 @@ Tables (v39 is the current schema; this plan adds v40–v42):
   started_at, ended_at, state running|done|failed|cancelled, tries,
   summary_json, error)`, which replaces `scheduled_runs` (its rows are
   copied over). A workflow's cursor is its `event_cursors` row
-  (`events::cursor/advance`), dropped with the workflow. (v41)
+  (`events::cursor/advance`), dropped with the workflow. (v42)
 - `suggestions (id, kind, target_table, target_id, value_json, confidence,
   reason, origin rule|likeness|model|openfoodfacts, model, fingerprint,
   state open|accepted|rejected|stale, run_id, created_at, decided_at)`,
-  with one open suggestion per (kind, target, value). (v42)
+  with one open suggestion per (kind, target, value). (v43)
 
 Event kinds to start with (a name is `<subject>.<verb>`):
 
 | Kind | Class | Published by | Task |
 |---|---|---|---|
 | `receipt.uploaded` | signal | `handlers/receipt_ocr.rs` upload | T08 |
-| `receipt.read`, `statement.read` | signal | `reads::apply` when a reading ends | T02 |
+| `receipt.read`, `statement.read` | signal | `reads::apply` on `Finished` (a statement's subject is `document_reads`/its hash) | T02 |
 | `receipt.effect` | change | `matching/effects.rs` (store, transaction, line price) | T02 |
-| `receipt.confirmed`, `receipt.deleted` | change | `handlers/receipt_confirm.rs`, `receipt_delete.rs` | T02 |
+| `receipt.confirmed`, `receipt.reopened`, `receipt.deleted` | change | `handlers/receipt_confirm.rs`, `receipt_delete.rs` | T02 |
 | `receipt.linked`, `receipt.unlinked` | change | `receipt_links.rs` | T02 |
-| `product.created`, `product.changed`, `product.linked`, `product.unlinked`, `product.merged` | change | `matching/catalog.rs` (facts included) | T02 |
-| `ingredient.created`, `ingredient.changed` | change | ingredient handlers | T02 |
-| `statement.imported`, `transaction.added` | change | both import handlers | T02 |
+| `product.created`, `product.changed`, `product.linked`, `product.unlinked`, `product.merged`, `product.line_linked`, `product.line_unlinked` | change | `matching/catalog.rs`: a fact is an event with its id | T02 |
+| `ingredient.created`, `ingredient.changed`, `ingredient.deleted` | change | `handlers/push.rs` (only when a value changed), `handlers/lookup.rs` import | T02 |
+| `statement.imported`, `transaction.added` | change | `statements/store.rs` import (both statement import routes) | T02 |
 | `file.appeared`, `file.changed` | signal | statements and notes watchers | T10 |
 | `workflow.finished` | signal | engine, `data: {changed}` | T04 |
 | `suggestion.accepted`, `suggestion.rejected` | change | suggestions API | T13 |
@@ -209,7 +209,7 @@ counts) under the task when it is ticked.
     `retention_days` (`app_settings.signal_retention_days`, default 30).
     `notified()` wakes on publish, which can come just before the commit:
     the engine (T04) must look again shortly when a wake finds nothing.
-- [ ] **T02 Writers publish.** The change and signal events marked T02 in
+- [x] **T02 Writers publish.** The change and signal events marked T02 in
   the event-kinds table, each written in the writer's own transaction.
   Manual edits through the API have actor `user`; a model's decision has its
   name in `actor`. Backfill: one change event per existing `receipt_effects`
@@ -221,6 +221,33 @@ counts) under the task when it is ticked.
     effects + facts.
   - Verify: `cargo test`; on the live-DB copy, compare `SELECT count(*)
     FROM events` with the effects + facts counts and record both.
+  - Evidence (2026-12-29): `cargo test` 499 passed, 0 failed; no existing
+    assertion changed. New: `catalog::tests::every_change_to_a_product_is_an_event_in_its_transaction`
+    (incl. a rolled-back `set_fields` leaving no event),
+    `…::a_line_put_on_a_product_or_taken_off_is_an_event_of_the_product`,
+    `effects::tests::an_effect_is_an_event_with_its_id_and_its_undo_and_model_follow`,
+    `receipt_links::tests::a_link_and_an_unlink_are_events_of_the_receipt`,
+    `reads::tests::a_reading_that_ends_is_a_signal`,
+    `db::tests::migration_v41_backfills_effects_and_facts_as_events`; event
+    assertions added to `push_ingredient_idempotent`,
+    `confirm_then_reopen_round_trips_the_image`,
+    `confirming_twice_is_a_conflict_not_a_second_move`,
+    `deleting_a_receipt_undoes_only_what_was_chosen`,
+    `a_delete_that_cannot_undo_something_changes_nothing` (409: no event),
+    `high_confidence_pair_imports_as_one_transfer`,
+    `an_unchanged_statement_with_an_imported_entry_is_a_no_op`. Live-DB
+    copy, v39 → v41: 500 effects + 806 facts = 1,306 events (471
+    `product.created`, one per live product); a second migrate adds none.
+  - As built: the backfill is v41, so workflows are v42 and suggestions
+    v43. An effect's or a fact's event has the row's id; an undone effect
+    stamps `events.undone_at` (`effects::mark_undone`/`undo_events`), and
+    `effects::tag_model` names the model on its events. Sources map to
+    actors in `Event::change_by_source` (`manual` user, `ai` model, `auto`/
+    `receipt` rule, anything else system named by it). Re-linking a product
+    to another ingredient is one `product.linked` with the old one as
+    `before`. Not covered: transactions pushed by the phone and drafts made
+    by the matcher publish no `transaction.added` (only statement imports
+    do); add them when a workflow needs them.
 - [ ] **T03 History API and desktop.** `maia-read` queries and `GET
   /history?subject=&kind=&actor=&model=&from=&to=&page=&perPage=`, `GET
   /history/:table/:id`. Desktop: a History section on the receipt, product,
@@ -239,7 +266,7 @@ counts) under the task when it is ticked.
 
 - [ ] **T04 Engine and step registry.** `src/workflows/`: the `Step` trait
   (name, settings JSON schema, `run(ctx, input) -> Outcome {changed,
-  summary}`), one registry, the v41 tables, and the engine loop. It wakes on
+  summary}`), one registry, the v42 tables, and the engine loop. It wakes on
   `Notify` and on a 30 s tick, works out which triggers fired (schedule,
   event kinds past the cursor, a workflow finishing), checks conditions,
   starts runs within the concurrency limits, advances the cursor only after
@@ -348,7 +375,7 @@ counts) under the task when it is ticked.
 
 ### Phase 4: matching
 
-- [ ] **T13 Suggestions.** The v42 table; writing one skips it when the same
+- [ ] **T13 Suggestions.** The v43 table; writing one skips it when the same
   one is open or rejected, and marks open ones stale when their target is
   gone or already matched. `GET /suggestions?kind=&state=&origin=&page=`,
   `POST /suggestions/:id/accept|reject`, `POST /suggestions/decide {accept,
