@@ -500,7 +500,43 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
     // The history from before the event log: one change event per receipt
     // effect and per product fact, at its own time and with its id.
     (41, Step::Sql(V41_BACKFILL_EVENTS)),
+    // Workflows (triggers + conditions + steps) and their runs. Server-only.
+    // src/workflows/.
+    (42, Step::Sql(V42_WORKFLOWS)),
 ];
+
+/// v42: `workflows` (each list is JSON: `triggers_json`, `conditions_json`,
+/// `steps_json`; `seeded` marks one the server made) and `workflow_runs`
+/// (`event_from`..`event_to`: the `events` it handles; `tries` so far).
+/// A workflow's cursor is its `event_cursors` row, `workflow:<id>`.
+const V42_WORKFLOWS: &str = "
+CREATE TABLE IF NOT EXISTS workflows (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    triggers_json TEXT NOT NULL DEFAULT '[]',
+    conditions_json TEXT NOT NULL DEFAULT '[]',
+    steps_json TEXT NOT NULL DEFAULT '[]',
+    settings_json TEXT NOT NULL DEFAULT '{}',
+    seeded INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS workflow_runs (
+    id TEXT PRIMARY KEY,
+    workflow_id TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+    trigger TEXT NOT NULL,
+    event_from INTEGER,
+    event_to INTEGER,
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER,
+    state TEXT NOT NULL CHECK (state IN ('running', 'done', 'failed', 'cancelled')),
+    tries INTEGER NOT NULL DEFAULT 1,
+    summary_json TEXT,
+    error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_workflow ON workflow_runs(workflow_id, started_at);
+";
 
 /// v41: `receipt_effects` and `product_facts` as change events, oldest first.
 /// A product's first name is `product.created`, a merge `product.merged`.
@@ -1323,7 +1359,7 @@ fn add_receipt_matching(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 41;
+pub const LATEST_VERSION: i64 = 42;
 
 /// The v1 schema, exactly as it shipped.
 ///
@@ -2912,6 +2948,35 @@ mod tests {
             [],
         );
         assert!(bad.is_err(), "a kind is <subject>.<verb>");
+    }
+
+    /// v42 adds the workflows and their runs, empty, and running it again
+    /// changes nothing.
+    #[test]
+    fn migration_v42_adds_workflows() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        super::migrate(&conn).unwrap();
+        for _ in 0..2 {
+            super::set_user_version(&conn, 41).unwrap();
+            super::migrate(&conn).unwrap();
+            for table in ["workflows", "workflow_runs"] {
+                assert!(super::table_exists(&conn, table).unwrap(), "{table}");
+                let n: i64 = conn
+                    .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                    .unwrap();
+                assert_eq!(n, 0, "{table}");
+            }
+        }
+        conn.execute_batch(
+            "INSERT INTO workflows (id, name, created_at, updated_at) VALUES ('w', 'W', 1, 1)",
+        )
+        .unwrap();
+        let bad = conn.execute(
+            "INSERT INTO workflow_runs (id, workflow_id, trigger, started_at, state)
+             VALUES ('r', 'w', 'manual', 1, 'queued')",
+            [],
+        );
+        assert!(bad.is_err(), "a run is running, done, failed or cancelled");
     }
 
     /// v41 writes one change event per receipt effect and product fact, with

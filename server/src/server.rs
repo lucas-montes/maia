@@ -58,6 +58,8 @@ pub struct AppState {
     pub accounts: Arc<crate::mail_accounts::Accounts>,
     /// The scheduled reading's run going now, at most one.
     pub scheduled: crate::scheduled_reading::Running,
+    /// The workflow engine: its steps and the runs going now.
+    pub workflows: crate::workflows::Engine,
 }
 
 impl AppState {
@@ -83,6 +85,7 @@ impl AppState {
             notes_signatures: crate::notes_mirror::new_signature_map(),
             accounts,
             scheduled: Default::default(),
+            workflows: Default::default(),
         }
     }
 
@@ -723,6 +726,7 @@ where
     crate::fx::spawn(state.clone());
     crate::model_errors::spawn(state.clone());
     crate::scheduled_reading::spawn(state.clone());
+    crate::workflows::spawn(state.clone());
     // Before the listener serves, so a new upload cannot be taken for an old one.
     crate::handlers::receipt_ocr::resume_unfinished(&state);
     crate::handlers::statement_readings::resume_unfinished(&state);

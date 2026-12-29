@@ -43,13 +43,13 @@ deleted once what it built is described in the files above.
 | `mail-and-calendar-accounts` | T01, T08 and T09 of 11 done; T02 and T03 built but not tried with real accounts | Outlook and Gmail accounts owned by the server: OAuth, mail sync, reading, tagging, trashing, drafts (no sending), with a desktop Mail page. Calendar events are tasks: made on the desktop, or read in from Google and Outlook |
 | `reading-strategies` | Built and tested; left: one real batch against Ollama, then delete the plan | Named steps with a logic (first usable, every step, until complete) read receipts and statement PDFs, chosen from Read ▾; one per kind reads new documents |
 | `scheduled-reading` | Built and tested on stub models; left: one real run, then delete the plan | A daily window (or Run now) reads failed, needing review and never read receipts and statement PDFs with a scheduled strategy per kind; one daily budget for every cloud call; models, strategies and the schedule in an AI sidebar group |
+| `workflows-and-matching` | T01–T04 of 19 done (event log, writers publish, History, workflow engine); next T05 (workflows API) | One persisted event log (also the change history, per item and global), workflows (schedule, event and chain triggers + conditions + steps in code, composed in the desktop) replacing every background loop, package sizes on receipt lines, a matching sweep (sure rules apply, the rest are suggestions), and products on the price pages |
 | `receipt-issues` | Built and tested on a copy of the live database; left: deploy server and desktop together, then delete the plan | One server-side list of what is wrong with a receipt, shown the same everywhere, and structured read failures |
 
 ### Not started
 | Plan | Description |
 |---|---|
 | `document-pipeline` | Phase 1 (faults) built, not deployed; next: named stages for every document, an event per stage, versioned transformations, a watchdog, and monitoring; starts with the faults an audit found |
-| `workflows-and-matching` | One persisted event log (also the change history, per item and global), workflows (schedule, event and chain triggers + conditions + steps in code, composed in the desktop) replacing every background loop, package sizes on receipt lines, a matching sweep (sure rules apply, the rest are suggestions), and products on the price pages |
 | `knowledge-base-similarity-search` | A hand-rolled TF-IDF index over notes and captured URLs, a cosine-similarity "find related" feature, a free-text search view, and a desktop knowledge-base screen |
 | `meeting-recording` | A `meetings` table, server-side microphone capture, background transcription through the existing `ai` crate, and a desktop Meetings screen |
 | `remote-backup` | `GET`/`PUT /remote-backup/settings`, a staging-tree assembly, a scheduled upload task, a status endpoint and a desktop Settings section; `rclone` is not currently packaged |

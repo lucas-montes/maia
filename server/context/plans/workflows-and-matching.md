@@ -1,6 +1,6 @@
 # Workflows, events and matching
 
-**Status:** in progress. T01, T02, T03 done (2026-12-29); next T04.
+**Status:** in progress. T01–T04 done (2026-12-29); next T05.
 
 One event log that every part of the server writes to, and **workflows**
 (triggers + conditions + steps) that react to it. On top of these: a
@@ -107,7 +107,7 @@ flowchart LR
   S --> G[(suggestions)] --> U[desktop: accept / reject] --> W
 ```
 
-Tables (v39 is the current schema; this plan adds v40–v43; v40 and v41 are built):
+Tables (v39 is the live schema; this plan adds v40–v43; v40–v42 are built):
 - `events (seq INTEGER PRIMARY KEY, id, at, kind, class change|signal,
   subject_table, subject_id, actor_kind rule|model|user|system, actor,
   run_id, suggestion_id, before_json, after_json, data_json, undone_at)`,
@@ -140,7 +140,7 @@ Event kinds to start with (a name is `<subject>.<verb>`):
 | `ingredient.created`, `ingredient.changed`, `ingredient.deleted` | change | `handlers/push.rs` (only when a value changed), `handlers/lookup.rs` import | T02 |
 | `statement.imported`, `transaction.added` | change | `statements/store.rs` import (both statement import routes) | T02 |
 | `file.appeared`, `file.changed` | signal | statements and notes watchers | T10 |
-| `workflow.finished` | signal | engine, `data: {changed}` | T04 |
+| `workflow.finished` | signal | engine, about `workflows`/id, `data: {workflow, changed}` | T04 |
 | `suggestion.accepted`, `suggestion.rejected` | change | suggestions API | T13 |
 | `stage.<name>` | signal | document pipeline stages (`document-pipeline.md` T04) | T11 |
 
@@ -307,7 +307,7 @@ counts) under the task when it is ticked.
 
 ### Phase 2: workflows
 
-- [ ] **T04 Engine and step registry.** `src/workflows/`: the `Step` trait
+- [x] **T04 Engine and step registry.** `src/workflows/`: the `Step` trait
   (name, settings JSON schema, `run(ctx, input) -> Outcome {changed,
   summary}`), one registry, the v42 tables, and the engine loop. It wakes on
   `Notify` and on a 30 s tick, works out which triggers fired (schedule,
@@ -323,6 +323,47 @@ counts) under the task when it is ticked.
     changed something.
   - Verify: `cargo test workflows::`; on the live-DB copy, the server
     starts with the engine and an empty `workflows` table and does nothing.
+  - Evidence (2026-12-29): `cargo test workflows::` 15 passed
+    (`workflows::tests`: event trigger + cursor + off/on, field conditions,
+    `notLocked`, every N minutes, daily window incl. across midnight, window
+    condition holding events back, `cloudCallsLeft` (pure and with no cloud
+    model), Run now, retries with doubling backoff and the cap then passing
+    over, a retry that ends well, an unknown step, a restart mid-run, at most
+    2 at once and one per workflow, chain A → B on `changedOnly`);
+    `db::tests::migration_v42_adds_workflows`. Workspace: lib 516 passed,
+    `maia-read` 75. Live-DB copy: `maia migrate` v39 → v42 (1,306 events);
+    `serve` for 75 s (two ticks): 0 `workflow_runs`, 0 `event_cursors`,
+    still 1,306 events, no warnings.
+  - As built: `src/workflows/mod.rs` (types, `Registry`, `all`/`save`),
+    `engine.rs` (`Engine` in `AppState.workflows`, `tick(state, now)` is one
+    pass, `spawn`, `recover`, `keep_cursor`), `tests.rs`.
+    `Step { name, settings_schema, run(Ctx, settings) -> StepFuture }`; `Ctx`
+    has the `AppState`, workflow and run ids, the trigger and the events.
+    `Registry::builtin()` is empty until T07. JSON (camelCase, tagged by
+    `kind`): triggers `daily {start,end}`, `every {minutes}`, `event
+    {kinds}`, `workflow {workflow, changedOnly}`; conditions `window
+    {start,end}`, `cloudCallsLeft {models}` (any listed cloud model, or any
+    when empty, still affordable; holds with none), `fieldEquals`/
+    `fieldContains {field, value}` (dotted path into the event as the API
+    shows it), `notLocked` (confirmed receipt or locked reading). Event
+    conditions pass over the events that fail them (the cursor moves, no
+    run); `window`/`cloudCallsLeft` hold a run back and its events wait.
+    Run now (`Engine::request`, `false` while running or asked) ignores
+    triggers and conditions and runs a disabled workflow too. A run's
+    `trigger` is `manual`, `daily`, `every`, `event` or `workflow`; a run
+    takes every pending event (at most `Limits::batch`, 200) whatever started
+    it. Only an enabled workflow with an event or workflow trigger keeps a
+    cursor (`workflow:<id>`, made at the last event when missing), so a
+    disabled one holds back no pruning and starts from when it is turned on.
+    A failed run is the same row tried again (`tries`+1, same
+    `event_from..event_to`) after 60 s doubling, up to `settings.maxTries`
+    (default 3, at most 20); then its events are passed over. Steps run in
+    their own task (a panic fails the run). Every run that ends well
+    publishes `workflow.finished`: an every-minute workflow (T09's due tasks)
+    would add 1,440 signals a day to What happened; decide in T09 whether to
+    skip the signal when a run handled and changed nothing. T07's copy of
+    `scheduled_runs` into `workflow_runs` needs its own migration (v44, after
+    the suggestions' v43, or renumber).
 - [ ] **T05 Workflows API.** `GET/POST /workflows`, `GET/PUT/DELETE
   /workflows/:id`, `POST /workflows/:id/run`, `GET /workflows/:id/runs`,
   `GET /workflow-steps` (the registry and each step's settings schema).

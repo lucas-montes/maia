@@ -39,6 +39,7 @@ pub mod server;
 pub mod statement_readings;
 pub mod statements;
 pub mod trades;
+pub mod workflows;
 
 pub use config::Config;
 pub use server::{AppState, create_router, start_server};
