@@ -3,7 +3,7 @@
 What a matcher proposes and the user accepts or rejects (`src/suggestions.rs`,
 v46; routes `src/handlers/suggestions.rs`). Only sure rules apply on their own
 ([matching.md](matching.md)); everything else becomes a suggestion. The free
-steps below write them; the model and Open Food Facts steps are T15–T16 of
+steps and the model step below write them; Open Food Facts by name is T16 of
 `plans/workflows-and-matching.md`; the desktop page is T17.
 
 ## The free matching steps (`matching::sweep`, `workflows::matching`)
@@ -17,6 +17,32 @@ steps below write them; the model and Open Food Facts steps are T15–T16 of
 
 Each step's summary has its counts (`linked`, `suggested`, `conflicting`,
 `tied`, `oneWord`, `priced`). The seeded matching workflows are T17.
+
+## The model step: `match_model` (`matching::model_match`)
+
+- **Open products:** live, not ignored, lacking a category, a brand, a package
+  size, or (food, drink or no category) an ingredient. Asked a store at a
+  time, `batchSize` (20) a call, at most `maxBatches` (10) calls a run,
+  through the `receipt_matching` route; before each call some model of the
+  chain must still be affordable today, else the run stops (`outOfBudget`).
+- **Asked once:** each product in an answered call gets a `product.asked`
+  signal (about `products`/id, `run_id`, data `{fingerprint, model}`); the
+  fingerprint hashes its name, brand, barcode, category, package and whether
+  it has an ingredient. One asked as it is now is skipped, so a stopped run
+  (calls used, a restart) carries on with the rest; it is asked again when
+  its values change or the signal is pruned (signal retention, 30 days).
+- **The prompt:** the shop, the categories, each product (name, other
+  printings, values, `needs`) and up to 400 ingredients (id, name, brand).
+- **The answer** becomes suggestions (origin `model`, the model, the
+  fingerprint, confidence and reason), only for what the product lacks: a
+  category from the list, a name that differs, a brand, a package that
+  parses (`Package`), an ingredient id from the list or a new ingredient
+  (`product.new_ingredient`), the last two for food and drink only. Anything
+  else is dropped and counted. Nothing is applied.
+- **Summary:** `asked`, `calls`, `suggested`, `dropped`, `left`, `stopped`
+  (`noModel`, `outOfBudget`, `maxBatches`), `model`. Failed attempts go in
+  `model_errors` (source `products:<store>`); a call no model answered fails
+  the run, unless every model refused for the day's limits.
 
 ## Table `suggestions`
 
@@ -32,6 +58,7 @@ not ask again), `state` (`open`, `accepted`, `rejected`, `stale`), `run_id`
 | `product.ingredient` | `products` | `{ingredientId}` | `catalog::link` (prices every line, food if no category) |
 | `product.name`, `.brand`, `.barcode`, `.category`, `.package` | `products` | `{value}` | `catalog::set_fields` (the same checks as `PUT /products/:id`) |
 | `receipt.transaction` | `receipts` | `{transactionId}` | `receipt_links::link_in` (both ends, an effect of the receipt) |
+| `product.new_ingredient` | `products` | `{value}` (its name) | nothing yet: `400`, a new ingredient needs its nutrition (made with the ingredient form, T17); stale once the product has an ingredient |
 
 ## Rules
 

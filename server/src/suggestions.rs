@@ -22,12 +22,18 @@ use crate::receipt_links::{self, LinkError};
 pub const PRODUCT_INGREDIENT: &str = "product.ingredient";
 /// Receipt → transaction: `{transactionId}`.
 pub const RECEIPT_TRANSACTION: &str = "receipt.transaction";
+/// Product → an ingredient to make, `{value}` (its name): accepted through the
+/// ingredient form, which needs its nutrition (the Suggestions page).
+pub const PRODUCT_NEW_INGREDIENT: &str = "product.new_ingredient";
 /// A product's value, `{value}`: `product.<field>`.
 pub const PRODUCT_FIELDS: [&str; 5] = ["name", "brand", "barcode", "category", "package"];
 
 /// Every kind, for the filters.
 pub fn kinds() -> Vec<String> {
-    let mut all = vec![PRODUCT_INGREDIENT.to_string()];
+    let mut all = vec![
+        PRODUCT_INGREDIENT.to_string(),
+        PRODUCT_NEW_INGREDIENT.to_string(),
+    ];
     all.extend(PRODUCT_FIELDS.iter().map(|f| format!("product.{f}")));
     all.push(RECEIPT_TRANSACTION.to_string());
     all
@@ -41,6 +47,7 @@ fn shape(kind: &str) -> Option<(&'static str, &'static str)> {
     match kind {
         PRODUCT_INGREDIENT => Some(("products", "ingredientId")),
         RECEIPT_TRANSACTION => Some(("receipts", "transactionId")),
+        PRODUCT_NEW_INGREDIENT => Some(("products", "value")),
         _ => kind
             .strip_prefix("product.")
             .filter(|f| PRODUCT_FIELDS.contains(f))
@@ -169,6 +176,10 @@ fn still_open(
                 "the product has an ingredient",
             )
         }
+        "new_ingredient" => (
+            "SELECT ingredient_id IS NOT NULL FROM products WHERE id = ?1",
+            "the product has an ingredient",
+        ),
         "package" => (
             "SELECT package_amount IS NOT NULL FROM products WHERE id = ?1",
             "the product has a package size",
@@ -467,6 +478,11 @@ pub fn accept(conn: &Connection, id: &str, now: i64) -> Result<Option<usize>, Re
             catalog::link(conn, &s.target_id, &value("ingredientId"), source, now)
                 .map_err(refused)?,
         ),
+        PRODUCT_NEW_INGREDIENT => {
+            return Err(Refusal::Refused(
+                "a new ingredient needs its nutrition: make it with the ingredient form, then link the product".into(),
+            ));
+        }
         RECEIPT_TRANSACTION => {
             receipt_links::link_in(conn, &s.target_id, &value("transactionId"), source, now)
                 .map_err(|e| match e {

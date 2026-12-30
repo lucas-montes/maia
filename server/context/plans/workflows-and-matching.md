@@ -141,6 +141,7 @@ Event kinds to start with (a name is `<subject>.<verb>`):
 | `statement.imported`, `transaction.added` | change | `statements/store.rs` import (both statement import routes) | T02 |
 | `file.appeared`, `file.changed` | signal | statements and notes watchers | T10 |
 | `workflow.finished` | signal | engine, about `workflows`/id, `data: {workflow, changed}` | T04 |
+| `product.asked` | signal | `match_model`, about `products`/id, `data: {fingerprint, model}` | T15 |
 | `suggestion.accepted`, `suggestion.rejected` | change | suggestions API | T13 |
 | `stage.<name>` | signal | document pipeline stages (`document-pipeline.md` T04) | T11 |
 
@@ -736,7 +737,7 @@ counts) under the task when it is ticked.
     is linked yet), likeness 13 suggested (9 tied, 7 one word), payments 64
     receipts looked at, 1 suggested (Intermarche, 5.00 EUR less the same
     day), the rest "nothing near" or "has another receipt".
-- [ ] **T15 Model step.** `match_model`: per store, batches of up to N open
+- [x] **T15 Model step.** `match_model`: per store, batches of up to N open
   products (no ingredient, category, brand or package; not ignored; no open
   suggestion with the same fingerprint) with the ingredient list, through
   the `receipt_matching` route and within the daily cloud limits
@@ -747,6 +748,18 @@ counts) under the task when it is ticked.
   - Done when: stub-model tests cover a valid answer, an unknown id, running
     over budget, a restart, and a fingerprint that stops a second ask.
   - Verify: `cargo test match_model`.
+  - As built: `src/matching/model_match.rs` (`waiting`, `next_batch`,
+    `prompt`, `schema`, `record`), the step `MatchModel` in
+    `src/workflows/matching.rs`, kind `product.new_ingredient` in
+    `suggestions.rs` (accepting it is `400` until T17's form). "Asked" is a
+    `product.asked` signal with the product's fingerprint (no table): a
+    product the model gave nothing for is not asked again either.
+  - Evidence (2026-12-30): `cargo test match_model`: 3 passed (a valid
+    answer, an unknown ingredient id, a made-up product, a non-food
+    ingredient and a bad package dropped and counted; nothing applied;
+    asked once and again after a change; a run stopped by its call limit
+    carried on by the next; out of budget asks nothing). `cargo test
+    --workspace`: maia 556, `maia-read` 77, `maia-ui` 23, `ai` 26.
 - [ ] **T16 Open Food Facts by name.** `lookup_openfoodfacts`: search by
   name and brand, rate-limited, cached by query, only when there is a brand
   or a model-cleaned name. It suggests a barcode, brand and package size,

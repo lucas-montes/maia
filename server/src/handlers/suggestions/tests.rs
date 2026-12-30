@@ -365,10 +365,25 @@ async fn a_value_the_manual_route_refuses_is_refused_and_stays_open() {
             .unwrap_err(),
     );
     assert_eq!(code, StatusCode::BAD_REQUEST);
+    // A new ingredient needs its nutrition: made with its form, not here.
+    let new = propose(
+        &state,
+        "product.new_ingredient",
+        &cleaner,
+        "Bleach",
+        "model",
+    )
+    .unwrap();
+    let (code, why) = status(accept(State(state.clone()), Path(new)).await.unwrap_err());
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert!(why.contains("ingredient form"), "{why}");
     let conn = state.db.get().unwrap();
     assert_eq!(
-        one::<String>(&conn, "SELECT state FROM suggestions"),
-        "open"
+        one::<i64>(
+            &conn,
+            "SELECT count(*) FROM suggestions WHERE state <> 'open'"
+        ),
+        0
     );
     assert_eq!(
         one::<i64>(

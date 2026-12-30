@@ -3905,6 +3905,285 @@ mod tests {
         summary["steps"][0]["summary"].clone()
     }
 
+    /// A state whose receipt matching is model [id] at [url], with Lidl's
+    /// products MLIJEKO, DOMESTOS, JOGURT and KEKSI open (no category,
+    /// brand, package or ingredient), one complete product, the ingredient
+    /// Milk, and the workflow `match-model` running `match_model`.
+    fn match_model_state(
+        id: &str,
+        url: String,
+        settings: serde_json::Value,
+        limit: Option<u32>,
+    ) -> crate::AppState {
+        let pool = crate::db::init_memory().unwrap();
+        let mut config = crate::config::Config::default();
+        config.models = vec![openai_spec(id, url)];
+        {
+            let conn = pool.get().unwrap();
+            crate::ai_setup::route_for_tests(&conn, &config, &[("receipt_matching", &[id])]);
+            if let Some(n) = limit {
+                crate::ai_setup::set_service_limit(&conn, "api.example.invalid", Some(n)).unwrap();
+            }
+            conn.execute_batch(
+                "DELETE FROM workflows;
+                 INSERT INTO stores (id, name, created_at, updated_at) VALUES ('lidl', 'Lidl', 1, 1);
+                 INSERT INTO ingredients (id, name, calories_per100g, protein_per100g, carbs_per100g, fat_per100g, created_at, updated_at)
+                     VALUES ('milk', 'Milk', 1, 1, 1, 1, 1, 1);
+                 INSERT INTO products (id, store_id, name, created_at, updated_at) VALUES
+                     ('prod-milk', 'lidl', 'MLIJEKO 1L', 1, 1), ('prod-cleaner', 'lidl', 'DOMESTOS', 2, 2),
+                     ('prod-yogurt', 'lidl', 'JOGURT', 3, 3), ('prod-biscuits', 'lidl', 'KEKSI', 4, 4);
+                 INSERT INTO products (id, store_id, name, brand, category, package_amount, package_unit, package_count, created_at, updated_at)
+                     VALUES ('prod-done', 'lidl', 'SAPUN', 'Dove', 'hygiene', 100, 'g', 1, 5, 5);",
+            )
+            .unwrap();
+            crate::workflows::save(
+                &conn,
+                &crate::workflows::Workflow {
+                    id: "match-model".into(),
+                    name: "Match with a model".into(),
+                    enabled: true,
+                    triggers: vec![crate::workflows::Trigger::Every { minutes: 1440 }],
+                    conditions: Vec::new(),
+                    steps: vec![crate::workflows::StepCall {
+                        step: "match_model".into(),
+                        settings,
+                    }],
+                    settings: serde_json::json!({}),
+                    seeded: false,
+                },
+                1,
+            )
+            .unwrap();
+        }
+        crate::AppState::new(config, pool)
+    }
+
+    async fn match_model_run(state: &crate::AppState) -> serde_json::Value {
+        assert!(state.workflows.request("match-model"));
+        for run in crate::workflows::engine::tick(state, chrono::Local::now()).unwrap() {
+            run.await.unwrap();
+        }
+        let (summary, error): (Option<String>, Option<String>) = state
+            .db
+            .get()
+            .unwrap()
+            .query_row(
+                "SELECT summary_json, error FROM workflow_runs WHERE workflow_id = 'match-model'
+                  ORDER BY rowid DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        let summary: serde_json::Value =
+            serde_json::from_str(&summary.unwrap_or_else(|| panic!("the run failed: {error:?}")))
+                .unwrap();
+        summary["steps"][0]["summary"].clone()
+    }
+
+    fn open_suggestions(state: &crate::AppState) -> Vec<(String, String, String)> {
+        state
+            .db
+            .get()
+            .unwrap()
+            .prepare(
+                "SELECT target_id, kind, value_json FROM suggestions WHERE state = 'open'
+                  ORDER BY target_id, kind",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    /// One call about the shop's open products: what each lacks becomes a
+    /// suggestion; an id, category or package that is not real is dropped
+    /// and counted, as is an ingredient for what is not food. Each product
+    /// asked is marked with its fingerprint, so a second run asks nothing.
+    #[tokio::test]
+    async fn match_model_suggests_what_a_product_lacks_and_drops_what_does_not_exist() {
+        let answer = serde_json::json!({ "products": [
+            { "id": "prod-milk", "category": "drink", "name": "Mlijeko 1 L", "brand": "Dukat", "package": "1L",
+              "ingredient_id": "milk", "confidence": 0.9, "reason": "Fresh milk" },
+            { "id": "prod-cleaner", "category": "household", "ingredient_id": "milk", "package": "big",
+              "confidence": 0.8, "reason": "A cleaner" },
+            { "id": "prod-yogurt", "category": "food", "ingredient_id": "ghost", "confidence": 0.7, "reason": "Yogurt" },
+            { "id": "prod-biscuits", "category": "food", "new_ingredient": "Biscuits", "confidence": 0.6, "reason": "Biscuits" },
+            { "id": "prod-nope", "category": "food", "confidence": 1, "reason": "Made up" },
+        ]});
+        let (url, seen, _stub) = stub_openai(vec![(
+            axum::http::StatusCode::OK,
+            chat_reply(&answer.to_string()),
+        )])
+        .await;
+        let state = match_model_state("gemma", url, serde_json::json!({}), None);
+
+        let first = match_model_run(&state).await;
+        assert_eq!(
+            (
+                &first["asked"],
+                &first["calls"],
+                &first["suggested"],
+                &first["dropped"],
+                &first["left"]
+            ),
+            (
+                &serde_json::json!(4),
+                &serde_json::json!(1),
+                &serde_json::json!(9),
+                &serde_json::json!(4),
+                &serde_json::json!(0)
+            ),
+            "{first}"
+        );
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        let prompt = seen.lock().unwrap()[0].to_string();
+        assert!(
+            prompt.contains("prod-milk") && !prompt.contains("prod-done"),
+            "a complete product is not asked about"
+        );
+        let s = |t: &str, k: &str, v: &str| (t.to_string(), k.to_string(), v.to_string());
+        assert_eq!(
+            open_suggestions(&state),
+            [
+                s("prod-biscuits", "product.category", r#"{"value":"food"}"#),
+                s(
+                    "prod-biscuits",
+                    "product.new_ingredient",
+                    r#"{"value":"Biscuits"}"#
+                ),
+                s(
+                    "prod-cleaner",
+                    "product.category",
+                    r#"{"value":"household"}"#
+                ),
+                s("prod-milk", "product.brand", r#"{"value":"Dukat"}"#),
+                s("prod-milk", "product.category", r#"{"value":"drink"}"#),
+                s(
+                    "prod-milk",
+                    "product.ingredient",
+                    r#"{"ingredientId":"milk"}"#
+                ),
+                s("prod-milk", "product.name", r#"{"value":"Mlijeko 1 L"}"#),
+                s("prod-milk", "product.package", r#"{"value":"1 l"}"#),
+                s("prod-yogurt", "product.category", r#"{"value":"food"}"#),
+            ]
+        );
+        let conn = state.db.get().unwrap();
+        let (origin, model, fingerprint, run): (String, String, Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT origin, model, fingerprint, run_id FROM suggestions WHERE kind = 'product.brand'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (origin.as_str(), Some(model.clone())),
+            ("model", first["model"].as_str().map(String::from))
+        );
+        assert!(fingerprint.is_some() && run.is_some());
+        let asked: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM events WHERE kind = 'product.asked' AND run_id IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(asked, 4);
+        assert!(
+            conn.query_row(
+                "SELECT count(*) FROM products WHERE brand IS NOT NULL AND id <> 'prod-done'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap()
+                == 0,
+            "nothing is applied"
+        );
+        drop(conn);
+
+        // Asked already, as they are now: nothing.
+        let second = match_model_run(&state).await;
+        assert_eq!(
+            (&second["asked"], &second["left"]),
+            (&serde_json::json!(0), &serde_json::json!(0))
+        );
+        assert_eq!(seen.lock().unwrap().len(), 1);
+
+        // A product whose values changed is a new question.
+        state
+            .db
+            .get()
+            .unwrap()
+            .execute(
+                "UPDATE products SET category = 'household' WHERE id = 'prod-cleaner'",
+                [],
+            )
+            .unwrap();
+        let third = match_model_run(&state).await;
+        assert_eq!(third["asked"], 1, "{third}");
+        assert_eq!(seen.lock().unwrap().len(), 2);
+    }
+
+    /// A run stopped after its calls (or by a restart) leaves the rest for
+    /// the next one, which asks only about those.
+    #[tokio::test]
+    async fn match_model_carries_on_where_a_run_stopped() {
+        let (url, seen, _stub) = stub_openai(vec![(
+            axum::http::StatusCode::OK,
+            chat_reply(r#"{"products":[]}"#),
+        )])
+        .await;
+        let state = match_model_state(
+            "gemma",
+            url,
+            serde_json::json!({ "batchSize": 3, "maxBatches": 1 }),
+            None,
+        );
+        let first = match_model_run(&state).await;
+        assert_eq!(
+            (&first["asked"], &first["left"], &first["stopped"]),
+            (
+                &serde_json::json!(3),
+                &serde_json::json!(1),
+                &serde_json::json!("maxBatches")
+            ),
+            "{first}"
+        );
+        let second = match_model_run(&state).await;
+        assert_eq!(
+            (&second["asked"], &second["left"]),
+            (&serde_json::json!(1), &serde_json::json!(0))
+        );
+        let prompts: Vec<String> = seen.lock().unwrap().iter().map(|b| b.to_string()).collect();
+        assert_eq!(prompts.len(), 2);
+        assert!(
+            prompts[1].contains("prod-biscuits") && !prompts[1].contains("prod-milk"),
+            "only the one left"
+        );
+    }
+
+    /// With the day's cloud calls used up, nothing is asked and the run says so.
+    #[tokio::test]
+    async fn match_model_stops_when_the_days_cloud_calls_are_used_up() {
+        let state = match_model_state(
+            "cloud",
+            "https://api.example.invalid/v1".into(),
+            serde_json::json!({}),
+            Some(0),
+        );
+        let out = match_model_run(&state).await;
+        assert_eq!(
+            (&out["asked"], &out["left"], &out["stopped"]),
+            (
+                &serde_json::json!(0),
+                &serde_json::json!(4),
+                &serde_json::json!("outOfBudget")
+            ),
+            "{out}"
+        );
+        assert!(open_suggestions(&state).is_empty());
+    }
     fn openai_spec(id: &str, base_url: String) -> ai::ModelSpec {
         ai::ModelSpec {
             id: id.into(),

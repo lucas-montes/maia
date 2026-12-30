@@ -19,6 +19,7 @@ pub mod assist;
 pub mod catalog;
 pub mod correct;
 pub mod effects;
+pub mod model_match;
 pub mod products;
 pub mod stores;
 pub mod sweep;
