@@ -107,7 +107,7 @@ flowchart LR
   S --> G[(suggestions)] --> U[desktop: accept / reject] --> W
 ```
 
-Tables (v39 is the live schema; this plan adds v40–v46; v40–v44 are built, v45 is T12's package sizes):
+Tables (v39 is the live schema; this plan adds v40–v47; all are built (v45 package sizes, v46 suggestions, v47 the Open Food Facts search cache)):
 - `events (seq INTEGER PRIMARY KEY, id, at, kind, class change|signal,
   subject_table, subject_id, actor_kind rule|model|user|system, actor,
   run_id, suggestion_id, before_json, after_json, data_json, undone_at)`,
@@ -760,7 +760,7 @@ counts) under the task when it is ticked.
     asked once and again after a change; a run stopped by its call limit
     carried on by the next; out of budget asks nothing). `cargo test
     --workspace`: maia 556, `maia-read` 77, `maia-ui` 23, `ai` 26.
-- [ ] **T16 Open Food Facts by name.** `lookup_openfoodfacts`: search by
+- [x] **T16 Open Food Facts by name.** `lookup_openfoodfacts`: search by
   name and brand, rate-limited, cached by query, only when there is a brand
   or a model-cleaned name. It suggests a barcode, brand and package size,
   and adds a nutrition draft to a "new ingredient" suggestion. A setting
@@ -770,6 +770,22 @@ counts) under the task when it is ticked.
   - Done when: parser tests on recorded responses; more than one close hit
     gives no suggestion; turned off, it calls nothing.
   - Verify: `cargo test openfoodfacts`.
+  - As built: search half of `src/openfoodfacts.rs` (`hits`, `query`,
+    `close`, `cached`/`keep`, `search`, the setting), `src/matching/
+    off_lookup.rs` (`wanted`, `record`), step `LookupOpenFoodFacts`;
+    cache table `openfoodfacts_searches` (v47, not in the original list);
+    `GET`/`PUT /suggestions/settings {openFoodFacts}`; config
+    `openfoodfacts_url`/`openfoodfacts_spacing` (not in the config file).
+    A draft goes in the new-ingredient suggestion's `value_json`;
+    `suggest` compares values without it.
+  - Evidence (2026-12-30): `cargo test openfoodfacts`: 7 passed (a
+    recorded answer for "ferrero nutella" read; nine close hits give
+    nothing, "Nutella Plant Based" exactly one: barcode and package
+    suggested, nutrition drafted; no brand or clean name, not searched;
+    cached answers searched again by nothing; turned off, no call).
+    `cargo test --workspace`: maia 561, `maia-read` 77, `maia-ui` 23, `ai`
+    26. Live-DB copy migrates to v47; the step was not run against the
+    real service with real product names.
 - [ ] **T17 Matching workflows and the Suggestions page.** The three seeded
   matching workflows. Desktop: a paged Suggestions page (System group;
   filter by kind and origin; reason, confidence and model on each row;

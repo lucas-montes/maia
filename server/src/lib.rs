@@ -4184,6 +4184,256 @@ mod tests {
         );
         assert!(open_suggestions(&state).is_empty());
     }
+    /// A stub Open Food Facts answering every search with [body]; counts them.
+    async fn stub_openfoodfacts(
+        body: serde_json::Value,
+    ) -> (
+        String,
+        std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        type Seen = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+        async fn handler(
+            axum::extract::State((body, seen)): axum::extract::State<(serde_json::Value, Seen)>,
+            uri: axum::http::Uri,
+        ) -> axum::Json<serde_json::Value> {
+            assert_eq!(uri.path(), "/cgi/search.pl");
+            seen.lock()
+                .unwrap()
+                .push(uri.query().unwrap_or_default().to_string());
+            axum::Json(body)
+        }
+        let seen: Seen = Default::default();
+        let app = axum::Router::new()
+            .fallback(axum::routing::get(handler))
+            .with_state((body, seen.clone()));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        (format!("http://127.0.0.1:{port}"), seen, handle)
+    }
+
+    /// A state searching [url], with the workflow `off-lookup` running
+    /// `lookup_openfoodfacts`, Lidl and products:
+    /// - `prod-plant` "NUT.PLANT 350G", no brand, with a model's clean name
+    ///   "Nutella Plant Based", brand "Ferrero" and new ingredient;
+    /// - `prod-nutella` "NUTELLA" by Ferrero (many close hits);
+    /// - `prod-milk` "MLIJEKO" by Dukat (no close hit);
+    /// - `prod-short` "NUT 350": no brand, no clean name, not searched.
+    fn openfoodfacts_state(url: String) -> crate::AppState {
+        let pool = crate::db::init_memory().unwrap();
+        let mut config = crate::config::Config::default();
+        config.openfoodfacts_url = url;
+        {
+            let conn = pool.get().unwrap();
+            conn.execute_batch(
+                "DELETE FROM workflows;
+                 INSERT INTO stores (id, name, created_at, updated_at) VALUES ('lidl', 'Lidl', 1, 1);
+                 INSERT INTO products (id, store_id, name, brand, created_at, updated_at) VALUES
+                     ('prod-plant', 'lidl', 'NUT.PLANT 350G', NULL, 1, 1),
+                     ('prod-nutella', 'lidl', 'NUTELLA', 'Ferrero', 2, 2),
+                     ('prod-milk', 'lidl', 'MLIJEKO', 'Dukat', 3, 3),
+                     ('prod-short', 'lidl', 'NUT 350', NULL, 4, 4);",
+            )
+            .unwrap();
+            for (kind, value) in [
+                ("product.name", "Nutella Plant Based"),
+                ("product.brand", "Ferrero"),
+                ("product.new_ingredient", "Hazelnut spread"),
+            ] {
+                crate::suggestions::suggest(
+                    &conn,
+                    &crate::suggestions::New {
+                        kind,
+                        target_id: "prod-plant",
+                        value,
+                        confidence: Some(0.9),
+                        reason: None,
+                        origin: "model",
+                        model: Some("gemma"),
+                        fingerprint: None,
+                        run_id: None,
+                    },
+                    1,
+                )
+                .unwrap()
+                .unwrap();
+            }
+            crate::workflows::save(
+                &conn,
+                &crate::workflows::Workflow {
+                    id: "off-lookup".into(),
+                    name: "Look up".into(),
+                    enabled: true,
+                    triggers: vec![crate::workflows::Trigger::Every { minutes: 1440 }],
+                    conditions: Vec::new(),
+                    steps: vec![crate::workflows::StepCall {
+                        step: "lookup_openfoodfacts".into(),
+                        settings: serde_json::json!({}),
+                    }],
+                    settings: serde_json::json!({}),
+                    seeded: false,
+                },
+                1,
+            )
+            .unwrap();
+        }
+        crate::AppState::new(config, pool)
+    }
+
+    async fn openfoodfacts_run(state: &crate::AppState) -> serde_json::Value {
+        assert!(state.workflows.request("off-lookup"));
+        for run in crate::workflows::engine::tick(state, chrono::Local::now()).unwrap() {
+            run.await.unwrap();
+        }
+        let (summary, error): (Option<String>, Option<String>) = state
+            .db
+            .get()
+            .unwrap()
+            .query_row(
+                "SELECT summary_json, error FROM workflow_runs WHERE workflow_id = 'off-lookup'
+                  ORDER BY rowid DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        let summary: serde_json::Value =
+            serde_json::from_str(&summary.unwrap_or_else(|| panic!("the run failed: {error:?}")))
+                .unwrap();
+        summary["steps"][0]["summary"].clone()
+    }
+
+    /// The one close hit gives the barcode and package the product lacks
+    /// (the brand is suggested already) and its nutrition becomes the new
+    /// ingredient's draft; many close hits and none give nothing; a product
+    /// with neither a brand nor a clean name is not searched. The answers
+    /// are kept: a second run searches nothing.
+    #[tokio::test]
+    async fn openfoodfacts_one_close_hit_suggests_what_the_product_lacks() {
+        let body: serde_json::Value =
+            serde_json::from_str(include_str!("openfoodfacts_fixtures/ferrero_nutella.json"))
+                .unwrap();
+        let (url, seen, _stub) = stub_openfoodfacts(body).await;
+        let state = openfoodfacts_state(url);
+
+        let first = openfoodfacts_run(&state).await;
+        assert_eq!(
+            (
+                &first["searched"],
+                &first["suggested"],
+                &first["drafts"],
+                &first["ambiguous"],
+                &first["notFound"]
+            ),
+            (
+                &serde_json::json!(3),
+                &serde_json::json!(2),
+                &serde_json::json!(1),
+                &serde_json::json!(1),
+                &serde_json::json!(1)
+            ),
+            "{first}"
+        );
+        let queries = seen.lock().unwrap().clone();
+        assert!(
+            queries[0].contains("search_terms=ferrero+nutella+plant+based"),
+            "{queries:?}"
+        );
+        assert!(
+            !queries
+                .iter()
+                .any(|q| q.contains("nut+350") || q.contains("terms=nut&"))
+        );
+        let conn = state.db.get().unwrap();
+        let from_off: Vec<(String, String, String)> = conn
+            .prepare(
+                "SELECT target_id, kind, value_json FROM suggestions WHERE origin = 'openfoodfacts'
+                  ORDER BY kind",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            from_off,
+            [
+                (
+                    "prod-plant".to_string(),
+                    "product.barcode".to_string(),
+                    r#"{"value":"8000500426494"}"#.to_string()
+                ),
+                (
+                    "prod-plant".to_string(),
+                    "product.package".to_string(),
+                    r#"{"value":"350 g"}"#.to_string()
+                ),
+            ]
+        );
+        let draft: serde_json::Value = serde_json::from_str(
+            &conn
+                .query_row(
+                    "SELECT value_json FROM suggestions WHERE kind = 'product.new_ingredient'",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(draft["value"], "Hazelnut spread");
+        assert_eq!(draft["draft"]["barcode"], "8000500426494");
+        assert_eq!(draft["draft"]["caloriesPer100g"], 534.0);
+        // The same name again is not a second suggestion though it has a draft now.
+        assert!(
+            crate::suggestions::suggest(
+                &conn,
+                &crate::suggestions::New {
+                    kind: "product.new_ingredient",
+                    target_id: "prod-plant",
+                    value: "Hazelnut spread",
+                    confidence: None,
+                    reason: None,
+                    origin: "model",
+                    model: None,
+                    fingerprint: None,
+                    run_id: None,
+                },
+                2,
+            )
+            .unwrap()
+            .is_none()
+        );
+        drop(conn);
+
+        let second = openfoodfacts_run(&state).await;
+        assert_eq!(
+            (&second["searched"], &second["cached"], &second["suggested"]),
+            (
+                &serde_json::json!(0),
+                &serde_json::json!(3),
+                &serde_json::json!(0)
+            ),
+            "{second}"
+        );
+        assert_eq!(seen.lock().unwrap().len(), 3);
+    }
+
+    /// Turned off, the step searches nothing.
+    #[tokio::test]
+    async fn openfoodfacts_turned_off_calls_nothing() {
+        let (url, seen, _stub) = stub_openfoodfacts(serde_json::json!({"products": []})).await;
+        let state = openfoodfacts_state(url);
+        crate::openfoodfacts::set_lookup_enabled(&state.db.get().unwrap(), false).unwrap();
+        let out = openfoodfacts_run(&state).await;
+        assert_eq!(out["stopped"], "off", "{out}");
+        assert!(seen.lock().unwrap().is_empty());
+        crate::openfoodfacts::set_lookup_enabled(&state.db.get().unwrap(), true).unwrap();
+        let on = openfoodfacts_run(&state).await;
+        assert_eq!(on["searched"], 3, "{on}");
+    }
+
     fn openai_spec(id: &str, base_url: String) -> ai::ModelSpec {
         ai::ModelSpec {
             id: id.into(),

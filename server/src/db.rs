@@ -514,7 +514,19 @@ pub const MIGRATIONS: &[(i64, Step)] = &[
     // What a matcher proposes and the user accepts or rejects
     // (`crate::suggestions`).
     (46, Step::Sql(V46_SUGGESTIONS)),
+    // Open Food Facts searches by query, kept a while (`crate::openfoodfacts`).
+    (47, Step::Sql(V47_OPENFOODFACTS_SEARCHES)),
 ];
+
+/// v47: what an Open Food Facts search answered, by its query, so a name is
+/// not searched again while the answer is fresh.
+const V47_OPENFOODFACTS_SEARCHES: &str = "
+CREATE TABLE IF NOT EXISTS openfoodfacts_searches (
+    query TEXT PRIMARY KEY,
+    response_json TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL
+);
+";
 
 /// v46: suggestions. One open suggestion per (kind, target, value); a
 /// rejected one stays, so it is never written again.
@@ -1670,7 +1682,7 @@ fn package_sizes(conn: &Connection) -> anyhow::Result<()> {
 ///
 /// A database newer than this means the data is newer than the binary, which is
 /// what a Nix rollback looks like. `migrate` refuses rather than serving.
-pub const LATEST_VERSION: i64 = 46;
+pub const LATEST_VERSION: i64 = 47;
 
 /// The v1 schema, exactly as it shipped.
 ///

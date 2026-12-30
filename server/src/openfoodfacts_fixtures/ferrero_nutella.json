@@ -1,0 +1,153 @@
+{
+  "count": 285,
+  "page": 1,
+  "page_size": 10,
+  "products": [
+    {
+      "code": "80177173",
+      "product_name": "Nutella",
+      "brands": "Ferrero",
+      "quantity": "350 g",
+      "nutriments": {
+        "carbohydrates_100g": 57.5,
+        "energy-kcal_100g": 539,
+        "fat_100g": 30.9,
+        "fiber_100g": 0,
+        "proteins_100g": 6.3,
+        "salt_100g": 0.11,
+        "sugars_100g": 56.3
+      }
+    },
+    {
+      "code": "3017620422003",
+      "product_name": "Nutella",
+      "brands": "Ferrero, Nutella",
+      "quantity": "400 g e",
+      "nutriments": {
+        "carbohydrates_100g": 57.5,
+        "energy-kcal_100g": 539,
+        "fat_100g": 30.9,
+        "fiber_100g": 0,
+        "proteins_100g": 6.3,
+        "salt_100g": 0.107,
+        "sugars_100g": 56.3
+      }
+    },
+    {
+      "code": "3017620425035",
+      "product_name": "Nutella",
+      "brands": "Nutella, FERRERO FRANCE COMMERCIALE",
+      "quantity": "1 kg",
+      "nutriments": {
+        "carbohydrates_100g": 57.5,
+        "energy-kcal_100g": 539,
+        "fat_100g": 30.9,
+        "proteins_100g": 6.3,
+        "salt_100g": 0.107,
+        "sugars_100g": 56.3
+      }
+    },
+    {
+      "code": "8000500426494",
+      "product_name": "Nutella Plant-Based",
+      "brands": "Ferrero",
+      "quantity": "350 g",
+      "nutriments": {
+        "carbohydrates_100g": 53.4,
+        "energy-kcal_100g": 534,
+        "fat_100g": 31.8,
+        "proteins_100g": 6.8,
+        "salt_100g": 0.071,
+        "sugars_100g": 45.4
+      }
+    },
+    {
+      "code": "8000500310427",
+      "product_name": "Biscuits NUTELLA Biscuits Noisettes et Cacao x22 - 304g",
+      "brands": "Ferrero Technical Services Srl, Nutella biscuits",
+      "quantity": "304 g",
+      "nutriments": {
+        "carbohydrates_100g": 64,
+        "energy-kcal_100g": 515,
+        "fat_100g": 24.8,
+        "proteins_100g": 7.9,
+        "salt_100g": 0.559,
+        "sugars_100g": 35.8
+      }
+    },
+    {
+      "code": "3017620429484",
+      "product_name": "Nutella",
+      "brands": "Nutella, Ferrero",
+      "quantity": "825 g",
+      "nutriments": {
+        "carbohydrates_100g": 57.5,
+        "energy-kcal_100g": 539,
+        "fat_100g": 30.9,
+        "fiber_100g": 3.4,
+        "proteins_100g": 6.3,
+        "salt_100g": 0.107,
+        "sugars_100g": 56.3
+      }
+    },
+    {
+      "code": "80176800",
+      "product_name": "Nutella",
+      "brands": "Ferrero",
+      "quantity": "750g",
+      "nutriments": {
+        "carbohydrates_100g": 57.33,
+        "energy-kcal_100g": 533.33,
+        "fat_100g": 30.67,
+        "fiber_100g": 0,
+        "proteins_100g": 6,
+        "salt_100g": 1.07,
+        "sugars_100g": 56
+      }
+    },
+    {
+      "code": "8000500082379",
+      "product_name": "Nutella",
+      "brands": "Ferrero, Nutella, Ferrero Technical Services Srl",
+      "quantity": "1000g",
+      "nutriments": {
+        "carbohydrates_100g": 57.5,
+        "energy-kcal_100g": 539,
+        "fat_100g": 30.9,
+        "fiber_100g": 3,
+        "proteins_100g": 6.3,
+        "salt_100g": 0.17,
+        "sugars_100g": 56.3
+      }
+    },
+    {
+      "code": "3017620421006",
+      "product_name": "Pâte à tartiner Nutella noisettes et cacao - 750g",
+      "brands": "Ferrero, Nutella",
+      "quantity": "750 g",
+      "nutriments": {
+        "carbohydrates_100g": 57.5,
+        "energy-kcal_100g": 539,
+        "fat_100g": 30.9,
+        "proteins_100g": 6.3,
+        "salt_100g": 0.107,
+        "sugars_100g": 56.3
+      }
+    },
+    {
+      "code": "8000500179864",
+      "product_name": "Nutella",
+      "brands": "Ferrero",
+      "quantity": "600g",
+      "nutriments": {
+        "carbohydrates_100g": 57.2,
+        "energy-kcal_100g": 539,
+        "fat_100g": 30.9,
+        "fiber_100g": 3,
+        "proteins_100g": 6.3,
+        "salt_100g": 0.11,
+        "sugars_100g": 56.3
+      }
+    }
+  ]
+}

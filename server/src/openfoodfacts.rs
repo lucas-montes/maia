@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IngredientDraft {
     pub name: String,
     pub brand: Option<String>,
@@ -161,6 +161,195 @@ pub async fn fetch_product(barcode: &str) -> anyhow::Result<Option<IngredientDra
     Ok(draft_from_off(barcode, &body))
 }
 
+// ── Search by name (`lookup_openfoodfacts`, `matching::off_lookup`) ──────
+
+/// `app_settings` key: `off` turns the search by name off.
+pub const LOOKUP_KEY: &str = "openfoodfacts_lookup";
+
+/// How long a search's answer is used before it is asked again.
+pub const CACHE_DAYS: i64 = 30;
+const DAY_MS: i64 = 24 * 3600 * 1000;
+
+/// Whether products may be searched for by name (on unless turned off).
+pub fn lookup_enabled(conn: &rusqlite::Connection) -> rusqlite::Result<bool> {
+    use rusqlite::OptionalExtension;
+    Ok(conn
+        .query_row(
+            "SELECT value FROM app_settings WHERE key = ?1",
+            [LOOKUP_KEY],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+        .is_none_or(|v| v != "off"))
+}
+
+pub fn set_lookup_enabled(conn: &rusqlite::Connection, on: bool) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO app_settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        rusqlite::params![LOOKUP_KEY, if on { "on" } else { "off" }],
+    )?;
+    Ok(())
+}
+
+/// One product a search found.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hit {
+    pub barcode: String,
+    pub name: String,
+    /// The first of its brands.
+    pub brand: Option<String>,
+    /// As Open Food Facts writes it: `500 g`, `6 x 330 ml`.
+    pub quantity: Option<String>,
+    /// Its nutrition, when it has some.
+    pub draft: Option<IngredientDraft>,
+}
+
+/// The products of a search answer (`/cgi/search.pl?json=1`) that have a
+/// barcode and a name.
+pub fn hits(body: &serde_json::Value) -> Vec<Hit> {
+    let text = |p: &serde_json::Value, k: &str| {
+        p.get(k)
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    body.get("products")
+        .and_then(serde_json::Value::as_array)
+        .map(|products| {
+            products
+                .iter()
+                .filter_map(|p| {
+                    let barcode = text(p, "code").filter(|c| valid_barcode(c))?;
+                    let name = text(p, "product_name")?;
+                    let draft = p
+                        .get("nutriments")
+                        .and_then(|n| n.get("energy-kcal_100g"))
+                        .and_then(|_| {
+                            draft_from_off(
+                                &barcode,
+                                &serde_json::json!({ "status": 1, "product": p }),
+                            )
+                        });
+                    Some(Hit {
+                        brand: text(p, "brands").and_then(|b| {
+                            b.split(',')
+                                .map(str::trim)
+                                .find(|s| !s.is_empty())
+                                .map(str::to_string)
+                        }),
+                        quantity: text(p, "quantity"),
+                        barcode,
+                        name,
+                        draft,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A name's words, without sizes and counts (`350g`, `6x`).
+fn words(text: &str) -> Vec<String> {
+    let mut out = crate::matching::text::tokens(text);
+    out.retain(|w| !w.starts_with(|c: char| c.is_ascii_digit()));
+    out
+}
+
+/// The words searched for: the brand, then the name.
+pub fn query(brand: Option<&str>, name: &str) -> String {
+    let mut words = brand.map(self::words).unwrap_or_default();
+    for w in self::words(name) {
+        if !words.contains(&w) {
+            words.push(w);
+        }
+    }
+    words.join(" ")
+}
+
+/// The hits that are the product: every word of [name] in the hit's name
+/// (or its name and brand), and, when [brand] is known, every word of it
+/// in the hit's brand. One per barcode.
+pub fn close<'a>(hits: &'a [Hit], brand: Option<&str>, name: &str) -> Vec<&'a Hit> {
+    use crate::matching::text::{overlap, tokens};
+    let brand_words = brand.map(words).unwrap_or_default();
+    let mut name_words = words(name);
+    name_words.retain(|w| !brand_words.contains(w));
+    if name_words.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<&Hit> = Vec::new();
+    for hit in hits {
+        let hit_brand = hit.brand.as_deref().map(tokens).unwrap_or_default();
+        let mut hit_words = tokens(&hit.name);
+        hit_words.extend(hit_brand.iter().cloned());
+        let brand_ok = brand_words.is_empty() || overlap(&brand_words, &hit_brand) == 1.0;
+        if brand_ok
+            && overlap(&name_words, &hit_words) == 1.0
+            && !out.iter().any(|h| h.barcode == hit.barcode)
+        {
+            out.push(hit);
+        }
+    }
+    out
+}
+
+/// A fresh answer to [query], if one was kept.
+pub fn cached(
+    conn: &rusqlite::Connection,
+    query: &str,
+    now: i64,
+) -> rusqlite::Result<Option<serde_json::Value>> {
+    use rusqlite::OptionalExtension;
+    Ok(conn
+        .query_row(
+            "SELECT response_json FROM openfoodfacts_searches WHERE query = ?1 AND fetched_at > ?2",
+            rusqlite::params![query, now - CACHE_DAYS * DAY_MS],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+        .and_then(|s| serde_json::from_str(&s).ok()))
+}
+
+pub fn keep(
+    conn: &rusqlite::Connection,
+    query: &str,
+    body: &serde_json::Value,
+    now: i64,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO openfoodfacts_searches (query, response_json, fetched_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT (query) DO UPDATE SET response_json = excluded.response_json,
+                                           fetched_at = excluded.fetched_at",
+        rusqlite::params![query, body.to_string(), now],
+    )?;
+    Ok(())
+}
+
+/// Searches [base_url] for [query]: the first 10 products, with only the
+/// fields [hits] reads.
+pub async fn search(base_url: &str, query: &str) -> anyhow::Result<serde_json::Value> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .user_agent("Maia/1.0")
+        .build()?;
+    let resp = client
+        .get(format!("{}/cgi/search.pl", base_url.trim_end_matches('/')))
+        .query(&[
+            ("search_terms", query),
+            ("search_simple", "1"),
+            ("action", "process"),
+            ("json", "1"),
+            ("page_size", "10"),
+            ("fields", "code,product_name,brands,quantity,nutriments"),
+        ])
+        .send()
+        .await?
+        .error_for_status()?;
+    Ok(resp.json().await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,6 +386,62 @@ mod tests {
         assert_eq!(d.brand.as_deref(), Some("Ferrero"));
         assert_eq!(d.calories_per100g, 539.0);
         assert!((d.sodium_per100g.unwrap() - 0.107).abs() < 0.0001);
+    }
+
+    const NUTELLA: &str = include_str!("openfoodfacts_fixtures/ferrero_nutella.json");
+
+    /// A recorded search for "ferrero nutella": every hit with a barcode and
+    /// a name, its first brand, its quantity as written, its nutrition.
+    #[test]
+    fn openfoodfacts_search_answer_is_read() {
+        let body: serde_json::Value = serde_json::from_str(NUTELLA).unwrap();
+        let hits = hits(&body);
+        assert_eq!(hits.len(), 10);
+        let first = &hits[0];
+        assert_eq!(
+            (
+                first.barcode.as_str(),
+                first.name.as_str(),
+                first.brand.as_deref(),
+                first.quantity.as_deref()
+            ),
+            ("80177173", "Nutella", Some("Ferrero"), Some("350 g"))
+        );
+        assert_eq!(
+            hits[2].brand.as_deref(),
+            Some("Nutella"),
+            "the first of its brands"
+        );
+        let draft = first.draft.as_ref().unwrap();
+        assert_eq!(
+            (draft.barcode.as_str(), draft.calories_per100g),
+            ("80177173", 539.0)
+        );
+        assert!(super::hits(&serde_json::json!({"count": 0, "products": []})).is_empty());
+        assert!(super::hits(&serde_json::json!({"products": [{"code": "x", "product_name": "No code"}, {"code": "80177173"}]})).is_empty());
+    }
+
+    /// Nine Nutellas are close to "Ferrero Nutella": too many. One is close
+    /// to "Nutella Plant Based"; none to another brand's.
+    #[test]
+    fn openfoodfacts_close_hits_are_the_product_once_per_barcode() {
+        let body: serde_json::Value = serde_json::from_str(NUTELLA).unwrap();
+        let hits = hits(&body);
+        assert!(close(&hits, Some("Ferrero"), "Nutella").len() > 1);
+        let plant = close(&hits, Some("Ferrero"), "NUTELLA PLANT BASED 350G");
+        assert_eq!(plant.len(), 1);
+        assert_eq!(plant[0].barcode, "8000500426494");
+        assert!(close(&hits, Some("Milka"), "Nutella").is_empty());
+        assert!(
+            close(&hits, Some("Ferrero"), "Ferrero").is_empty(),
+            "a brand alone is no name"
+        );
+        assert_eq!(
+            query(Some("Ferrero"), "Nutella Ferrero 350g"),
+            "ferrero nutella"
+        );
+        let twice = [hits[0].clone(), hits[0].clone()];
+        assert_eq!(close(&twice, None, "Nutella").len(), 1);
     }
 
     #[test]

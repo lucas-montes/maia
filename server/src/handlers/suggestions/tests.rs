@@ -483,3 +483,21 @@ async fn the_list_filters_and_pages() {
     .await;
     assert_eq!((second.total, second.rows.len()), (3, 1));
 }
+
+/// Open Food Facts lookups are on until turned off, and stay as set.
+#[tokio::test]
+async fn the_open_food_facts_lookup_is_turned_off_and_on() {
+    let state = state();
+    let Json(now) = super::settings(State(state.clone())).await.unwrap();
+    assert!(now.open_food_facts);
+    super::set_settings(
+        State(state.clone()),
+        Json(super::Settings {
+            open_food_facts: false,
+        }),
+    )
+    .await
+    .unwrap();
+    let Json(now) = super::settings(State(state.clone())).await.unwrap();
+    assert!(!now.open_food_facts);
+}

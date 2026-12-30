@@ -17,6 +17,7 @@ pub fn steps() -> Vec<Arc<dyn Step>> {
         Arc::new(MatchLikeness),
         Arc::new(PaymentsMissed),
         Arc::new(MatchModel),
+        Arc::new(LookupOpenFoodFacts),
     ]
 }
 
@@ -399,5 +400,144 @@ fn failed_on_budget(e: &ai::ChainError) -> bool {
                     .all(|a| a.failure == ai::Failure::BudgetUsed)
         }
         ai::ChainError::Empty => false,
+    }
+}
+
+/// `lookup_openfoodfacts`'s settings.
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LookupSettings {
+    #[serde(default = "max_searches")]
+    max_searches: usize,
+}
+
+fn max_searches() -> usize {
+    20
+}
+
+/// `lookup_openfoodfacts` ([`crate::matching::off_lookup`]): Open Food
+/// Facts searched by brand and name, a search at most every
+/// `openfoodfacts_spacing`, each answer kept `CACHE_DAYS`; suggestions only.
+struct LookupOpenFoodFacts;
+
+impl Step for LookupOpenFoodFacts {
+    fn name(&self) -> &'static str {
+        "lookup_openfoodfacts"
+    }
+
+    fn title(&self) -> &'static str {
+        "Look up on Open Food Facts"
+    }
+
+    fn description(&self) -> &'static str {
+        "Searches Open Food Facts for products with a brand or a cleaned name; one close hit suggests a barcode, brand and package, and the nutrition for a new ingredient"
+    }
+
+    fn settings_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "maxSearches": {
+                    "type": "integer", "minimum": 1, "maximum": 200, "default": max_searches(),
+                    "title": "Searches per run",
+                    "description": "At most this many searches in one run (Open Food Facts allows 10 a minute); the rest wait for the next",
+                },
+            },
+            "additionalProperties": false,
+        })
+    }
+
+    fn run(&self, ctx: Ctx, settings: Value) -> StepFuture {
+        Box::pin(async move {
+            use crate::matching::off_lookup;
+            use crate::openfoodfacts as off;
+            let s: LookupSettings = serde_json::from_value(settings)?;
+            let (on, wanted) = with_conn(&ctx, |conn| {
+                Ok((off::lookup_enabled(conn)?, off_lookup::wanted(conn)?))
+            })
+            .await?;
+            if !on {
+                return Ok(Outcome {
+                    changed: false,
+                    summary: json!({ "stopped": "off", "words": "Open Food Facts lookups are off" }),
+                });
+            }
+            let base = ctx.state.config.openfoodfacts_url.clone();
+            let spacing = ctx.state.config.openfoodfacts_spacing;
+            let (mut searched, mut cached, mut suggested, mut drafts, mut none, mut ambiguous) =
+                (0, 0, 0, 0, 0, 0);
+            let mut left = 0;
+            let mut last: Option<tokio::time::Instant> = None;
+            for w in wanted {
+                let query = w.query.clone();
+                let kept = with_conn(&ctx, move |conn| {
+                    Ok(off::cached(conn, &query, crate::db::server_time_ms())?)
+                })
+                .await?;
+                let body = match kept {
+                    Some(body) => {
+                        cached += 1;
+                        body
+                    }
+                    None if searched >= s.max_searches => {
+                        left += 1;
+                        continue;
+                    }
+                    None => {
+                        if let Some(at) = last {
+                            tokio::time::sleep_until(at + spacing).await;
+                        }
+                        last = Some(tokio::time::Instant::now());
+                        searched += 1;
+                        let body = off::search(&base, &w.query)
+                            .await
+                            .map_err(|e| anyhow::anyhow!("Open Food Facts: {e}"))?;
+                        let (query, kept) = (w.query.clone(), body.clone());
+                        with_conn(&ctx, move |conn| {
+                            Ok(off::keep(conn, &query, &kept, crate::db::server_time_ms())?)
+                        })
+                        .await?;
+                        body
+                    }
+                };
+                let run = ctx.run_id.clone();
+                let found = with_conn(&ctx, move |conn| {
+                    let tx = conn.unchecked_transaction()?;
+                    let out = off_lookup::record(
+                        &tx,
+                        &w,
+                        &body,
+                        Some(&run),
+                        crate::db::server_time_ms(),
+                    )?;
+                    tx.commit()?;
+                    Ok(out)
+                })
+                .await?;
+                suggested += found.suggested;
+                drafts += found.drafts;
+                none += usize::from(found.none);
+                ambiguous += usize::from(found.ambiguous);
+            }
+            Ok(Outcome {
+                changed: suggested + drafts > 0,
+                summary: json!({
+                    "searched": searched,
+                    "cached": cached,
+                    "suggested": suggested,
+                    "drafts": drafts,
+                    "notFound": none,
+                    "ambiguous": ambiguous,
+                    "left": left,
+                    "words": format!(
+                        "{}, {} suggested{}{}",
+                        plural(searched, "search", "searches"),
+                        suggested,
+                        if ambiguous > 0 { format!(", {ambiguous} with more than one close hit") } else { String::new() },
+                        if left > 0 { format!("; {left} left for the next run") } else { String::new() },
+                    ),
+                }),
+            })
+        })
     }
 }

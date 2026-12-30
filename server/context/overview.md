@@ -11,7 +11,7 @@ run against one `maia.db`.
   FitFat offline-first sync API on `0.0.0.0:3030`: Bearer `Authorization`, `server_time` epoch
   ms, `since` cursors, `deleted[]` tombstones, WAL + foreign keys, UUID v7 TEXT keys. Binary
   `serve` / `migrate` / `status`; runs as the `maia` NixOS service. Schema versioned by
-  `PRAGMA user_version` (`LATEST_VERSION` in `src/db.rs`, now v36).
+  `PRAGMA user_version` (`LATEST_VERSION` in `src/db.rs`, now v47).
 - **Shared reads** (`maia-read`, `server/read/`): `config.rs` and every read of `maia.db`, used by
   the server and the desktop. Nothing in it writes.
 - **Desktop** (`maia-ui`, `desktop/`): opens `maia.db` with `maia_read::open_read_only`
@@ -51,7 +51,7 @@ run against one `maia.db`.
   against its service's daily limit (20 unless set) and its model's own, if set; the workflow "Read what is left" reads, in a nightly window,
   again what failed, needs review or was never read (`src/scheduled_reading.rs`, `src/workflows/steps.rs`).
   `receipts/reading.md`.
-- **Open Food Facts**: server-side ingredient lookup by barcode (`src/openfoodfacts.rs`).
+- **Open Food Facts**: server-side ingredient lookup by barcode, and a search by brand and name for open products (`src/openfoodfacts.rs`, step `lookup_openfoodfacts`; [receipts/suggestions.md](receipts/suggestions.md)).
 
 ## Key Constraints
 - Workspace (root `Cargo.toml`), edition 2024: `server` (`maia`), `server/ai`, `server/read`

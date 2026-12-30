@@ -3,8 +3,8 @@
 What a matcher proposes and the user accepts or rejects (`src/suggestions.rs`,
 v46; routes `src/handlers/suggestions.rs`). Only sure rules apply on their own
 ([matching.md](matching.md)); everything else becomes a suggestion. The free
-steps and the model step below write them; Open Food Facts by name is T16 of
-`plans/workflows-and-matching.md`; the desktop page is T17.
+steps, the model step and the Open Food Facts step below write them; the
+desktop page is T17 of `plans/workflows-and-matching.md`.
 
 ## The free matching steps (`matching::sweep`, `workflows::matching`)
 
@@ -44,6 +44,33 @@ Each step's summary has its counts (`linked`, `suggested`, `conflicting`,
   `model_errors` (source `products:<store>`); a call no model answered fails
   the run, unless every model refused for the day's limits.
 
+## Open Food Facts by name: `lookup_openfoodfacts` (`matching::off_lookup`)
+
+- **Searched:** food, drink or not-yet-known products, live, not ignored,
+  lacking a barcode, brand, package or ingredient, that have a brand or a
+  model-cleaned name (an open `product.name` suggestion of origin `model`);
+  receipts' own names are cut too short. Query: the brand (its own, else an
+  open suggestion's) then the name, as tokens without sizes.
+- **Search:** `{openfoodfacts_url}/cgi/search.pl` (`openfoodfacts::search`,
+  10 hits), at most `maxSearches` (20) a run and one per
+  `openfoodfacts_spacing` (7 s; their limit is 10 a minute). Each answer is
+  kept by query in `openfoodfacts_searches` (v47) for `CACHE_DAYS` (30): a
+  later run reads it without a call. A failed search fails the run.
+- **Close hit** (`openfoodfacts::close`): every name word in the hit's name
+  and brands, and every brand word in its brands; one per barcode. One close
+  hit suggests (origin `openfoodfacts`, confidence 0.8, the hit as the
+  reason) the barcode, brand and package the product lacks, and puts the
+  hit's nutrition on the product's open `product.new_ingredient` as
+  `draft` (an `IngredientDraft`). None or more than one: nothing.
+- **Off:** `app_settings` `openfoodfacts_lookup` = `off`
+  (`GET`/`PUT /suggestions/settings {openFoodFacts}`); the step then calls
+  nothing (`stopped: off`).
+- **Summary:** `searched`, `cached`, `suggested`, `drafts`, `notFound`,
+  `ambiguous`, `left`.
+- **Tests:** `src/openfoodfacts_fixtures/` holds a recorded search answer;
+  the test config points `openfoodfacts_url` at nothing, so tests never
+  reach the network.
+
 ## Table `suggestions`
 
 `id`, `kind`, `target_table`/`target_id`, `value_json` (one key per kind),
@@ -58,7 +85,7 @@ not ask again), `state` (`open`, `accepted`, `rejected`, `stale`), `run_id`
 | `product.ingredient` | `products` | `{ingredientId}` | `catalog::link` (prices every line, food if no category) |
 | `product.name`, `.brand`, `.barcode`, `.category`, `.package` | `products` | `{value}` | `catalog::set_fields` (the same checks as `PUT /products/:id`) |
 | `receipt.transaction` | `receipts` | `{transactionId}` | `receipt_links::link_in` (both ends, an effect of the receipt) |
-| `product.new_ingredient` | `products` | `{value}` (its name) | nothing yet: `400`, a new ingredient needs its nutrition (made with the ingredient form, T17); stale once the product has an ingredient |
+| `product.new_ingredient` | `products` | `{value}` (its name; `draft`: Open Food Facts' nutrition, not part of what makes it the same suggestion) | nothing yet: `400`, a new ingredient needs its nutrition (made with the ingredient form, T17); stale once the product has an ingredient |
 
 ## Rules
 

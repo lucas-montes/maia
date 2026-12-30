@@ -140,3 +140,29 @@ pub async fn decide_many(
 
 #[cfg(test)]
 mod tests;
+
+/// The matchers' settings: `{openFoodFacts}`, whether products are searched
+/// for on Open Food Facts by name (`lookup_openfoodfacts`).
+#[derive(Debug, serde::Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Settings {
+    pub open_food_facts: bool,
+}
+
+/// `GET /suggestions/settings`.
+pub async fn settings(State(state): State<AppState>) -> Result<Json<Settings>, ApiError> {
+    let conn = state.db.get().map_err(internal)?;
+    Ok(Json(Settings {
+        open_food_facts: crate::openfoodfacts::lookup_enabled(&conn).map_err(internal)?,
+    }))
+}
+
+/// `PUT /suggestions/settings`.
+pub async fn set_settings(
+    State(state): State<AppState>,
+    Json(body): Json<Settings>,
+) -> Result<Json<Settings>, ApiError> {
+    let conn = state.db.get().map_err(internal)?;
+    crate::openfoodfacts::set_lookup_enabled(&conn, body.open_food_facts).map_err(internal)?;
+    Ok(Json(body))
+}

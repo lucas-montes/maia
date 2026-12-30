@@ -266,6 +266,12 @@ pub struct Config {
     pub statements: StatementDirs,
     pub t212: T212FeedConfig,
     pub fx: FxConfig,
+    /// Open Food Facts' API root. Not in the config file: tests point it at
+    /// a stub, and the default config at nothing.
+    pub openfoodfacts_url: String,
+    /// The least time between two Open Food Facts searches (their limit is
+    /// 10 a minute).
+    pub openfoodfacts_spacing: std::time::Duration,
     /// The `pdftotext` (poppler) binary Firstrade PDF statements are read with.
     pub pdftotext_bin: String,
     /// maia's registrations with mail providers.
@@ -466,6 +472,8 @@ impl Config {
             statements,
             t212,
             fx,
+            openfoodfacts_url: Self::OPENFOODFACTS_URL.into(),
+            openfoodfacts_spacing: std::time::Duration::from_secs(7),
             pdftotext_bin: file.pdftotext_bin.unwrap_or_else(|| "pdftotext".into()),
             mail: secrets.mail,
             mail_tokens_file: beside_db("mail_tokens.json"),
@@ -485,6 +493,10 @@ impl Config {
     }
 }
 
+impl Config {
+    pub const OPENFOODFACTS_URL: &str = "https://world.openfoodfacts.org";
+}
+
 impl Default for Config {
     /// An in-memory database on an ephemeral port, for tests. The FX puller is
     /// off: tests never reach the network unless one turns it on against a stub.
@@ -492,6 +504,8 @@ impl Default for Config {
         let mut cfg =
             Self::new(PathBuf::from(":memory:"), "test-key".into()).with_bind_addr("0.0.0.0:0");
         cfg.fx.enabled = false;
+        cfg.openfoodfacts_url = "http://127.0.0.1:9".into();
+        cfg.openfoodfacts_spacing = std::time::Duration::ZERO;
         cfg
     }
 }

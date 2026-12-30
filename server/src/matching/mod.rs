@@ -20,6 +20,7 @@ pub mod catalog;
 pub mod correct;
 pub mod effects;
 pub mod model_match;
+pub mod off_lookup;
 pub mod products;
 pub mod stores;
 pub mod sweep;

@@ -85,7 +85,8 @@ pub fn suggest(conn: &Connection, new: &New, now: i64) -> anyhow::Result<Option<
     let value = json!({ key: new.value.trim() }).to_string();
     let known: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM suggestions
-          WHERE kind = ?1 AND target_table = ?2 AND target_id = ?3 AND value_json = ?4
+          WHERE kind = ?1 AND target_table = ?2 AND target_id = ?3
+            AND json_remove(value_json, '$.draft') = ?4
             AND state IN ('open', 'rejected'))",
         params![new.kind, table, new.target_id, value],
         |r| r.get(0),
