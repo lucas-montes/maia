@@ -51,5 +51,6 @@ zbus = "5"
 
 
 [dev-dependencies]
+tempfile = "3"
 # Only for the schema: tests read a database the server's migrations made.
 maia = { path = "../../server" }

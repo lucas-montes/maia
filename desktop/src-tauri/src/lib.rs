@@ -2833,9 +2833,12 @@ mod tests {
     /// accident. If the flags are ever loosened this fails.
     #[test]
     fn the_app_connection_cannot_write() {
-        let dir = std::env::temp_dir().join(format!("maia-test-ro-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("maia.db");
+        // Removed when the test ends, also when it fails.
+        let dir = tempfile::Builder::new()
+            .prefix("maia-test-ro-")
+            .tempdir()
+            .unwrap();
+        let path = dir.path().join("maia.db");
 
         // Create the file through the server's migrator first, since the app
         // opens read-only and cannot create anything itself.

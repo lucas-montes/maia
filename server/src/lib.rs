@@ -45,6 +45,38 @@ pub mod workflows;
 pub use config::Config;
 pub use server::{AppState, create_router, start_server};
 
+/// A test's scratch folder, `maia-test-<tag>-…` under the temp dir, removed
+/// when it is dropped: also when the test fails.
+#[cfg(test)]
+pub(crate) struct Scratch(tempfile::TempDir);
+
+#[cfg(test)]
+impl Scratch {
+    pub(crate) fn new(tag: &str) -> Self {
+        Self(
+            tempfile::Builder::new()
+                .prefix(&format!("maia-test-{tag}-"))
+                .tempdir()
+                .unwrap(),
+        )
+    }
+}
+
+#[cfg(test)]
+impl std::ops::Deref for Scratch {
+    type Target = std::path::Path;
+    fn deref(&self) -> &std::path::Path {
+        self.0.path()
+    }
+}
+
+#[cfg(test)]
+impl AsRef<std::path::Path> for Scratch {
+    fn as_ref(&self) -> &std::path::Path {
+        self.0.path()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::server::start_test_server;
@@ -1389,9 +1421,8 @@ mod tests {
     /// Sets up a real directory with a parsed receipt, since archiving moves
     /// files on disk. Plain `fn` rather than `async fn` so it adds no frame to
     /// the caller's future.
-    fn archive_fixture(tag: &str) -> (std::path::PathBuf, crate::db::DbPool, crate::Config) {
-        let dir = std::env::temp_dir().join(format!("maia-test-{tag}-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+    fn archive_fixture(tag: &str) -> (crate::Scratch, crate::db::DbPool, crate::Config) {
+        let dir = crate::Scratch::new(tag);
         let db_path = dir.join("maia.db");
         let pool = crate::db::init_db(&db_path).unwrap();
 
@@ -1609,7 +1640,7 @@ mod tests {
     async fn delete_fixture(
         tag: &str,
     ) -> (
-        std::path::PathBuf,
+        crate::Scratch,
         crate::db::DbPool,
         u16,
         tokio::task::JoinHandle<()>,
@@ -3753,8 +3784,7 @@ mod tests {
         let good = r#"{"merchant":"Lidl","date":"2026-11-01","total":1.5,"currency":"EUR","items":[{"name":"Bread","price":1.5,"currency":"EUR"}]}"#;
         let (url, seen, _stub) =
             stub_openai(vec![(axum::http::StatusCode::OK, chat_reply(good))]).await;
-        let dir =
-            std::env::temp_dir().join(format!("maia-test-scheduled-{}", uuid::Uuid::new_v4()));
+        let dir = crate::Scratch::new("scheduled");
         std::fs::create_dir_all(dir.join("receipt_pictures")).unwrap();
         let ids = ["new", "failed", "review", "settled", "confirmed"];
         for id in ids {

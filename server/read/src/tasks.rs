@@ -344,9 +344,12 @@ mod tests {
     /// in the app with nothing to explain it.
     #[test]
     fn detail_carries_the_row_and_everything_linked_to_it() {
-        let dir = std::env::temp_dir().join(format!("maia-test-task-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("maia.db");
+        // Removed when the test ends, also when it fails.
+        let dir = tempfile::Builder::new()
+            .prefix("maia-test-task-")
+            .tempdir()
+            .unwrap();
+        let path = dir.path().join("maia.db");
 
         let pool = maia::db::init_db(&path).unwrap();
         {
@@ -441,9 +444,12 @@ mod tests {
     /// it. Deleted values, tasks and goals count nowhere.
     #[test]
     fn goals_carry_their_progress_and_links() {
-        let dir = std::env::temp_dir().join(format!("maia-test-goal-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("maia.db");
+        // Removed when the test ends, also when it fails.
+        let dir = tempfile::Builder::new()
+            .prefix("maia-test-goal-")
+            .tempdir()
+            .unwrap();
+        let path = dir.path().join("maia.db");
         let pool = maia::db::init_db(&path).unwrap();
         {
             let conn = pool.get().unwrap();

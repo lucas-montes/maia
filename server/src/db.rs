@@ -2697,11 +2697,9 @@ mod tests {
         }
     }
 
-    /// Unique scratch directory, removed by the caller.
-    fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("maia-test-{tag}-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    /// A scratch directory, removed when the test ends.
+    fn temp_dir(tag: &str) -> crate::Scratch {
+        crate::Scratch::new(tag)
     }
 
     /// A connection with no schema and no version stamp — the state of a

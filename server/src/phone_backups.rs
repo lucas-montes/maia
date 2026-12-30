@@ -230,12 +230,12 @@ mod tests {
         e.finish().unwrap()
     }
 
-    fn setup() -> (Connection, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("maia-phone-backups-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
+    /// A database and a scratch folder beside it, removed when the test ends.
+    fn setup() -> (Connection, PathBuf, crate::Scratch) {
+        let dir = crate::Scratch::new("phone-backups");
         let conn = Connection::open_in_memory().unwrap();
         crate::db::migrate(&conn).unwrap();
-        (conn, dir.join("maia.db"))
+        (conn, dir.join("maia.db"), dir)
     }
 
     #[test]
@@ -254,7 +254,7 @@ mod tests {
 
     #[test]
     fn keeps_the_newest_and_prunes_files() {
-        let (conn, db_path) = setup();
+        let (conn, db_path, _dir) = setup();
         assert!(set_keep(&conn, 2).unwrap());
         assert!(!set_keep(&conn, 0).unwrap());
         assert!(!set_keep(&conn, 366).unwrap());
@@ -277,7 +277,7 @@ mod tests {
 
     #[test]
     fn adopts_the_old_single_backup() {
-        let (conn, db_path) = setup();
+        let (conn, db_path, _dir) = setup();
         std::fs::create_dir_all(backup_dir(&db_path)).unwrap();
         let legacy = backup_dir(&db_path).join(LEGACY_FILE);
         std::fs::write(&legacy, gzip(r#"{"meals":[{}]}"#)).unwrap();

@@ -279,16 +279,18 @@ pub(crate) fn save_appearance(appearance: Appearance) -> CommandResult<Appearanc
 mod tests {
     use super::*;
 
-    fn dir(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("maia-appearance-{name}-{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    /// A scratch folder, removed when the test ends (also when it fails).
+    fn dir(name: &str) -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix(&format!("maia-appearance-{name}-"))
+            .tempdir()
+            .unwrap()
     }
 
     #[test]
     fn a_missing_file_is_the_default_and_saving_creates_it() {
-        let path = dir("new").join("maia/appearance.json");
+        let scratch = dir("new");
+        let path = scratch.path().join("maia/appearance.json");
         assert_eq!(load(&path).unwrap(), Appearance::default());
 
         let mut chosen = Appearance {
@@ -304,7 +306,8 @@ mod tests {
 
     #[test]
     fn a_partial_file_keeps_the_other_defaults() {
-        let path = dir("partial").join("appearance.json");
+        let scratch = dir("partial");
+        let path = scratch.path().join("appearance.json");
         std::fs::write(&path, r#"{ "dark": "nord" }"#).unwrap();
         assert_eq!(
             load(&path).unwrap(),
@@ -317,7 +320,8 @@ mod tests {
 
     #[test]
     fn a_broken_file_is_reported_and_kept() {
-        let path = dir("broken").join("appearance.json");
+        let scratch = dir("broken");
+        let path = scratch.path().join("appearance.json");
         std::fs::write(&path, "{ dark: nord }").unwrap();
         assert!(load(&path).unwrap_err().contains("appearance.json"));
         assert!(save(&path, &Appearance::default()).is_err());
@@ -328,7 +332,8 @@ mod tests {
     #[test]
     fn a_linked_or_read_only_file_is_never_replaced() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = dir("managed");
+        let scratch = dir("managed");
+        let dir = scratch.path();
         let store = dir.join("store.json");
         std::fs::write(&store, r#"{ "dark": "nord" }"#).unwrap();
         let link = dir.join("appearance.json");
