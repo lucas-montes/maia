@@ -321,7 +321,7 @@ again. Local models are never counted.
 
 A sweep on top of reading on arrival (the workflow "Read new receipts", above): the seeded
 workflow **Read what is left** (`maia_read::workflows::READ_WHAT_IS_LEFT`,
-v43; engine in `context/plans/workflows-and-matching.md`). Its steps
+v43; engine in [workflows.md](../workflows.md)). Its steps
 `read_receipts` and `read_statements` (`src/workflows/steps.rs`) call
 `scheduled_reading::read` once per kind.
 

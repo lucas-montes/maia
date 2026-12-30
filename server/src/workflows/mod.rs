@@ -10,7 +10,7 @@
 //! Delivery is at least once: a workflow with an event trigger keeps a cursor
 //! in `event_cursors` (consumer `workflow:<id>`), moved only in the
 //! transaction that ends its run well, so steps must be idempotent.
-//! context/plans/workflows-and-matching.md.
+//! See context/workflows.md.
 
 pub mod check;
 pub mod engine;
@@ -208,7 +208,7 @@ impl Trigger {
     /// Whether [event] is one it reacts to.
     fn matches(&self, event: &Stored) -> bool {
         match self {
-            Trigger::Event { kinds } => kinds.iter().any(|k| *k == event.kind),
+            Trigger::Event { kinds } => kinds.contains(&event.kind),
             Trigger::Workflow {
                 workflow,
                 changed_only,

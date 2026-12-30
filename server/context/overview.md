@@ -18,6 +18,11 @@ run against one `maia.db`.
   (`SQLITE_OPEN_READ_ONLY` + `PRAGMA query_only`); every write goes through the server's HTTP
   API. Depends on `maia` only as a dev-dependency (the schema in tests). Packaged as
   `maia-desktop`, installed by `services.maia.desktop.enable`. See `context/desktop/ui.md`.
+- **Event log and workflows** (`src/events/`, `src/workflows/`): receipt, product, ingredient,
+  statement and suggestion writes publish events in their own transaction (change events are the History; signals are pruned after 30 days), and
+  all background work is a workflow of triggers, conditions and steps run by one engine (at
+  most 2 runs at once, at-least-once per event). Composed in the desktop's System › Workflows.
+  See `workflows.md`.
 - **File watchers** inside the service only publish what they see, and seeded workflows do the
   work (`src/workflows/files.rs`, made at start; each also runs every 15 minutes and at start):
   the statement folders publish `file.appeared` (`data: {folder: "statements", path}`, also for

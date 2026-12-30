@@ -63,8 +63,8 @@ or shares a payment.
 - **`src/pipeline/`**: `Stage`, `Outcome` (`ok`, `failed`, `skipped`), and one
   `run_stage` that times a stage, records its event and returns its typed
   error. No stage is run around it.
-- **Stage events go in the event log** (`events`, `src/events/`, built by
-  `workflows-and-matching.md`), not a table of their own: class `signal`,
+- **Stage events go in the event log** (`events`, `src/events/`, see
+  `context/workflows.md`), not a table of their own: class `signal`,
   kind `stage.<name>` (`stage.read`, `stage.check`, …), about the document
   as `receipt.read`/`statement.read` are (a receipt: `receipts`/its id; a
   statement: `document_reads`/its hash), `run_id` the workflow run when one

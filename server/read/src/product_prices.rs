@@ -5,7 +5,7 @@
 //! package is in ml, and otherwise per item, which no other product can be
 //! compared with.
 
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 use serde::Serialize;
 
 /// Products that may have an ingredient: food, drink or not yet known.
@@ -68,7 +68,7 @@ fn price(
     line_package: Option<&Package>,
     product_package: Option<&Package>,
 ) -> Option<(Basis, f64)> {
-    if !(price > 0.0) {
+    if !price.is_finite() || price <= 0.0 {
         return None;
     }
     let quantity = quantity.filter(|q| *q > 0.0);

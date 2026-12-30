@@ -10,7 +10,7 @@
 //! State stays in its own tables; events explain changes and wake consumers.
 //! Consumers read with [`since`] from their cursor ([`cursor`], [`advance`])
 //! and wait on [`notified`] between reads.
-//! context/plans/workflows-and-matching.md.
+//! See context/workflows.md.
 
 use std::sync::LazyLock;
 

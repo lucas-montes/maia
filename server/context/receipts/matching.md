@@ -64,7 +64,9 @@ Matching runs after a parse (`run_ocr`), after a statement import (both
 import handlers run `matching::run_all`), on `POST /receipt-pictures/:id/match`,
 and on the backfill `POST /receipt-pictures/match`. It is idempotent. Each receipt
 is matched under its own savepoint: one that fails keeps why in
-`receipts.match_error` and does not stop the others.
+`receipts.match_error` and does not stop the others. The matching workflows (Match a
+read receipt, Match after an import, Nightly matching; [workflows.md](../workflows.md)) run
+the rules again with the steps that suggest ([suggestions.md](suggestions.md)).
 
 ## Stores
 
@@ -132,8 +134,9 @@ the user already matched at the same store: every manual or AI match links the
 line's product (found under the normalised printed name, or `code:<code>`) to
 the ingredient, with its package in grams (none given leaves the product's
 package as it is: one its receipts gave, or one in ml). Later receipts from the
-store price lines whose product has an ingredient automatically. A name that merely looks alike
-is only suggested, and so is a matching barcode.
+store price lines whose product has an ingredient automatically. The same barcode on a
+product linked at another store links by itself (step `match_other_stores`); a name that
+merely looks alike, or a matching brand and name, is only suggested.
 
 **Price:** the line total after its own discount.
 - A weighed line (`kg`, `g`, `l`, `ml`) records its weight as the
@@ -410,6 +413,7 @@ What each desktop button does and when to use it. The hover hints say the same.
 | lines and prices | `src/matching/products.rs`; products, sightings, facts: `src/matching/catalog.rs` |
 | effects, undo, rejections | `src/matching/effects.rs` |
 | AI proposals | `src/matching/assist.rs`, `ai/src/model.rs` (`generate_json`) |
+| matching steps and suggestions | `src/matching/sweep.rs` (other stores, likeness, missed payments; the rules are `matching::run_all`), `model_match.rs`, `off_lookup.rs`, `src/suggestions.rs`, `src/workflows/matching.rs`; v45 package sizes, v46 `suggestions`, v47 Open Food Facts search cache |
 | endpoints | `src/handlers/matching.rs`, `src/handlers/receipts.rs`, `src/handlers/products.rs` |
 | tables | `src/db.rs` v16 (store identifiers, `store_aliases`, `receipt_rejections`, `receipt_effects`, receipt columns), v17 (`receipt_line_matches`) and v29 (`products`, `product_keys`, `product_sightings`, `product_facts`, replacing v17's `product_aliases`) |
 | desktop | `desktop/src/views/receipts/`, `views/stores.ts`, `views/products.ts`, `views/product.ts`; `lib/products.ts`, `lib/receiptPage.ts`, `receiptFacts.ts`, `receiptCompare.ts`, `receiptCandidates.ts`, `receiptSteps.ts`, `receiptProgress.ts`, `receiptReading.ts`, `receiptEdit.ts` |

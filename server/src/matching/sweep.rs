@@ -104,21 +104,21 @@ pub fn other_stores(
                 0 => {}
                 1 => {
                     let (q, ingredient, category, ..) = &found[0];
-                    if p.category.is_none() {
-                        if let Some(c) = category.as_deref().filter(|c| *c != "food") {
-                            catalog::set_fields(
-                                conn,
-                                &p.id,
-                                &Fields {
-                                    category: Some(Some(c.to_string())),
-                                    ..Default::default()
-                                },
-                                AUTO,
-                                Some(&format!("product {q}")),
-                                now,
-                            )
-                            .map_err(|e| anyhow::anyhow!("{e}"))?;
-                        }
+                    if p.category.is_none()
+                        && let Some(c) = category.as_deref().filter(|c| *c != "food")
+                    {
+                        catalog::set_fields(
+                            conn,
+                            &p.id,
+                            &Fields {
+                                category: Some(Some(c.to_string())),
+                                ..Default::default()
+                            },
+                            AUTO,
+                            Some(&format!("product {q}")),
+                            now,
+                        )
+                        .map_err(|e| anyhow::anyhow!("{e}"))?;
                     }
                     out.priced += catalog::link(conn, &p.id, ingredient, AUTO, now)
                         .map_err(|e| anyhow::anyhow!("{e}"))?;

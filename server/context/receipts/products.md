@@ -178,19 +178,19 @@ there.
 - Read receipts without a store have no products. On the live database at
   migration (2026-12-11), 202 of 243 read receipts had no store.
 - The 142 products made automatically before 2026-12-14 (one per printing)
-  still match their lines; they have no category until set.
+  still match their lines; they have no category until one is set or a suggested one
+  accepted.
 - Improve with AI proposes ingredients for lines, not products.
 - A misread date puts a sighting far in the future (12 Spar products were "last
   seen" in 2607 and 2706), and the list's newest-first order shows them first.
-- Open Food Facts is only asked by barcode; receipts rarely print one.
+- Open Food Facts is searched only for products with a brand or a model-cleaned name
+  (`lookup_openfoodfacts`); anonymous searches can answer 503.
 - A size printed right after a dot or letters ("POD.345 g", "VAN.400 g") is
   not found in the name: on the live database (2026-12-30) 4 such lines have
   no package and their quantity reads 1 g or 1 ml, so they are priced per item.
-- No AI enrichment yet (`source = ai` is reserved).
-- Nothing links a product to an ingredient by itself: on the live database
-  (2026-12-26) none of 471 products had one, so no line was priced as an
-  ingredient (`ingredient_prices` empty). The receipt page's "Ingredient X? Use"
-  and the product page are the ways in.
+- Only the same barcode on a product linked at another store links one by itself;
+  everything else is a suggestion. On the live database (2026-12-30) 1 of 450 food products
+  has an ingredient and 5 lines are priced, so the price pages rely on products without one.
 
 See also: [matching.md](matching.md), [reading.md](reading.md),
 [context-map.md](../context-map.md)

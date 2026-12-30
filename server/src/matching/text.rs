@@ -342,10 +342,11 @@ impl Package {
         while start < text.len() {
             let before = text[..start].chars().next_back();
             let boundary = before.is_none_or(|c| !c.is_alphanumeric() && c != ',' && c != '.');
-            if boundary && text[start..].starts_with(|c: char| c.is_ascii_digit()) {
-                if let Some((p, len)) = size_at(&text[start..]) {
-                    return Some((p, text[start..start + len].to_string()));
-                }
+            if boundary
+                && text[start..].starts_with(|c: char| c.is_ascii_digit())
+                && let Some((p, len)) = size_at(&text[start..])
+            {
+                return Some((p, text[start..start + len].to_string()));
             }
             start += text[start..].chars().next().map_or(1, char::len_utf8);
         }
