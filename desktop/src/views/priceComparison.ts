@@ -1,9 +1,10 @@
 import { formatAddress } from "../lib/address";
-import { api, type Ingredient } from "../lib/api";
+import { api, type Ingredient, type ProductPrices } from "../lib/api";
 import { escapeHtml } from "../lib/dom";
 import { cheapestSince, DAY_MS } from "../lib/food";
 import { mountListPage } from "../ui/listPage";
 import { baseCurrency, loadIngredients, loadStores, must, oneDecimal } from "./foodData";
+import { showProducts } from "./ingredients";
 
 type Period = "week" | "month" | "year";
 
@@ -86,6 +87,23 @@ async function load(): Promise<Row[]> {
   return rows;
 }
 
+/** How many food products have prices but no ingredient, so are not ranked here, with a link to them. */
+const unlinked = {
+  html: (): string => `<p class="ui-note" data-slot="unlinked"></p>`,
+  mount: (element: HTMLElement): void => {
+    void api
+      .listProductPrices()
+      .then((res) => {
+        const n = must<ProductPrices[]>(res, "product prices").length;
+        const p = element.querySelector<HTMLElement>("[data-slot='unlinked']");
+        if (!p || n === 0) return;
+        p.innerHTML = `${n.toLocaleString()} ${n === 1 ? "product has" : "products have"} prices but no ingredient, so ${n === 1 ? "it is" : "they are"} not ranked here. <a class="ui-link" href="${escapeHtml(formatAddress({ view: "ingredients", item: null }))}" data-slot="products">See them</a>`;
+        p.querySelector("[data-slot='products']")?.addEventListener("click", showProducts);
+      })
+      .catch(() => undefined);
+  },
+};
+
 const money = (n: number): string => (n < 10 ? n.toFixed(2) : n.toFixed(1));
 
 /** Prices: which ingredients give a nutrient for the least money, in a week,
@@ -116,6 +134,7 @@ export function mount(root: HTMLElement): () => void {
     ],
     initialFilters: { nutrient: "protein", period: "month" },
     countNote: () => `prices in ${currency}`,
+    above: unlinked,
     opens: false,
     note: "Prices are added on an ingredient's page",
     empty: {

@@ -24,6 +24,7 @@ pub mod notes;
 pub mod nutrition;
 pub mod overview;
 pub mod pricing;
+pub mod product_prices;
 pub mod receipts;
 mod rows;
 pub mod sources;

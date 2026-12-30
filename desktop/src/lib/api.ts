@@ -1239,6 +1239,7 @@ export const api = {
   openExerciseVideo: (id: string) => invoke<Envelope<null>>("open_exercise_video", { id }),
 
   listIngredients: () => invoke<unknown>("list_ingredients"),
+  listProductPrices: () => invoke<Envelope<ProductPrices[]>>("list_product_prices"),
 
   createIngredient: (args: {
     name: string;
@@ -1641,6 +1642,27 @@ export interface ProductRow {
   lastSeenAt: number | null;
   lastPrice: number | null;
   currency: string | null;
+}
+
+/** What a receipt line of a product cost: per 100 g, per litre, or per item when its size is not known. */
+export interface LinePrice {
+  receiptId: string;
+  seenAt: number;
+  storeId: string;
+  currency: string;
+  basis: "per100g" | "perLitre" | "perItem";
+  value: number;
+}
+
+/** A food product without an ingredient, and its line prices, oldest first. */
+export interface ProductPrices {
+  id: string;
+  name: string;
+  brand: string | null;
+  category: string | null;
+  storeId: string;
+  storeName: string;
+  prices: LinePrice[];
 }
 
 /** A value a product was given, and where it came from. */

@@ -1,4 +1,4 @@
-import { formatAddress, goTo, NEW_ITEM } from "../lib/address";
+import { type Address, formatAddress, goTo, NEW_ITEM } from "../lib/address";
 import { el, escapeHtml } from "../lib/dom";
 import { guardForm, mayLeave } from "../lib/leave";
 import { confirmDialog } from "../lib/overlay";
@@ -56,7 +56,7 @@ export interface ListPage<T> {
   view: ViewId;
   title: string;
   /** "ingredient", "ingredients": for the count. */
-  noun: [one: string, many: string];
+  noun: [one: string, many: string] | (() => [one: string, many: string]);
   columns: Column<T>[];
   id: (row: T) => string;
   load: () => Promise<T[]>;
@@ -94,6 +94,8 @@ export interface ListPage<T> {
   search?: boolean;
   /** False: the rows open nothing. */
   opens?: boolean;
+  /** Where a row opens, when not its own item on this page. */
+  address?: (row: T) => Address;
 }
 
 /** The standard list: a title and the main button, search and filters, and a
@@ -105,6 +107,8 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
   // In-place rows and rows with buttons of their own have a column for them.
   const tools = Boolean(edit || page.rowButtons);
   const opens = !edit && page.opens !== false;
+  const noun = (): [string, string] => (typeof page.noun === "function" ? page.noun() : page.noun);
+  const addressOf = (row: T): Address => page.address?.(row) ?? { view: page.view, item: page.id(row) };
   const width = page.columns.length + (tools ? 1 : 0);
   let closed = false;
   let failure = "";
@@ -118,7 +122,7 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
       <div data-slot="range"></div>
       <div data-slot="above"></div>
       <div class="ui-filters">
-        <input class="ui-field" type="search" placeholder="Search" aria-label="Search ${escapeHtml(page.noun[1])}" data-slot="search"${page.search === false ? " hidden" : ""} />
+        <input class="ui-field" type="search" placeholder="Search" aria-label="Search ${escapeHtml(noun()[1])}" data-slot="search"${page.search === false ? " hidden" : ""} />
         ${(page.filters ?? []).map((f) => `<select class="ui-field" data-filter="${escapeHtml(f.name)}" aria-label="${escapeHtml(f.all ?? f.label ?? f.name)}"></select>`).join("")}
         <span class="ui-count" data-slot="count" aria-live="polite"></span>
         <div data-slot="pager-top"></div>
@@ -175,7 +179,7 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
       const html = c.cell(row);
       // The first cell is the link, so a row can be reached with the keyboard.
       const link = i === 0 && opens;
-      return `<td class="${cellClass(c)}">${link ? `<a href="${escapeHtml(formatAddress({ view: page.view, item: page.id(row) }))}">${html}</a>` : html}</td>`;
+      return `<td class="${cellClass(c)}">${link ? `<a href="${escapeHtml(formatAddress(addressOf(row)))}">${html}</a>` : html}</td>`;
     });
     const buttons: ButtonSpec[] = [
       ...(page.rowButtons?.(row) ?? []),
@@ -209,8 +213,8 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
     // so the count is of that list.
     const r = range();
     const total = (state.rows ?? []).filter((row) => inRange(row, r) && (page.filters ?? []).every((f) => f.all !== undefined || !state.filters[f.name] || f.match(row, state.filters[f.name]))).length;
-    const noun = (n: number): string => `${n.toLocaleString()} ${page.noun[n === 1 ? 0 : 1]}`;
-    slot("count").textContent = !state.rows ? "" : rows.length === total ? [noun(total), total ? page.countNote?.(state.rows) : ""].filter(Boolean).join(", ") : `${rows.length.toLocaleString()} of ${noun(total)}`;
+    const counted = (n: number): string => `${n.toLocaleString()} ${noun()[n === 1 ? 0 : 1]}`;
+    slot("count").textContent = !state.rows ? "" : rows.length === total ? [counted(total), total ? page.countNote?.(state.rows) : ""].filter(Boolean).join(", ") : `${rows.length.toLocaleString()} of ${counted(total)}`;
 
     const paging = page.paged !== false ? pageOf(rows, state.page, state.size) : null;
     if (paging) state.page = paging.page;
@@ -241,7 +245,7 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
       : state.rows!.length === 0
         ? emptyList(page.empty.title, page.empty.how)
         : total === 0 && r
-          ? emptyList(`No ${page.noun[1]} in this range`, "Pick a longer range or other dates.")
+          ? emptyList(`No ${noun()[1]} in this range`, "Pick a longer range or other dates.")
           : total === 0
             ? emptyList(page.empty.title, page.empty.how)
             : emptyList("Nothing matches", "Change the search or the filters.");
@@ -273,7 +277,7 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
       failure = "";
       state.rows = rows;
     } catch (e) {
-      failure = `Could not load the ${page.noun[1]}: ${errorText(e)}`;
+      failure = `Could not load the ${noun()[1]}: ${errorText(e)}`;
     }
     if (closed) return;
     drawRange();
@@ -379,7 +383,7 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
   };
 
   const removeRow = async (row: T): Promise<void> => {
-    if (!edit?.remove || !(await confirmDialog(`Delete this ${page.noun[0]}?`, edit.remove.consequence(row)))) return;
+    if (!edit?.remove || !(await confirmDialog(`Delete this ${noun()[0]}?`, edit.remove.consequence(row)))) return;
     try {
       await edit.remove.run(row);
       await load();
@@ -414,7 +418,10 @@ export function mountListPage<T>(root: HTMLElement, page: ListPage<T>): () => vo
     else if (action === "edit" && row) void openEditor(row);
     else if (action === "remove" && row) void removeRow(row);
     else if (action && row && page.onRowAction) void rowAction(action, row);
-    else if (row && opens && !target.closest("a, button") && !window.getSelection()?.toString()) goTo(page.view, page.id(row));
+    else if (row && opens && !target.closest("a, button") && !window.getSelection()?.toString()) {
+      const to = addressOf(row);
+      goTo(to.view, to.item);
+    }
   });
 
   view.addEventListener("keydown", (event) => {

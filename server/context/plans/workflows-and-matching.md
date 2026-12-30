@@ -826,7 +826,7 @@ counts) under the task when it is ticked.
 
 ### Phase 5: prices
 
-- [ ] **T18 Products on the price pages.** `maia-read`: prices of products
+- [x] **T18 Products on the price pages.** `maia-read`: prices of products
   without an ingredient from their sightings (per 100 g or per litre when
   weighed or with a package size, otherwise per item, flagged as not
   comparable). Desktop: the Ingredients list's "Products without an
@@ -839,6 +839,30 @@ counts) under the task when it is ticked.
     `pnpm test`; a headless drive shows the filter and the count.
   - Verify: on the live-DB copy, record how many products get a price on
     the page.
+  - As built: `maia_read::product_prices` (`without_ingredient`, `Basis`
+    per100g / perLitre / perItem; a line's own package first, then weighed
+    (g or ml from 10 up), then the product's package, else per item); desktop
+    command `list_product_prices`; Ingredients' Show filter ("Ingredients" /
+    "Products without an ingredient", `showProducts()`), rows open
+    `#/products/<id>` through the list page's new `address`, its noun follows
+    the filter; `lib/productPrices.ts` (latest, comparable lines, cheapest,
+    trend); Prices' note "N products have prices but no ingredient … See
+    them". The Latest column puts its unit in each cell.
+  - Found: the reading put the count in the size's unit on 20 lines ("1 g"
+    of a 345 g sauce, 319 EUR / 100 g); a line's package now goes first and a
+    g or ml weight under 10 is a count. 4 lines whose size follows a dot have
+    no package (see `receipts/products.md` known gaps).
+  - Evidence (2026-12-30): `cargo test -p maia-read product_prices` 5 passed
+    (per 100 g, per litre, per item, a count read as grams, what counts);
+    workspace maia 563, maia-read 84, maia-ui 23, ai 26; desktop `pnpm test`
+    431 (`productPrices.test.ts` 4 new), `tsc` clean, `cargo build -p
+    maia-ui`. Headless drive: Prices reads "3 products have prices but no
+    ingredient … See them"; the link sets Show to products, count "3 products
+    without an ingredient", rows with "1.00 EUR / 100 g", "2.00 EUR / l",
+    "1.40 EUR / item" (marked Per item), trends, cheapest; a row's link is
+    `#/products/p3`; switching back lists the ingredient; no errors. Live-DB
+    copy: 440 of 449 open food products get a price (1,469 lines): latest
+    per 100 g 71, per litre 32, per item 337.
 
 - [ ] **T19 Validation and cleanup.** Server, `ai`, `maia-read` and desktop
   tests pass; `maia-ui` builds; clippy run (or its swagger-ui failure

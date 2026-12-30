@@ -153,6 +153,26 @@ stored: it is derived on read.
   lines without a product" or "Confirmed, 2 open" and are under the stage "Still
   open".
 
+## Prices of products without an ingredient
+
+`maia_read::product_prices::without_ingredient`: every food, drink or
+not-yet-known product with no ingredient (not ignored or deleted) and a price
+for each of its lines on live receipts, in a plain currency, oldest first. A
+line is priced, in this order:
+
+1. **Its own package** (g or ml): price over quantity × package, per 100 g
+   or per litre.
+2. **Weighed** in kg or l, or in g or ml from 10 up: per 100 g or per litre.
+   Under 10 g or ml the quantity is a count the reading put in the size's unit.
+3. **The product's package:** quantity × it.
+4. Otherwise **per item**: price over quantity, which is compared with nothing.
+
+The desktop shows them on Ingredients under Show "Products without an
+ingredient" (latest price with its unit, 12-month trend and cheapest in 3
+months, among lines of the latest's basis and currency); a row opens the
+product, where Choose ingredient links it. Prices counts them, with a link
+there.
+
 ## Known gaps
 
 - Read receipts without a store have no products. On the live database at
@@ -163,6 +183,9 @@ stored: it is derived on read.
 - A misread date puts a sighting far in the future (12 Spar products were "last
   seen" in 2607 and 2706), and the list's newest-first order shows them first.
 - Open Food Facts is only asked by barcode; receipts rarely print one.
+- A size printed right after a dot or letters ("POD.345 g", "VAN.400 g") is
+  not found in the name: on the live database (2026-12-30) 4 such lines have
+  no package and their quantity reads 1 g or 1 ml, so they are priced per item.
 - No AI enrichment yet (`source = ai` is reserved).
 - Nothing links a product to an ingredient by itself: on the live database
   (2026-12-26) none of 471 products had one, so no line was priced as an

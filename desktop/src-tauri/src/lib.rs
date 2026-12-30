@@ -1034,6 +1034,14 @@ fn list_ingredients(state: tauri::State<AppState>) -> CommandResult<Vec<serde_js
     read(&state, nutrition::ingredients)
 }
 
+/// Food products without an ingredient, with what each receipt line of them cost.
+#[tauri::command]
+fn list_product_prices(
+    state: tauri::State<AppState>,
+) -> CommandResult<Vec<maia_read::product_prices::ProductPrices>> {
+    read(&state, maia_read::product_prices::without_ingredient)
+}
+
 #[tauri::command]
 fn list_stores(state: tauri::State<AppState>) -> CommandResult<Vec<serde_json::Value>> {
     read(&state, nutrition::stores)
@@ -2634,6 +2642,7 @@ pub fn run() {
             list_trained_exercises,
             get_exercise,
             list_ingredients,
+            list_product_prices,
             list_stores,
             list_meal_costs,
             list_recipes,
