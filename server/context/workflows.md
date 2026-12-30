@@ -113,7 +113,14 @@ keeping each workflow's latest per trigger and any a change event names.
   `maia_read::workflows`. A `400` says where (`steps[0].settings.limit …`).
 - Desktop System › Workflows (`views/workflows.ts`): list, a workflow's
   triggers, conditions and steps (settings forms from the schemas), Run now,
-  runs with their summaries and events.
+  runs with their summaries and events. The form explains each part and each
+  trigger or condition kind under its row; the texts are `TRIGGER_KINDS`,
+  `CONDITION_KINDS` and `PART_HELP` in `lib/workflows.ts`, which must follow
+  the engine. **What a workflow can use** (`#/workflows/steps`, linked from
+  the list and the form) lists every trigger kind, event kind, condition kind
+  and step from `GET /workflow-steps`, with its settings and the workflows that
+  use it. "Read what is left" carries **Cloud calls a day** under its runs
+  (`views/ai/cloudCalls.ts`); there is no AI page for it.
 
 ## Known gaps
 

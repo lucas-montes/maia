@@ -92,6 +92,27 @@
     gap: 0.75rem 1rem;
     padding-left: 2rem;
   }
+  .wf-help {
+    flex-basis: 100%;
+    order: 99;
+    margin: 0;
+  }
+  .wf-lead {
+    margin: 0 0 0.5rem;
+    max-width: 70ch;
+  }
+  .wf-ref {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+  .wf-ref td {
+    vertical-align: top;
+  }
+  .wf-ref-list {
+    margin: 0;
+    padding-left: 1rem;
+  }
   .wf-adds {
     display: flex;
     align-items: center;

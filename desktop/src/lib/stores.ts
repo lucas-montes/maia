@@ -49,7 +49,6 @@ export type ViewId =
   | "aiStrategies"
   | "aiModels"
   | "aiTrust"
-  | "aiSchedule"
   | "aiErrors"
   | "history"
   | "workflows"

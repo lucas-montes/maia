@@ -6,9 +6,8 @@ import { button, emptyList, errorText, problem, stateLabel } from "../../ui/part
 
 /* Cloud calls a day: each cloud service's calls today and its daily limit
    (every call to a cloud model counts, whoever made it; a model's own limit
-   is set in AI › Models). Shown on the "Read what is left" workflow's page,
-   which AI › Scheduled reading opens. `GET /ai/budget`,
-   `PUT /ai/services/:service`. */
+   is set in AI › Models). Shown on the "Read what is left" workflow's page.
+   `GET /ai/budget`, `PUT /ai/services/:service`. */
 
 const POLL_MS = 30_000;
 

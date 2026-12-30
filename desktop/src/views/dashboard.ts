@@ -1,5 +1,5 @@
 import { formatAddress } from "../lib/address";
-import { runWhat, type Run } from "../lib/workflows";
+import { READ_WHAT_IS_LEFT, runWhat, type Run } from "../lib/workflows";
 import { when } from "../lib/syncText";
 import { api, type DashboardCounts, type Envelope, type Overview, type SyncInfo, type Timeline } from "../lib/api";
 import { el, escapeHtml } from "../lib/dom";
@@ -424,5 +424,5 @@ function yourDays(slot: (name: string) => HTMLElement, currency: () => string, c
 export function scheduledHtml(run: Run | null | undefined): string {
   if (!run) return "";
   const said = run.state === "running" ? `reading now, since ${when(run.startedAt)}` : `${when(run.startedAt)}: ${runWhat(run)}`;
-  return `Scheduled reading, ${escapeHtml(said)}. <a href="${link("aiSchedule")}">See the runs</a>`;
+  return `Scheduled reading, ${escapeHtml(said)}. <a href="${link("workflows", READ_WHAT_IS_LEFT)}">See the runs</a>`;
 }

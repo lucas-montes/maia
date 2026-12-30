@@ -2,8 +2,6 @@ import { el, escapeHtml } from "../../lib/dom";
 import type { ViewModule } from "../../router";
 import { problem } from "../../ui/parts";
 import { mountModels, type Tab } from "./models";
-import { READ_WHAT_IS_LEFT } from "../../lib/workflows";
-import * as workflows from "../workflows";
 
 /* The AI group in the sidebar: each page is one part of the server's
    `/ai/*` routes, laid out like a Settings section without the list. Every
@@ -42,8 +40,3 @@ export const aiStrategies = part("reading", "Strategies", "The steps that read r
 export const aiModels = part("models", "Models", "Every model the server can call. Changes apply at once");
 export const aiTrust = part("trust", "Field trust", "Which model's answer each group of a receipt's fields comes from");
 export const aiErrors = part("errors", "Model errors", "Failed calls, values the cleaning fixed and failed checks");
-/** The seeded workflow "Read what is left": its page, with the cloud calls
- *  a day under its runs. */
-export const aiSchedule: ViewModule = {
-  mount: (root) => workflows.mount(root, READ_WHAT_IS_LEFT),
-};

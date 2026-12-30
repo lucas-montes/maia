@@ -99,11 +99,11 @@ export interface StepInfo {
   settingsSchema: Schema;
 }
 
-/** Tries of a failing run when the workflow does not say (the engine's). */
-/** The seeded workflow that reads what is left in a daily window, which
- *  AI › Scheduled reading opens (`maia_read::workflows::READ_WHAT_IS_LEFT`). */
+/** The seeded workflow that reads what is left in a daily window
+ *  (`maia_read::workflows::READ_WHAT_IS_LEFT`). */
 export const READ_WHAT_IS_LEFT = "read-what-is-left";
 
+/** Tries of a failing run when the workflow does not say (the engine's). */
 export const DEFAULT_TRIES = 3;
 /** The wait before the second try; it doubles after each. */
 const BACKOFF_MS = 60_000;
@@ -491,4 +491,56 @@ export function settingWords(prop: Schema | undefined, value: unknown): string {
   if (i >= 0 && prop?.enumTitles?.[i]) return prop.enumTitles[i];
   if (Array.isArray(value)) return value.join(", ");
   return typeof value === "object" && value !== null ? JSON.stringify(value) : String(value);
+}
+
+// ---- What a workflow can use ----
+
+/** Each kind of trigger: its name in the form and what it does. */
+export const TRIGGER_KINDS: [kind: TriggerRow["kind"], label: string, help: string][] = [
+  ["event", "Something happens", "Runs when one of the server's events happens, such as a receipt being read. A run is given every such event since its last run, up to 200 at a time."],
+  ["daily", "Daily, in a window", "Runs once a day, when the window opens, or as soon as the server is up while it is still open. Times are local; the same time twice is the whole day, and a window may cross midnight."],
+  ["every", "Every so often", "Runs again that long after its last run by this trigger started; the first time, at once. A server that was down catches up with one run, not one for each missed time."],
+  ["workflow", "After another workflow", "Runs when the other workflow's run ends well. A failed run does not start it."],
+];
+
+/** Each kind of condition: its name in the form and what it does. */
+export const CONDITION_KINDS: [kind: ConditionRow["kind"], label: string, help: string][] = [
+  ["notLocked", "The item is not confirmed or locked", "About the events: one whose receipt is confirmed, or whose reading is locked, is passed over."],
+  ["window", "Between two times", "The run waits until the time is between these two, local time; what came in waits with it."],
+  ["cloudCallsLeft", "Cloud calls are left today", "The run waits until the day's cloud limits let one of these models be asked again (midnight). It holds when none of them is a cloud model."],
+  ["fieldEquals", "A field is", "About the events: one whose field is not exactly this value is passed over."],
+  ["fieldContains", "A field holds", "About the events: one whose field (a text or a list) does not hold this value is passed over."],
+];
+
+/** The help line of a trigger or condition kind. */
+export function kindHelp(kinds: [string, string, string][], kind: string): string {
+  return kinds.find(([k]) => k === kind)?.[2] ?? "";
+}
+
+/** What each part of a workflow means, under its heading. */
+export const PART_HELP = {
+  when: "It runs when any one of these happens. Run now, on its page, runs it at once whatever these say.",
+  onlyIf:
+    "Every condition must hold. Those about the events pass over the events that fail them; the others make the run wait, with what came in, until they hold. Run now does not look at them.",
+  then: "The steps run in order, each once the one before has ended. When one fails, the run stops; it is tried again from the first step with the same events, so a step may run twice for the same thing.",
+  field: "A dotted path into the event: kind, subjectTable, subjectId, actorKind, or a key under data, such as data.state. History › What happened shows events with their fields.",
+  value: "Text; a number, true, false or null is compared as one.",
+} as const;
+
+/** A step's settings as the reference lists them: label, and what to know. */
+export function settingLines(schema: Schema): { key: string; label: string; about: string }[] {
+  return Object.entries(schema.properties ?? {}).map(([key, p]) => {
+    const label = p.title ?? key.replace(/([A-Z])/g, " $1").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+    const choices = p.enum ? `One of: ${p.enum.map((v, i) => p.enumTitles?.[i] ?? String(v)).join(", ")}` : "";
+    const range = p.minimum !== undefined && p.maximum !== undefined ? `${p.minimum} to ${p.maximum}` : p.minimum !== undefined ? `${p.minimum} or more` : "";
+    const kind = p.type === "boolean" ? "Yes or no" : p.type === "array" ? "A list, with commas" : "";
+    const fallback = p.default !== undefined ? `Unless set: ${p.type === "boolean" ? (p.default ? "yes" : "no") : settingWords(p, p.default)}` : "";
+    const about = [p.description, kind, choices, range, fallback].filter(Boolean).join(". ");
+    return { key, label, about };
+  });
+}
+
+/** The workflows that use [step], by name. */
+export function usedBy(workflows: Workflow[], step: string): Workflow[] {
+  return workflows.filter((w) => w.steps.some((s) => s.step === step)).sort((a, b) => a.name.localeCompare(b.name));
 }

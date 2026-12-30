@@ -1,21 +1,26 @@
 import { describe, expect, it } from "vitest";
 import {
   bodyOf,
+  CONDITION_KINDS,
   conditionWords,
   everyWords,
+  kindHelp,
   lastRunWords,
   nextTry,
   refusedField,
   rowsOf,
   runState,
   runWhat,
+  settingLines,
   settingValue,
   settingWords,
   startedByWords,
   stepTitle,
   tookWords,
+  TRIGGER_KINDS,
   triggerWords,
   typedValue,
+  usedBy,
   whenSummary,
   type Run,
   type StepInfo,
@@ -195,5 +200,39 @@ describe("settingWords", () => {
     expect(settingWords(strategy, "gone")).toBe("gone");
     expect(settingWords(undefined, ["a", "b"])).toBe("a, b");
     expect(settingWords(undefined, 3)).toBe("3");
+  });
+});
+
+describe("what a workflow can use", () => {
+  it("has help for every kind of trigger and condition", () => {
+    for (const [kind] of [...TRIGGER_KINDS, ...CONDITION_KINDS]) expect(kindHelp([...TRIGGER_KINDS, ...CONDITION_KINDS], kind)).not.toBe("");
+    expect(kindHelp(TRIGGER_KINDS, "nope")).toBe("");
+  });
+
+  it("lists a step's settings with what to know", () => {
+    const lines = settingLines({
+      type: "object",
+      properties: {
+        strategy: { type: "string", title: "Strategy", enum: ["a", "b"], enumTitles: ["Fast", "Careful"], default: "a" },
+        maxProducts: { type: "integer", description: "At most this many a run", minimum: 1, maximum: 500, default: 100 },
+        dryRun: { type: "boolean", default: false },
+        stores: { type: "array" },
+      },
+    });
+    expect(lines).toEqual([
+      { key: "strategy", label: "Strategy", about: "One of: Fast, Careful. Unless set: Fast" },
+      { key: "maxProducts", label: "Max Products", about: "At most this many a run. 1 to 500. Unless set: 100" },
+      { key: "dryRun", label: "Dry Run", about: "Yes or no. Unless set: no" },
+      { key: "stores", label: "Stores", about: "A list, with commas" },
+    ]);
+    expect(settingLines({ type: "object" })).toEqual([]);
+  });
+
+  it("names the workflows that use a step, by name", () => {
+    const w = (id: string, name: string, steps: string[]): Workflow =>
+      ({ id, name, steps: steps.map((step) => ({ step, settings: {} })) }) as unknown as Workflow;
+    const all = [w("1", "Nightly", ["match_rules", "match_model"]), w("2", "Arrival", ["match_rules"]), w("3", "Other", ["prune_runs"])];
+    expect(usedBy(all, "match_rules").map((x) => x.name)).toEqual(["Arrival", "Nightly"]);
+    expect(usedBy(all, "fetch_fx_rates")).toEqual([]);
   });
 });

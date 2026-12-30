@@ -137,7 +137,7 @@ a `model_id` that fills the schema, with or without the picture.
   Statements: each kind's strategies, a form to add or change one with its
   steps in the route editor, the strategy that reads new documents, and for
   receipts what incomplete means; Match receipts: its routes, saved at once),
-  **Scheduled reading** (the workflow "Read what is left", [below](#scheduled-reading)), **Models** (each model's service, key, health
+  **Models** (each model's service, key, health
   and figures; add, change, turn off, test, delete in a form; the local
   models' unload pause), **Field trust** (`receipt_ocr`'s groups, saved
   together) and **Model errors** (filters, paged log, retention). Settings has
@@ -292,7 +292,7 @@ again. Local models are never counted.
   OpenAI-style server), one account whose models share the limit.
   `ai_service_limits (service, calls_per_day)` (v38): no row is
   `ai::DEFAULT_SERVICE_CALLS` (20), a `NULL` limit is none, 0 asks none. Set
-  on the "Read what is left" page (AI › Scheduled reading), `PUT
+  on the "Read what is left" workflow's page (System › Workflows), `PUT
   /ai/services/:service {callsPerDay}`.
 - **Its model's own:** `ai_models.calls_per_day` (v38), `NULL` (the default)
   none; `callsPerDay` in `POST`/`PATCH /ai/models`, the model form in AI ›
@@ -364,7 +364,7 @@ v43; engine in [workflows.md](../workflows.md)). Its steps
   window runs once each time it opens, across restarts. The runs of the old
   `scheduled_runs` were copied by v43 (a window run as `daily`, one a restart
   cut short as `cancelled`).
-- **Desktop:** AI › Scheduled reading opens the workflow's page
+- **Desktop:** System › Workflows › Read what is left
   (`views/workflows.ts`; Edit for the window, the strategies and the tries),
   with **Cloud calls a day** under its runs (`views/ai/cloudCalls.ts`: a row
   per service, today's calls, its models' calls and own limits, its limit

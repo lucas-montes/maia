@@ -26,7 +26,7 @@ import * as fxRates from "./fxRates";
 import * as simulations from "./simulations";
 import * as backups from "./backups";
 import * as instruments from "./instruments";
-import { aiErrors, aiModels, aiSchedule, aiStrategies, aiTrust } from "./ai";
+import { aiErrors, aiModels, aiStrategies, aiTrust } from "./ai";
 import * as history from "./history";
 import * as workflows from "./workflows";
 import * as suggestions from "./suggestions";
@@ -58,7 +58,6 @@ export const routes: Record<ViewId, ViewModule> = {
   backups,
   instruments,
   aiStrategies,
-  aiSchedule,
   aiModels,
   aiTrust,
   aiErrors,

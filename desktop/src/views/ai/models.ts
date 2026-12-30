@@ -339,7 +339,7 @@ export function mountModels(body: HTMLElement, hooks: Hooks, tab: Tab): { draw: 
     { name: "vision", label: "Reads pictures", type: "select", value: m ? String(m.vision) : "true", options: [["true", "Yes"], ["false", "No: text only"]] },
     { name: "maxConcurrent", label: "Calls at once", type: "number", min: 1, value: m?.maxConcurrent ?? null, hint: "Empty: 1 on this computer, 4 elsewhere" },
     { name: "requestsPerMinute", label: "Calls a minute", type: "number", min: 1, value: m?.requestsPerMinute ?? null, hint: "Empty: no limit" },
-    { name: "callsPerDay", label: "Calls a day", type: "number", min: 0, value: m?.callsPerDay ?? null, hint: "Its own, on top of its service's (AI › Scheduled reading). Empty: only the service's. Not counted for a model on this computer or network" },
+    { name: "callsPerDay", label: "Calls a day", type: "number", min: 0, value: m?.callsPerDay ?? null, hint: "Its own, on top of its service's (Cloud calls a day, on the workflow Read what is left). Empty: only the service's. Not counted for a model on this computer or network" },
     ...(m ? [{ name: "enabled", label: "Used", type: "select" as const, value: String(m.enabled), options: [["true", "Yes"], ["false", "No: its routes are skipped"]] as [string, string][] }] : []),
   ];
 

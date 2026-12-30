@@ -5,26 +5,32 @@ import { changeSentence, itemAddress, whenWords, type HistoryPage } from "../lib
 import { toast } from "../lib/overlay";
 import {
   bodyOf,
+  CONDITION_KINDS,
   conditionWords,
   EVENT_KINDS,
   eventWords,
+  kindHelp,
   lastRunWords,
   maxTries,
   newCondition,
   newTrigger,
   nextTry,
+  PART_HELP,
   READ_WHAT_IS_LEFT,
   refusedField,
   rowsOf,
   runState,
   runWhat,
+  settingLines,
   settingWords,
   startedByWords,
   stepTitle,
   stepsSummary,
   summaryWords,
   tookWords,
+  TRIGGER_KINDS,
   triggerWords,
+  usedBy,
   whenSummary,
   type ConditionRow,
   type Page,
@@ -78,6 +84,9 @@ let stepList: StepInfo[] = [];
 
 const runHref = (id: string): string => formatAddress({ view: "workflows", item: `run:${id}` });
 const workflowHref = (id: string): string => formatAddress({ view: "workflows", item: id });
+/** The page of every trigger, event, condition and step (`#/workflows/steps`). */
+const REFERENCE = "steps";
+const referenceHref = formatAddress({ view: "workflows", item: REFERENCE });
 
 /** The whole workflow, as `PUT` takes it, with `enabled` changed. */
 function sameWith(w: Workflow, enabled: boolean): Record<string, unknown> {
@@ -132,6 +141,9 @@ function mountList(root: HTMLElement): () => void {
     empty: {
       title: "No workflows yet",
       how: "The server's own come as its background work moves onto workflows. New workflow makes one of your own.",
+    },
+    above: {
+      html: () => `<p class="ui-note">Every kind of trigger, event, condition and step a workflow can use, with their settings and the workflows that use them: <a class="ui-link" href="${escapeHtml(referenceHref)}">What a workflow can use</a>.</p>`,
     },
     create: "New workflow",
     rowButtons: (w) => [{ label: w.enabled ? "Turn off" : "Turn on", action: "toggle" }],
@@ -236,21 +248,6 @@ function mountRuns(holder: HTMLElement, w: Workflow): () => void {
 
 // ---- The form ----
 
-const TRIGGER_KINDS: [TriggerRow["kind"], string][] = [
-  ["event", "Something happens"],
-  ["daily", "Daily, in a window"],
-  ["every", "Every so often"],
-  ["workflow", "After another workflow"],
-];
-
-const CONDITION_KINDS: [ConditionRow["kind"], string][] = [
-  ["notLocked", "The item is not confirmed or locked"],
-  ["window", "Between two times"],
-  ["cloudCallsLeft", "Cloud calls are left today"],
-  ["fieldEquals", "A field is"],
-  ["fieldContains", "A field holds"],
-];
-
 let controlIds = 0;
 
 /** A labelled control of the editor: named for its errors, read by `sync`. */
@@ -291,12 +288,23 @@ function rowTools(list: string, i: number, last: number, moves = false): string 
   return `<div class="wf-row-tools">${tools.join("")}</div>`;
 }
 
+/** The line under a trigger's or condition's row: what its kind does, then
+ *  what to know about its fields. */
+function helpLine(lines: string[]): string {
+  const text = lines.filter(Boolean).join(" ");
+  return text ? `<p class="ui-note wf-help">${escapeHtml(text)}</p>` : "";
+}
+
 function triggerRow(t: TriggerRow, i: number, last: number, others: [string, string][]): string {
   const n = (k: string): string => `triggers.${i}.${k}`;
-  const fields: string[] = [selectControl(n("kind"), "Kind", t.kind, TRIGGER_KINDS, true)];
+  const fields: string[] = [selectControl(n("kind"), "Kind", t.kind, TRIGGER_KINDS.map(([k, label]) => [k, label]), true)];
+  const notes = [kindHelp(TRIGGER_KINDS, t.kind)];
   if (t.kind === "event") fields.push(selectControl(n("event"), "What", t.event, EVENT_KINDS.filter(([k]) => k !== "workflow.finished").map(([k, w]) => [k, w.charAt(0).toUpperCase() + w.slice(1)])));
-  if (t.kind === "daily") fields.push(textControl(n("start"), "From", t.start, { width: "6rem" }), textControl(n("end"), "To", t.end, { width: "6rem" }));
-  if (t.kind === "every")
+  if (t.kind === "daily") {
+    fields.push(textControl(n("start"), "From", t.start, { width: "6rem", placeholder: "02:00" }), textControl(n("end"), "To", t.end, { width: "6rem", placeholder: "06:00" }));
+    notes.push("From and To are HH:MM.");
+  }
+  if (t.kind === "every") {
     fields.push(
       textControl(n("every"), "Every", t.every, { width: "6rem" }),
       selectControl(n("unit"), "Unit", t.unit, [
@@ -304,7 +312,9 @@ function triggerRow(t: TriggerRow, i: number, last: number, others: [string, str
         ["hours", "hours"],
       ]),
     );
-  if (t.kind === "workflow")
+    notes.push("A whole number, 1 or more.");
+  }
+  if (t.kind === "workflow") {
     fields.push(
       selectControl(n("workflow"), "Workflow", t.workflow, [["", "Choose one"], ...others]),
       selectControl(n("changedOnly"), "Only when", t.changedOnly ? "changed" : "any", [
@@ -312,17 +322,28 @@ function triggerRow(t: TriggerRow, i: number, last: number, others: [string, str
         ["any", "it finished, whatever it did"],
       ]),
     );
-  return `<div class="wf-row">${fields.join("")}${rowTools("triggers", i, last)}</div>`;
+    notes.push("“It changed something” skips the runs that found nothing to do.");
+  }
+  return `<div class="wf-row">${fields.join("")}${rowTools("triggers", i, last)}${helpLine(notes)}</div>`;
 }
 
 function conditionRow(c: ConditionRow, i: number, last: number): string {
   const n = (k: string): string => `conditions.${i}.${k}`;
-  const fields: string[] = [selectControl(n("kind"), "Kind", c.kind, CONDITION_KINDS, true)];
-  if (c.kind === "window") fields.push(textControl(n("start"), "From", c.start, { width: "6rem" }), textControl(n("end"), "To", c.end, { width: "6rem" }));
-  if (c.kind === "cloudCallsLeft") fields.push(textControl(n("models"), "Models", c.models, { width: "16rem", placeholder: "any cloud model", hint: "Model ids, with commas" }));
-  if (c.kind === "fieldEquals" || c.kind === "fieldContains")
-    fields.push(textControl(n("field"), "Field", c.field, { width: "10rem", hint: "In the event: data.state, subjectTable" }), textControl(n("value"), c.kind === "fieldEquals" ? "Is" : "Holds", c.value, { width: "12rem" }));
-  return `<div class="wf-row">${fields.join("")}${rowTools("conditions", i, last)}</div>`;
+  const fields: string[] = [selectControl(n("kind"), "Kind", c.kind, CONDITION_KINDS.map(([k, label]) => [k, label]), true)];
+  const notes = [kindHelp(CONDITION_KINDS, c.kind)];
+  if (c.kind === "window") {
+    fields.push(textControl(n("start"), "From", c.start, { width: "6rem", placeholder: "02:00" }), textControl(n("end"), "To", c.end, { width: "6rem", placeholder: "06:00" }));
+    notes.push("From and To are HH:MM.");
+  }
+  if (c.kind === "cloudCallsLeft") {
+    fields.push(textControl(n("models"), "Models", c.models, { width: "16rem", placeholder: "any cloud model" }));
+    notes.push("Model ids as AI › Models shows them, with commas; empty for any cloud model.");
+  }
+  if (c.kind === "fieldEquals" || c.kind === "fieldContains") {
+    fields.push(textControl(n("field"), "Field", c.field, { width: "10rem", placeholder: "data.state" }), textControl(n("value"), c.kind === "fieldEquals" ? "Is" : "Holds", c.value, { width: "12rem" }));
+    notes.push(`Field: ${PART_HELP.field}`, `Value: ${PART_HELP.value}`);
+  }
+  return `<div class="wf-row">${fields.join("")}${rowTools("conditions", i, last)}${helpLine(notes)}</div>`;
 }
 
 function settingControl(name: string, key: string, prop: Schema, value: string): string {
@@ -354,14 +375,18 @@ function stepRow(s: { step: string; settings: Record<string, string> }, i: numbe
   return `<div class="wf-step"><div class="wf-row"><span class="wf-n">${i + 1}</span>${selectControl(`steps.${i}.step`, "Step", s.step, options, true)}${info?.description ? `<span class="ui-note wf-desc">${escapeHtml(info.description)}</span>` : ""}${rowTools("steps", i, last, true)}</div>${settings}</div>`;
 }
 
+/** A part's heading line: what it means. */
+const lead = (text: string): string => `<p class="ui-note wf-lead">${escapeHtml(text)}</p>`;
+
 function editorHtml(rows: Rows, known: StepInfo[], others: [string, string][]): string {
   const add = (list: string, label: string, disabled = false): string => button({ label, action: "wf-add", data: { list }, disabled });
   return `
-    ${section("When", `${rows.triggers.map((t, i) => triggerRow(t, i, rows.triggers.length - 1, others)).join("")}<div class="wf-adds">${add("triggers", "Add a trigger")}<span class="ui-note">Run now is always there.</span></div>`)}
-    ${section("Only if", `${rows.conditions.map((c, i) => conditionRow(c, i, rows.conditions.length - 1)).join("")}<div class="wf-adds">${add("conditions", "Add a condition")}<span class="ui-note">Conditions on what came in pass over what fails them; the others make it wait.</span></div>`)}
+    <p class="ui-note">Every kind of trigger, event, condition and step, with their settings: <a class="ui-link" href="${escapeHtml(referenceHref)}">What a workflow can use</a>.</p>
+    ${section("When", `${lead(PART_HELP.when)}${rows.triggers.map((t, i) => triggerRow(t, i, rows.triggers.length - 1, others)).join("")}<div class="wf-adds">${add("triggers", "Add a trigger")}${rows.triggers.length ? "" : `<span class="ui-note">With none, it runs only by Run now.</span>`}</div>`)}
+    ${section("Only if", `${lead(PART_HELP.onlyIf)}${rows.conditions.map((c, i) => conditionRow(c, i, rows.conditions.length - 1)).join("")}<div class="wf-adds">${add("conditions", "Add a condition")}${rows.conditions.length ? "" : `<span class="ui-note">None: it runs whenever a trigger says.</span>`}</div>`)}
     ${section(
       "Then",
-      `${rows.steps.map((s, i) => stepRow(s, i, rows.steps.length - 1, known)).join("")}<div class="wf-adds">${add("steps", "Add a step", !known.length)}${known.length ? "" : `<span class="ui-note">The server has no steps yet, or does not answer.</span>`}</div><span class="ui-error" data-error="steps"></span>`,
+      `${lead(PART_HELP.then)}${rows.steps.map((s, i) => stepRow(s, i, rows.steps.length - 1, known)).join("")}<div class="wf-adds">${add("steps", "Add a step", !known.length)}${known.length ? "" : `<span class="ui-note">The server has no steps yet, or does not answer.</span>`}</div><span class="ui-error" data-error="steps"></span>`,
     )}`;
 }
 
@@ -444,8 +469,8 @@ function mountWorkflow(root: HTMLElement, id: string): () => void {
   let formElement: HTMLElement | null = null;
   let others: [string, string][] = [];
   const fields = (w: Workflow | null): Field[] => [
-    { name: "name", label: "Name", value: w?.name ?? "", required: true },
-    { name: "tries", label: "Tries when a run fails", type: "number", min: 1, value: w?.settings.maxTries ?? "", placeholder: "3", hint: "1 to 20; then what it was given is passed over" },
+    { name: "name", label: "Name", value: w?.name ?? "", required: true, hint: "As the list, History and the runs show it" },
+    { name: "tries", label: "Tries when a run fails", type: "number", min: 1, value: w?.settings.maxTries ?? "", placeholder: "3", hint: "1 to 20. A failed run is tried again after 1, then 2, 4… minutes; after the last try, what it was given is passed over" },
   ];
   // The list's names and steps, when the page is opened straight from its address.
   const ready = Promise.all([allWorkflows(), steps()]).then(([rows, known]) => {
@@ -676,8 +701,68 @@ function mountRun(root: HTMLElement, runId: string): () => void {
   };
 }
 
-export function mount(root: HTMLElement, item: string | null): () => void {
+// ---- What a workflow can use ----
+
+function referenceHtml(known: StepInfo[] | null, all: Workflow[], failure: string): string {
+  const table = (head: string[], rows: string[][]): string =>
+    `<table class="ui-table"><thead><tr>${head.map((h) => `<th scope="col">${escapeHtml(h)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+  const kinds = (list: [string, string, string][]): string => table(["Kind", "What it does"], list.map(([, label, help]) => [escapeHtml(label), `<span class="ui-note">${escapeHtml(help)}</span>`]));
+  const events = table(
+    ["What happens", "Its kind"],
+    EVENT_KINDS.filter(([k]) => k !== "workflow.finished").map(([k, w]) => [escapeHtml(w.charAt(0).toUpperCase() + w.slice(1)), `<code class="ui-note">${escapeHtml(k)}</code>`]),
+  );
+  const stepRows = (known ?? []).map((s) => {
+    const settings = settingLines(s.settingsSchema);
+    const users = usedBy(all, s.name);
+    return [
+      `${escapeHtml(s.title || s.name)}<br /><code class="ui-note">${escapeHtml(s.name)}</code>`,
+      `<span class="ui-note">${escapeHtml(s.description)}</span>`,
+      settings.length ? `<ul class="wf-ref-list">${settings.map((x) => `<li>${escapeHtml(x.label)}${x.about ? ` <span class="ui-note">· ${escapeHtml(x.about)}</span>` : ""}</li>`).join("")}</ul>` : `<span class="ui-note">None</span>`,
+      users.length ? users.map((w) => `<a class="ui-link" href="${escapeHtml(workflowHref(w.id))}">${escapeHtml(w.name)}</a>`).join(", ") : `<span class="ui-note">None</span>`,
+    ];
+  });
+  const steps = known === null ? "" : stepRows.length ? table(["Step", "What it does", "Settings", "Used by"], stepRows) : `<p class="ui-note">The server has no steps, or does not answer.</p>`;
+  return `
+    <header class="ui-head">
+      <h1 class="ui-path"><a href="${escapeHtml(formatAddress({ view: "workflows", item: null }))}">Workflows</a><span aria-hidden="true">/</span><span>What a workflow can use</span></h1>
+    </header>
+    <div class="wf-ref">
+      ${section("When: triggers", `${lead(PART_HELP.when)}${kinds(TRIGGER_KINDS)}`)}
+      ${section("Something happens: the events", `${lead("What a “Something happens” trigger can wait for. A workflow finishing is its own trigger, After another workflow.")}${events}`)}
+      ${section("Only if: conditions", `${lead(PART_HELP.onlyIf)}${kinds(CONDITION_KINDS)}<p class="ui-note">${escapeHtml(`The field: ${PART_HELP.field} The value: ${PART_HELP.value}`)}</p>`)}
+      ${section("Then: steps", `${lead(PART_HELP.then)}${problem(failure)}${steps}`)}
+    </div>`;
+}
+
+function mountReference(root: HTMLElement): () => void {
+  let closed = false;
+  const view = el(`<div class="ui-page ui-item"></div>`);
+  root.replaceChildren(view);
+  view.innerHTML = referenceHtml(null, [], "");
+  void (async () => {
+    let failure = "";
+    let known: StepInfo[] = [];
+    let all: Workflow[] = [];
+    try {
+      [known, all] = await Promise.all([
+        request<{ steps: StepInfo[] }>("GET", "/workflow-steps").then((r) => r.steps),
+        allWorkflows(),
+      ]);
+      knownSteps = known;
+    } catch (e) {
+      failure = `Could not load the steps: ${errorText(e)}`;
+    }
+    if (!closed) view.innerHTML = referenceHtml([...known].sort((a, b) => (a.title || a.name).localeCompare(b.title || b.name)), all, failure);
+  })();
+  return () => {
+    closed = true;
+  };
+}
+
+export function mount(
+root: HTMLElement, item: string | null): () => void {
   if (item === null) return mountList(root);
   if (item.startsWith("run:")) return mountRun(root, item.slice(4));
+  if (item === REFERENCE) return mountReference(root);
   return mountWorkflow(root, item);
 }
