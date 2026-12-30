@@ -18,6 +18,7 @@ pub fn all() -> Vec<Arc<dyn Step>> {
     ];
     steps.extend(super::upkeep::steps());
     steps.extend(super::files::steps());
+    steps.extend(super::matching::steps());
     steps
 }
 

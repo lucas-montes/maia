@@ -21,6 +21,7 @@ pub mod correct;
 pub mod effects;
 pub mod products;
 pub mod stores;
+pub mod sweep;
 pub mod text;
 pub mod transactions;
 

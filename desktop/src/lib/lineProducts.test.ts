@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProductRow } from "./api";
-import { CREATE, lineProductItems } from "./lineProducts";
+import { CREATE, likelyIngredient, lineProductItems } from "./lineProducts";
 
 const product = (id: string, name: string, seen: number, over: Partial<ProductRow> = {}): ProductRow => ({
   id, storeId: "lidl", storeName: "Lidl", name, brand: null, barcode: null, category: null, package: null, packageAmount: null, packageUnit: null, packageCount: null,
@@ -23,5 +23,21 @@ describe("what a line's field offers", () => {
     expect(items.map((i) => i.id)).toEqual(["y1", "y2", CREATE]);
     expect(items[0].detail).toBe("Dukat · seen 6×");
     expect(items[2]).toMatchObject({ title: "Create product “yogurt”", detail: "new product of Lidl", action: true });
+  });
+});
+
+describe("the likely ingredient of a line", () => {
+  const candidates = [
+    { id: "milk", name: "Milk", brand: null, score: 1, learned: false },
+    { id: "oat", name: "Oat drink", brand: null, score: 0.3, learned: false },
+  ];
+  it("is the one the server picked, among the candidates", () => {
+    expect(likelyIngredient({ candidates, likely: "milk" })?.name).toBe("Milk");
+    expect(likelyIngredient({ candidates, likely: "oat" })?.name).toBe("Oat drink");
+  });
+  it("is none when the server picked none, or one the line does not hold", () => {
+    expect(likelyIngredient({ candidates, likely: null })).toBeNull();
+    expect(likelyIngredient({ candidates })).toBeNull();
+    expect(likelyIngredient({ candidates, likely: "gone" })).toBeNull();
   });
 });

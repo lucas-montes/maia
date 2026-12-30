@@ -15,6 +15,7 @@
 pub mod check;
 pub mod engine;
 pub mod files;
+pub mod matching;
 pub mod steps;
 #[cfg(test)]
 mod tests;

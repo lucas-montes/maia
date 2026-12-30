@@ -56,6 +56,8 @@ pub struct LineView {
     pub currency: String,
     pub matched: Option<LineMatch>,
     pub candidates: Vec<IngredientCandidate>,
+    /// The candidate to offer for the line's product ([likely]).
+    pub likely: Option<String>,
     /// The product the line is, once the receipt has a store.
     pub product: Option<LineProduct>,
     /// For a sold line without a product, the store's products it may be.
@@ -160,6 +162,64 @@ fn alias(conn: &Connection, store_id: &str, item: &ParsedItem) -> rusqlite::Resu
     Ok(None)
 }
 
+/// From this score up, the best candidate is offered as the line's (or the
+/// product's) likely ingredient: below half the printed words it is mostly
+/// a shared word ("filet", "xxl").
+pub const LIKELY_INGREDIENT: f64 = 0.5;
+
+/// A live ingredient, as the scoring sees it.
+#[derive(Debug, Clone)]
+pub struct Ingredient {
+    pub id: String,
+    pub name: String,
+    pub brand: Option<String>,
+    pub barcode: Option<String>,
+}
+
+/// Every live ingredient that is not archived.
+pub fn live_ingredients(conn: &Connection) -> rusqlite::Result<Vec<Ingredient>> {
+    conn.prepare(
+        "SELECT id, name, brand, barcode FROM ingredients WHERE deleted_at IS NULL AND is_archived = 0",
+    )?
+    .query_map([], |r| {
+        Ok(Ingredient {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            brand: r.get(2)?,
+            barcode: r.get(3)?,
+        })
+    })?
+    .collect()
+}
+
+/// How much a printing ([printed], its tokens, and [code]) looks like an
+/// ingredient: the share of the printed words in its name and brand, plus 2
+/// for the same barcode.
+pub fn ingredient_score(
+    printed: &[String],
+    code: Option<&str>,
+    name: &str,
+    brand: Option<&str>,
+    barcode: Option<&str>,
+) -> f64 {
+    let mut words = tokens(name);
+    words.extend(brand.map(tokens).unwrap_or_default());
+    let mut score = overlap(printed, &words);
+    let code = code.map(text::tax_key);
+    if code.is_some() && barcode.map(text::tax_key) == code {
+        score += 2.0;
+    }
+    score
+}
+
+/// The candidate to offer, of [candidates] best first: the learned one, or
+/// the first at [LIKELY_INGREDIENT] or above.
+pub fn likely(candidates: &[IngredientCandidate]) -> Option<&IngredientCandidate> {
+    candidates
+        .iter()
+        .find(|c| c.learned || c.score >= LIKELY_INGREDIENT)
+}
+
 /// Every line of the reading, what it is matched to, and for an unmatched
 /// product the ingredients it may be, best first.
 pub fn lines(
@@ -168,13 +228,7 @@ pub fn lines(
     reading: &ParsedReceipt,
 ) -> rusqlite::Result<Vec<LineView>> {
     let store = store_of(conn, receipt_id)?;
-    let ingredients: Vec<(String, String, Option<String>, Option<String>)> = {
-        let mut stmt = conn.prepare(
-            "SELECT id, name, brand, barcode FROM ingredients WHERE deleted_at IS NULL AND is_archived = 0",
-        )?;
-        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-            .collect::<Result<_, _>>()?
-    };
+    let ingredients = live_ingredients(conn)?;
     let mut products: std::collections::HashMap<usize, LineProduct> =
         catalog::of_lines(conn, receipt_id)?.into_iter().collect();
     let mut out = Vec::with_capacity(reading.items.len());
@@ -188,8 +242,13 @@ pub fn lines(
                 None => None,
             };
             let printed = tokens(&item.name);
-            let code = item.code.as_deref().map(text::tax_key);
-            for (id, name, brand, barcode) in &ingredients {
+            for Ingredient {
+                id,
+                name,
+                brand,
+                barcode,
+            } in &ingredients
+            {
                 if effects::is_rejected(
                     conn,
                     receipt_id,
@@ -199,12 +258,13 @@ pub fn lines(
                 )? {
                     continue;
                 }
-                let mut words = tokens(name);
-                words.extend(brand.as_deref().map(tokens).unwrap_or_default());
-                let mut score = overlap(&printed, &words);
-                if code.is_some() && barcode.as_deref().map(text::tax_key) == code {
-                    score += 2.0;
-                }
+                let mut score = ingredient_score(
+                    &printed,
+                    item.code.as_deref(),
+                    name,
+                    brand.as_deref(),
+                    barcode.as_deref(),
+                );
                 let is_learned = learned.as_deref() == Some(id.as_str());
                 if is_learned {
                     score += 3.0;
@@ -239,6 +299,7 @@ pub fn lines(
                 item.currency.clone()
             },
             matched,
+            likely: likely(&candidates).map(|c| c.id.clone()),
             candidates,
             product_candidates: match (&product, &store) {
                 (None, Some(s)) if item.kind() == "product" => catalog::candidates(conn, s, item)?,
@@ -917,6 +978,27 @@ mod tests {
         let lines = lines(&conn, "r1", &reading()).unwrap();
         assert_eq!(lines[1].candidates[0].id, "mozz");
         assert!(!lines[1].candidates[0].learned);
+        assert_eq!(
+            lines[1].likely.as_deref(),
+            Some("mozz"),
+            "2 of 3 printed words"
+        );
+        assert_eq!(lines[0].likely, None, "no candidate");
+    }
+
+    /// The receipt page offers the best candidate from half the printed
+    /// words up; one shared word of three is only a candidate.
+    #[test]
+    fn a_line_offers_the_likely_ingredient_from_half_its_words() {
+        let conn = conn();
+        receipt(&conn, "r1");
+        let mut r = reading();
+        r.items[0].name = "SVJEZA MOZZARELLA KUGLICE".into();
+        r.items[1].name = "MOZZARELLA XXL".into();
+        let lines = lines(&conn, "r1", &r).unwrap();
+        assert_eq!(lines[0].candidates[0].id, "mozz");
+        assert_eq!(lines[0].likely, None);
+        assert_eq!(lines[1].likely.as_deref(), Some("mozz"));
     }
 
     #[test]

@@ -695,7 +695,7 @@ counts) under the task when it is ticked.
     stale on accept and in the list; a refused value; bulk; list filters and
     paging). `cargo test --workspace`: maia 546, `maia-read` 77, `maia-ui`
     23, `ai` 26. Live-DB copy migrates to v46.
-- [ ] **T14 Free matching steps.** `match_rules` (`matching::run_all`);
+- [x] **T14 Free matching steps.** `match_rules` (`matching::run_all`);
   `match_other_stores` (same barcode on a linked product → apply, a sure
   rule, with its category; same brand + normalised name → suggest; two
   different ingredients → nothing); `match_likeness` (the receipt page's
@@ -712,6 +712,30 @@ counts) under the task when it is ticked.
     ("filet") giving nothing, off-by-amount, late posting, foreign currency,
     held by another receipt, and two equal misses.
   - Verify: `cargo test matching::`; `pnpm test` for the likely ingredient.
+  - As built: `src/matching/sweep.rs` (`other_stores`, `likeness`,
+    `payments`), `transactions::missed`, steps in `src/workflows/matching.rs`;
+    `products::{ingredient_score, likely, live_ingredients,
+    LIKELY_INGREDIENT}` shared with `lines`, whose `LineView.likely` the
+    receipt page now shows (`likelyIngredient`, `lib/lineProducts.ts`).
+    See `receipts/suggestions.md`.
+  - Decided while building, from the live-DB copy: the step is stricter than
+    the page: one shared word of a longer printing is not suggested
+    ("Pileći filet" → Norwegian Salmon Filet, "Radler XXL" → Mozzarella
+    Grated Xxl), nor a tie. A missed payment fails exactly one test (exact
+    amount late at the shop; right days, ≤ 10 % off; another currency,
+    right days, ≤ 3 %): allowing both off made small receipts find a
+    library or Amazon 20–30 days away.
+  - Evidence (2026-12-30): `cargo test matching::`: 64 passed (6 new in
+    `sweep::tests`: barcode apply with category, brand+name suggest,
+    conflicting barcode and brand+name, likeness threshold, "filet", ties,
+    one word, off-by-amount, late posting, foreign currency, cash, held by
+    another receipt, two equal misses, both off, late elsewhere; 1 new in
+    `products` for the page's `likely`). `cargo test --workspace`: maia
+    553, `maia-read` 77, `maia-ui` 23, `ai` 26; desktop `pnpm test` 421,
+    `tsc` clean. Live-DB copy: other stores 0 (no product of a second store
+    is linked yet), likeness 13 suggested (9 tied, 7 one word), payments 64
+    receipts looked at, 1 suggested (Intermarche, 5.00 EUR less the same
+    day), the rest "nothing near" or "has another receipt".
 - [ ] **T15 Model step.** `match_model`: per store, batches of up to N open
   products (no ingredient, category, brand or package; not ignored; no open
   suggestion with the same fingerprint) with the ingredient list, through

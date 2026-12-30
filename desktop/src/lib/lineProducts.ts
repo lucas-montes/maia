@@ -22,3 +22,9 @@ export function lineProductItems(line: Pick<MatchingLine, "name" | "productCandi
     : (line.productCandidates ?? []).map((c) => ({ id: c.id, title: c.name, detail: [c.brand, seen(c.seen)].filter(Boolean).join(" · ") }));
   return [...found, { id: CREATE, title: `Create product “${query || line.name}”`, detail: `new product of ${shopName}`, action: true }];
 }
+
+/** The ingredient to offer for a line's product: the one the server picked
+ *  (`likely`), which the line's candidates hold. */
+export function likelyIngredient(line: Pick<MatchingLine, "candidates" | "likely">): MatchingLine["candidates"][number] | null {
+  return line.likely ? (line.candidates.find((c) => c.id === line.likely) ?? null) : null;
+}

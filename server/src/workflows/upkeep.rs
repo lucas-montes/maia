@@ -92,11 +92,11 @@ pub fn seed(conn: &Connection, config: &Config, now: i64) -> anyhow::Result<()> 
 }
 
 /// A step with no settings.
-fn no_settings() -> Value {
+pub(super) fn no_settings() -> Value {
     json!({ "type": "object", "properties": {}, "additionalProperties": false })
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
+pub(super) fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
@@ -140,7 +140,7 @@ impl Step for FetchFxRates {
 }
 
 /// Runs [f] on a connection off the async threads.
-async fn with_conn<T: Send + 'static>(
+pub(super) async fn with_conn<T: Send + 'static>(
     ctx: &Ctx,
     f: impl FnOnce(&Connection) -> anyhow::Result<T> + Send + 'static,
 ) -> anyhow::Result<T> {

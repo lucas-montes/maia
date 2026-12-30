@@ -22,13 +22,11 @@ import { KIND_WORDS, lineFields, startCorrection, sumHtml, type Corrector } from
 import { confirmReceipt, deleteReceipt, loadReceipts, pickStrategy, readWithStrategy, reopenReceipt, waitingIds } from "./data";
 import { money, receiptDay, receiptName } from "./list";
 import { askNewProduct, askNewShop, findPayment, pickLineProduct, pickStore } from "./pickers";
-import { CREATE, lineProductItems } from "../../lib/lineProducts";
+import { CREATE, likelyIngredient, lineProductItems } from "../../lib/lineProducts";
 import { attachCombobox, comboboxHtml } from "../../ui/combobox";
 import { loadProducts } from "../products";
 
 const READING_MS = 3000;
-/** How much of the printed name an ingredient must share to be offered for a line. */
-const LIKELY_INGREDIENT = 0.5;
 
 /** What the page shows right of the picture and the JSON. */
 type Pane = { kind: "receipt" } | { kind: "line"; line: number; form: Corrector } | { kind: "history" } | { kind: "compare"; s: CompareState };
@@ -274,8 +272,8 @@ export function mountReceiptDetail(root: HTMLElement, id: string): () => void {
       const href = escapeHtml(formatAddress({ view: "ingredients", item: p.ingredientId }));
       return ` <small>· <a class="ui-link" href="${href}" title="The ingredient this product is: its lines are priced as it">${escapeHtml(p.ingredientName ?? "ingredient")}</a></small>`;
     }
-    // Below half the printed words, the likely one is mostly a shared word ("filet", "xxl"): not offered.
-    const best = l.candidates.find((c) => c.learned || c.score >= LIKELY_INGREDIENT);
+    // The server's pick: learned, or at least half the printed words (one shared word, "filet", is not).
+    const best = likelyIngredient(l);
     if (p.ignored || !best || (p.category !== null && p.category !== "food" && p.category !== "drink")) return "";
     return `<span class="rv-ingredient"><small>Ingredient <span class="ui-state-waiting">${escapeHtml(best.name)}${best.brand ? ` (${escapeHtml(best.brand)})` : ""}?</span></small>${button({
       label: "Use",

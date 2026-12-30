@@ -144,8 +144,9 @@ stored: it is derived on read.
   A product linked to an ingredient names it beside the product (`LineProduct.ingredientName`,
   linked to its page). A food, drink or uncategorised product without one
   shows the line's likely ingredient as "Ingredient X? Use" when it shares at
-  least half the printed words or the store learned it (`LIKELY_INGREDIENT`,
-  0.5: below it the guess is a shared word, "filet" or "xxl"); Use is
+  least half the printed words or the store learned it: the server picks it
+  (`LineView.likely`, `products::likely`, `LIKELY_INGREDIENT` 0.5; below it
+  the guess is a shared word, "filet" or "xxl"); Use is
   `PUT /products/:id/ingredient`, so it prices every line of the product,
   confirmed receipts too. Any other ingredient is chosen on the product page.
 - **Receipt list:** confirmed receipts with something open read "Confirmed, 2

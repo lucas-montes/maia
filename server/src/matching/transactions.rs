@@ -313,6 +313,189 @@ pub fn choose(
     Ok(Some(one.transaction_id.clone()))
 }
 
+/// How far either side of the receipt's day a missed payment is looked for.
+pub const MISSED_WINDOW_DAYS: i64 = 30;
+/// A transaction further than this share from the receipt's total is no
+/// near miss.
+const MISSED_AMOUNT_SHARE: f64 = 0.1;
+/// Another currency's amount, at the day's rate, within this share of
+/// the total (the bank's rate and fees differ from the ECB's).
+const MISSED_FX_SHARE: f64 = 0.03;
+
+/// Why a receipt without a transaction has none: the one transaction
+/// clearly nearest, with the hard tests it failed, or only the reason when
+/// none is.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Missed {
+    pub transaction_id: Option<String>,
+    pub reason: String,
+}
+
+struct Near {
+    id: String,
+    label: String,
+    held_by: Option<String>,
+    failed: Vec<String>,
+    distance: f64,
+}
+
+/// [`Missed`] for a receipt the rules left without a transaction; `None`
+/// for a cash receipt or one without a total. Looks at live expenses (not
+/// trades, not drafts) within [MISSED_WINDOW_DAYS] that fail one hard test:
+/// the exact amount posted late at the receipt's shop; the right days and
+/// an amount off by a tenth at most; another currency, the right days and
+/// within [MISSED_FX_SHARE] at the day's rate. A pair an undo rejected is
+/// none. The
+/// nearest (a percent of the total off counts as a day) is suggested when
+/// no other free one is within a day of it.
+pub fn missed(
+    conn: &Connection,
+    receipt_id: &str,
+    reading: &ParsedReceipt,
+) -> rusqlite::Result<Option<Missed>> {
+    let Some(f) = facts(conn, receipt_id, reading)? else {
+        return Ok(None);
+    };
+    if f.cash {
+        return Ok(None);
+    }
+    let start = text::day_start_ms(f.day) - MISSED_WINDOW_DAYS * DAY_MS;
+    let end = text::day_start_ms(f.day) + (MISSED_WINDOW_DAYS + 1) * DAY_MS;
+    let rows: Vec<(String, f64, String, i64, String, String, Option<String>)> = conn
+        .prepare(
+            "SELECT t.id, t.amount, t.currency_code, t.date, COALESCE(t.note, ''), COALESCE(t.category, ''),
+                    (SELECT r.id FROM receipts r WHERE r.id = t.receipt_id AND r.id <> ?1 AND r.deleted_at IS NULL)
+               FROM transactions t
+              WHERE t.deleted_at IS NULL AND t.type = 'expense' AND t.is_draft = 0
+                AND NOT EXISTS (SELECT 1 FROM trades tr WHERE tr.transaction_id = t.id)
+                AND t.date >= ?2 AND t.date < ?3
+              ORDER BY t.date",
+        )?
+        .query_map(params![receipt_id, start, end], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut near = Vec::new();
+    for (id, amount, currency, date, note, category, held_by) in rows {
+        if effects::is_rejected(conn, receipt_id, effects::REJECT_TRANSACTION, &id, None)? {
+            continue;
+        }
+        let currency = currency.trim().to_uppercase();
+        let foreign = currency != f.currency;
+        // The transaction's amount in the receipt's currency.
+        let rate = if foreign {
+            maia_read::pricing::rate_to_base(conn, &currency, &f.currency, date).or_else(|| {
+                maia_read::pricing::rate_to_base(conn, &f.currency, &currency, date)
+                    .filter(|r| *r > 0.0)
+                    .map(|r| 1.0 / r)
+            })
+        } else {
+            Some(1.0)
+        };
+        let Some(rate) = rate else { continue };
+        let off = amount.abs() * rate - f.total;
+        let (gap, in_window, what) = match purchase_day(&note, date) {
+            Some(bought) => {
+                let gap = (bought - f.day).num_days();
+                (gap, gap.abs() <= 1, "bought")
+            }
+            None => {
+                let posted = day_of(date).unwrap_or_default();
+                let gap = (posted - f.day).num_days();
+                (gap, (-1..=5).contains(&gap), "posted")
+            }
+        };
+        // A near miss fails one test: the exact amount posted late at the
+        // shop; the right days and an amount off by a tenth at most; or
+        // another currency, the right days, within MISSED_FX_SHARE.
+        let exact = !foreign && off.abs() < 0.005;
+        let failed = if !in_window {
+            let words = tokens(&format!("{note} {category}"));
+            let at_the_shop = f
+                .merchant_words
+                .iter()
+                .any(|name| name.iter().all(|w| words.contains(w)) || overlap(name, &words) >= 0.5);
+            if !exact || !at_the_shop {
+                continue;
+            }
+            vec![format!(
+                "{what} {} day{} {}",
+                gap.abs(),
+                if gap.abs() == 1 { "" } else { "s" },
+                if gap > 0 { "after" } else { "before" }
+            )]
+        } else if foreign {
+            if off.abs() > f.total * MISSED_FX_SHARE {
+                continue;
+            }
+            vec![format!("in {currency} ({:.2} {currency})", amount.abs())]
+        } else if exact {
+            Vec::new()
+        } else {
+            if off.abs() > f.total * MISSED_AMOUNT_SHARE + 0.005 {
+                continue;
+            }
+            vec![format!(
+                "{:.2} {} {} than the receipt",
+                off.abs(),
+                currency,
+                if off > 0.0 { "more" } else { "less" }
+            )]
+        };
+        let label = format!(
+            "{}{}",
+            day_of(date).map(|d| d.to_string()).unwrap_or_default(),
+            [note.as_str(), category.as_str()]
+                .into_iter()
+                .find(|s| !s.is_empty())
+                .map(|s| format!(" · {s}"))
+                .unwrap_or_default()
+        );
+        near.push(Near {
+            id,
+            label,
+            held_by,
+            failed,
+            distance: off.abs() / f.total * 100.0 + gap.abs() as f64,
+        });
+    }
+    near.sort_by(|a, b| {
+        a.distance
+            .partial_cmp(&b.distance)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let free: Vec<&Near> = near.iter().filter(|n| n.held_by.is_none()).collect();
+    let missed = match free.as_slice() {
+        [] => Missed {
+            transaction_id: None,
+            reason: match near.first() {
+                Some(n) => format!("the nearest, {}, has another receipt", n.label),
+                None => format!(
+                    "nothing near {:.2} {} within ±{MISSED_WINDOW_DAYS} days",
+                    f.total, f.currency
+                ),
+            },
+        },
+        [best, second, ..] if second.distance - best.distance < 1.0 => Missed {
+            transaction_id: None,
+            reason: format!("{} and {} are as near", best.label, second.label),
+        },
+        [best, ..] => Missed {
+            transaction_id: Some(best.id.clone()),
+            reason: if best.failed.is_empty() {
+                format!(
+                    "{}: every test passes, but nothing names the shop or the card",
+                    best.label
+                )
+            } else {
+                format!("{}: {}", best.label, best.failed.join("; "))
+            },
+        },
+    };
+    Ok(Some(missed))
+}
+
 fn looks_like_card(conn: &Connection, transaction_id: &str) -> rusqlite::Result<bool> {
     let note: String = conn.query_row(
         "SELECT COALESCE(note, '') FROM transactions WHERE id = ?1",

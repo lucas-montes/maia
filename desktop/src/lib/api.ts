@@ -1589,6 +1589,8 @@ export interface MatchingLine {
   currency: string;
   matched: { ingredientId: string; ingredientName: string; ingredientPriceId: string | null; source: string } | null;
   candidates: { id: string; name: string; brand: string | null; score: number; learned: boolean }[];
+  /** The candidate the server offers for the line's product (`products::likely`): the learned one, or the best at half the printed words. */
+  likely?: string | null;
   /** The product the line is, once the receipt has a shop. */
   product?: LineProduct | null;
   /** For a sold line without a product, the shop's products it may be, best first. */
