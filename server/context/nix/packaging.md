@@ -5,7 +5,7 @@ How the workspace, the Rust dependency caching, the pnpm frontend, the Tauri des
 ## Package graph
 
 ```
-workspace src (root, mobile/ cut out; filterCargoSources + statement fixtures)
+workspace src (root, mobile/ cut out; filterCargoSources + `server/fixtures/`)
         |
         +--> maia-deps        buildDepsOnly, scoped -p maia (server deps only)
         |      |
@@ -38,7 +38,7 @@ desktop; a `maia-read` change rebuilds both.
 
 ## Layout of `nix/packages.nix`
 
-- One source for the workspace: `lib.cleanSourceWith` over the repo root, `mobile/` cut out, `craneLib.filterCargoSources` plus `/fixtures/statements/` (the CSV parser tests read them). One `Cargo.lock` at the root.
+- One source for the workspace: `lib.cleanSourceWith` over the repo root, `mobile/` cut out, `craneLib.filterCargoSources` plus `/server/fixtures/` (the CSV parser tests read the statements, the Open Food Facts tests a recorded answer). One `Cargo.lock` at the root.
 - **Every server cargo call is scoped to `-p maia`** (`commonArgs.cargoExtraArgs = "--locked -p maia"`), the deps build included. Unscoped, `buildDepsOnly` runs `cargo check --workspace`, which compiles the Tauri crate's GTK/WebKit/dbus `-sys` crates — and the server build has none of their system libraries, so it fails with `failed to run custom build command for libdbus-sys`. That is how `nix build .#maia` broke after the monorepo merge put the desktop crate in the workspace (fixed 2026-11-28).
 - `cargoArtifacts = craneLib.buildDepsOnly commonArgs`: one fingerprint-stable target tree for the server deps; `maia` reuses it via `buildPackage // { inherit cargoArtifacts; }`. `crane-tauri` builds its own (`maia-ui-deps`) with the Tauri system libraries.
 - Frontend: `lib.fileset` whitelist (package.json, pnpm-lock.yaml, pnpm-workspace.yaml, tsconfig, vite config, index.html, `src/`), `pnpmDeps = pkgs.fetchPnpmDeps { fetcherVersion = 4; pnpm_11; }`,

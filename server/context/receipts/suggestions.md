@@ -85,7 +85,7 @@ per kind, origin and model), read by the desktop's `get_suggestion_counts`.
   nothing (`stopped: off`).
 - **Summary:** `searched`, `cached`, `suggested`, `drafts`, `notFound`,
   `ambiguous`, `left`.
-- **Tests:** `src/openfoodfacts_fixtures/` holds a recorded search answer;
+- **Tests:** `fixtures/openfoodfacts/` holds a recorded search answer;
   the test config points `openfoodfacts_url` at nothing, so tests never
   reach the network.
 

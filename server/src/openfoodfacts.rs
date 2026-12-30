@@ -388,7 +388,7 @@ mod tests {
         assert!((d.sodium_per100g.unwrap() - 0.107).abs() < 0.0001);
     }
 
-    const NUTELLA: &str = include_str!("openfoodfacts_fixtures/ferrero_nutella.json");
+    const NUTELLA: &str = include_str!("../fixtures/openfoodfacts/ferrero_nutella.json");
 
     /// A recorded search for "ferrero nutella": every hit with a barcode and
     /// a name, its first brand, its quantity as written, its nutrition.

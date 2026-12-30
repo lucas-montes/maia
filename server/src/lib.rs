@@ -4313,7 +4313,7 @@ mod tests {
     #[tokio::test]
     async fn openfoodfacts_one_close_hit_suggests_what_the_product_lacks() {
         let body: serde_json::Value =
-            serde_json::from_str(include_str!("openfoodfacts_fixtures/ferrero_nutella.json"))
+            serde_json::from_str(include_str!("../fixtures/openfoodfacts/ferrero_nutella.json"))
                 .unwrap();
         let (url, seen, _stub) = stub_openfoodfacts(body).await;
         let state = openfoodfacts_state(url);

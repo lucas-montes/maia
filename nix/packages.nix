@@ -11,8 +11,9 @@
   # `context/tmp` never reach the store, and a dependency fingerprint never
   # depends on an unrelated working-tree file.
   #
-  # The statement fixtures are the exception: the CSV parser tests parse them,
-  # so they must survive this filter — and depending on them is exactly what a
+  # The test fixtures (`server/fixtures/`) are the exception: the CSV parser
+  # tests parse the statements, the Open Food Facts tests a recorded answer, so
+  # they must survive this filter — and depending on them is exactly what a
   # parser test should do.
   #
   # The root is the monorepo's, which also holds the Flutter app: mobile/ is
@@ -21,7 +22,7 @@
     src = ../.;
     filter = path: type:
       !(lib.hasPrefix (toString ../mobile) path)
-      && (lib.hasInfix "/fixtures/statements/" path || craneLib.filterCargoSources path type);
+      && (lib.hasInfix "/server/fixtures/" path || craneLib.filterCargoSources path type);
   };
 
   # utoipa-swagger-ui's build script fetches the Swagger UI bundle from GitHub
