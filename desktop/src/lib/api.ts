@@ -815,7 +815,7 @@ export interface DashboardCounts {
   notes: number;
   urls: number;
   /** What only the user can move along. */
-  waiting: { receiptsToCheck: number; receiptsFailed: number; statements: number };
+  waiting: { receiptsToCheck: number; receiptsFailed: number; statements: number; suggestions: number };
 }
 
 export interface Nutrients {

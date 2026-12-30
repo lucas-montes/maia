@@ -29,6 +29,7 @@ import * as instruments from "./instruments";
 import { aiErrors, aiModels, aiSchedule, aiStrategies, aiTrust } from "./ai";
 import * as history from "./history";
 import * as workflows from "./workflows";
+import * as suggestions from "./suggestions";
 
 export const routes: Record<ViewId, ViewModule> = {
   dashboard,
@@ -63,4 +64,5 @@ export const routes: Record<ViewId, ViewModule> = {
   aiErrors,
   history,
   workflows,
+  suggestions,
 };

@@ -3,8 +3,9 @@
 What a matcher proposes and the user accepts or rejects (`src/suggestions.rs`,
 v46; routes `src/handlers/suggestions.rs`). Only sure rules apply on their own
 ([matching.md](matching.md)); everything else becomes a suggestion. The free
-steps, the model step and the Open Food Facts step below write them; the
-desktop page is T17 of `plans/workflows-and-matching.md`.
+steps, the model step and the Open Food Facts step below write them, run by
+the seeded matching workflows; the desktop's Suggestions page decides them
+(`context/desktop/ui.md`).
 
 ## The free matching steps (`matching::sweep`, `workflows::matching`)
 
@@ -17,6 +18,23 @@ desktop page is T17 of `plans/workflows-and-matching.md`.
 
 Each step's summary has its counts (`linked`, `suggested`, `conflicting`,
 `tied`, `oneWord`, `priced`). The seeded matching workflows are T17.
+
+## The matching workflows (`workflows::matching::seed`, made at start)
+
+| Workflow | Trigger | Steps |
+|---|---|---|
+| Match a read receipt (`match-read-receipt`) | `receipt.read` | `match_rules`, `match_other_stores`, `match_likeness` |
+| Match after an import (`match-after-import`) | `statement.imported` | `match_rules`, `payments_missed` |
+| Nightly matching (`nightly-matching`) | "Read what is left" finished, whatever it changed | the four above, `match_model`, `lookup_openfoodfacts` |
+
+All start on; one already there is left as it is. Each ends with
+`matching_coverage` (`maia_read::suggestions::coverage`), which changes nothing:
+its summary has `linkedPercent` (food, drink and not-yet-known products with
+an ingredient), `categoryPercent`, `packagePercent`, `pricedPercent` (their
+receipt lines), `receiptsWithoutTransaction` and `openSuggestions`.
+`maia_read::suggestions` also gives `open` (by target table; the Overview's
+Waiting, the sidebar, the Products page) and `decided` (accepted and rejected
+per kind, origin and model), read by the desktop's `get_suggestion_counts`.
 
 ## The model step: `match_model` (`matching::model_match`)
 
@@ -85,7 +103,7 @@ not ask again), `state` (`open`, `accepted`, `rejected`, `stale`), `run_id`
 | `product.ingredient` | `products` | `{ingredientId}` | `catalog::link` (prices every line, food if no category) |
 | `product.name`, `.brand`, `.barcode`, `.category`, `.package` | `products` | `{value}` | `catalog::set_fields` (the same checks as `PUT /products/:id`) |
 | `receipt.transaction` | `receipts` | `{transactionId}` | `receipt_links::link_in` (both ends, an effect of the receipt) |
-| `product.new_ingredient` | `products` | `{value}` (its name; `draft`: Open Food Facts' nutrition, not part of what makes it the same suggestion) | nothing yet: `400`, a new ingredient needs its nutrition (made with the ingredient form, T17); stale once the product has an ingredient |
+| `product.new_ingredient` | `products` | `{value}` (its name; `draft`: Open Food Facts' nutrition, not part of what makes it the same suggestion) | `catalog::link` to the ingredient the desktop's form made (`{ingredientId}` in the accept body); `400` without it; stale once the product has an ingredient |
 
 ## Rules
 
@@ -114,6 +132,7 @@ not ask again), `state` (`open`, `accepted`, `rejected`, `stale`), `run_id`
 | Route | Does |
 |---|---|
 | `GET /suggestions?kind&state&origin&page&perPage` | newest first; `state` defaults to `open` (`all` for every one); rows have `targetLabel` (product · shop, a receipt's shop) and `valueLabel` (ingredient name; a transaction's day · note · amount); with `kinds` and `open` (open count per kind) |
-| `POST /suggestions/:id/accept` | `{suggestion, priced?}` |
+| `POST /suggestions/:id/accept {ingredientId?}` | `{suggestion, priced?}`; `ingredientId` only for a new ingredient (the one made) |
 | `POST /suggestions/:id/reject` | `{suggestion}` |
 | `POST /suggestions/decide {accept: [ids], reject: [ids]}` | each in its own transaction; `{accepted, rejected, refused: [{id, status, message}], priced}` |
+| `GET`/`PUT /suggestions/settings {openFoodFacts}` | whether `lookup_openfoodfacts` searches |

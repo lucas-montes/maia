@@ -222,6 +222,7 @@ function waitingHtml(waiting: DashboardCounts["waiting"] | null): string {
     [waiting.receiptsToCheck, "receipt to check", "receipts to check", "Check", "receipts"],
     [waiting.receiptsFailed, "receipt no model could read", "receipts no model could read", "Open", "receipts"],
     [waiting.statements, "statement to import", "statements to import", "Import", "statements"],
+    [waiting.suggestions ?? 0, "suggestion to decide", "suggestions to decide", "Decide", "suggestions"],
   ];
   const open = rows.filter(([n]) => n > 0);
   // Only the first is the main one: it is where to start.

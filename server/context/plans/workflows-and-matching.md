@@ -786,7 +786,7 @@ counts) under the task when it is ticked.
     `cargo test --workspace`: maia 561, `maia-read` 77, `maia-ui` 23, `ai`
     26. Live-DB copy migrates to v47; the step was not run against the
     real service with real product names.
-- [ ] **T17 Matching workflows and the Suggestions page.** The three seeded
+- [x] **T17 Matching workflows and the Suggestions page.** The three seeded
   matching workflows. Desktop: a paged Suggestions page (System group;
   filter by kind and origin; reason, confidence and model on each row;
   Accept / Reject; ticks for bulk). "New ingredient" opens the filled
@@ -801,6 +801,28 @@ counts) under the task when it is ticked.
     drive shows accept, reject, bulk and the new-ingredient form.
   - Verify: on the live-DB copy, run "Nightly matching" with stub models and
     record the suggestions per step.
+  - Decided (2026-12-30): all three seeded workflows start on (Open Food
+    Facts is switched off on the Suggestions page).
+  - As built: `workflows::matching::seed` and step `matching_coverage`;
+    `maia_read::suggestions` (`open`, `coverage`, `decided`), `Waiting.
+    suggestions`; accept takes `{ingredientId}` for a new ingredient;
+    desktop `views/suggestions.ts`, `lib/suggestions.ts`, the ingredient
+    form filled from a suggestion (`newIngredientFor` in
+    `views/ingredient.ts`), counts on the Overview, sidebar and Products.
+  - Evidence (2026-12-30): `cargo test -p maia-read suggestions` 2 passed;
+    server `the_matching_workflows_are_seeded_valid_and_run_on_a_reading`,
+    `a_new_ingredient_is_accepted_with_the_one_the_form_made`; workspace:
+    maia 563, `maia-read` 79, `maia-ui` 23, `ai` 26. `pnpm test` 427,
+    `tsc` clean. Headless drive (stubbed invoke): accept, reject, ticked
+    bulk accept (the new ingredient refused, the other accepted), the Open
+    Food Facts switch, Make… → the form filled from the draft → create →
+    accept with `{ingredientId}`; Products shows the count.
+  - Live-DB copy, "Nightly matching" with a stub model answering nothing,
+    Open Food Facts off (0.8 s): rules 250 receipts, 0 changed; other
+    stores 0; likeness 13 suggested (9 tied, 7 one-word skipped); missed
+    payments 1 of 64; model 140 products asked in 10 calls (store
+    batches), 331 left; coverage 0% food products linked, 71% with a
+    category, 16% with a package, 64 receipts without a transaction.
 
 ### Phase 5: prices
 

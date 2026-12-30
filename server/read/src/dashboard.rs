@@ -25,6 +25,8 @@ pub struct Waiting {
     pub receipts_failed: i64,
     /// With entries to import, or that could not be parsed.
     pub statements: i64,
+    /// Open suggestions ([`crate::suggestions::open`]).
+    pub suggestions: i64,
 }
 
 /// How many live rows each table has. A table that cannot be counted counts
@@ -67,6 +69,7 @@ pub fn waiting(conn: &Connection) -> Waiting {
         statements: count(
             "SELECT COUNT(*) FROM bank_statements WHERE deleted_at IS NULL AND status IN ('staged', 'partial', 'error')".into(),
         ),
+        suggestions: crate::suggestions::open(conn).map(|o| o.total).unwrap_or(0),
     }
 }
 
@@ -112,7 +115,8 @@ mod tests {
             Waiting {
                 receipts_to_check: 2,
                 receipts_failed: 2,
-                statements: 3
+                statements: 3,
+                suggestions: 0,
             }
         );
     }

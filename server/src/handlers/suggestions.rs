@@ -40,12 +40,17 @@ pub async fn list(
 
 /// One decision in its own transaction; a refusal leaves nothing behind but
 /// a suggestion found stale.
-fn decide(state: &AppState, id: &str, accept: bool) -> Result<Option<usize>, Refusal> {
+fn decide(
+    state: &AppState,
+    id: &str,
+    accept: bool,
+    made: Option<&str>,
+) -> Result<Option<usize>, Refusal> {
     let conn = state.db.get().map_err(|e| Refusal::Db(e.into()))?;
     let tx = conn.unchecked_transaction()?;
     let now = db::server_time_ms();
     let out = if accept {
-        suggestions::accept(&tx, id, now)
+        suggestions::accept(&tx, id, made, now)
     } else {
         suggestions::reject(&tx, id, now).map(|_| None)
     };
@@ -75,13 +80,24 @@ fn answer(state: &AppState, id: &str, priced: Option<usize>) -> Result<Json<Valu
     Ok(Json(body))
 }
 
-/// `POST /suggestions/:id/accept`: does what it proposes, as the manual
-/// route would; `409` when it is not open (or was found stale now).
+/// What accepting a new ingredient made: `{ingredientId}`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Made {
+    #[serde(default)]
+    pub ingredient_id: Option<String>,
+}
+
+/// `POST /suggestions/:id/accept {ingredientId?}`: does what it proposes,
+/// as the manual route would; a new ingredient needs the one the form made.
+/// `409` when it is not open (or was found stale now).
 pub async fn accept(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    body: Option<Json<Made>>,
 ) -> Result<Json<Value>, ApiError> {
-    let priced = decide(&state, &id, true).map_err(refused)?;
+    let made = body.and_then(|Json(m)| m.ingredient_id);
+    let priced = decide(&state, &id, true, made.as_deref()).map_err(refused)?;
     answer(&state, &id, priced)
 }
 
@@ -90,7 +106,7 @@ pub async fn reject(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    decide(&state, &id, false).map_err(refused)?;
+    decide(&state, &id, false, None).map_err(refused)?;
     answer(&state, &id, None)
 }
 
@@ -115,7 +131,7 @@ pub async fn decide_many(
     let mut priced = 0;
     for (ids, accept) in [(&body.accept, true), (&body.reject, false)] {
         for id in ids {
-            match decide(&state, id, accept) {
+            match decide(&state, id, accept, None) {
                 Ok(p) => {
                     priced += p.unwrap_or(0);
                     if accept { &mut accepted } else { &mut rejected }.push(id.clone());

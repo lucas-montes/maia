@@ -165,7 +165,7 @@ mod tests {
         assert!(body["nextEvent"].is_null());
         assert_eq!(
             body["waiting"],
-            serde_json::json!({"receiptsToCheck": 0, "receiptsFailed": 0, "statements": 0})
+            serde_json::json!({"receiptsToCheck": 0, "receiptsFailed": 0, "statements": 0, "suggestions": 0})
         );
 
         handle.abort();

@@ -794,6 +794,28 @@ fn get_counts(state: tauri::State<AppState>) -> CommandResult<dashboard::Counts>
     read(&state, |conn| Ok(dashboard::counts(conn)))
 }
 
+/// What matching has left and what was made of its suggestions
+/// (`maia_read::suggestions`): open ones, how far matching has got, and the
+/// decided ones by kind, origin and model.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SuggestionCounts {
+    open: maia_read::suggestions::Open,
+    coverage: maia_read::suggestions::Coverage,
+    decided: Vec<maia_read::suggestions::Decided>,
+}
+
+#[tauri::command]
+fn get_suggestion_counts(state: tauri::State<AppState>) -> CommandResult<SuggestionCounts> {
+    read(&state, |conn| {
+        Ok(SuggestionCounts {
+            open: maia_read::suggestions::open(conn)?,
+            coverage: maia_read::suggestions::coverage(conn)?,
+            decided: maia_read::suggestions::decided(conn)?,
+        })
+    })
+}
+
 #[tauri::command]
 fn get_overview(state: tauri::State<AppState>) -> CommandResult<overview::Overview> {
     read(&state, |conn| {
@@ -1970,6 +1992,7 @@ async fn matching_request(
         "/ai/",
         "/workflows",
         "/workflow-steps",
+        "/suggestions",
     ];
     if !allowed.iter().any(|p| path.starts_with(p)) || path.contains("..") {
         return Ok(CommandResult {
@@ -2623,6 +2646,7 @@ pub fn run() {
             list_positions,
             list_instruments,
             get_instrument,
+            get_suggestion_counts,
             list_history,
             item_history,
             get_history_event,

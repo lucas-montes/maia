@@ -489,8 +489,10 @@ pub fn delete(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
 
 /// The seeded workflows made at start, from the config: upkeep (FX rates,
 /// Housekeeping, Due tasks) and the watched folders (Import statements,
-/// Mirror notes). One already there is left as it is.
+/// Mirror notes) and matching (Match a read receipt, Match after an
+/// import, Nightly matching). One already there is left as it is.
 pub fn seed(conn: &Connection, config: &crate::config::Config, now: i64) -> anyhow::Result<()> {
     upkeep::seed(conn, config, now)?;
-    files::seed(conn, config, now)
+    files::seed(conn, config, now)?;
+    matching::seed(conn, now)
 }

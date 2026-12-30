@@ -27,6 +27,7 @@ pub mod pricing;
 pub mod receipts;
 mod rows;
 pub mod sources;
+pub mod suggestions;
 pub mod sync;
 pub mod tasks;
 pub mod trades;

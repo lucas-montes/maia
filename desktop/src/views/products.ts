@@ -1,3 +1,4 @@
+import { formatAddress } from "../lib/address";
 import { api, type ProductRow } from "../lib/api";
 import { escapeHtml } from "../lib/dom";
 import { categoryWords, MISSING_WORDS, productMissing, productState } from "../lib/products";
@@ -5,6 +6,23 @@ import { mountListPage } from "../ui/listPage";
 import { stateLabel } from "../ui/parts";
 import { must, shortDate } from "./foodData";
 import { mountProduct } from "./product";
+import { call } from "../ui/history";
+import type { SuggestionCounts } from "../lib/suggestions";
+
+/** Above the list: how many suggestions about products wait, linked to them. */
+const suggested = {
+  html: (): string => `<p class="ui-note" data-slot="suggested"></p>`,
+  mount: (element: HTMLElement): void => {
+    void call<SuggestionCounts>("get_suggestion_counts")
+      .then((c) => {
+        const n = c.open.products;
+        const p = element.querySelector<HTMLElement>("[data-slot='suggested']");
+        if (p && n > 0)
+          p.innerHTML = `${n.toLocaleString()} ${n === 1 ? "suggestion" : "suggestions"} about products waiting. <a class="ui-link" href="${escapeHtml(formatAddress({ view: "suggestions", item: null }))}">Decide</a>`;
+      })
+      .catch(() => undefined);
+  },
+};
 
 export async function loadProducts(): Promise<{ products: ProductRow[]; categories: string[] }> {
   return must<{ products: ProductRow[]; categories: string[] }>(await api.matchingRequest("GET", "/products"), "products");
@@ -83,6 +101,7 @@ export function mount(root: HTMLElement, item: string | null): () => void {
         match: (p, v) => (p.category ?? "none") === v,
       },
     ],
+    above: suggested,
     initialFilters: { state: "open" },
     empty: { title: "No products yet", how: "Every line of a receipt whose shop is known becomes one." },
     create: null,

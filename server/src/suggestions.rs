@@ -22,8 +22,9 @@ use crate::receipt_links::{self, LinkError};
 pub const PRODUCT_INGREDIENT: &str = "product.ingredient";
 /// Receipt → transaction: `{transactionId}`.
 pub const RECEIPT_TRANSACTION: &str = "receipt.transaction";
-/// Product → an ingredient to make, `{value}` (its name): accepted through the
-/// ingredient form, which needs its nutrition (the Suggestions page).
+/// Product → an ingredient to make, `{value}` (its name; `draft`: Open Food
+/// Facts' nutrition): the desktop's ingredient form makes it, then accepts
+/// with the ingredient it made, which the product is linked to.
 pub const PRODUCT_NEW_INGREDIENT: &str = "product.new_ingredient";
 /// A product's value, `{value}`: `product.<field>`.
 pub const PRODUCT_FIELDS: [&str; 5] = ["name", "brand", "barcode", "category", "package"];
@@ -464,8 +465,14 @@ fn decided(conn: &Connection, s: &Suggestion, state: &str, now: i64) -> rusqlite
 /// Accepts suggestion [id] in the caller's transaction: calls what the
 /// manual route calls, as `ai` (a model's) or `auto`; the events it made
 /// carry the suggestion's id and a model's name. Returns how many lines it
-/// priced, for a product's ingredient.
-pub fn accept(conn: &Connection, id: &str, now: i64) -> Result<Option<usize>, Refusal> {
+/// priced, for a product's ingredient. [made]: the ingredient made for a
+/// `product.new_ingredient`.
+pub fn accept(
+    conn: &Connection,
+    id: &str,
+    made: Option<&str>,
+    now: i64,
+) -> Result<Option<usize>, Refusal> {
     let s = open(conn, id, now)?;
     let source = if s.origin == "model" { AI } else { AUTO };
     let from = events::last_seq(conn)?;
@@ -480,9 +487,12 @@ pub fn accept(conn: &Connection, id: &str, now: i64) -> Result<Option<usize>, Re
                 .map_err(refused)?,
         ),
         PRODUCT_NEW_INGREDIENT => {
-            return Err(Refusal::Refused(
-                "a new ingredient needs its nutrition: make it with the ingredient form, then link the product".into(),
-            ));
+            let Some(made) = made.filter(|m| !m.trim().is_empty()) else {
+                return Err(Refusal::Refused(
+                    "a new ingredient needs its nutrition: make it with the ingredient form, which accepts it with the ingredient it made".into(),
+                ));
+            };
+            Some(catalog::link(conn, &s.target_id, made, source, now).map_err(refused)?)
         }
         RECEIPT_TRANSACTION => {
             receipt_links::link_in(conn, &s.target_id, &value("transactionId"), source, now)

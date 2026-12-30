@@ -37,6 +37,11 @@ run against one `maia.db`.
   user's session bus. A run that changed nothing publishes no `workflow.finished` unless a
   workflow follows it whatever it changed; `prune_runs` deletes such runs (no events handled)
   once past the signal retention, keeping each workflow's latest per trigger.
+- **Matching workflows** (`src/workflows/matching.rs`), seeded at start: **Match a read
+  receipt** (`receipt.read`: rules, other stores, likeness), **Match after an import**
+  (`statement.imported`: rules, missed payments) and **Nightly matching** (after "Read what is
+  left": every matching step, the model and Open Food Facts included); each ends with
+  `matching_coverage`. See `receipts/suggestions.md`.
 - **Chrome extension** (`chrome_ext/`): posts the current page, optionally its HTML, to `/urls`.
 - **AI** (`ai` crate): Gemini, OpenRouter or any OpenAI-compatible endpoint (OpenAI, Ollama).
   Models, the strategies that read receipts and Firstrade PDFs (named steps with a logic,

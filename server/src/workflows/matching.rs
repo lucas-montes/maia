@@ -6,9 +6,86 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
+use rusqlite::Connection;
+
 use super::upkeep::{no_settings, plural, with_conn};
-use super::{Ctx, Outcome, Step, StepFuture};
+use super::{Ctx, Outcome, Step, StepCall, StepFuture, Trigger, Workflow};
 use crate::matching::sweep;
+
+/// The seeded workflow that matches what a reading found.
+pub const MATCH_READ_RECEIPT: &str = "match-read-receipt";
+/// The seeded workflow that looks for receipts' payments after an import.
+pub const MATCH_AFTER_IMPORT: &str = "match-after-import";
+/// The seeded workflow that runs every matching step after the night's reading.
+pub const NIGHTLY_MATCHING: &str = "nightly-matching";
+
+/// The three matching workflows, made when missing; one already there is
+/// left as it is. Each ends with `matching_coverage`.
+pub fn seed(conn: &Connection, now: i64) -> anyhow::Result<()> {
+    let calls = |steps: &[&str]| {
+        steps
+            .iter()
+            .chain(std::iter::once(&"matching_coverage"))
+            .map(|s| StepCall {
+                step: (*s).into(),
+                settings: json!({}),
+            })
+            .collect()
+    };
+    let event = |kind: &str| {
+        vec![Trigger::Event {
+            kinds: vec![kind.into()],
+        }]
+    };
+    let seeded = [
+        Workflow {
+            id: MATCH_READ_RECEIPT.into(),
+            name: "Match a read receipt".into(),
+            enabled: true,
+            triggers: event("receipt.read"),
+            conditions: Vec::new(),
+            steps: calls(&["match_rules", "match_other_stores", "match_likeness"]),
+            settings: json!({}),
+            seeded: true,
+        },
+        Workflow {
+            id: MATCH_AFTER_IMPORT.into(),
+            name: "Match after an import".into(),
+            enabled: true,
+            triggers: event("statement.imported"),
+            conditions: Vec::new(),
+            steps: calls(&["match_rules", "payments_missed"]),
+            settings: json!({}),
+            seeded: true,
+        },
+        Workflow {
+            id: NIGHTLY_MATCHING.into(),
+            name: "Nightly matching".into(),
+            enabled: true,
+            triggers: vec![Trigger::Workflow {
+                workflow: crate::db::READ_WHAT_IS_LEFT.into(),
+                changed_only: false,
+            }],
+            conditions: Vec::new(),
+            steps: calls(&[
+                "match_rules",
+                "match_other_stores",
+                "match_likeness",
+                "payments_missed",
+                "match_model",
+                "lookup_openfoodfacts",
+            ]),
+            settings: json!({}),
+            seeded: true,
+        },
+    ];
+    for w in seeded {
+        if super::get(conn, &w.id)?.is_none() {
+            super::save(conn, &w, now)?;
+        }
+    }
+    Ok(())
+}
 
 pub fn steps() -> Vec<Arc<dyn Step>> {
     vec![
@@ -18,6 +95,7 @@ pub fn steps() -> Vec<Arc<dyn Step>> {
         Arc::new(PaymentsMissed),
         Arc::new(MatchModel),
         Arc::new(LookupOpenFoodFacts),
+        Arc::new(MatchingCoverage),
     ]
 }
 
@@ -539,5 +617,133 @@ impl Step for LookupOpenFoodFacts {
                 }),
             })
         })
+    }
+}
+
+/// `matching_coverage` ([`maia_read::suggestions::coverage`]): how far
+/// matching has got, for the run's summary; changes nothing.
+struct MatchingCoverage;
+
+impl Step for MatchingCoverage {
+    fn name(&self) -> &'static str {
+        "matching_coverage"
+    }
+
+    fn title(&self) -> &'static str {
+        "Count what is matched"
+    }
+
+    fn description(&self) -> &'static str {
+        "The share of products linked, with a category and with a package, of food and drink lines priced, and the receipts without a transaction"
+    }
+
+    fn settings_schema(&self) -> Value {
+        no_settings()
+    }
+
+    fn run(&self, ctx: Ctx, _settings: Value) -> StepFuture {
+        Box::pin(async move {
+            use maia_read::suggestions::{coverage, open, percent};
+            let (c, waiting) =
+                with_conn(&ctx, |conn| Ok((coverage(conn)?, open(conn)?.total))).await?;
+            let linked = percent(c.linked, c.food_products);
+            let priced = percent(c.food_lines_priced, c.food_lines);
+            Ok(Outcome {
+                changed: false,
+                summary: json!({
+                    "linkedPercent": linked,
+                    "categoryPercent": percent(c.with_category, c.products),
+                    "packagePercent": percent(c.with_package, c.products),
+                    "pricedPercent": priced,
+                    "receiptsWithoutTransaction": c.receipts_without_transaction,
+                    "openSuggestions": waiting,
+                    "coverage": c,
+                    "words": format!(
+                        "{linked}% of food products linked, {priced}% of food lines priced, {} without a transaction, {waiting} suggestions open",
+                        plural(c.receipts_without_transaction as usize, "receipt", "receipts"),
+                    ),
+                }),
+            })
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{db, server::AppState};
+
+    /// The three are valid and react to what they should; a run of "Match a
+    /// read receipt" after a reading ends with the coverage in its summary.
+    #[tokio::test]
+    async fn the_matching_workflows_are_seeded_valid_and_run_on_a_reading() {
+        let state = AppState::new(crate::config::Config::default(), db::init_memory().unwrap());
+        let conn = state.db.get().unwrap();
+        conn.execute(
+            "DELETE FROM workflows WHERE id <> ?1",
+            [crate::db::READ_WHAT_IS_LEFT],
+        )
+        .unwrap();
+        seed(&conn, 1).unwrap();
+        let registry = super::super::Registry::builtin();
+        for (id, trigger, last) in [
+            (
+                MATCH_READ_RECEIPT,
+                json!([{ "kind": "event", "kinds": ["receipt.read"] }]),
+                "match_likeness",
+            ),
+            (
+                MATCH_AFTER_IMPORT,
+                json!([{ "kind": "event", "kinds": ["statement.imported"] }]),
+                "payments_missed",
+            ),
+            (
+                NIGHTLY_MATCHING,
+                json!([{ "kind": "workflow", "workflow": crate::db::READ_WHAT_IS_LEFT, "changedOnly": false }]),
+                "lookup_openfoodfacts",
+            ),
+        ] {
+            let w = super::super::get(&conn, id).unwrap().unwrap();
+            assert!(w.seeded && w.enabled, "{id}");
+            assert_eq!(serde_json::to_value(&w.triggers).unwrap(), trigger, "{id}");
+            let steps: Vec<&str> = w.steps.iter().map(|s| s.step.as_str()).collect();
+            assert_eq!(
+                steps[steps.len() - 2..],
+                [last, "matching_coverage"],
+                "{id}"
+            );
+            super::super::check::workflow(&registry, &conn, &w).unwrap();
+        }
+
+        // Only "Match a read receipt" listens for readings.
+        conn.execute(
+            "UPDATE workflows SET enabled = 0 WHERE id <> ?1",
+            [MATCH_READ_RECEIPT],
+        )
+        .unwrap();
+        crate::events::publish(
+            &conn,
+            &crate::events::Event::signal("receipt.read").about("receipts", "r1"),
+            2,
+        )
+        .unwrap();
+        drop(conn);
+        for run in super::super::engine::tick(&state, chrono::Local::now()).unwrap() {
+            run.await.unwrap();
+        }
+        let summary: String = state
+            .db
+            .get()
+            .unwrap()
+            .query_row(
+                "SELECT summary_json FROM workflow_runs WHERE workflow_id = ?1",
+                [MATCH_READ_RECEIPT],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let summary: Value = serde_json::from_str(&summary).unwrap();
+        let coverage = &summary["steps"][3]["summary"];
+        assert_eq!(coverage["linkedPercent"], 100, "{summary}");
+        assert_eq!(coverage["openSuggestions"], 0);
     }
 }

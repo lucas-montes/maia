@@ -49,6 +49,7 @@ export function mountSidebar(container: HTMLElement): () => void {
       const receipts = w ? w.receiptsToCheck + w.receiptsFailed : 0;
       side("receipts", receipts ? String(receipts) : "", "ui-state-waiting", receipts ? `${w!.receiptsToCheck} to check, ${w!.receiptsFailed} not read` : "");
       side("statements", w?.statements ? String(w.statements) : "", "ui-state-waiting", w?.statements ? `${w.statements} to import` : "");
+      side("suggestions", w?.suggestions ? String(w.suggestions) : "", "ui-state-waiting", w?.suggestions ? `${w.suggestions} to decide` : "");
     }),
     syncAtom.subscribe(({ info }) => {
       if (!info) return;

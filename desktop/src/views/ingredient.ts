@@ -1,8 +1,10 @@
-import { formatAddress } from "../lib/address";
+import { formatAddress, goTo, NEW_ITEM } from "../lib/address";
 import { api, type Ingredient, type IngredientPrice, type Recipe } from "../lib/api";
 import { el, escapeHtml } from "../lib/dom";
 import { cheapestSince, DAY_MS, latestPrice, per100g, priceChange, priceHistory } from "../lib/food";
 import { guardForm, mayLeave } from "../lib/leave";
+import { toast } from "../lib/overlay";
+import { draftValues, type Suggestion } from "../lib/suggestions";
 import { datedLine, type DrawnChart } from "../ui/chart";
 import { cellField, rawValues, readValues, showErrors, type Field, type Values } from "../ui/form";
 import { mountItemPage } from "../ui/itemPage";
@@ -294,9 +296,41 @@ async function save(v: Values, p: Page | null): Promise<string> {
   return must<{ id: string }>(await api.createIngredient(common), "answer").id;
 }
 
+// ---- A new ingredient for a suggestion ----
+
+/** A product's "new ingredient" suggestion being made: the form opens filled
+ *  from it, and saving it accepts the suggestion with the ingredient made,
+ *  which links the product. Taken by the next "new" form. */
+let makingFor: { id: string; about: string; values: Values } | null = null;
+
+/** Opens the new ingredient form for [s], filled from it and its draft. */
+export function newIngredientFor(s: Suggestion): void {
+  makingFor = { id: s.id, about: s.targetLabel ?? "the product", values: draftValues(s) };
+  goTo("ingredients", NEW_ITEM);
+}
+
+/** [fields] with what [values] has filled in. */
+function filled(list: Field[], values: Values): Field[] {
+  return list.map((f) => (values[f.name] === null || values[f.name] === undefined ? f : { ...f, value: values[f.name] as string | number }));
+}
+
+/** Accepts the suggestion with the ingredient made. Not thrown: the
+ *  ingredient is made either way, and saving again would make another. */
+async function acceptMade(making: { id: string; about: string }, ingredientId: string): Promise<void> {
+  try {
+    const res = await api.matchingRequest<unknown>("POST", `/suggestions/${encodeURIComponent(making.id)}/accept`, { ingredientId });
+    if (!res.success) throw new Error(res.error ?? "no answer");
+    toast(`Made and linked to ${making.about}`, "ok");
+  } catch (e) {
+    toast(`Made, but not linked to ${making.about}: ${errorText(e)}`, "err");
+  }
+}
+
 /** One ingredient: what it has per 100 g and where it is used, beside its
  *  prices, which are added in their own row. Edit turns it into the form. */
 export function mountIngredient(root: HTMLElement, id: string): () => void {
+  const making = id === NEW_ITEM ? makingFor : null;
+  makingFor = null;
   return mountItemPage<Page>(root, id, {
     view: "ingredients",
     list: "Ingredients",
@@ -367,6 +401,13 @@ export function mountIngredient(root: HTMLElement, id: string): () => void {
         element.removeEventListener("click", onClick);
       };
     },
-    form: { fields, save },
+    form: {
+      fields: (p) => (making && !p ? filled(fields(null), making.values) : fields(p)),
+      save: async (v, p) => {
+        const saved = await save(v, p);
+        if (making && !p) await acceptMade(making, saved);
+        return saved;
+      },
+    },
   });
 }

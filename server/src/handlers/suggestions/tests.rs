@@ -105,7 +105,7 @@ async fn accepting_does_what_the_manual_route_does_for_each_kind() {
 
     // A model's ingredient: linked as `ai`, every line priced, food.
     let id = propose(&state, "product.ingredient", &milk, "milk", "model").unwrap();
-    let Json(body) = accept(State(state.clone()), Path(id.clone()))
+    let Json(body) = accept(State(state.clone()), Path(id.clone()), None)
         .await
         .unwrap();
     assert_eq!(body["priced"], 1);
@@ -164,8 +164,12 @@ async fn accepting_does_what_the_manual_route_does_for_each_kind() {
         "openfoodfacts",
     )
     .unwrap();
-    let _ = accept(State(state.clone()), Path(category)).await.unwrap();
-    let Json(body) = accept(State(state.clone()), Path(package)).await.unwrap();
+    let _ = accept(State(state.clone()), Path(category), None)
+        .await
+        .unwrap();
+    let Json(body) = accept(State(state.clone()), Path(package), None)
+        .await
+        .unwrap();
     assert!(body.get("priced").is_none());
     let conn = state.db.get().unwrap();
     let row = catalog::get(&conn, &cleaner).unwrap().unwrap();
@@ -185,7 +189,7 @@ async fn accepting_does_what_the_manual_route_does_for_each_kind() {
 
     // A likeness's transaction: linked at both ends, an effect of the receipt.
     let id = propose(&state, "receipt.transaction", "r1", "t1", "likeness").unwrap();
-    let Json(body) = accept(State(state.clone()), Path(id.clone()))
+    let Json(body) = accept(State(state.clone()), Path(id.clone()), None)
         .await
         .unwrap();
     assert_eq!(body["suggestion"]["targetLabel"], "Lidl");
@@ -245,13 +249,13 @@ async fn a_rejected_one_is_kept_and_never_written_again() {
     drop(conn);
     for again in [
         reject(State(state.clone()), Path(id.clone())).await,
-        accept(State(state.clone()), Path(id.clone())).await,
+        accept(State(state.clone()), Path(id.clone()), None).await,
     ] {
         assert_eq!(status(again.unwrap_err()).0, StatusCode::CONFLICT);
     }
     assert_eq!(
         status(
-            accept(State(state.clone()), Path("nope".into()))
+            accept(State(state.clone()), Path("nope".into()), None)
                 .await
                 .unwrap_err()
         )
@@ -288,7 +292,7 @@ async fn one_whose_target_is_done_or_gone_is_stale_and_cannot_be_accepted() {
     drop(conn);
 
     let (code, why) = status(
-        accept(State(state.clone()), Path(ingredient.clone()))
+        accept(State(state.clone()), Path(ingredient.clone()), None)
             .await
             .unwrap_err(),
     );
@@ -360,7 +364,7 @@ async fn a_value_the_manual_route_refuses_is_refused_and_stays_open() {
     drop(conn);
     let id = propose(&state, "product.package", &cleaner, "a big one", "model").unwrap();
     let (code, _) = status(
-        accept(State(state.clone()), Path(id.clone()))
+        accept(State(state.clone()), Path(id.clone()), None)
             .await
             .unwrap_err(),
     );
@@ -374,7 +378,11 @@ async fn a_value_the_manual_route_refuses_is_refused_and_stays_open() {
         "model",
     )
     .unwrap();
-    let (code, why) = status(accept(State(state.clone()), Path(new)).await.unwrap_err());
+    let (code, why) = status(
+        accept(State(state.clone()), Path(new), None)
+            .await
+            .unwrap_err(),
+    );
     assert_eq!(code, StatusCode::BAD_REQUEST);
     assert!(why.contains("ingredient form"), "{why}");
     let conn = state.db.get().unwrap();
@@ -500,4 +508,61 @@ async fn the_open_food_facts_lookup_is_turned_off_and_on() {
     .unwrap();
     let Json(now) = super::settings(State(state.clone())).await.unwrap();
     assert!(!now.open_food_facts);
+}
+
+/// The ingredient form makes the ingredient, then accepts the suggestion
+/// with it: the product is linked (its line priced) under the suggestion.
+#[tokio::test]
+async fn a_new_ingredient_is_accepted_with_the_one_the_form_made() {
+    let state = state();
+    let conn = state.db.get().unwrap();
+    let milk_product = product(&conn, "MLIJEKO 1L");
+    conn.execute(
+        "INSERT INTO ingredients (id, name, calories_per100g, protein_per100g, carbs_per100g, fat_per100g, created_at, updated_at)
+         VALUES ('fresh-milk', 'Fresh milk', 64, 3.3, 4.7, 3.6, 1, 1)",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let id = propose(
+        &state,
+        "product.new_ingredient",
+        &milk_product,
+        "Fresh milk",
+        "model",
+    )
+    .unwrap();
+    let Json(body) = accept(
+        State(state.clone()),
+        Path(id.clone()),
+        Some(Json(super::Made {
+            ingredient_id: Some("fresh-milk".into()),
+        })),
+    )
+    .await
+    .unwrap();
+    assert_eq!(body["priced"], 1, "{body}");
+    let conn = state.db.get().unwrap();
+    assert_eq!(
+        one::<String>(
+            &conn,
+            &format!("SELECT ingredient_id FROM products WHERE id = '{milk_product}'")
+        ),
+        "fresh-milk"
+    );
+    assert_eq!(
+        one::<String>(
+            &conn,
+            &format!("SELECT state FROM suggestions WHERE id = '{id}'")
+        ),
+        "accepted"
+    );
+    assert!(
+        one::<i64>(
+            &conn,
+            &format!(
+                "SELECT count(*) FROM events WHERE suggestion_id = '{id}' AND kind = 'product.linked'"
+            )
+        ) == 1
+    );
 }
